@@ -1,0 +1,245 @@
+name: LabOps CI Pipeline (Phase 0+ Quality, Security & Real PostgreSQL 16 Gates)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-checks:
+    name: Backend Lint, Typecheck, DAG, OpenAPI & Real PG 16 Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: labops_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_superuser_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d labops_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.test
+      DATABASE_HOST: localhost
+      DATABASE_PORT: "5432"
+      DATABASE_NAME: labops_ci
+      DATABASE_APP_USER: labops_app
+      DATABASE_APP_PASSWORD: local_dev_app_change_me
+      DATABASE_ADMIN_USER: labops_platform_admin
+      DATABASE_ADMIN_PASSWORD: local_dev_admin_change_me
+      DATABASE_SSL_MODE: disable
+      DATABASE_CONN_MAX_AGE: "0"
+      REDIS_URL: redis://localhost:6379/0
+      CELERY_BROKER_URL: redis://localhost:6379/1
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip setuptools
+          pip install -r requirements-dev.txt
+
+      - name: Stage 1 & 2 — Ruff format & lint
+        working-directory: backend
+        run: |
+          ruff format --check .
+          ruff check .
+
+      - name: Stage 3 — Strict static type check (mypy)
+        working-directory: backend
+        run: mypy config apps
+
+      - name: Stage 4 — Modular monolith DAG boundary check (import-linter)
+        working-directory: backend
+        run: lint-imports
+
+      - name: Stage 5 — Security static analysis & dependency audit
+        working-directory: backend
+        run: |
+          bandit -r config apps -c pyproject.toml
+          pip-audit --local --progress-spinner off
+
+      - name: Stage 6 — Initialize PostgreSQL 16 extensions, roles & pre-create test DB
+        run: |
+          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d labops_ci -v ON_ERROR_STOP=1 -f infra/postgres/init/01-init-roles-and-extensions.sql
+          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE test_labops_ci;"
+          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d test_labops_ci -v ON_ERROR_STOP=1 -f infra/postgres/init/01-init-roles-and-extensions.sql
+
+      - name: Stage 7a — Apply migrations under labops_migrator role only
+        working-directory: backend
+        env:
+          LABOPS_MIGRATION_JOB: "true"
+          DATABASE_MIGRATOR_USER: labops_migrator
+          DATABASE_MIGRATOR_PASSWORD: local_dev_migrator_change_me
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+          python manage.py migrate --noinput
+          DATABASE_NAME=test_labops_ci python manage.py migrate --noinput
+
+      - name: Stage 7b — Validate OpenAPI schema as runtime role (labops_app)
+        working-directory: backend
+        run: |
+          python manage.py check
+          python manage.py spectacular --validate --fail-on-warn
+
+      - name: Stage 8 — Pytest suite (Unit + Real PostgreSQL 16 labops_app checks)
+        working-directory: backend
+        run: pytest --reuse-db --cov=apps --cov-report=term-missing
+
+  frontend-checks:
+    name: Frontend Format, Lint, Typecheck, Vitest & Next Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Stage 1 & 2 — Prettier & ESLint
+        run: |
+          npm run format:check
+          npx prettier --check "e2e/**/*.ts" next.config.ts
+          npm run lint
+
+      - name: Stage 3 — Strict TypeScript check
+        run: npm run typecheck
+
+      - name: Stage 4 — Vitest unit & component tests
+        run: npm test
+
+      - name: Stage 5 — Dependency vulnerability audit
+        run: npm audit --audit-level=high
+
+      - name: Stage 6 — Production Next.js build check
+        run: npm run build
+
+  e2e-smoke:
+    name: Phase 0 Full-Stack Playwright Smoke & Accessibility (PG 16 + Redis)
+    needs: [backend-checks, frontend-checks]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: labops_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_superuser_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d labops_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DJANGO_SETTINGS_MODULE: config.settings.test
+      DATABASE_HOST: localhost
+      DATABASE_PORT: "5432"
+      DATABASE_NAME: labops_ci
+      DATABASE_APP_USER: labops_app
+      DATABASE_APP_PASSWORD: local_dev_app_change_me
+      DATABASE_ADMIN_USER: labops_platform_admin
+      DATABASE_ADMIN_PASSWORD: local_dev_admin_change_me
+      DATABASE_SSL_MODE: disable
+      DATABASE_CONN_MAX_AGE: "0"
+      LABOPS_VERIFY_DB_ROLE_ON_STARTUP: "true"
+      REDIS_URL: redis://localhost:6379/0
+      CELERY_BROKER_URL: redis://localhost:6379/1
+      INTERNAL_API_BASE_URL: http://127.0.0.1:8000/api/v1
+      PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Initialize DB and install runtimes
+        run: |
+          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d labops_ci -v ON_ERROR_STOP=1 -f infra/postgres/init/01-init-roles-and-extensions.sql
+          cd backend
+          python -m pip install --upgrade pip setuptools
+          pip install -r requirements.txt
+          LABOPS_MIGRATION_JOB=true DATABASE_MIGRATOR_USER=labops_migrator DATABASE_MIGRATOR_PASSWORD=local_dev_migrator_change_me python manage.py migrate --noinput
+          cd ../frontend
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run build
+
+      - name: Start Django + Next.js and execute Playwright E2E
+        run: |
+          (cd backend && python manage.py runserver 127.0.0.1:8000 --noreload) &
+          BACK_PID=$!
+          (cd frontend && npm run start -- -H 127.0.0.1 -p 3000) &
+          FRONT_PID=$!
+          trap "kill $BACK_PID $FRONT_PID || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health/live/ >/dev/null && curl -fsS http://127.0.0.1:3000 >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          cd frontend && npm run test:e2e
+
+  secret-scan:
+    name: Secret Detection (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

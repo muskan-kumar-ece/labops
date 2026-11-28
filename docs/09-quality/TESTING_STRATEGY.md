@@ -1,0 +1,179 @@
+# LabOps — Testing Strategy Specification
+
+**Document Status:** Active (Wave 6 — Quality Assurance)  
+**Primary Source of Truth:** [labops-master-prd-architecture.md](../labops-master-prd-architecture.md) (`Sec 9.3`, `Sec 17`, `Sec 20`)  
+**Architecture, DB & Security Contracts:** [SYSTEM_ARCHITECTURE.md](../01-architecture/SYSTEM_ARCHITECTURE.md) | [MULTI_TENANCY_SPECIFICATION.md](../01-architecture/MULTI_TENANCY_SPECIFICATION.md) | [DATABASE_CONSTRAINTS.md](../02-database/DATABASE_CONSTRAINTS.md) | [SECURITY_SPECIFICATION.md](../03-security/SECURITY_SPECIFICATION.md)  
+**Companion QA Specs:** [ACCEPTANCE_CRITERIA.md](./ACCEPTANCE_CRITERIA.md) | [PERFORMANCE_REQUIREMENTS.md](./PERFORMANCE_REQUIREMENTS.md)
+
+---
+
+## 1. Purpose, Scope & Testing Philosophy
+
+This specification defines the verification strategy across the LabOps modular monolith (`LabOps`, `ResearchOps`, `IndustryOps`, and Shared Core), ensuring tenant isolation, data integrity, concurrency safety, and functional reliability prior to pilot and commercial launches.
+
+### Core Principles
+- **Risk-Based Testing:** Highest test depth targets tenant boundary enforcement (RLS + composite FKs), authentication/RBAC, booking exclusion locks, atomic stock ledgers, subscription gating, and cross-module outbox flows.
+- **Test Pyramid:** Fast unit tests (domain services, validators, UI components) form the broad base; real-PostgreSQL integration & API contract tests validate persistence, RLS, and transactions; curated Playwright E2E journeys verify end-to-end user paths.
+- **Shift-Left Security Testing:** Static security linting, dependency audits, and non-superuser RLS isolation suites run on every pull request—not merely at pre-launch.
+- **Automated Regression & Release Smoke:** Every bug fix requires a regression test; every staging/production deployment runs automated non-destructive health and auth smoke checks before traffic promotion.
+- **UAT & Pilot Verification:** Institutional pilot administrators validate imported assets and real 3-module workflows in staging/pilot sandboxes prior to full cutover.
+- **Tooling & Coverage Note (`GOV-014`, `GOV-032`, `GOV-034`, `2026-11-27`):** Test runners, CI quality/DAG tools (`pytest`, `Vitest`, `Playwright`, `ruff`, `mypy`, `import-linter`), and the `>= 85%` core backend + `100%` endpoint RBAC/RLS isolation coverage baseline are **Approved Engineering Baselines**.
+
+---
+
+## 2. Backend Testing (Django, DRF, PostgreSQL, Celery)
+
+**Approved Tooling (`GOV-032`, `GOV-034`):** `pytest`, `pytest-django`, `factory_boy`, `freezegun` (time-based expiry/calibration/MoU testing), `hypothesis` (stock/quantity property tests), `import-linter` (module boundary DAG enforcement), `drf-spectacular --validate`.
+
+| Layer / Domain | Mandatory Test Coverage |
+|---|---|
+| **Django Models & DB Constraints** | Field validations, `CHECK` constraints, `UNIQUE` tenant-scoped constraints, composite FKs, immutable triggers (`stock_transactions`, `audit_logs`, history tables) against **real PostgreSQL 16** |
+| **Serializers & API Views** | Request schema validation, read-only `tenant_id` enforcement, `API_ERROR_HANDLING.md` envelope & error codes, pagination/filter allowlists, OpenAPI schema compliance |
+| **Services & Business Logic** | All 25 lifecycles (`BUSINESS_LOGIC_SPECIFICATION.md`), state machine allowed/blocked transitions, `Idempotency-Key` replay & mismatch (`422`), `ScopeResolver` intersections |
+| **Permissions & Auth** | Every endpoint tested across positive + negative roles (`AUTHENTICATION_AUTHORIZATION.md`), `GRANT`/`DENY` overrides (`DENY` wins), `HttpOnly` cookies, CSRF, refresh rotation & family revocation on reuse, mandatory admin MFA gates |
+| **Tenant Context & RLS** | `TenantContextMiddleware`, `TenantScopedManager.for_tenant()`, transaction-local `SET LOCAL app.current_tenant_id`, zero session bleed across sequential requests on pooled connections |
+| **Transactional Outbox & Celery** | Atomic commit/rollback (`outbox_events` never written on rolled-back tx), `claim_outbox_batch()` skipping locked rows, `outbox_processed_consumers` deduplication, exponential backoff, `DEAD_LETTER` transition |
+| **Notifications & Analytics** | Recipient resolution by campus/dept scope, preference muting (while billing/security stay unmuted), `dedup_key` anti-spam, exact KPI formulas (`ANALYTICS_REPORTING_SPECIFICATION.md`) |
+| **File Handling & Billing** | Presigner MIME/size limits, storage quota locks (`max_storage_bytes`), quarantine blocking downloads, CSV formula escaping, invoice immutability, `EXPIRED_RESTRICTED` write blocking vs. export access |
+
+---
+
+## 3. Frontend Testing (Next.js, React, TypeScript)
+
+**Approved Tooling (`GOV-032` `2026-11-27`):** `Vitest` + `React Testing Library` (component/hook tests), `MSW` (Mock Service Worker for deterministic API envelope testing), `Playwright` (cross-browser E2E + mobile viewport + accessibility checks via `@axe-core/playwright`).
+
+| Frontend Test Area | Required Scenarios |
+|---|---|
+| **UI Components & Forms** | `Design System` primitives, `react-hook-form` + `zod` client validation, mapping server `field_errors` & `error.code` envelopes (`BOOKING_CONFLICT`, `QUOTA_EXCEEDED`) |
+| **Route Protection & Auth Flows** | SSR `(platform)/layout.tsx` redirecting `401` → `/login`, `MFA_ENROLLMENT_REQUIRED` → `/mfa`, `/q/{qr}` unauthenticated redirect preserving `?next=` |
+| **Tenant Switching** | `WorkspaceSwitcher` clearing TanStack Query cache & refreshing SSR routes cleanly on switch (zero Tenant A flash) |
+| **Permission-Aware Navigation** | Sidebar & CTA hiding/disabling per role permissions (plus verifying backend remains authoritative) |
+| **Data Tables, Filters & URL State** | Debounced search, multi-facet filters synced to URL query params, server pagination, empty/loading/error states |
+| **Dashboards & Responsive PWA** | `Recharts` containers rendering populated & zero-data states, `EXPIRED_RESTRICTED` read-only banners, mobile viewport (`360px`) stacked cards & QR scan UX |
+| **Accessibility** | Automated `axe` checks targeting WCAG 2.2 AA (contrast, labels, keyboard focus trap on Dialog/Drawer, `aria-sort` tables) |
+
+---
+
+## 4. Database Testing (Real PostgreSQL Mandatory)
+
+> **Mandatory Rule:** Database integration, RLS, `btree_gist` exclusion, composite FK, and concurrency tests **MUST execute against real PostgreSQL 16** using the non-owner, non-superuser **`labops_app`** role. **Never** use SQLite to validate PostgreSQL isolation or constraints.
+
+### 4.1 Multi-Tenant Isolation Test Suite
+Every Tier 2 and Tier 3 table must pass explicit cross-tenant attack simulations under `labops_app`:
+1. **Unset / Empty Context (Fail-Closed):** Executing raw SQL or ORM query without `SET LOCAL app.current_tenant_id` returns `0` rows on `SELECT` and raises RLS violation (`42501`) on `INSERT`.
+2. **Invalid Context:** Passing malformed or non-existent UUID yields `0` rows / blocked writes.
+3. **Cross-Tenant Read/Update/Delete:** Authenticated Tenant A user querying, patching, or deleting Tenant B's UUID (assets, tickets, research projects, companies, MoUs, notifications, audit logs) receives `404 RESOURCE_NOT_FOUND` and mutates `0` rows.
+4. **Cross-Tenant UUID Guessing & QR Scan:** Scanning Tenant B's `qr_identifier` while logged into Tenant A returns `404`.
+5. **Cross-Tenant FK Injection:** Attempting raw SQL or API `POST` linking Tenant B's `laboratory_id`, `research_project_id`, `company_id`, or `student_profile_id` inside Tenant A fails both serializer checks and PostgreSQL composite FKs.
+6. **Cross-Tenant File, Export, Analytics & Notifications:** Verifying Tenant A cannot presign/download Tenant B's `file_records` or `data_exports`, read Tenant B's cached KPIs, or dispatch notifications to Tenant B memberships.
+7. **Platform Admin Privilege Boundary:** Verifying `labops_app` has `rolbypassrls = false` and cannot switch to `labops_platform_admin` or toggle any client-supplied GUC.
+
+### 4.2 PostgreSQL Constraint Suite
+- Composite FKs (`Tenant → Campus → Department → Laboratory → Asset` & `ResearchProject`) reject mismatched `campus_id`/`department_id`.
+- Partial unique indexes (`uq_sub_active_per_tenant`, `uq_asset_active_custodian`, `uq_calib_latest`, `uq_maint_current_tech`).
+- `CHECK` constraints (`bookings` exclusive target, `research_project_members` `num_nonnulls=1`, `billing_invoices` GST sum, `subscription_plans.includes_all_modules = true`, non-negative paise & stock quantities).
+- Immutability triggers block `UPDATE`/`DELETE` on `stock_transactions`, `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history`, and `funding_transactions`.
+- `assets` deletion fails (`409` / `RESTRICT`) when any operational history exists.
+
+---
+
+## 5. Booking Concurrency Testing
+
+Executed via parallel threads/connections (`ThreadPoolExecutor` / `asyncio` against PostgreSQL):
+1. **Overlapping `PENDING` Requests:** Two users request overlapping slots (`PENDING` allowed simultaneously).
+2. **Simultaneous Approval Race (`EXCLUDE USING gist`):** Two concurrent `POST /bookings/{id}/approve/` requests for overlapping intervals on the same asset (or same lab) → **exactly 1 succeeds (`200`), 1 fails deterministically with `409 BOOKING_CONFLICT`**.
+3. **`FOLLOW_LAB_LOCK` & `EXCLUSIVE_INDEPENDENT` Conflict Behavior (`GOV-009` `APPROVED`):** Parameterized test suite verifying `FOLLOW_LAB_LOCK` as default (`lock_contained_assets = true` / `booking_mode = 'FOLLOW_LAB_LOCK'`) as well as explicit `EXCLUSIVE_INDEPENDENT` overrides.
+4. **Duplicate Submission & Cancellation Race:** Rapid double-click with same payload + cancellation racing with approval leave zero inconsistent `booking_approvals` or orphan locks.
+5. **Maintenance Outage Race:** Transitioning asset to `UNDER_MAINTENANCE` during pending approval rejects approval (`400`/`409`) and sets `impact_flagged = true` on existing `APPROVED` bookings.
+
+---
+
+## 6. Inventory Concurrency Testing
+
+1. **Simultaneous Stock Issues:** Ten concurrent threads issue `-5.000` units against an `inventory_balances.current_quantity = 20.000` row → `SELECT ... FOR UPDATE` serializes transactions cleanly: exactly 4 succeed (`balance_after = 15, 10, 5, 0`), 6 fail with `409 INSUFFICIENT_STOCK`; balance never goes negative and `SUM(stock_transactions.delta_quantity) == inventory_balances.current_quantity`.
+2. **Concurrent Receipts + Adjustments:** Parallel receipt and approved `stock_adjustments` preserve exact additive ledger integrity; rolled-back transactions leave zero partial `stock_transactions` or stale `balance_after`.
+3. **Idempotent Retry:** Replaying `POST /stock-transactions/` with identical `Idempotency-Key` returns cached `201` without deducting inventory twice.
+
+---
+
+## 7. Security Testing Matrix (Guided by OWASP ASVS / OWASP Top 10)
+
+*Note: OWASP ASVS and OWASP Top 10 serve as engineering verification baselines; passing internal checks does not constitute external certification.*
+
+| Threat / Scenario | Verification Test Case |
+|---|---|
+| **Broken Access Control / IDOR / Privilege Escalation** | Automated role matrix test iterating protected endpoints across unauthorized roles (`Lab Tech` patching roles, `Read-only` mutating assets, `Faculty` verifying own publication, `Student` role blocked in MVP) |
+| **Cross-Tenant Access & Tenant Switch Abuse** | Tampering `X-Tenant-ID`, `?tenant_id=`, body `tenant_id`, or calling `/auth/switch-tenant/` for unowned tenant → `403` / ignored |
+| **Auth Bypass, Session Fixation & Replay** | Expired JWT, tampered signature, replaying rotated `refresh_jwt` cookie (asserts whole `token_family_id` revoked), MFA bypass attempt on Owner/Admin/Platform Admin endpoints |
+| **CSRF & CORS** | State-changing cookie request missing `X-CSRFToken` or originating from untrusted `Origin` → `403 CSRF_VALIDATION_FAILED` |
+| **XSS & CSV Formula Injection** | Script payloads (`<script>`, SVG upload) blocked/escaped; exported CSV fields starting with `=`, `+`, `-`, `@` prefixed with `'` |
+| **SQL Injection & SSRF** | Injection strings in search/filter/ordering query params (`ordering=;DROP TABLE`) rejected by allowlists; no unallowlisted outbound fetches |
+| **File Upload & Malware** | Spoofed `.exe` renamed `.pdf` fails magic-byte verification (`415`); oversized file rejected; `QUARANTINED` file returns `403`/`404` on `/download-url/` |
+| **Rate-Limit, Brute Force & Password Reset Abuse** | Exceeding `/auth/login/`, `/auth/mfa/verify/`, `/password-reset/request/` thresholds triggers `429` + `Retry-After`; reset never reveals email existence |
+| **Insecure Logging & Secrets / Dependencies** | Log scraper test asserts zero JWTs, passwords, cookies, or `mfa_secret_encrypted` in Django stdout logs or Sentry test payloads; `pip-audit` & `npm audit` clean of high/critical CVEs |
+| **Platform Admin Isolation** | Non-`is_platform_admin` or MFA-unverified Super Admin rejected (`403`) on `/api/v1/platform/*`; all valid actions emit `platform_audit_logs` |
+
+---
+
+## 8. Cross-Module Integration & Failure-Injection Testing
+
+Automated integration tests verify all **5 Wave 4 workflows (`A`–`E`)** end-to-end plus fault injection:
+- **Workflow A (Sponsored IoT Project):** Simulate `research_projects` quota failure (`403`) mid-sponsorship creation → assert `sponsored_projects` rolls back completely (no orphan sponsorship).
+- **Workflow B (QR → Maintenance → Booking Impact → Restore):** Simulate worker crash mid-outbox notification → assert ticket & `impact_flagged` persist and Beat safety sweep redelivers notification idempotently.
+- **Workflow C (Student Innovation Project):** Verify student team creation consumes `0` `max_staff_users` seats while project links to LabOps bookings cleanly.
+- **Workflow D (Internship):** Simulate duplicate application (`409`) and deadline reminder deduplication (`dedup_key` prevents duplicate alerts).
+- **Workflow E (Multi-Campus University vs. Affiliated College):** Verify `campus_admin` isolation within 1 university tenant AND zero cross-tenant visibility across `institution_relationships`.
+- **Outbox Fault Injection:** Duplicate outbox task invocation → `outbox_processed_consumers` prevents duplicate emails; 5 consecutive SMTP errors move event to `DEAD_LETTER` without blocking other tenants' events.
+
+---
+
+## 9. End-to-End Playwright User Journeys (20 Critical Paths)
+
+Automated browser suite (desktop `1280×800` + mobile `390×844`):
+1. Platform Admin institution onboarding & initial invoice issuance
+2. Institution Owner invite acceptance & mandatory first-login TOTP MFA enrollment
+3. Staff invitation acceptance & custom role assignment
+4. Multi-tenant user workspace switching (`WorkspaceSwitcher`)
+5. Campus & department creation
+6. Laboratory creation & in-charge assignment
+7. Equipment asset registration + QR label generation
+8. Mobile viewport authenticated QR scan lookup (`/q/{qrIdentifier}`)
+9. Booking request & Lab Manager approval (plus conflict error display)
+10. Fault report via QR → technician assignment → repair expense log → verification & closure
+11. Consumable receipt, issue linked to research project, and low-stock warning
+12. CSV/Excel asset bulk import dry-run preview & commit
+13. Research project creation (`FACULTY_RESEARCH` / `STUDENT_PROJECT` / `INNOVATION`)
+14. Guide assignment, team setup (`student_profiles`), and milestone completion
+15. Industry company, contact & MoU creation with signed PDF upload
+16. Industry-sponsored project creating linked ResearchOps project & LabOps booking
+17. Internship opportunity creation, student nomination & completion conversion
+18. Bank transfer UTR submission & Platform Admin payment verification activating subscription
+19. Post-grace `EXPIRED_RESTRICTED` state blocking operational writes while allowing read & `data_exports`
+20. Unified institutional dashboard & CSV/PDF report export download
+
+---
+
+## 10. CI Quality Gates (GitHub Actions — Proposed Pipeline)
+
+| Stage | Checks | Blocking Gate? |
+|---|---|---|
+| 1. Formatting | `ruff format --check` (backend), `prettier --check` (frontend) | **Blocking** |
+| 2. Linting | `ruff check`, `eslint` | **Blocking** |
+| 3. Static Type Checking | `mypy` / `pyright`, `tsc --noEmit` | **Blocking** |
+| 4. Backend Unit & Boundary Tests | `pytest` unit suite + `import-linter` module DAG checks | **Blocking** |
+| 5. Frontend Unit Tests | `vitest` + `React Testing Library` | **Blocking** |
+| 6. PostgreSQL Integration & RLS Tests | Real PostgreSQL 16 service container running as non-superuser `labops_app` (RLS, constraints, concurrency, outbox) | **Blocking** |
+| 7. Security & Dependency Checks | `bandit`, `pip-audit`, `npm audit`, secret scan (`gitleaks`), Django `manage.py check --deploy` | **Blocking (Critical/High)** |
+| 8. API Contract Validation | `spectacular --validate --fail-on-warn`, `openapi` schema diff & TypeScript codegen freshness check | **Blocking** |
+| 9–10. App Builds | `next build` + backend container/package build | **Blocking** |
+| 11. E2E Playwright Suite | Critical 20 journeys on PRs to `main` / staging merge | **Blocking on Release/Main** |
+| 12–13. Artifacts & Deployment | Versioned container/image artifact + manual approval for Production | **Blocking** |
+
+*(Proposed initial code-coverage targets — unapproved baseline: `>= 85%` on core tenancy/billing/booking/inventory backend services, `100%` of endpoints covered by RBAC & RLS isolation tests.)*
+
+---
+
+## 11. Test Data Management
+
+- **Synthetic Only:** Test suites use deterministic `factory_boy` / Faker-generated Indian institutional fixtures (`"Aarav Sharma"`, synthetic `TEST-LAB-01`, synthetic GSTIN format placeholders).
+- **Strict Production Isolation:** Real student, faculty, or corporate PII from pilot/production tenants **must never** be copied into automated test suites, local laptops, or staging environments without an approved anonymization pipeline (`DATA_PRIVACY.md`).

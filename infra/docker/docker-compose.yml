@@ -1,0 +1,55 @@
+# Local Development Parity Stack (PHASE-0)
+# Usage from repo root: docker compose -f infra/docker/docker-compose.yml up -d
+# Or with custom env:  docker compose --env-file .env -f infra/docker/docker-compose.yml up -d
+# Mirrors PostgreSQL 16 (btree_gist + labops_app/labops_migrator/labops_platform_admin), Redis 7+, and private S3 (MinIO).
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-labops_dev}
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-local_dev_superuser_change_me}
+    ports:
+      - "5432:5432"
+    volumes:
+      - labops_pg_data:/var/lib/postgresql/data
+      - ../postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SUPERUSER:-postgres} -d ${POSTGRES_DB:-labops_dev}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - labops_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-labops-local-minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change-me-local-minio-only}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - labops_minio_data:/data
+
+volumes:
+  labops_pg_data:
+  labops_redis_data:
+  labops_minio_data:

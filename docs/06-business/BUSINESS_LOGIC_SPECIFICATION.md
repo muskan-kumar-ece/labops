@@ -1,0 +1,463 @@
+# LabOps — Unified Business Logic Specification
+
+**Document Status:** Active (Wave 4 — Unified Business Rules & Lifecycle Contracts)  
+**Primary Source of Truth:** [labops-master-prd-architecture.md](../labops-master-prd-architecture.md)  
+**Module Specs:** [LABOPS_SPECIFICATION.md](../04-modules/LABOPS_SPECIFICATION.md) | [RESEARCHOPS_SPECIFICATION.md](../04-modules/RESEARCHOPS_SPECIFICATION.md) | [INDUSTRYOPS_SPECIFICATION.md](../04-modules/INDUSTRYOPS_SPECIFICATION.md) | [SUBSCRIPTION_BILLING_SPECIFICATION.md](./SUBSCRIPTION_BILLING_SPECIFICATION.md)  
+**DB & Security:** [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) | [DATABASE_CONSTRAINTS.md](../02-database/DATABASE_CONSTRAINTS.md) | [AUTHENTICATION_AUTHORIZATION.md](../03-security/AUTHENTICATION_AUTHORIZATION.md)
+
+---
+
+## 1. Purpose, Scope & Priority Legend
+
+This specification defines the authoritative, cross-platform business rules, actor permissions, validation invariants, transactional boundaries, status transitions, notification triggers, audit emissions, and failure modes for all **25 core lifecycles** and **5 integrated cross-module workflows** across LabOps.
+
+- **Priority Classification:** Every lifecycle carries its MVP classification (`P0` Launch Essential, `P1` Post-Launch Stabilization, `P2` Advanced/Future, `OUT OF SCOPE`).
+- **Role Discipline:** All actors map strictly to canonical roles defined in [AUTHENTICATION_AUTHORIZATION.md](../03-security/AUTHENTICATION_AUTHORIZATION.md) (`platform_super_admin`, `institution_owner`, `institution_admin`, `university_admin`, `campus_admin`, `department_head`, `lab_manager`, `lab_technician`, `faculty_member`, `research_coordinator`, `research_director`, `industry_relations_officer`, `placement_officer`, `inventory_manager`, `auditor`, `read_only_user`).
+
+---
+
+## 2. Core Platform & Module Lifecycles (1–25)
+
+### 2.1 Tenant Lifecycle (`P0`)
+- **Actor:** `platform_super_admin` (Create, Suspend, Terminate); System Beat Job (Grace/Expiry transitions).
+- **Preconditions:** Authenticated `platform_super_admin` session with verified TOTP MFA.
+- **Input:** `name`, `slug`, `institution_type`, `legal_name`, `billing_email`, `timezone` (`Asia/Kolkata`), `plan_id`.
+- **Business Rules:** One Tenant = one independently governed institution or centrally governed multi-campus university; affiliated colleges are separate tenants (`ADR-007`). All three modules (`LabOps`, `ResearchOps`, `IndustryOps`) activate unconditionally on `ACTIVE`/`PILOT`/`GRACE_PERIOD`.
+- **Validation:** Unique `slug`; valid `institution_type`; valid active `subscription_plans` ID.
+- **Database Transaction Requirements:** Executes via `labops_platform_admin` inside `@transaction.atomic()`, creating `tenants`, default `"Main Campus"`, seeded `roles` + `role_permissions`, initial `subscriptions`, and `platform_audit_logs`.
+- **Result:** Provisioned isolated tenant workspace ready for owner onboarding.
+- **Notifications:** Owner invitation email queued via Celery (`on_commit`).
+- **Audit Events:** `platform.tenant.created`, `platform.tenant.status_changed` in `platform_audit_logs`.
+- **Failure Conditions:** `409` duplicate slug; `403` missing MFA or Super Admin privilege.
+- **Status Transitions:** `PENDING_ACTIVATION → ACTIVE | PILOT | SUSPENDED`; `PILOT → ACTIVE | EXPIRED_RESTRICTED`; `ACTIVE → GRACE_PERIOD | SUSPENDED | TERMINATED`; `GRACE_PERIOD → ACTIVE | EXPIRED_RESTRICTED`; `EXPIRED_RESTRICTED → ACTIVE | TERMINATED`.
+
+### 2.2 Institution Onboarding (`P0`)
+- **Actor:** `platform_super_admin` (initiates); `institution_owner` (accepts invite, configures MFA & campus/departments).
+- **Preconditions:** Tenant provisioned (`PENDING_ACTIVATION` or `PILOT`).
+- **Input:** Owner email, full name, plan selection, GSTIN/billing details.
+- **Business Rules:** Auto-create default `"Main Campus"` (`is_default = true`); single-campus plans simplify campus UX; `institution_owner` must enroll TOTP MFA on first sign-in (`ADR-004`).
+- **Validation:** Valid email; unused owner invitation; MFA TOTP verification code.
+- **Database Transaction Requirements:** `labops_platform_admin` writes `tenants`, `campuses`, `roles`, `invitations`, `subscriptions`, `billing_invoices`; owner acceptance runs inside atomic invite-acceptance helper creating `users` + `memberships` + `membership_roles`.
+- **Result:** Active `institution_owner` logged in with `HttpOnly` cookies bound to new `tenant_id`.
+- **Notifications:** Invite email (`invitations`); welcome/activation confirmation on billing settlement.
+- **Audit Events:** `platform.tenant.onboarded` (`platform_audit_logs`), `organization.owner.joined` (`audit_logs`).
+- **Failure Conditions:** Expired/revoked invite token (`400`/`410`); invalid TOTP (`401`).
+- **Status Transitions:** Invitation `PENDING → ACCEPTED`; Tenant `PENDING_ACTIVATION → ACTIVE` (upon verified payment) or `PILOT`.
+
+### 2.3 User Invitations (`P0`)
+- **Actor:** `institution_owner`, `institution_admin`, `university_admin`, `campus_admin` (`organization.users.invite`).
+- **Preconditions:** Tenant status in `PILOT`, `ACTIVE`, or `GRACE_PERIOD`; active staff seats `< max_staff_users` (`ADR-003`).
+- **Input:** `email`, `full_name`, `intended_role_ids`, `primary_campus_id`, `primary_department_id`, `scope_level`.
+- **Business Rules:** No open public signup. Cannot invite `Student` portal role in MVP. `campus_admin` can invite only within assigned `campus_ids`. Token expires in 72h; stored strictly as SHA-256 hash.
+- **Validation:** No duplicate active `memberships` or `PENDING` invitation for `LOWER(email)` in tenant; `intended_role_ids` belong to tenant; quota check passes.
+- **Database Transaction Requirements:** `@transaction.atomic()` with tenant subscription row lock (`SELECT ... FOR UPDATE`) preventing concurrent invite races past `max_staff_users`.
+- **Result:** `invitations` row (`PENDING`) created; accepting creates/links `users` + `memberships` (`ACTIVE`) + `membership_roles` and sets `invitations.status = 'ACCEPTED'`.
+- **Notifications:** Email with one-time `/accept-invite?token=...` link.
+- **Audit Events:** `organization.invitation.sent`, `organization.invitation.accepted`, `organization.invitation.revoked`.
+- **Failure Conditions:** `403 QUOTA_EXCEEDED` when `max_staff_users` reached; `409` already a member; `410` expired token.
+- **Status Transitions:** `PENDING → ACCEPTED | EXPIRED | REVOKED`.
+
+### 2.4 Membership Management (`P0`)
+- **Actor:** `institution_owner`, `institution_admin`, `university_admin`, `campus_admin` (`organization.users.invite` / `.manage`).
+- **Preconditions:** Active tenant; caller's scope encompasses target member's campus.
+- **Input:** `status` (`ACTIVE`, `SUSPENDED`, `REVOKED`), `scope_level`, `scoped_campus_ids`, `scoped_department_ids`, `role_ids`, `designation`.
+- **Business Rules:** Cannot suspend/revoke the sole remaining active `institution_owner` (`409 Conflict`). Reactivating a `SUSPENDED` member checks `max_staff_users` seat headroom. Any permission/status downgrade bumps `permission_version` and revokes active `user_sessions` for that tenant.
+- **Validation:** Valid tenant-scoped campus/department IDs; at least one active owner remains.
+- **Database Transaction Requirements:** `@transaction.atomic()` updating `memberships`, `membership_roles`, `user_sessions` (if suspended/revoked), and `audit_logs`.
+- **Result:** Updated member scope/status reflected immediately on next request.
+- **Notifications:** Optional email notice on suspension/reactivation.
+- **Audit Events:** `organization.membership.updated`, `organization.membership.suspended`, `organization.membership.revoked`.
+- **Failure Conditions:** `409` removing last owner; `403 QUOTA_EXCEEDED` on reactivation; `404` cross-tenant member ID.
+- **Status Transitions:** `INVITED → ACTIVE | REVOKED`; `ACTIVE → SUSPENDED | REVOKED`; `SUSPENDED → ACTIVE | REVOKED`.
+
+### 2.5 Role and Permission Evaluation (`P0`)
+- **Actor:** `institution_owner`, `institution_admin` (`organization.roles.manage`); evaluated automatically on every API request by DRF permission classes.
+- **Preconditions:** Authenticated `request.user` + active `membership` + `tenant_context(tenant_id)`.
+- **Input:** Role definitions, `role_permissions`, `membership_permissions` (`GRANT` / `DENY`), target object attributes (`campus_id`, `department_id`, owner IDs).
+- **Business Rules:** System roles (`is_system_role = true`) cannot be deleted; custom roles inherit `<module>.<resource>.<action>` permissions. Effective permission = `(Role Grants ∪ Direct GRANT) \ Direct DENY`. Action permission is intersected with `ScopeResolver` (`TENANT`, `CAMPUS`, `DEPARTMENT`, `OWNED_ONLY`).
+- **Validation:** Reject `platform.*` permissions on tenant roles (`is_platform_only = false`); prevent self-escalation above caller's own privileges.
+- **Database Transaction Requirements:** Role/override writes run inside `@transaction.atomic()`, incrementing `permission_version` on affected memberships so Redis key `labops:v1:t:{tid}:perm:m:{mid}:v{ver}` invalidates cleanly.
+- **Result:** Deterministic allow (`2xx`) or deny (`403 Forbidden`).
+- **Notifications:** None (high-privilege changes alert Institution Owner if configured).
+- **Audit Events:** `organization.role.created`, `organization.role.permissions_updated`, `organization.membership.permission_overridden`.
+- **Failure Conditions:** `403` attempting to assign `platform.*` or modify unowned role; `409` deleting role assigned to active members.
+- **Status Transitions:** `roles.is_active`: `true ↔ false`.
+
+### 2.6 Campus and Department Rules (`P0`)
+- **Actor:** `institution_owner`, `institution_admin`, `university_admin`, `campus_admin`, `department_head`.
+- **Preconditions:** Active/grace tenant; creating campus checks `max_campuses` entitlement.
+- **Input:** Campus (`name`, `code`, `address`); Department (`campus_id`, `name`, `code`, `head_membership_id`).
+- **Business Rules:** Strict hierarchy `Tenant → Campus → Department → Laboratory → Asset` (`ADR-006`). One department belongs to one campus (`campus_id NOT NULL`). Default campus cannot be deleted or deactivated if it is the sole active campus. `head_membership_id` must be an active membership in the tenant.
+- **Validation:** Unique `(tenant_id, code)` on campuses; unique `(tenant_id, campus_id, code)` on departments; composite FK guarantees campus belongs to tenant.
+- **Database Transaction Requirements:** `@transaction.atomic()` locking subscription when creating new campus (`max_campuses` quota).
+- **Result:** Validated org hierarchy ready for labs and research projects.
+- **Notifications:** Optional notice to newly assigned HOD (`head_membership_id`).
+- **Audit Events:** `organization.campus.created`, `organization.department.created`, `organization.department.hod_assigned`.
+- **Failure Conditions:** `403 QUOTA_EXCEEDED` on `max_campuses`; `409` deactivating campus/department with active labs or projects (`RESTRICT`).
+- **Status Transitions:** `ACTIVE ↔ INACTIVE`.
+
+### 2.7 Cross-Module Relationships (`P0`)
+- **Actor:** `industry_relations_officer`, `faculty_member`, `research_coordinator`, `lab_manager`, `department_head`.
+- **Preconditions:** Modules share active tenant context; all linked entities belong to the exact same `tenant_id`.
+- **Input:** `sponsored_projects.research_project_id`, `bookings.research_project_id`, `stock_transactions.research_project_id`, `collaboration_outcomes.{research_project_id, publication_id, patent_id}`.
+- **Business Rules:** Modules remain usable independently; cross-module FKs are nullable and optional. Cross-module mutations occur strictly through public module service boundaries (e.g., `IndustryOps → ResearchOps.services`), never raw model writes (`MODULE_DEPENDENCIES.md`).
+- **Validation:** Serializer + PostgreSQL composite FKs `(tenant_id, id)` guarantee zero cross-tenant links.
+- **Database Transaction Requirements:** Synchronous linkage commits inside `@transaction.atomic()`, emitting `outbox_events` for async notifications and analytics invalidation.
+- **Result:** Connected traceability across partnerships, research execution, lab usage, and institutional outcomes.
+- **Notifications:** Triggered asynchronously via `outbox_events` (e.g., PI & Lab Manager notified on sponsored project / linked booking).
+- **Audit Events:** Captured on originating entities (`sponsored_project.linked`, `booking.created`).
+- **Failure Conditions:** `404`/`400` if linked project belongs to another tenant or is `CANCELLED`/`REJECTED`.
+- **Status Transitions:** Governed independently by each entity's authoritative lifecycle.
+
+### 2.8 Asset Lifecycle (`P0`)
+- **Actor:** `lab_manager`, `department_head`, `institution_admin`, `institution_owner` (Create, Edit, Transfer, Assign, Decommission/Dispose); all scoped staff (View via QR/List).
+- **Preconditions:** Active `laboratories` & `asset_categories`; `max_assets` quota headroom on active registration/import.
+- **Input:** `laboratory_id`, `category_id`, `asset_code`, `name`, purchase/warranty fields, `operational_status`, `booking_mode`.
+- **Business Rules:** Server auto-derives `campus_id` & `department_id` from `laboratory_id` and generates 128-bit+ `qr_identifier`. Operational history preserved forever; hard delete (`labops.assets.delete`) blocked (`409 Conflict`) once any ticket, calibration, booking, transfer, or assignment exists (`ADR-011`). Moving to `UNDER_MAINTENANCE` / `INACTIVE` / `DECOMMISSIONED` / `DISPOSED` blocks new booking approvals and flags impacted upcoming bookings.
+- **Validation:** Unique `(tenant_id, asset_code)`; `purchase_cost_paise >= 0`; valid status transition.
+- **Database Transaction Requirements:** `@transaction.atomic()` writing `assets` + `asset_status_history` (+ `asset_transfers` / `asset_assignments` when applicable) + `outbox_events` (`labops.asset.status_changed`) + `audit_logs`.
+- **Result:** Trackable QR-tagged asset with immutable custody & status history.
+- **Notifications:** `labops.asset.status_changed` notifies affected upcoming booking owners if asset becomes unavailable.
+- **Audit Events:** `labops.asset.created`, `labops.asset.transferred`, `labops.asset.status_changed`, `labops.asset.decommissioned`.
+- **Failure Conditions:** `403 QUOTA_EXCEEDED`; `409` duplicate `asset_code`, invalid transition, or delete attempted with history.
+- **Status Transitions:** `ACTIVE ↔ UNDER_MAINTENANCE`; `ACTIVE ↔ INACTIVE`; `{ACTIVE, INACTIVE, UNDER_MAINTENANCE} → DECOMMISSIONED → DISPOSED`.
+
+### 2.9 Maintenance Lifecycle (`P0`)
+- **Actor:** Any permitted staff (`labops.maintenance.create` creates); `lab_manager` / `department_head` (Reviews, Assigns, Closes); `lab_technician` (Executes & Logs Repairs); `auditor` (Audits).
+- **Preconditions:** Target `assets` row exists and is not `DISPOSED`.
+- **Input:** `asset_id`, `title`, `description`, `priority`, optional `maintenance_attachments`; later `technician_membership_id` and `maintenance_records` (`work_summary`, `repair_cost_paise`, `downtime_minutes`).
+- **Business Rules:** Ticket numbers auto-generate (`MNT-YYYY-NNNN`). Only one active `maintenance_assignments` (`is_current = true`) per ticket. Closing (`RESOLVED → CLOSED`) optionally restores asset `operational_status` from `UNDER_MAINTENANCE` to `ACTIVE`. Expenses stored in `BIGINT` paise.
+- **Validation:** Assignee must be an active member in tenant with technician/maintenance permission; `repair_cost_paise >= 0`; closure requires at least one `maintenance_records` worklog (unless `CANCELLED`).
+- **Database Transaction Requirements:** `@transaction.atomic()` updating `maintenance_tickets`, `maintenance_assignments` / `maintenance_records`, optional `assets` status + `asset_status_history`, and `outbox_events`.
+- **Result:** Trackable repair workflow with asset outage & cost history.
+- **Notifications:** `labops.maintenance.reported` (to Lab In-charge), `labops.maintenance.assigned` (to Technician), `labops.maintenance.closed` (to Reporter).
+- **Audit Events:** `labops.maintenance.created`, `labops.maintenance.assigned`, `labops.maintenance.resolved`, `labops.maintenance.closed`.
+- **Failure Conditions:** `400` invalid transition (e.g., closing without repair log); `404` out-of-scope asset.
+- **Status Transitions:** `OPEN → IN_REVIEW | ASSIGNED | CANCELLED`; `IN_REVIEW → ASSIGNED | CANCELLED`; `ASSIGNED → IN_PROGRESS | WAITING_PARTS | CANCELLED`; `IN_PROGRESS ↔ WAITING_PARTS → RESOLVED`; `RESOLVED → CLOSED | IN_PROGRESS`.
+
+### 2.10 Calibration Lifecycle (`P0`)
+- **Actor:** `lab_manager`, `lab_technician`, `department_head` (`labops.calibration.manage`).
+- **Preconditions:** Asset exists and is active/under maintenance.
+- **Input:** `asset_id`, `provider_id`, `calibrated_at`, `next_due_date`, `result`, `certificate_number`, `certificate_file_id`, `cost_paise`.
+- **Business Rules:** Calibration history is strictly append-only; new completed calibration flips previous `is_latest = false` and inserts new row `is_latest = true`. LabOps acts solely as operational recordkeeping, not statutory certification (`Master PRD Sec 2.4`). `FAIL` result alerts manager to mark asset `UNDER_MAINTENANCE`/`INACTIVE`.
+- **Validation:** `next_due_date >= calibrated_at`; `cost_paise >= 0`; `certificate_file_id` belongs to tenant and `upload_status = 'AVAILABLE'`.
+- **Database Transaction Requirements:** `@transaction.atomic()` locking asset calibration rows (`SELECT ... FOR UPDATE`), clearing old `is_latest`, inserting new `calibration_records`, emitting `outbox_events` if `FAIL`.
+- **Result:** Complete certificate trail + automated upcoming/overdue reminders.
+- **Notifications:** Celery Beat emits `labops.calibration.due_soon` (30d/7d) and `labops.calibration.overdue` (`dedup_key` prevents repeat spam).
+- **Audit Events:** `labops.calibration.recorded`.
+- **Failure Conditions:** `400` invalid dates; `409` concurrent `is_latest` violation.
+- **Status Transitions (`result`):** `SCHEDULED` (planned) or recorded `PASS | CONDITIONAL | FAIL` (immutable once recorded).
+
+### 2.11 Inventory Transaction Lifecycle (`P0`)
+- **Actor:** `lab_manager`, `lab_technician`, `inventory_manager` (`labops.inventory.transact` for receipts/issues/returns); `lab_manager` / `inventory_manager` / `department_head` (`labops.inventory.adjust` for approving `stock_adjustments`).
+- **Preconditions:** Active `consumables` and `inventory_locations`; active balance row in `inventory_balances`.
+- **Input:** `consumable_id`, `location_id`, `transaction_type`, `delta_quantity` (`NUMERIC(14,3)`), optional `research_project_id`, `purchase_record_id`, `reference_note`.
+- **Business Rules:** `stock_transactions` is strictly immutable (`UPDATE`/`DELETE` prohibited). Current balance is maintained atomically in `inventory_balances`. Negative stock is blocked (`current_quantity >= 0`). Variance corrections require an approval-gated `stock_adjustments` (`PENDING → APPROVED`) before posting `ADJUSTMENT_IN`/`ADJUSTMENT_OUT`.
+- **Validation:** `delta_quantity <> 0`; `ISSUE`/`ADJUSTMENT_OUT`/`TRANSFER_OUT` requires negative delta and sufficient stock; `RECEIPT`/`OPENING`/`RETURN` requires positive delta.
+- **Database Transaction Requirements:** `@transaction.atomic()` acquiring `SELECT ... FOR UPDATE` on `inventory_balances(tenant_id, consumable_id, location_id)` → verifying `new_balance >= 0` → updating `inventory_balances` → inserting `stock_transactions` with exact `balance_after` → emitting `labops.inventory.low_stock` if aggregate stock `<= minimum_threshold`.
+- **Result:** Auditable stock ledger with race-free balance calculation.
+- **Notifications:** `labops.inventory.low_stock` emailed & shown in-app to `lab_manager` and `inventory_manager`.
+- **Audit Events:** `labops.stock_transaction.recorded`, `labops.stock_adjustment.approved`, `labops.stock_adjustment.rejected`.
+- **Failure Conditions:** `409 INSUFFICIENT_STOCK` on concurrent issue exceeding on-hand quantity; `403` technician attempting adjustment approval.
+- **Status Transitions:** `stock_transactions` is immutable (`[*] → COMMITTED`); `stock_adjustments`: `PENDING → APPROVED | REJECTED`.
+
+### 2.12 Booking Lifecycle (`P0`)
+- **Actor:** `faculty_member`, `lab_technician`, `lab_manager`, `research_coordinator`, `department_head` (`labops.bookings.request` creates/cancels own); `lab_manager` / `department_head` (`labops.bookings.approve` approves/rejects).
+- **Preconditions:** Target `laboratory` (`is_bookable = true`, `status = 'ACTIVE'`) OR `asset` (`is_bookable = true`, `operational_status = 'ACTIVE'`).
+- **Input:** `resource_type` (`LABORATORY` | `ASSET`), `laboratory_id` or `asset_id`, optional `research_project_id`, `starts_at`, `ends_at`, `purpose`.
+- **Business Rules:** Mutually exclusive resource target (`CHECK` constraint). `PENDING` requests may overlap; approving transitions to `APPROVED` under PostgreSQL `btree_gist` `EXCLUDE` overlap protection (`ADR-011`) + proposed `FOLLOW_LAB_LOCK` cross-level check (marked **Proposed Default**).
+- **Validation:** `ends_at > starts_at`; `starts_at` not in past; optional `research_project_id` active in tenant.
+- **Database Transaction Requirements:** Approval locks parent lab row (`FOR UPDATE`) + checks `FOLLOW_LAB_LOCK` + updates `bookings.status = 'APPROVED'` (catching PostgreSQL `ExclusionViolation`) + inserts `booking_approvals` + writes `outbox_events`.
+- **Result:** Guaranteed conflict-free slot reservation.
+- **Notifications:** `labops.booking.requested` (to Lab In-charge), `labops.booking.approved` / `.rejected` / `.cancelled` (to Requester).
+- **Audit Events:** `labops.booking.requested`, `labops.booking.approved`, `labops.booking.rejected`, `labops.booking.cancelled`, `labops.booking.completed`.
+- **Failure Conditions:** `409 BOOKING_CONFLICT` on overlap; `400` requesting booking on `UNDER_MAINTENANCE` asset.
+- **Status Transitions:** `PENDING → APPROVED | REJECTED | CANCELLED`; `APPROVED → CHECKED_IN | CANCELLED`; `CHECKED_IN → COMPLETED`.
+
+```mermaid
+stateDiagram-v2
+    [*] --> PENDING: Booking Requested
+    PENDING --> APPROVED: Approved (EXCLUDE Lock + FOLLOW_LAB_LOCK Check)
+    PENDING --> REJECTED: Rejected by Lab Manager
+    PENDING --> CANCELLED: Withdrawn by Requester
+    APPROVED --> CHECKED_IN: Session Started
+    APPROVED --> CANCELLED: Cancelled (or Rescheduled due to Maintenance)
+    CHECKED_IN --> COMPLETED: Session Ended (Usage Recorded)
+```
+
+### 2.13 Research Project Lifecycle (`P0`)
+- **Actor:** `faculty_member`, `research_coordinator`, `research_director`, `department_head`, `institution_admin`, `institution_owner`.
+- **Preconditions:** Valid `department_id` & `campus_id` in tenant; quota checked on non-`DRAFT` creation/transition using separated keys per `GOV-004` (`FACULTY_RESEARCH` → `max_research_projects`, `STUDENT_PROJECT` → `max_student_projects`, `INNOVATION` → separate configurable quota rule).
+- **Input:** `project_type` (`FACULTY_RESEARCH`, `STUDENT_PROJECT`, `INNOVATION`), `title`, `description`, `project_code`, `department_id`, `principal_investigator_id`, optional `innovation_projects` fields, `research_project_members`, `project_guides`.
+- **Business Rules:** Unified table serves all 3 project types (`ADR-008`). Student teams require no student login (`student_profiles`). `INNOVATION` projects pair 1:1 with `innovation_projects` (TRL 1–9). Every status transition appends `project_status_history`.
+- **Validation:** Unique `(tenant_id, project_code)`; `expected_end_date >= start_date`; valid `memberships` / `student_profiles` in tenant.
+- **Database Transaction Requirements:** `@transaction.atomic()` inserting/updating `research_projects`, `project_status_history`, `project_guides`, `research_project_members`, and `outbox_events`.
+- **Result:** Tracked project record connectable to `LabOps` bookings and `IndustryOps` sponsorships/outcomes.
+- **Notifications:** `researchops.project.created` / `.approved` / `.completed` notify assigned PI, guides, and department coordinator.
+- **Audit Events:** `researchops.project.created`, `researchops.project.status_changed`, `researchops.project.guide_assigned`.
+- **Failure Conditions:** `403 QUOTA_EXCEEDED`; `409` duplicate `project_code` or invalid status jump.
+- **Status Transitions:** `DRAFT → PROPOSED | IN_PROGRESS`; `PROPOSED → UNDER_REVIEW | APPROVED | REJECTED`; `UNDER_REVIEW → DRAFT | APPROVED | REJECTED`; `APPROVED → IN_PROGRESS`; `IN_PROGRESS ↔ ON_HOLD → COMPLETED | CANCELLED`.
+
+### 2.14 Milestone Lifecycle (`P0`)
+- **Actor:** `faculty_member`, `research_coordinator`, `department_head`, `research_director` (`researchops.projects.create` / `.update`).
+- **Preconditions:** Parent `research_projects` row is active (`PROPOSED`..`IN_PROGRESS`).
+- **Input:** `research_project_id`, `title`, `description`, `due_date`, `sort_order`.
+- **Business Rules:** Milestones break research execution into dated deliverables. Daily Celery Beat job checks `PENDING`/`IN_PROGRESS` milestones and automatically transitions overdue ones (`due_date < CURRENT_DATE → OVERDUE`). *(Formal student submission/reviewer sign-off is `P1` via `PSC-03`.)*
+- **Validation:** Valid tenant project; non-empty `title`; `due_date` required.
+- **Database Transaction Requirements:** `@transaction.atomic()` updating `research_milestones` (`completed_at = now()` on completion) and emitting `outbox_events`.
+- **Result:** Tracked milestone progress & delayed-project indicators.
+- **Notifications:** `researchops.milestone.approaching` and `researchops.milestone.overdue`.
+- **Audit Events:** `researchops.milestone.created`, `researchops.milestone.completed`, `researchops.milestone.marked_overdue`.
+- **Failure Conditions:** `400` invalid transition; `404` out-of-scope project.
+- **Status Transitions:** `PENDING → IN_PROGRESS | COMPLETED | OVERDUE | CANCELLED`; `IN_PROGRESS → COMPLETED | OVERDUE | CANCELLED`; `OVERDUE → COMPLETED | CANCELLED`.
+
+### 2.15 Internship Lifecycle (`P0`)
+- **Actor:** `placement_officer`, `industry_relations_officer` (`industryops.internships.manage`); `faculty_member` (mentors/views); `department_head` (views).
+- **Preconditions:** Registered `companies` & `student_profiles` in tenant (`ADR-003`, `ADR-009`).
+- **Input:** Opportunity (`company_id`, `title`, `openings_count`, `stipend_paise`, `application_deadline`), Application (`opportunity_id`, `student_profile_id`), Internship (`student_profile_id`, `company_id`, `start_date`, `converted_to_full_time`, `certificate_file_id`).
+- **Business Rules:** Officers record company openings (`source_channel = 'INTERNAL_OFFICER'`) and manage applications—no external company or student login required in MVP. Selecting an applicant transitions application to `SELECTED` and creates `student_internships` (`OFFERED`/`IN_PROGRESS`).
+- **Validation:** Unique `(tenant_id, opportunity_id, student_profile_id)`; `end_date >= start_date`; `stipend_paise >= 0`.
+- **Database Transaction Requirements:** `@transaction.atomic()` updating `internship_applications`, creating `student_internships`, emitting `outbox_events`.
+- **Result:** Complete placement/internship pipeline from opportunity to completion & PPO conversion.
+- **Notifications:** `industryops.internship.deadline_approaching` via Celery Beat.
+- **Audit Events:** `industryops.opportunity.created`, `industryops.application.updated`, `industryops.internship.completed`.
+- **Failure Conditions:** `409` duplicate student application; `400` applying to `CLOSED`/`CANCELLED` opportunity.
+- **Status Transitions:** Opportunity `OPEN → CLOSED | FILLED | CANCELLED`; Application `APPLIED → SHORTLISTED → SELECTED | REJECTED | WITHDRAWN`; Internship `OFFERED → IN_PROGRESS → COMPLETED | DROPPED`.
+
+### 2.16 MoU Lifecycle (`P0`)
+- **Actor:** `industry_relations_officer`, `institution_admin`, `institution_owner` (`industryops.mous.manage`).
+- **Preconditions:** Registered `companies` record in tenant.
+- **Input:** `company_id`, `reference_number`, `title`, `start_date`, `end_date`, `signed_document_id`, `renewal_status`.
+- **Business Rules:** Every MoU status change appends an immutable `mou_status_history` entry. Daily Celery Beat job checks active MoUs approaching `end_date` (e.g., 30 days) → `EXPIRING_SOON`, and past `end_date` → `EXPIRED`.
+- **Validation:** Unique `(tenant_id, reference_number)`; `end_date >= start_date`; `signed_document_id` belongs to tenant.
+- **Database Transaction Requirements:** `@transaction.atomic()` writing `mou_agreements`, `mou_status_history`, and `outbox_events`.
+- **Result:** Auditable agreement registry with proactive renewal alerts.
+- **Notifications:** `industryops.mou.expiring` (60d/30d/7d deduplicated alerts) to Industry Officers & Institution Admins.
+- **Audit Events:** `industryops.mou.created`, `industryops.mou.activated`, `industryops.mou.renewed`, `industryops.mou.expired`.
+- **Failure Conditions:** `409` duplicate `reference_number`; `400` `end_date < start_date`.
+- **Status Transitions:** `DRAFT → ACTIVE → EXPIRING_SOON → RENEWED | EXPIRED | TERMINATED`; `ACTIVE → TERMINATED`.
+
+### 2.17 Sponsored Project Lifecycle (`P0`)
+- **Actor:** `industry_relations_officer`, `institution_admin`, `institution_owner` (`industryops.sponsored_projects.manage`) + `faculty_member` / `research_coordinator` (downstream execution).
+- **Preconditions:** Active `companies` (optional `mou_agreements`) + valid target `department_id` & PI when creating linked `ResearchOps` project.
+- **Input:** `company_id`, `mou_id`, `title`, `sponsorship_amount_paise`, `start_date`, `end_date`, either existing `research_project_id` OR parameters to invoke `researchops.services.create_project_for_sponsorship(...)`.
+- **Business Rules:** Uses explicit composite FK `sponsored_projects.research_project_id` (`UNIQUE` partial index prevents two sponsorships linking the same project). Sponsorship financial grant tracking optionally posts to `research_funding` (`INDUSTRY_SPONSORSHIP`).
+- **Validation:** `sponsorship_amount_paise >= 0`; target company/MoU/project belong to same tenant.
+- **Database Transaction Requirements:** Single `@transaction.atomic()` block creates `research_projects` (via ResearchOps service), `sponsored_projects`, `project_status_history`, and emits `industryops.sponsored_project.created`.
+- **Result:** Seamless Industry → Research → Lab project traceability without duplicate records.
+- **Notifications:** `industryops.sponsored_project.created` sent to PI, HOD, and Research Director.
+- **Audit Events:** `industryops.sponsored_project.created`, `industryops.sponsored_project.completed`.
+- **Failure Conditions:** `409` project already linked to another sponsorship; `403 QUOTA_EXCEEDED` if `max_research_projects` reached.
+- **Status Transitions:** `PROPOSED → ACTIVE → COMPLETED | CANCELLED`.
+
+### 2.18 Document Lifecycle (`P0`)
+- **Actor:** Any authenticated member holding parent module create/update permission (`labops.*`, `researchops.*`, `industryops.*`); viewers require parent read permission.
+- **Preconditions:** Active/grace tenant; `SUM(file_records.size_bytes) + new_size <= max_storage_bytes`.
+- **Input:** `original_filename`, `mime_type`, `size_bytes`, `module`, parent entity ID.
+- **Business Rules:** Private S3 key `tenants/{tid}/{module}/{resource}/{id}_{name}`. Allowed extensions/MIME/magic bytes validated; SVG blocked. `file_records` stays `PENDING_UPLOAD` until uploaded and confirmed, then `AVAILABLE` (or `QUARANTINED` if AV flags malware). Download always issues short-lived signed URL (60–300s) with `Content-Disposition: attachment`.
+- **Validation:** Size caps; MIME allowlist; storage quota headroom; parent entity ownership in tenant.
+- **Database Transaction Requirements:** `@transaction.atomic()` checking storage quota (`FOR UPDATE` on tenant/subscription when near limit), creating `file_records` & module attachment row, auditing download/upload.
+- **Result:** Tenant-isolated private document storage.
+- **Notifications:** Security alert if malware scan marks `INFECTED`/`QUARANTINED`.
+- **Audit Events:** `documents.file.uploaded`, `documents.file.downloaded` (sensitive docs), `documents.file.quarantined`, `documents.file.deleted`.
+- **Failure Conditions:** `403 QUOTA_EXCEEDED` (`max_storage_bytes`); `415` forbidden MIME/magic bytes; `404` cross-tenant `file_record_id`.
+- **Status Transitions:** `upload_status`: `PENDING_UPLOAD → AVAILABLE | QUARANTINED | DELETED`.
+
+### 2.19 Notifications Lifecycle (`P0`)
+- **Actor:** System Outbox Consumers & Celery Beat (`produces`); All authenticated members (`read`/`configure preferences`).
+- **Preconditions:** Domain event persisted in `outbox_events` or scheduled Beat condition matched.
+- **Input:** `event_type`, `tenant_id`, `payload`, `idempotency_key` / `dedup_key`.
+- **Business Rules:** Consumer enters `tenant_context(tenant_id)`, verifies `(consumer_name, outbox_event_id)` in `outbox_processed_consumers`, resolves recipients by role + campus/department scope, checks `notification_preferences`, inserts `notifications` (`IN_APP`), and queues transactional emails on `notifications` Celery queue. Critical security/billing alerts ignore mute preferences.
+- **Validation:** `dedup_key` unique per tenant prevents duplicate scheduled alerts.
+- **Database Transaction Requirements:** Atomic insert into `outbox_processed_consumers` + `notifications`; external SMTP send executes *outside* DB transaction after commit.
+- **Result:** Reliable at-least-once in-app & email alerts with zero duplicate spam.
+- **Notifications:** Self-delivering channel.
+- **Audit Events:** Email delivery failures logged to structured logs / `outbox_events.last_error`.
+- **Failure Conditions:** Transient SMTP outage retries via Celery backoff up to `max_retries = 5` → `DEAD_LETTER`.
+- **Status Transitions:** `delivery_status`: `PENDING → SENT | FAILED`; `is_read`: `false → true`.
+
+### 2.20 Audit Logging Lifecycle (`P0`)
+- **Actor:** System middleware & domain services (writes automatically); `institution_owner`, `institution_admin`, `auditor` (`organization.audit.view`) reads tenant `audit_logs`; `platform_super_admin` (`platform.audit.view`) reads `platform_audit_logs`.
+- **Preconditions:** Security or operational state mutation executed.
+- **Input:** `actor_user_id`, `actor_membership_id`, `action`, `resource_type`, `resource_id`, sanitized `changes` diff, `ip_address`, `user_agent`, `request_id`.
+- **Business Rules:** Strictly append-only (`UPDATE`/`DELETE` blocked by DB privilege & trigger). Passwords, MFA secrets, JWTs, and CSRF tokens are **never** logged. Every cross-tenant `platform_admin` action writes `platform_audit_logs` with mandatory `reason`.
+- **Validation:** Required `action` and `resource_type`; payload redaction filter.
+- **Database Transaction Requirements:** Written inside the **same** `@transaction.atomic()` block as the audited domain mutation (or dedicated transaction for failed auth attempts).
+- **Result:** Tamper-resistant forensic trail across security and operational operations.
+- **Notifications:** High-severity alerts (refresh reuse, brute-force lock) notify admins.
+- **Audit Events:** Self-recording.
+- **Failure Conditions:** Attempting to `UPDATE`/`DELETE` raises PostgreSQL `restrict_violation`.
+- **Status Transitions:** Immutable (`[*] → COMMITTED`).
+
+### 2.21 Analytics Lifecycle (`P0`)
+- **Actor:** All authorized dashboard viewers (`analytics.dashboard.view`) and report exporters (`analytics.reports.export`).
+- **Preconditions:** Authenticated tenant membership + active/grace/expired-read-only tenant.
+- **Input:** Optional filters (`campus_id`, `department_id`, `date_from`, `date_to`, `project_type`).
+- **Business Rules:** Queries execute inside `tenant_context(tenant_id)` AND apply `ScopeResolver` ceiling (`campus_ids` / `department_ids` / `OWNED_ONLY`) so a Department Head requesting `campus_id` analytics only sees their authorized departments. Results cache briefly in Redis under `labops:v1:t:{tid}:analytics:{scope_hash}`, invalidated by `outbox_events` consumers.
+- **Validation:** Filter `campus_id`/`department_id` must belong to tenant and caller's permitted scope (`403` or silently intersected).
+- **Database Transaction Requirements:** Read-only transaction (`SET LOCAL app.current_tenant_id`).
+- **Result:** Accurate module & cross-module institutional KPIs.
+- **Notifications:** None.
+- **Audit Events:** Export requests logged (`data_exports` + `audit_logs`).
+- **Failure Conditions:** `403` missing `analytics.dashboard.view` or cross-scope request.
+- **Status Transitions:** Stateless live read projections.
+
+### 2.22 Subscription Enforcement (`P0`)
+- **Actor:** System Guard (`SubscriptionGuard` middleware/permission) on every request; `platform_super_admin` configures entitlements and add-on overrides.
+- **Preconditions:** Verified server-signed `tenant_id`.
+- **Input:** Request HTTP method, path namespace, resource creation count.
+- **Business Rules:**
+  1. All 3 modules (`labops`, `researchops`, `industryops`) are enabled unconditionally on every tier (`Starter`, `Growth`, `Professional`, `Enterprise`, `PILOT` per `GOV-002`).
+  2. Writes (`POST`, `PUT`, `PATCH`, `DELETE`) require tenant status `IN ('PILOT', 'ACTIVE')` (`GRACE_PERIOD` now enforces restricted read-only operational mode per `GOV-005`; exceptions: `/auth/*`, `/billing/*` admin renewal, `/data-exports/*`).
+  3. Resource creation endpoints check `subscription_entitlements` quotas (`max_campuses`, `max_staff_users`, `max_laboratories`, `max_assets`, `max_research_projects` for `FACULTY_RESEARCH`, `max_student_projects` for `STUDENT_PROJECT`, configurable `INNOVATION` quota per `GOV-004`, `max_companies`, `max_storage_bytes` — including independent resource add-on capacity overrides per `GOV-003`) using transactional locks when near limits. `student_profiles` never consume `max_staff_users`.
+- **Validation:** Server-side evaluation only; never trust UI limits.
+- **Database Transaction Requirements:** `SELECT ... FOR UPDATE` on `subscriptions` during quota-sensitive batch/create operations.
+- **Result:** Reliable multi-tenant resource containment without module unbundling.
+- **Notifications:** Quota threshold alerts (e.g., 90% storage/asset usage) optionally sent to Institution Admin (`P1`).
+- **Audit Events:** `billing.quota.exceeded` (rate-limited log) / `subscription.status_changed`.
+- **Failure Conditions:** `403 SUBSCRIPTION_EXPIRED` (grace/post-grace operational writes), `403 QUOTA_EXCEEDED` (plan cap reached), `403 TENANT_SUSPENDED`.
+- **Status Transitions:** Driven by Billing Lifecycle (`SUBSCRIPTION_BILLING_SPECIFICATION.md`).
+
+### 2.23 Data Export Lifecycle (`P0`)
+- **Actor:** `institution_owner`, `institution_admin`, `auditor` (`organization.exports.manage` / `analytics.reports.export` for scoped CSV/PDFs).
+- **Preconditions:** Tenant status NOT `SUSPENDED`/`TERMINATED` (explicitly **allowed** during `EXPIRED_RESTRICTED` / `GRACE_PERIOD`!).
+- **Input:** `export_type`, `export_format` (`CSV`, `PDF`, `ZIP_JSON`), `filters_applied`.
+- **Business Rules:** Large reports and full institutional archives run asynchronously via Celery `imports_exports` queue inside `tenant_context(tenant_id)`, writing output to S3 (`tenants/{tid}/reports/...`), creating `file_records` & updating `data_exports`. CSV cells neutralize formula injection (`=`, `+`, `-`, `@`). Archive download URLs expire cleanly (`expires_at`, e.g., 7–14 days).
+- **Validation:** Caller scope validates filter params; format allowed.
+- **Database Transaction Requirements:** Request creates `data_exports` (`QUEUED`) inside `@transaction.atomic()` and dispatches Celery task `on_commit()`.
+- **Result:** Portable, downloadable institutional backup or report.
+- **Notifications:** In-app + email notification when `READY` (`data_exports` download link).
+- **Audit Events:** `organization.export.requested`, `organization.export.downloaded`.
+- **Failure Conditions:** `403` missing permission; `410` expired export file.
+- **Status Transitions:** `QUEUED → PROCESSING → READY | FAILED`; `READY → EXPIRED`.
+
+### 2.24 Subscription Expiration & Grace (`P0`)
+- **Actor:** Automated Celery Beat daily scheduler (`produces`); `platform_super_admin` (restores on renewal payment).
+- **Preconditions:** `subscriptions.status = 'ACTIVE'` and `now() > expires_at`.
+- **Input:** Current UTC timestamp vs. `expires_at` + approved `15-day` `grace_period_days` (`GOV-005`).
+- **Business Rules:**
+  1. Expiry transitions `ACTIVE → GRACE_PERIOD` (`tenants.status = 'GRACE_PERIOD'`) for `15 days` with **restricted access** (`GOV-005` `APPROVED` `2026-11-27`): users may log in, existing records stay read-only, new bookings/projects/operational transactions are disabled, institution admins can renew, and zero automatic data deletion occurs.
+  2. Post-grace access & suspension policy after `expires_at + 15 days` (`EXPIRED_RESTRICTED` vs `SUSPENDED`) remains **`PENDING`** (`GOV-005`); while open, non-destructive `EXPIRED_RESTRICTED` (read + billing renewal + `data_exports`, zero operational writes) remains the default fallback.
+  3. Institutional data is **never** automatically deleted upon grace entry or expiration (`ADR-012`, `GOV-005`).
+- **Validation:** Verified against `subscriptions` dates inside atomic transaction.
+- **Database Transaction Requirements:** Beat job processes one tenant per isolated transaction, updating `subscriptions`, `tenants`, `outbox_events`, and clearing Redis `sub:state` cache.
+- **Result:** Graceful, non-destructive commercial enforcement.
+- **Notifications:** `billing.subscription.renewal_due` (45d/15d/7d pre-expiry), `billing.subscription.grace_entered`, `billing.subscription.expired`.
+- **Audit Events:** `billing.subscription.grace_entered`, `billing.subscription.expired`, `billing.subscription.restored`.
+- **Failure Conditions:** Idempotent daily sweep catches any missed run safely.
+- **Status Transitions:** `ACTIVE → GRACE_PERIOD (15d Restricted) → [Post-Grace Pending: EXPIRED_RESTRICTED] → ACTIVE` (upon verified renewal).
+
+### 2.25 Institution Termination (`P0` / `P1`)
+- **Actor:** `institution_owner` (submits formal termination request); `platform_super_admin` (executes termination & post-retention purge with verified MFA).
+- **Preconditions:** Contract ended/cancelled; final export window communicated (`DATA_PRIVACY.md`).
+- **Input:** `tenant_id`, termination reason/ticket reference, confirmation flag.
+- **Business Rules:**
+  1. Transition `tenants` and `subscriptions` to `TERMINATED` (blocks all operational logins & API access immediately).
+  2. Offer configurable post-termination archival export (`FULL_TENANT_ARCHIVE`) for 30–60 days before irreversible purge.
+  3. Purge deletes S3 prefix `tenants/{tenant_id}/`, purges Tier 3 tenant tables, anonymizes/deletes orphaned `users` without other memberships, and **retains** statutory `billing_invoices`, `payment_transactions`, and `platform_audit_logs` per Indian tax law.
+- **Validation:** Dual confirmation + mandatory `reason` logged in `platform_audit_logs`.
+- **Database Transaction Requirements:** Runs via `labops_platform_admin` in controlled batches; S3 deletions verified alongside DB purge.
+- **Result:** Compliant offboarding with zero residual cross-tenant data.
+- **Notifications:** Termination confirmation & archive download notice sent to `institution_owner` & `billing_email`.
+- **Audit Events:** `platform.tenant.terminated`, `platform.tenant.purged` (`platform_audit_logs`).
+- **Failure Conditions:** `403` missing MFA or `platform_super_admin`; `409` active uncancelled subscription without admin override.
+- **Status Transitions:** `{ACTIVE, EXPIRED_RESTRICTED, SUSPENDED} → TERMINATED`.
+
+---
+
+## 3. Role-to-Workflow Governance Matrix
+
+Maps **Create (C) / View (V) / Edit (E) / Approve (A) / Close (X) / Audit (Au)** strictly to canonical roles in `AUTHENTICATION_AUTHORIZATION.md`:
+
+| Workflow | Plat Admin | Owner / Inst Admin | HOD | Lab Mgr | Lab Tech | Faculty | Res Coord / Dir | Ind / Place Officer | Inv Mgr | Auditor |
+|---|---|---|---|---|---|---|---|---|---|---|
+| **Tenant & Billing Admin** | **C,V,E,A,X,Au** | V (own), C (pay ref) | — | — | — | — | — | — | — | V,Au |
+| **Campuses, Depts, Users & Roles** | — | **C,V,E,A,X** | E (dept), V | V | V | V | V | V | V | V,Au |
+| **Assets, QR & Transfers** | — | **C,V,E,A,X** | **C,V,E,A,X** | **C,V,E,A,X** | V | V | V | — | V | V,Au |
+| **Maintenance Tickets** | — | **C,V,E,A,X** | **C,V,E,A,X** | **C,V,E,A,X** | C,V,E (worklog) | C,V | C,V | — | C,V | V,Au |
+| **Calibration Records** | — | **C,V,E,X** | **C,V,E,X** | **C,V,E,X** | C,V | V | — | — | — | V,Au |
+| **Inventory & Adjustments** | — | **C,V,E,A** | **C,V,E,A** | **C,V,E,A** | C (issue/rcpt), V | V | — | — | **C,V,E,A** | V,Au |
+| **Lab & Asset Bookings** | — | **C,V,E,A,X** | **C,V,E,A,X** | **C,V,E,A,X** | C,V | C,V | C,V | — | — | V,Au |
+| **Research / Student Projects & Milestones** | — | **C,V,E,A,X** | **C,V,E,A,X** | V | — | **C,V,E,X** (own) | **C,V,E,A,X** | V (sponsored) | — | V,Au |
+| **Funding, Publications & Patents** | — | **C,V,E,A** | **C,V,E,A** | — | — | C,V,E (own) | **C,V,E,A** (verify) | — | — | V,Au |
+| **Companies, MoUs & Sponsored Projects** | — | **C,V,E,A,X** | V | — | — | V | V | **C,V,E,A,X** | — | V,Au |
+| **Internships, Visits & Outcomes** | — | **C,V,E,A,X** | V | — | — | V, E (mentor/visit) | V | **C,V,E,A,X** | — | V,Au |
+| **Audit Logs & Data Exports** | Au (platform) | **C,V,Au** | — | — | — | — | — | — | — | **V,Au** |
+
+*(Note: `university_admin` holds `Inst Admin` across all campuses; `campus_admin` holds `Inst Admin` within assigned `campus_ids`; `read_only_user` holds `V` within assigned department/campus scope without audit/billing access.)*
+
+---
+
+## 4. Cross-Module Workflow Validations (Workflows A–E)
+
+### Workflow A — Industry-Sponsored IoT Project (`P0`)
+**Path:** `Company → IndustryOps sponsorship → ResearchOps project → Faculty guide → Student team → LabOps booking → Asset usage → Project completion → Collaboration outcome`
+
+```mermaid
+sequenceDiagram
+    actor IRO as industry_relations_officer
+    actor PI as faculty_member
+    actor LabMgr as lab_manager
+    participant Ind as IndustryOps
+    participant Res as ResearchOps
+    participant Lab as LabOps
+    participant Dash as Unified Analytics
+
+    IRO->>Ind: 1. Register Company & active MoU
+    IRO->>Ind: 2. Create sponsored_project (sponsorship_amount_paise)
+    Ind->>Res: 3. Create linked research_project (project_type=INNOVATION, atomic tx)
+    PI->>Res: 4. Assign project_guides, student_profiles team & research_milestones
+    PI->>Lab: 5. Book IoT Lab / Oscilloscope (bookings.research_project_id)
+    LabMgr->>Lab: 6. Approve booking (EXCLUDE lock) & issue stock (stock_transactions.research_project_id)
+    PI->>Res: 7. Complete milestones, log prototype_records, mark project COMPLETED
+    IRO->>Ind: 8. Record collaboration_outcomes (FKs: company_id, research_project_id, sponsored_project_id)
+    Dash-->>IRO: 9. Unified Dashboard reports combined sponsorship -> research -> lab metrics
+```
+- **Boundary Verification:** Zero duplicated project titles; `research_projects` owns team/milestones; `sponsored_projects` owns commercial sponsorship; `bookings`/`stock_transactions` carry composite `(tenant_id, research_project_id)` FKs.
+
+### Workflow B — Equipment Maintenance & Booking Conflict Handling (`P0`)
+**Path:** `Asset → Maintenance ticket → Technician assignment → Repair → Booking conflict handling → Maintenance completion → Asset availability`
+1. Faculty/Technician scans asset QR (`/q/{qr_identifier}`), verifies `labops.assets.view`, and creates `maintenance_tickets` (`OPEN`, `HIGH`).
+2. `lab_manager` assigns `lab_technician` (`ASSIGNED`) and transitions asset `operational_status → UNDER_MAINTENANCE` inside `@transaction.atomic()`.
+3. System queries upcoming `bookings` (`status IN ('PENDING', 'APPROVED')` and `ends_at > now()`) on that asset (or dependent bookings), sets `impact_flagged = true`, blocks any new booking approvals for the asset, and emits `labops.asset.status_changed` via `outbox_events` to alert affected researchers.
+4. Technician records `maintenance_records` (`repair_cost_paise`, `downtime_minutes`) → `RESOLVED`.
+5. `lab_manager` closes ticket (`CLOSED`) and restores `assets.operational_status → ACTIVE` (writing `asset_status_history`), immediately re-enabling bookings.
+
+### Workflow C — Student Innovation Project (`P0`)
+**Path:** `Student profiles → Innovation project → Guide assignment → Milestones → Prototype records → Laboratory booking → Final outcome`
+1. `faculty_member` or `research_coordinator` ensures `student_profiles` exist (no student login/staff seat consumed per `ADR-003`).
+2. Registers `research_projects` (`project_type = 'INNOVATION'`) + 1:1 `innovation_projects` (`trl_level`, `incubation_stage`).
+3. `department_head` / `research_coordinator` assigns `project_guides` (`PRIMARY_GUIDE`) and links students via `research_project_members`.
+4. Team tracks `research_milestones`, builds iterative `prototype_records` (`v1.0` → `TESTED` → `DEMONSTRATED`), books fabrication/testing labs via `bookings.research_project_id`, and records final `outcome_summary` (+ optional `publications`/`patents`) upon `COMPLETED`.
+
+### Workflow D — Internship (`P0`)
+**Path:** `Company → Internship opportunity → Student application → Selection → Internship tracking → Completion → Outcome reporting`
+1. `placement_officer` / `industry_relations_officer` creates `internship_opportunities` under `companies` (`source_channel = 'INTERNAL_OFFICER'`).
+2. Officer records eligible `student_profiles` into `internship_applications` (`APPLIED → SHORTLISTED → SELECTED`).
+3. Selection spawns `student_internships` (`OFFERED → IN_PROGRESS`) with optional `faculty_mentor_membership_id`.
+4. Upon finish, officer updates `status = 'COMPLETED'`, attaches completion `certificate_file_id`, sets `converted_to_full_time` if PPO received, and optionally logs `collaboration_outcomes` (`PLACEMENT_CONVERSION`).
+
+### Workflow E — Multi-Campus University Operations (`P0`)
+**Path:** `Multiple campuses → Departments → Laboratories → Assets → Research projects → Industry collaborations → Unified university dashboard`
+1. Central university operates as **1 Tenant** (`max_campuses > 1`); `university_admin` creates Campus A (`Engineering`) and Campus B (`Sciences`) plus campus-bound `departments` (`ADR-006`).
+2. Campus A Admin (`campus_admin`, `scope_level = 'CAMPUS'`, `scoped_campus_ids = [CampusA]`) manages Campus A labs, assets, and staff without seeing or mutating Campus B operational records.
+3. Independent affiliated colleges operate as **separate Tenants** (`ADR-007`), maintaining metadata-only `institution_relationships` with zero cross-tenant leakage.
+4. `institution_owner` / `university_admin` (`scope_level = 'TENANT'`) views unified multi-campus KPIs across all campuses, departments, laboratories, assets, research outputs, and industry partnerships in one dashboard.
+
+---
+
+## 5. Consolidated Registry of Proposed Schema Changes (`PSC-01` – `PSC-09` — Deferred to `P1`/`P2` via `GOV-010`)
+
+All 9 schema additions surfaced during Wave 4 validation are formally deferred to post-MVP (`P1`/`P2`) under `GOV-010` (`APPROVED` `2026-11-27`) without altering the `81`-table `P0` build:
+
+| PSC ID | Source Spec | Priority | Summary of Proposed Addition |
+|---|---|---|---|
+| `PSC-01` | LabOps §3.1 | `P1` | `laboratory_documents` join table (`laboratories ↔ file_records`) |
+| `PSC-02` | LabOps §3.3 | `P1` / `P2` | `maintenance_tickets.ticket_type` (`P1`) and `preventive_maintenance_schedules` table (`P2`) |
+| `PSC-03` | ResearchOps §4.5 | `P1` | `SUBMITTED_FOR_REVIEW` status + `reviewed_by_membership_id`/`reviewed_at` on `research_milestones` |
+| `PSC-04` | ResearchOps §4.7 | `P1` | `patent_inventors` relational join table |
+| `PSC-05` | ResearchOps §4.8 | `P1` | `prototype_test_logs` table + nullable `project_documents.prototype_id` FK |
+| `PSC-06` | IndustryOps §5.3 | `P1` | Structured `eligibility_criteria` / `required_skills` on `internship_opportunities` & `feedback_summary` on `student_internships` |
+| `PSC-07` | IndustryOps §5.4 | `P1` | `visit_participants` table, approval fields on `faculty_industry_visits`, and `visit_id` on `industry_documents` |
+| `PSC-08` | IndustryOps §5.5–5.6 | `P1` | `sponsored_projects.terms_summary` and `expert_sessions.{feedback_summary, report_file_id}` |
+| `PSC-09` | Billing §5 | `P1` | Optional explicit `TRIAL` and `PAST_DUE` enum values in `subscriptions.status` if separated from `PILOT` and `GRACE_PERIOD` |

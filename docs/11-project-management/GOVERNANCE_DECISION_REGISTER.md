@@ -1,0 +1,856 @@
+# LabOps — Product Owner Governance Decision Register
+
+**Document Status:** Active (Governance Resolution Applied — `PHASE-0` Authorized)  
+**Stage:** Pre-Implementation Governance Resolution & `PHASE-0` Execution  
+**Documentation Baseline:** Seven planned documentation waves completed (`Waves 1–7` atop canonical `Wave 0` Master PRD), final remediation pass, and Product Owner Governance Resolution (`2026-11-27`)  
+**Implementation Status:** `PHASE-0` explicitly authorized by Product Owner (`2026-11-27`); `PHASE-1` through `PHASE-10` remain gated on Phase-0 exit criteria and unresolved governance/specialist gates  
+**Primary Authority:** [labops-master-prd-architecture.md](../labops-master-prd-architecture.md) | [DOCUMENTATION_FINAL_AUDIT.md](./DOCUMENTATION_FINAL_AUDIT.md) | [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) | [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md)
+
+> **Strict Governance Guardrail:** No **`PROPOSED`** or **`UNRESOLVED`** item documented in `Waves 1–7` may be treated as **`APPROVED`** without an explicit logged sign-off below. Every decision status is restricted strictly to `PENDING`, `APPROVED`, `REJECTED`, `DEFERRED`, or `PENDING SPECIALIST REVIEW`. Product Owner blanket authorization (`2026-11-27`) resolves ordinary product, workflow, architecture, and engineering decisions while keeping all specialist reviews (`PENDING SPECIALIST REVIEW`), unverified commercial pricing/quotas, and unbenchmarked performance/DR targets explicitly provisional (`PROPOSED — VALIDATION REQUIRED`).
+
+---
+
+## 1. Governance Rules & Allowed Statuses
+
+### Mandatory Rules
+1. No proposed value becomes accepted without explicit approval.
+2. Legal, tax, and security decisions require the relevant specialist sign-off (`PENDING SPECIALIST REVIEW` until signed).
+3. Deferred decisions must record an owner and a reason.
+4. Rejected decisions must include the replacement decision.
+5. Approved changes must be reflected in the relevant documentation and [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR` updates).
+6. [labops-master-prd-architecture.md](../labops-master-prd-architecture.md) (canonical Master PRD) must remain unchanged unless separately authorized.
+7. Application implementation follows the phase gates in [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md): `PHASE-0` is authorized (`2026-11-27`); `PHASE-1+` progression requires separate authorization once `PHASE-0` exit criteria are verified.
+
+### Already-Established Commercial & Architectural Invariants *(Context Only — Not Up for Unbundling)*
+- Every subscription tier unconditionally includes **`LabOps` + `ResearchOps` + `IndustryOps`** (`subscription_plans.includes_all_modules = true`; zero separate module purchases per `ADR-012` & [Master PRD Sec 7.1](../labops-master-prd-architecture.md#L414-L421)).
+- Non-destructive expiration (`EXPIRED_RESTRICTED` blocks operational writes while preserving historical reads, billing access, and self-service `data_exports` per `ADR-012`).
+- Institutional student participation records (`student_profiles`) require no MVP login and consume zero licensed staff seats (`ADR-003`).
+
+---
+
+## 2. Executive Summary Index (`GOV-001` – `GOV-035`)
+
+### Approval Status Summary
+
+| Governance Status | Count | Decision IDs | Notes |
+|---|---|---|---|
+| `APPROVED` | `12` | `GOV-001`, `GOV-002`, `GOV-004`, `GOV-005`, `GOV-009`, `GOV-010`, `GOV-011`, `GOV-014`, `GOV-032`, `GOV-033`, `GOV-034`, `GOV-035` | `4` core commercial framework/grace approvals + `8` product/architecture/engineering decisions resolved under Product Owner authorization (`2026-11-27`). Open sub-decisions (prices, add-on rates, numeric quotas, `INNOVATION` quota rule, post-grace policy) remain explicitly **`PENDING`**. |
+| `PENDING` *(Partial Approval / Provisional Targets)* | `8` | `GOV-003`, `GOV-013`, `GOV-026`, `GOV-027`, `GOV-028`, `GOV-029`, `GOV-030`, `GOV-031` | Engineering patterns/capabilities adopted under PO blanket authorization (`2026-11-27`), while commercial limits (`GOV-003`), vendor procurements/DPAs (`GOV-026`–`GOV-029`), and unmeasured latency/open-hours/DR/retention commitments (`GOV-013`, `GOV-030`, `GOV-031`) remain **`PROPOSED — VALIDATION REQUIRED`** / unresolved until empirical Phase 9/10 evidence or procurement sign-off. |
+| `PENDING SPECIALIST REVIEW` | `15` | `GOV-006` *(PO `tax_exclusive` approved; CA pending)*, `GOV-007`, `GOV-008`, `GOV-012`, `GOV-015`–`GOV-025` | Blocked on Chartered Accountant (GST/SAC/tax retention), Indian Legal Counsel (trademark, DPDP Privacy/Terms/DPA/minors/subprocessors/breach SLA), or Security Owner (RBAC keys, JWT TTLs, rate limits, ClamAV, breach SLA). |
+| `REJECTED` | `0` | — | — |
+| `DEFERRED` | `0` | — | *(Schema extensions `PSC-01`–`PSC-09` cleanly deferred to post-MVP `P1`/`P2` via `GOV-010` `APPROVED` decision.)* |
+| **Total** | **`35`** | **`GOV-001` – `GOV-035`** | `PHASE-0` unblocked (`GOV-014`, `GOV-032`–`GOV-035` resolved); `PHASE-10` commercial/legal/tax gates isolated cleanly. |
+
+| ID | Category | Decision Title | Spec Baseline | Approval Authority | Status |
+|---|---|---|---|---|---|
+| `GOV-001` | Commercial | Hybrid annual subscription pricing *(model approved; prices/add-on rates/quotas/tax pending)* | PO Approved *(Model Only)* | Product Owner | `APPROVED` |
+| `GOV-002` | Commercial | Four subscription tiers: `Starter`, `Growth`, `Professional`, `Enterprise` *(prices/quotas pending)* | PO Approved *(Tier Structure)* | Product Owner | `APPROVED` |
+| `GOV-003` | Commercial | Subscription quotas, counting rules & independent resource add-ons *(add-on capability approved; numbers/rules pending)* | Partial PO Approval *(Limits Pending)* | Product Owner | `PENDING` |
+| `GOV-004` | Commercial | Separate project quotas (`max_research_projects`, `max_student_projects`, configurable innovation quota) *(limits/treatment pending)* | PO Approved *(Separation Rule)* | Product Owner | `APPROVED` |
+| `GOV-005` | Commercial | `15-day` restricted-access subscription grace period *(post-grace access/suspension policy pending)* | PO Approved *(Grace Rules)* | Product Owner | `APPROVED` |
+| `GOV-006` | Commercial / Tax | Tax-exclusive subscription pricing *(PO approved display model; CA GST review outstanding)* | Partial PO Approval *(CA Review Outstanding)* | Product Owner + CA | `PENDING SPECIALIST REVIEW` |
+| `GOV-007` | Tax | GST rate (`gst_rate_bps`) and SAC classification *(keep `0` / `''` unhardcoded until CA confirms)* | Proposed Placeholder *(CA Review Required)* | CA | `PENDING SPECIALIST REVIEW` |
+| `GOV-008` | Tax / Legal | Statutory invoice retention period (`8 years` proposed — validation required) | `PROPOSED — VALIDATION REQUIRED` | CA + Legal | `PENDING SPECIALIST REVIEW` |
+| `GOV-009` | Product / Arch | Booking conflict policy (`FOLLOW_LAB_LOCK` default with per-resource `EXCLUSIVE_INDEPENDENT` override) | PO Approved *(2026-11-27)* | Product Owner | `APPROVED` |
+| `GOV-010` | Product / Schema | Defer `PSC-01` through `PSC-09` schema proposals to post-MVP (`P1`/`P2`) | PO Approved *(2026-11-27)* | Product Owner + Tech Lead | `APPROVED` |
+| `GOV-011` | Product / Design | Provisional Design System palette tokens & subtle module accents (MVP baseline via CSS variables) | PO Approved *(2026-11-27)* | Product Owner | `APPROVED` |
+| `GOV-012` | Product / Legal | Product brand (`LabOps` working name) and trademark/domain clearance | Working Brand *(Legal Clearance Required)* | Product Owner + Legal | `PENDING SPECIALIST REVIEW` |
+| `GOV-013` | Product / Perf | Configurable open hours & internal staging perf budgets *(`8h/day` & SLA targets `PROPOSED — VALIDATION REQUIRED`)* | Partial PO Approval *(Perf/Open-Hours Provisional)* | Product Owner + Tech Lead | `PENDING` |
+| `GOV-014` | Product / QA | Automated test coverage baseline (`>= 85%` core backend services + `100%` endpoint RBAC/RLS tests) | PO Approved *(2026-11-27)* | Product Owner + Tech Lead | `APPROVED` |
+| `GOV-015` | Security | Five proposed `.view` & support RBAC permissions *(staged pending Security Owner sign-off)* | Proposed Recommendation *(Security Review)* | Security Owner | `PENDING SPECIALIST REVIEW` |
+| `GOV-016` | Security | `15-minute` configurable access-token lifetime default *(`PROPOSED — VALIDATION REQUIRED`)* | Proposed Recommendation *(Security Review)* | Security Owner | `PENDING SPECIALIST REVIEW` |
+| `GOV-017` | Security | `7-day` configurable refresh-token lifetime default *(`PROPOSED — VALIDATION REQUIRED`)* | Proposed Recommendation *(Security Review)* | Security Owner | `PENDING SPECIALIST REVIEW` |
+| `GOV-018` | Security | Proposed API rate limits *(`5/5m` login/MFA TOTP baseline; Security NAT review required)* | Proposed Recommendation *(Security Review)* | Security Owner | `PENDING SPECIALIST REVIEW` |
+| `GOV-019` | Security | ClamAV malware scanning enforcement (`CLEAN` prod / explicit `SKIPPED` pilot fallback option) | Proposed Recommendation *(Security Review)* | Security Owner | `PENDING SPECIALIST REVIEW` |
+| `GOV-020` | Legal | Institutional Privacy Policy (India DPDP Act 2023 / Rules 2025) | Proposed Baseline *(Legal Review Required)* | Legal | `PENDING SPECIALIST REVIEW` |
+| `GOV-021` | Legal | Institutional Terms of Service | Proposed Baseline *(Legal Review Required)* | Legal | `PENDING SPECIALIST REVIEW` |
+| `GOV-022` | Legal | Institutional Data Processing Agreement (DPA) | Proposed Baseline *(Legal Review Required)* | Legal | `PENDING SPECIALIST REVIEW` |
+| `GOV-023` | Legal | Subprocessor agreements & Subprocessor Register | Proposed Baseline *(Legal Review Required)* | Legal | `PENDING SPECIALIST REVIEW` |
+| `GOV-024` | Legal | Student data minimization & `<18` minor-consent clauses | Proposed Baseline *(Legal Review Required)* | Legal | `PENDING SPECIALIST REVIEW` |
+| `GOV-025` | Legal / Security | Security-incident & personal data breach notification SLAs | Proposed Baseline *(Legal + Security Review)* | Legal + Security | `PENDING SPECIALIST REVIEW` |
+| `GOV-026` | Infrastructure | Cloud hosting architecture pattern *(Option A Managed Cloud approved; vendor procurement `PROPOSED — VALIDATION REQUIRED`)* | Partial PO Approval *(Vendor Procurement Pending)* | Product Owner + Tech Lead | `PENDING` |
+| `GOV-027` | Infrastructure | India-only Multi-AZ deployment residency policy *(region ID `PROPOSED — VALIDATION REQUIRED` pending `GOV-026`)* | Partial Approval *(Region ID Pending Vendor)* | Infrastructure Owner | `PENDING` |
+| `GOV-028` | Infrastructure | Provider-neutral SMTP/API transactional email abstraction *(vendor `PROPOSED — VALIDATION REQUIRED` pending `GOV-023`)* | Partial Approval *(Vendor Selection Pending)* | Tech Lead | `PENDING` |
+| `GOV-029` | Infrastructure | Scrubbed Sentry SDK + structured JSON logging + health probes *(commercial APM plan `PROPOSED — VALIDATION REQUIRED`)* | Partial Approval *(Plan/DPA Pending)* | Tech Lead | `PENDING` |
+| `GOV-030` | Infrastructure | Continuous WAL PITR & DR drill test targets *(`RPO <= 5–15m` / `RTO <= 2–4h` `PROPOSED — VALIDATION REQUIRED`, not SLAs)* | Partial Approval *(Phase 9 DR Drill Required)* | Infrastructure Owner | `PENDING` |
+| `GOV-031` | Infrastructure | Automated backup retention structure *(`30–35d` rolling / `12m` archive `PROPOSED — VALIDATION REQUIRED`)* | Partial Approval *(Cost & DPDP Alignment Pending)* | Infrastructure Owner | `PENDING` |
+| `GOV-032` | Engineering | Automated testing toolchain (`pytest`, `Vitest`, `RTL`, `MSW`, `Playwright`, `@axe-core`, real PG 16) | PO / Tech Lead Approved *(2026-11-27)* | Tech Lead | `APPROVED` |
+| `GOV-033` | Engineering | Frontend data-fetching library (`TanStack Query` w/ tenant-namespaced keys & no unsafe optimistic writes) | PO / Tech Lead Approved *(2026-11-27)* | Tech Lead | `APPROVED` |
+| `GOV-034` | Engineering | Static linting, typing, DAG boundary, security scans (`ruff`, `mypy`, `import-linter`, `eslint`, `bandit`, `gitleaks`) & `k6` load testing | PO / Tech Lead Approved *(2026-11-27)* | Tech Lead | `APPROVED` |
+| `GOV-035` | Engineering | Python `UUIDv7` PKs, `prevent_immutable_mutation()`, optimistic `version` locks & PgBouncer transaction defaults | PO / Tech Lead Approved *(2026-11-27)* | Tech Lead | `APPROVED` |
+
+---
+
+## 3. Section 1 — Commercial & Subscription Decisions (`GOV-001` – `GOV-008`)
+
+### `GOV-001` — Hybrid Annual Subscription Pricing
+- **Decision ID:** `GOV-001`
+- **Decision title:** Hybrid annual subscription pricing for institutional plans
+- **Background and purpose:** Sets the commercial pricing model for `subscription_plans` and custom institutional contracts before paid invoicing begins ([Master PRD Sec 7.2](../labops-master-prd-architecture.md#L422-L432), [SUBSCRIPTION_BILLING_SPECIFICATION.md §1–2](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md)).
+- **Available options:**
+  1. Pure fixed-tier annual pricing without modular capacity add-ons (`Master PRD Sec 7.2` initial baseline structure).
+  2. **Hybrid annual subscription pricing:** base annual pricing scaled by institution size, tier-based capacity limits, and optional independently purchasable resource add-ons, with all three modules included in every tier.
+- **Recommended option:** Option 2 (Hybrid annual subscription pricing model approved by Product Owner).
+- **Selected decision:** **`APPROVED` — Hybrid Annual Subscription Pricing Model:**
+  - Base annual subscription pricing based on institution size.
+  - Tier-based capacity limits.
+  - Optional independently purchasable resource add-ons.
+  - All three modules (`LabOps`, `ResearchOps`, `IndustryOps`) unconditionally included in every subscription tier.
+  - **Remaining Pending Sub-Decisions:** Actual tier prices, add-on unit rates, numerical quotas (`GOV-003`, `GOV-004`), and GST/tax treatment (`GOV-006`, `GOV-007`) remain **`PENDING` / unresolved**.
+- **Rationale:** Aligns predictable annual institutional budgeting (base annual subscription scaled by institution size) with flexible resource expansion via optional independent add-ons, without module unbundling (`ADR-012`).
+- **Approval authority:** Product Owner
+- **Documents affected:** [SUBSCRIPTION_BILLING_SPECIFICATION.md](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md), [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR-012`), [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) (`subscription_plans`, `subscription_entitlements`, `billing_invoices`), [PROJECT_OVERVIEW.md](../00-project-foundation/PROJECT_OVERVIEW.md), [PILOT_ROLLOUT_PLAN.md](./PILOT_ROLLOUT_PLAN.md)
+- **Implementation dependencies:** `PHASE-3` billing/entitlement design must support base annual tier pricing plus optional independent resource add-on capacity/invoicing alongside dynamic DB pricing (`subscription_plans.base_price_paise` / `subscription_entitlements`); `PHASE-10` commercial price catalog, add-on rate schedule seeding, and paid invoicing (`PRC-16-01`, `US-BIL-01`) remain **blocked** until actual prices, add-on rates, quotas, and tax treatment are approved.
+- **Status:** `APPROVED`
+- **Approval date:** *Not specified in Product Owner directive (recorded 2026-11-27)*
+- **Notes:** **Pricing model `APPROVED`; figures & tax `PENDING`.** All three modules (`subscription_plans.includes_all_modules = true`) remain mandatory across all tiers (`chk_plans_all_modules`). Previously suggested figures (`₹19,999` / `₹39,999` / `₹69,999`), add-on rates, quotas, and GST exclusivity/rates are **NOT** approved and remain unresolved. Downstream spec synchronization (`SUBSCRIPTION_BILLING_SPECIFICATION.md`, `ADR-012`) is deferred until documentation sync is authorized.
+
+---
+
+### `GOV-002` — Four Subscription Tiers (`Starter`, `Growth`, `Professional`, `Enterprise`)
+- **Decision ID:** `GOV-002`
+- **Decision title:** Four subscription tiers (`Starter`, `Growth`, `Professional`, `Enterprise`)
+- **Background and purpose:** Establishes the commercial tier catalog (`subscription_plans` rows) and differentiation dimensions without module unbundling ([Master PRD Sec 7.2](../labops-master-prd-architecture.md#L426-L432), [SUBSCRIPTION_BILLING_SPECIFICATION.md §2–3](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md)).
+- **Available options:**
+  1. Legacy working tier names from Master PRD (`Campus`, `Professional`, `Institution Plus`, `University`).
+  2. **Approved four-tier structure:** `Starter`, `Growth`, `Professional`, `Enterprise`, all including `LabOps`, `ResearchOps`, and `IndustryOps`.
+- **Recommended option:** Option 2 (Approved by Product Owner).
+- **Selected decision:** **`APPROVED` — Four Subscription Tiers:**
+  1. **`Starter`**
+  2. **`Growth`**
+  3. **`Professional`**
+  4. **`Enterprise`**
+  - All four tiers unconditionally include **`LabOps`**, **`ResearchOps`**, and **`IndustryOps`**.
+  - Tier differentiation may use institutional capacity, resource limits, support, and advanced capabilities.
+  - **Remaining Pending Sub-Decisions:** Actual annual prices per tier (`GOV-001` sub-decision) and numerical quotas per tier (`GOV-003`, `GOV-004`) remain **`PENDING` / unresolved**.
+- **Rationale:** Creates a clear four-tier institutional ladder scaling across institution capacity, resource ceilings, support SLAs, and advanced capabilities while preserving all-in-one three-module access across every tier (`chk_plans_all_modules = true`).
+- **Approval authority:** Product Owner
+- **Documents affected:** [SUBSCRIPTION_BILLING_SPECIFICATION.md](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md), [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) (`subscription_plans`), [PROJECT_OVERVIEW.md](../00-project-foundation/PROJECT_OVERVIEW.md), [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR-012`)
+- **Implementation dependencies:** `PHASE-3` commercial catalog/support-tier metadata alignment (`subscription_plans` codes `STARTER`, `GROWTH`, `PROFESSIONAL`, `ENTERPRISE` with `includes_all_modules = true`); `PHASE-10` commercial plan catalog seeding, pricing schedule, and quota limits (`PRC-16-01`, `US-BIL-01`) remain **blocked** pending unresolved pricing amounts and numerical quotas.
+- **Status:** `APPROVED`
+- **Approval date:** *Not specified in Product Owner directive (recorded 2026-11-27)*
+- **Notes:** **Tier structure & naming `APPROVED`; prices & numerical quotas `PENDING`.** Every tier must enforce `subscription_plans.includes_all_modules = true` (`chk_plans_all_modules`). Illustrative legacy tier names (`Campus`, `Institution Plus`, `University`) in downstream docs/data dictionary comments remain due for alignment when spec updates are authorized; canonical Master PRD remains untouched.
+
+---
+
+### `GOV-003` — Subscription Quotas and Independent Add-Ons
+- **Decision ID:** `GOV-003`
+- **Decision title:** Subscription quotas, counting rules, and independent resource add-ons
+- **Background and purpose:** Defines concrete `subscription_entitlements.limit_value` rules, independent capacity expansion mechanics, and quota-counting semantics across [SUBSCRIPTION_BILLING_SPECIFICATION.md §3](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md) and [DATA_DICTIONARY.md §7.3](../02-database/DATA_DICTIONARY.md).
+- **Available options:**
+  - **Capacity Upgrade Model:**
+    1. Tier-only upgrades requiring full plan elevation for any single resource bottleneck.
+    2. **Independent resource add-ons (Approved by PO):** Institutions can purchase additional individual resource capacity without upgrading their entire subscription tier.
+  - **Open Quota Keys & Counting Rules (Preserved Pending):**
+    1. Numerical quotas across tiers (`max_staff_users`, `max_campuses`, `max_laboratories`, `max_assets`, `max_research_projects`, `max_student_projects` per `GOV-004`, `max_companies`, `max_storage_bytes`).
+    2. `max_companies` quota limits and counting rules.
+    3. `max_assets` counting rules (`DECOMMISSIONED` and `DISPOSED` assets are excluded from the proposed active asset count so retired asset history does not penalize active subscription headroom vs. counting all non-deleted rows).
+    4. Optional `max_student_profiles` guardrail (proposed `Configurable / Unlimited in MVP`; note locked architectural invariant under `ADR-003` that student profiles consume zero staff seats).
+    5. Additional resource pricing (unit prices/rates for independent capacity add-ons).
+- **Recommended option:** Implement Product Owner-approved independent resource add-on capability cleanly via dynamic `subscription_entitlements`, while preserving documented illustrative defaults and the proposed exclusion of `DECOMMISSIONED`/`DISPOSED` assets until numerical quotas and counting rules are finalized.
+- **Selected decision:** **`PARTIAL APPROVAL` *(Overall Decision Remains `PENDING`)*:**
+  - **Approved Capacity Rule:** Institutions can purchase additional individual resource capacity without upgrading their entire subscription tier.
+  - **Preserved Unresolved / `PENDING` Items (Do Not Mark Fully Resolved):**
+    - Numerical quotas remain **`PENDING` / unresolved**.
+    - `max_companies` limits/counting rules remain **`PENDING` / unresolved**.
+    - `max_assets` counting rules remain **`PENDING` / unresolved** *(note: `DECOMMISSIONED` and `DISPOSED` assets are excluded from the **proposed** active asset count)*.
+    - Optional `max_student_profiles` guardrail remains **`PENDING` / unresolved**.
+    - Additional resource pricing remains **`PENDING` / unresolved**.
+    - *Established Architectural Invariant (`ADR-003`):* Student profiles (`student_profiles`) require no MVP login and consume zero staff seats (`max_staff_users`).
+- **Rationale:** Independent resource add-ons let institutions scale constrained resources (e.g., storage, laboratories, assets, staff seats, or projects) flexibly alongside hybrid annual pricing (`GOV-001`), while keeping numeric caps, asset/company counting filters, and add-on rates open prevents premature pilot restrictions.
+- **Approval authority:** Product Owner
+- **Documents affected:** [SUBSCRIPTION_BILLING_SPECIFICATION.md](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md), [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) (`subscription_entitlements`, `billing_invoices`), [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR-003`, `ADR-012`), [ACCEPTANCE_CRITERIA.md](../09-quality/ACCEPTANCE_CRITERIA.md)
+- **Implementation dependencies:** `PHASE-3` entitlement engine (`SubscriptionGuard` reads dynamic per-tenant `subscription_entitlements` limits supporting independent per-resource add-on capacity increases and invoice add-on line items without tier change); `PHASE-10` commercial plan seeding, add-on unit rate catalog, and finalized quota/counting validation (`PRC-01-03`, `PRC-16-01`, `US-BIL-02`, `US-LAB-08`) remain **blocked** while numeric/counting sub-decisions remain `PENDING`.
+- **Status:** `PENDING`
+- **Approval date:** *Pending full resolution (add-on capability approval date not specified in Product Owner directive; recorded 2026-11-27)*
+- **Notes:** **Explicitly NOT fully resolved (`Status: PENDING`).** Only independent resource add-on capability is approved; numerical quotas, `max_companies`, `max_assets` counting rules (`DECOMMISSIONED`/`DISPOSED` exclusion remains proposed), optional `max_student_profiles` guardrail, and additional resource pricing remain unresolved. Previously listed numbers (`25/75/200`, `250/1,000/5,000`, etc.) and `PERFORMANCE_REQUIREMENTS.md §3` capacity estimates are **not** approved quotas. `ADR-003` (`student_profiles` consume zero staff seats) remains `Accepted`.
+
+---
+
+### `GOV-004` — Separate Project Quotas
+- **Decision ID:** `GOV-004`
+- **Decision title:** Separate project quotas (`max_research_projects`, `max_student_projects`, and configurable innovation project quota)
+- **Background and purpose:** Under unified `research_projects` (`ADR-008`: `FACULTY_RESEARCH`, `STUDENT_PROJECT`, `INNOVATION`), engineering colleges manage high volumes of annual student capstone/mini projects alongside fewer faculty grant projects; [SUBSCRIPTION_BILLING_SPECIFICATION.md §3](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md) flagged `STUDENT_PROJECT` quota sharing as unresolved.
+- **Available options:**
+  1. Count all non-draft `research_projects` (`FACULTY_RESEARCH`, `STUDENT_PROJECT`, `INNOVATION`) equally `1:1` toward `max_research_projects`.
+  2. **Separate project quotas (Approved by PO):**
+     - Faculty research projects use `max_research_projects`.
+     - Student projects use `max_student_projects`.
+     - Innovation projects may have a separate configurable quota.
+- **Recommended option:** Option 2 (Approved by Product Owner).
+- **Selected decision:** **`APPROVED` — Separate Project Quotas:**
+  - Faculty research projects (`FACULTY_RESEARCH`) use **`max_research_projects`**.
+  - Student projects (`STUDENT_PROJECT`) use **`max_student_projects`**.
+  - Innovation projects (`INNOVATION`) may have a **separate configurable quota**.
+  - **Remaining Pending Sub-Decisions:** Exact numerical limits for each tier (`Starter`, `Growth`, `Professional`, `Enterprise`) and final `INNOVATION` quota treatment remain **`PENDING` / unresolved**.
+- **Rationale:** Separates high-volume `STUDENT_PROJECT` cohorts cleanly from `FACULTY_RESEARCH` limits (`max_research_projects`) while preserving the unified `research_projects` data model (`ADR-008`) and allowing flexible handling for `INNOVATION` projects.
+- **Approval authority:** Product Owner
+- **Documents affected:** [SUBSCRIPTION_BILLING_SPECIFICATION.md](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md), [RESEARCHOPS_SPECIFICATION.md](../04-modules/RESEARCHOPS_SPECIFICATION.md), [BUSINESS_LOGIC_SPECIFICATION.md](../06-business/BUSINESS_LOGIC_SPECIFICATION.md), [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) (`subscription_entitlements.entitlement_key`), [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR-008`, `ADR-012`)
+- **Implementation dependencies:** `PHASE-1` / `PHASE-3` schema constraint & entitlement service alignment (adding `max_student_projects` and configurable `INNOVATION` quota key support beyond current `DATA_DICTIONARY.md §7.3` `chk_entitlement_key` list); `PHASE-5` (`PHASE-4/5` ResearchOps project creation quota guard on `POST /api/v1/researchops/projects/` & non-`DRAFT` transitions must enforce `max_research_projects` vs `max_student_projects` separately, keeping `INNOVATION` quota routing configurable, `US-RES-02`, `PRC-01-03`); `PHASE-10` commercial numeric quotas and final `INNOVATION` rule remain **blocked** pending unresolved sub-decisions.
+- **Status:** `APPROVED`
+- **Approval date:** *Not specified in Product Owner directive (recorded 2026-11-27)*
+- **Notes:** **Project quota separation `APPROVED`; exact numeric limits & final `INNOVATION` quota treatment `PENDING`.** Unified `research_projects` table architecture (`ADR-008`) remains unchanged; only quota entitlement routing changes. Schema `CHECK` constraint (`DATA_DICTIONARY.md §7.3`) and billing/module specs should be updated to include `max_student_projects` (and configurable innovation quota key) when specification synchronization is authorized.
+
+---
+
+### `GOV-005` — Subscription Grace Period (`15 Days` with Restricted Access)
+- **Decision ID:** `GOV-005`
+- **Decision title:** Subscription grace period (`15 days` with restricted access) and operational grace rules
+- **Background and purpose:** Governs the duration (`grace_period_days`) and allowed system actions after `expires_at` passes while an institution settles renewal (`ADR-012`, [SUBSCRIPTION_BILLING_SPECIFICATION.md §6](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md), [BUSINESS_LOGIC_SPECIFICATION.md §4](../06-business/BUSINESS_LOGIC_SPECIFICATION.md)).
+- **Available options:**
+  1. Earlier proposed draft in `SUBSCRIPTION_BILLING_SPECIFICATION.md §6`: `15-day` full read/write `GRACE_PERIOD` followed by read-only `EXPIRED_RESTRICTED`.
+  2. **Adopted Product Owner policy:** **`15-day` grace period with restricted access** (read-only existing records, new operational writes disabled, login/admin renewal enabled, zero automatic deletion).
+- **Recommended option:** Option 2 (Approved by Product Owner).
+- **Selected decision:** **`APPROVED` — Proposed `15-Day` Grace Period with Restricted Access:**
+  - Adopt the **`15-day` grace period** (`grace_period_days = 15` default) with restricted access:
+    - Users may log in.
+    - Existing records remain accessible in read-only mode.
+    - New bookings are disabled.
+    - New projects are disabled.
+    - New operational transactions are disabled.
+    - Institution administrators can renew.
+    - No automatic data deletion occurs.
+  - **Remaining Pending Sub-Decision:** The **post-grace access and suspension policy** (exact access behavior and state transition rules once the 15-day grace window ends) remains **`PENDING` / unresolved**.
+- **Rationale:** Matches institutional renewal processing windows (`15 days`) while immediately curbing unrenewed operational writes (bookings, projects, transactions) without locking out logins, disrupting historical audit read access, obstructing admin renewal, or risking data loss.
+- **Approval authority:** Product Owner
+- **Documents affected:** [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR-012`), [SUBSCRIPTION_BILLING_SPECIFICATION.md](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md) (`§5–6`), [BUSINESS_LOGIC_SPECIFICATION.md](../06-business/BUSINESS_LOGIC_SPECIFICATION.md) (`§4`), [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) (`subscription_plans.default_grace_period_days`, `subscriptions.grace_period_days`), [ENVIRONMENT_CONFIGURATION.md](../10-deployment/ENVIRONMENT_CONFIGURATION.md) (`DEFAULT_GRACE_PERIOD_DAYS`), [ACCEPTANCE_CRITERIA.md](../09-quality/ACCEPTANCE_CRITERIA.md) (`AC-SUB-03`)
+- **Implementation dependencies:** `PHASE-3` Celery Beat expiry sweeper and server-side subscription guard middleware must enforce `15-day` restricted-access `GRACE_PERIOD` semantics (allowing authentication, read-only queries across existing records, and admin renewal flows while rejecting new bookings, new projects, and new operational transactions with zero automatic deletion, `US-BIL-02`, `AC-SUB-03`); `PHASE-3` / `PHASE-10` post-grace transition and suspension handling (`PRC-16-01`, `PRC-16-02`) remain **blocked** until the unresolved post-grace access and suspension policy is approved.
+- **Status:** `APPROVED`
+- **Approval date:** *Not specified in Product Owner directive (recorded 2026-11-27)*
+- **Notes:** **`15-day` restricted-access grace policy `APPROVED`; post-grace access & suspension policy `PENDING`.** **Downstream Spec Synchronization Note:** Existing `ADR-012 §7.2`, `SUBSCRIPTION_BILLING_SPECIFICATION.md §6`, and `BUSINESS_LOGIC_SPECIFICATION.md §4` drafted `GRACE_PERIOD` as permitting operational writes prior to `EXPIRED_RESTRICTED`; those documents and `ADR-012` were left untouched per instruction and must be updated when specification synchronization is authorized. Value remains configurable per subscription in DB.
+
+---
+
+### `GOV-006` — Tax-Exclusive Subscription Pricing *(PO Approved; CA Review Outstanding)*
+- **Decision ID:** `GOV-006`
+- **Decision title:** Tax-inclusive versus tax-exclusive subscription pricing (`tax_inclusive = false`)
+- **Background and purpose:** `billing_invoices` stores `tax_inclusive`, `subtotal_paise`, `cgst_paise`, `sgst_paise`, `igst_paise`, and `total_paise` separately (`ADR-012`); commercial pricing displays must match GST invoice math cleanly.
+- **Available options:**
+  1. `tax_exclusive` (`tax_inclusive = false`): display base subscription prices before GST, itemize applicable GST separately, and display the final payable amount (`subtotal_paise + tax = total_paise`).
+  2. `tax_inclusive` (`tax_inclusive = true`): displayed tier price includes GST, back-calculating `subtotal_paise` + tax components.
+- **Recommended option:** Option 1 (`tax_exclusive`, `tax_inclusive = false`) for B2B institutional SaaS clarity, subject to Chartered Accountant tax verification ([SUBSCRIPTION_BILLING_SPECIFICATION.md §4.2](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md)).
+- **Selected decision:** **`PARTIAL APPROVAL` (PO Approved `2026-11-27`; CA Verification Outstanding -> Status Remains `PENDING SPECIALIST REVIEW`):**
+  - Adopt **`tax_exclusive` subscription pricing** (`tax_inclusive = false`):
+    - Display base subscription prices before GST.
+    - Itemize applicable GST separately.
+    - Display the final payable amount (`total_paise = subtotal_paise + cgst_paise + sgst_paise + igst_paise`).
+  - **Specialist Requirement Preserved:** Chartered Accountant (`CA`) verification remains strictly **outstanding** (`PENDING SPECIALIST REVIEW`). No GST rates or SAC codes are asserted or invented.
+- **Rationale:** Matches standard Indian B2B SaaS procurement expectations where institutions inspect base license fees separately from tax credits while preserving database configurability (`billing_invoices.tax_inclusive`) until CA sign-off.
+- **Approval authority:** Product Owner *(Approved `2026-11-27`)* + CA *(`PENDING SPECIALIST REVIEW`)*
+- **Documents affected:** [SUBSCRIPTION_BILLING_SPECIFICATION.md](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md), [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR-012`), [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) (`billing_invoices`), [TESTING_STRATEGY.md](../09-quality/TESTING_STRATEGY.md)
+- **Implementation dependencies:** `PHASE-3` invoice serializer/calculation defaults to `tax_inclusive = false` while keeping `gst_rate_bps` / `sac_code` configurable; `PHASE-10` paid invoicing (`PRC-16-01`, `US-BIL-01`, `AC-SUB-02`) remains **blocked** pending CA GST verification.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *PO commercial direction approved 2026-11-27; CA verification pending*
+- **Notes:** Do **not** fabricate GST rates or SAC codes; tax computation config remains parameterized (`0` / `''` placeholder defaults until `GOV-007` CA sign-off).
+
+---
+
+### `GOV-007` — GST Rate (`gst_rate_bps`) and SAC Classification
+- **Decision ID:** `GOV-007`
+- **Decision title:** Applicable GST registration threshold, GST rate (`gst_rate_bps`), CGST/SGST vs. IGST rules, and Indian SAC service code (`sac_code`)
+- **Background and purpose:** B2B SaaS invoices issued across Indian states require compliant HSN/SAC classification (`SAC` code for SaaS/IT services), statutory GST rate (`gst_rate_bps`), and intra-state vs inter-state tax split (`SUBSCRIPTION_BILLING_SPECIFICATION.md §4.2`).
+- **Available options:**
+  1. Pre-registration / below statutory threshold (`gst_rate_bps = 0`, non-GST commercial invoice format).
+  2. GST-registered commercial billing (`gst_rate_bps` and verified SAC code confirmed by Chartered Accountant) computing `cgst_paise + sgst_paise` vs `igst_paise` by supplier/institution state codes.
+- **Recommended option:** Keep `billing_invoices.gst_rate_bps` (`0` safe placeholder) and `sac_code` (`''` placeholder) strictly configurable in PostgreSQL/config (`PROPOSED — VALIDATION REQUIRED`) and enforce the immutable sum constraint `total_paise = subtotal_paise + cgst_paise + sgst_paise + igst_paise` without hardcoding unverified tax rates. **Confirmation Needed:** Written CA determination of entity GST registration applicability, statutory rate, SAC code, and state-of-supply logic.
+- **Selected decision:** *Pending CA assessment — engineering supports dynamic config cleanly; statutory values unconfirmed*
+- **Rationale:** Incorrect GST/SAC invoicing creates statutory compliance liability (`SUBSCRIPTION_BILLING_SPECIFICATION.md §4.2`). Non-blocked Phase 0–9 development proceeds cleanly with configurable placeholders.
+- **Approval authority:** CA *(Chartered Accountant / GST Specialist)*
+- **Documents affected:** [SUBSCRIPTION_BILLING_SPECIFICATION.md](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md), [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) (`billing_invoices`), [PILOT_ROLLOUT_PLAN.md](./PILOT_ROLLOUT_PLAN.md)
+- **Implementation dependencies:** `PHASE-10` paid customer invoicing (`PRC-16-01`, `US-BIL-01`, `AC-SUB-02`) blocked on CA confirmation; `PHASE-0`–`PHASE-9` engineering unblocked.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Proposed Placeholder (CA Review Required)`. PG check invariant already accommodates both options.
+
+---
+
+### `GOV-008` — Statutory Invoice Retention Period (`8 years` Proposed)
+- **Decision ID:** `GOV-008`
+- **Decision title:** Statutory post-termination retention window for `billing_invoices` and `payment_transactions`
+- **Background and purpose:** When an institution terminates (`TERMINATED`) and operational Tier 3 data + S3 files purge, Indian corporate/GST accounting rules mandate retaining tax invoices and settlement trails ([DATA_PRIVACY.md §9, §13](../03-security/DATA_PRIVACY.md)).
+- **Available options:**
+  1. Retain financial/invoice rows for **`8 years`** post-fiscal year / termination (`PROPOSED — VALIDATION REQUIRED`).
+  2. Alternative statutory retention schedule (`6 years`, `10 years`, or longer under specific Indian Companies Act / GST mandates) per CA + Legal determination.
+- **Recommended option:** Configure billing-record archival flag targeting **`8 years` (`PROPOSED — VALIDATION REQUIRED`)** as configurable retention metadata (`SUBSCRIPTION_BILLING_SPECIFICATION.md §6`, `DATA_PRIVACY.md §9`) while ensuring automated post-termination deletion excludes `billing_invoices` and `payment_transactions` until CA + Legal confirm final statutory period. **Confirmation Needed:** CA + Indian Legal Counsel written confirmation of statutory tax/accounting retention duration.
+- **Selected decision:** *Pending CA + Legal confirmation — non-destructive preservation enforced by default*
+- **Rationale:** Preserves Indian statutory audit defense while upholding DPDP minimization on purged operational workspace data (`DATA_PRIVACY.md §13`).
+- **Approval authority:** CA + Legal
+- **Documents affected:** [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md), [SUBSCRIPTION_BILLING_SPECIFICATION.md](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md), [BACKUP_DISASTER_RECOVERY.md](../10-deployment/BACKUP_DISASTER_RECOVERY.md)
+- **Implementation dependencies:** `PHASE-10` / Post-MVP automated `TERMINATED` financial-record purge worker (`US-SEC-02`, `PRC-16-01`); `PHASE-0`–`PHASE-9` unblocked.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `PROPOSED — VALIDATION REQUIRED`.
+
+---
+
+## 4. Section 2 — Product & Architecture Decisions (`GOV-009` – `GOV-014`)
+
+### `GOV-009` — Booking Conflict Policy (`FOLLOW_LAB_LOCK` Default Approved)
+- **Decision ID:** `GOV-009`
+- **Decision title:** Room-level vs. equipment-asset booking lock policy (`FOLLOW_LAB_LOCK` vs `EXCLUSIVE_INDEPENDENT`)
+- **Background and purpose:** PostgreSQL `btree_gist` `EXCLUDE` protects each individual lab or asset against same-resource time overlap. Cross-level policy governs whether an exclusive `LABORATORY` reservation blocks booking individual assets housed inside that room (`ADR-011`, [LABOPS_SPECIFICATION.md §3.6](../04-modules/LABOPS_SPECIFICATION.md)).
+- **Available options:**
+  1. **`FOLLOW_LAB_LOCK`** (`assets.booking_mode = 'FOLLOW_LAB_LOCK'` default; `laboratories.lock_contained_assets = true` default): Approving a lab booking checks/blocks contained assets (and vice versa), preventing class vs. individual researcher room conflicts.
+  2. **`EXCLUSIVE_INDEPENDENT`:** Room reservations and contained asset reservations operate independently unless toggled per-asset/lab.
+- **Recommended option:** Option 1 (`FOLLOW_LAB_LOCK` default with per-lab/per-asset `EXCLUSIVE_INDEPENDENT` override support preserved in schema per `ADR-011`).
+- **Selected decision:** **`APPROVED` — Adopt `FOLLOW_LAB_LOCK` as Default (`2026-11-27`):**
+  - Default `laboratories.lock_contained_assets = true` and `assets.booking_mode = 'FOLLOW_LAB_LOCK'`.
+  - Retain per-lab and per-asset `EXCLUSIVE_INDEPENDENT` configuration overrides for portable equipment or shared cluster workstations (`DATA_DICTIONARY.md §4.2, §4.4`).
+- **Rationale:** Matches physical laboratory operations in Indian colleges where scheduled practicals reserve the room and bench instruments simultaneously, while deterministic `SELECT ... FOR UPDATE` lock ordering prevents deadlocks (`DATABASE_CONSTRAINTS.md §8`).
+- **Approval authority:** Product Owner *(Approved under 2026-11-27 authorization)*
+- **Documents affected:** [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR-011`), [LABOPS_SPECIFICATION.md](../04-modules/LABOPS_SPECIFICATION.md), [DATABASE_CONSTRAINTS.md](../02-database/DATABASE_CONSTRAINTS.md), [TESTING_STRATEGY.md](../09-quality/TESTING_STRATEGY.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-01-02`)
+- **Implementation dependencies:** Unblocks `PHASE-4` booking approval service & UI defaults (`US-LAB-07`); `PRC-01-02` governance blocker cleared (moves to `NOT STARTED` awaiting Phase 4 implementation/test evidence).
+- **Status:** `APPROVED`
+- **Approval date:** `2026-11-27`
+- **Notes:** Core `EXCLUDE USING gist` DB lock on same-target overlaps (`ADR-011`) and both parameterized test modes (`TESTING_STRATEGY.md §5`) remain active.
+
+---
+
+### `GOV-010` — Defer `PSC-01` Through `PSC-09` Schema Proposals to Post-MVP
+- **Decision ID:** `GOV-010`
+- **Decision title:** Approve or defer `PSC-01` through `PSC-09` proposed schema changes
+- **Background and purpose:** Wave 4 module/billing specs identified 9 optional capabilities lacking tables/columns in the `81`-table [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) ([BUSINESS_LOGIC_SPECIFICATION.md §5](../06-business/BUSINESS_LOGIC_SPECIFICATION.md), [API_SPECIFICATION.md §9](../05-api/API_SPECIFICATION.md)):
+  - `PSC-01`: `laboratory_documents` join table (`LabOps` `P1`)
+  - `PSC-02`: `maintenance_tickets.ticket_type` (`P1`) & `preventive_maintenance_schedules` table (`P2`)
+  - `PSC-03`: `research_milestones` `SUBMITTED_FOR_REVIEW` + review cols (`ResearchOps` `P1`)
+  - `PSC-04`: `patent_inventors` join table (`ResearchOps` `P1`)
+  - `PSC-05`: `prototype_test_logs` + `project_documents.prototype_id` (`ResearchOps` `P1`)
+  - `PSC-06`: Internship `eligibility_criteria`/`required_skills`/`feedback_summary` (`IndustryOps` `P1`)
+  - `PSC-07`: `visit_participants` + visit approval + `industry_documents.visit_id` (`IndustryOps` `P1`)
+  - `PSC-08`: `sponsored_projects.terms_summary` + `expert_sessions.{feedback_summary, report_file_id}` (`IndustryOps` `P1`)
+  - `PSC-09`: Optional `TRIAL` / `PAST_DUE` enum values in `subscriptions.status` (`Billing` `P1`)
+- **Available options:**
+  1. Formally **defer all 9 (`PSC-01`–`PSC-09`)** to post-MVP (`Wave 1`/`Wave 2`, preserving clean `81`-table `P0` build).
+  2. Cherry-pick specific individual `PSC-*` items into `P0`.
+- **Recommended option:** Option 1 (defer all 9 cleanly to post-MVP `P1`/`P2`).
+- **Selected decision:** **`APPROVED` — Defer All 9 (`PSC-01`–`PSC-09`) to Post-MVP (`2026-11-27`):**
+  - Keep the canonical `81`-table DDL baseline frozen for `P0` implementation across all 3 modules (`PHASE-1`–`PHASE-9`), with zero speculative `P1`/`P2` columns/tables added prematurely.
+  - Note on `PSC-09` vs `GOV-004`/`GOV-005`: Quota separation (`GOV-004`, adding `max_student_projects` / configurable `INNOVATION` key on `subscription_entitlements`) proceeds independently of `PSC-01`–`PSC-09`; `subscriptions.status` retains `PILOT` + `GRACE_PERIOD` + `EXPIRED_RESTRICTED` cleanly for `P0` (`PSC-09` `TRIAL`/`PAST_DUE` stays deferred to `P1`).
+- **Rationale:** Zero P0 acceptance criteria depend on `PSC-01`–`PSC-09` (`API_SPECIFICATION.md §9`); freezing P0 tables protects delivery velocity and migration stability.
+- **Approval authority:** Product Owner + Tech Lead *(Approved under 2026-11-27 authorization)*
+- **Documents affected:** [BUSINESS_LOGIC_SPECIFICATION.md](../06-business/BUSINESS_LOGIC_SPECIFICATION.md), [SUBSCRIPTION_BILLING_SPECIFICATION.md](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-01-03`), [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md)
+- **Implementation dependencies:** Confirms `PHASE-1`–`PHASE-8` `P0` scope excludes `PSC-01`–`PSC-09`; backlog tracking stays under `US-LAB-09`, `US-RES-06`, `US-IND-06`, `US-BIL-03`.
+- **Status:** `APPROVED`
+- **Approval date:** `2026-11-27`
+- **Notes:** Recorded `APPROVED` deferral decision (so no governance ambiguity remains; backlog items remain prioritized post-MVP `P1`/`P2`).
+
+---
+
+### `GOV-011` — Provisional Design System Color Tokens *(MVP Baseline Approved)*
+- **Decision ID:** `GOV-011`
+- **Decision title:** Approve Design System palette tokens & subtle module accents for MVP engineering baseline
+- **Background and purpose:** [DESIGN_SYSTEM.md §2.1, §4](../07-frontend/DESIGN_SYSTEM.md) defines institutional Indigo/Blue primary (`#1E3A8A` light / `#3B82F6` dark), Slate surface tokens, semantic status colors, and subtle module chip accents (`Teal` LabOps, `Indigo` ResearchOps, `Amber` IndustryOps).
+- **Available options:**
+  1. Approve `DESIGN_SYSTEM.md §2.1 & §4` token palette for Phase 0–9 and pilot builds via semantic CSS variables, keeping public rebranding decoupled until `GOV-012` trademark/domain clearance completes.
+  2. Delay all frontend styling until external brand design finishes.
+- **Recommended option:** Option 1 (`DESIGN_SYSTEM.md §2.1 & §4` tokens via CSS custom properties).
+- **Selected decision:** **`APPROVED` — Active MVP Engineering & Pilot Design System Baseline (`2026-11-27`):**
+  - Adopt `#1E3A8A` (light) / `#3B82F6` (dark), Cool Slate canvas (`#F8FAFC`), semantic states, and subtle module chips strictly as CSS variables in `frontend/app/globals.css`.
+  - Keep final public commercial brand/logo lock dependent on Legal trademark clearance (`GOV-012`, `PENDING SPECIALIST REVIEW`), with single-file CSS token swappability.
+- **Rationale:** Eliminates arbitrary hardcoded hex values, ensures WCAG 2.2 AA contrast discipline from Phase 0 onward, and prevents legal trademark wait times from stalling UI construction.
+- **Approval authority:** Product Owner *(Approved under 2026-11-27 authorization)*
+- **Documents affected:** [DESIGN_SYSTEM.md](../07-frontend/DESIGN_SYSTEM.md), [FRONTEND_ARCHITECTURE.md](../07-frontend/FRONTEND_ARCHITECTURE.md), [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md)
+- **Implementation dependencies:** Unblocks `PHASE-0` Tailwind CSS + CSS variable & `shadcn/ui` token setup immediately; public commercial polish stays linked to `GOV-012` (`PRC-01-04` remains `BLOCKED` solely on `GOV-012` legal trademark clearance).
+- **Status:** `APPROVED`
+- **Approval date:** `2026-11-27`
+- **Notes:** Engineering tokens approved; commercial brand trademark clearance preserved separately under `GOV-012`.
+
+---
+
+### `GOV-012` — Product Brand & Trademark / Domain Clearance
+- **Decision ID:** `GOV-012`
+- **Decision title:** Approve working product brand (`LabOps`) and complete trademark & domain clearance
+- **Background and purpose:** [Master PRD Sec 1](../labops-master-prd-architecture.md#L12) & `Sec 24` lock `LabOps` strictly as a **working brand pending trademark and domain clearance** across India.
+- **Available options:**
+  1. Confirm availability & register `LabOps` trademark + institutional domain (`app.<domain>`).
+  2. Select replacement commercial brand name + domain if `LabOps` clearance fails trademark search (decoupled from internal `labops` module slugs per `ADR-002`).
+- **Recommended option:** Keep **`LabOps`** strictly as working project/product name in code & docs via configurable env/brand settings (`NEXT_PUBLIC_APP_URL`, UI display constants) and obtain Indian trademark attorney clearance prior to public commercial launch (`Phase 10`). **Confirmation Needed:** Registered trademark search clearance + verified production domain registration (`GOV-012`).
+- **Selected decision:** *Pending Legal Counsel trademark & domain clearance (working identifier `LabOps` preserved safely in Phase 0–9)*
+- **Rationale:** Launching public SaaS sales on an uncleared brand creates rebranding and SPF/DKIM/DMARC disruption risks.
+- **Approval authority:** Product Owner + Legal *(Specialist Review Mandatory)*
+- **Documents affected:** [PROJECT_OVERVIEW.md](../00-project-foundation/PROJECT_OVERVIEW.md), [DESIGN_SYSTEM.md](../07-frontend/DESIGN_SYSTEM.md), [ENVIRONMENT_CONFIGURATION.md](../10-deployment/ENVIRONMENT_CONFIGURATION.md), Privacy Policy & ToS
+- **Implementation dependencies:** Blocks `PHASE-10` public domain DNS, TLS certificates, SPF/DKIM/DMARC setup, and public launch (`PRC-01-04`); zero impact on `PHASE-0`–`PHASE-9`.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Working Brand (Legal Clearance Required)`.
+
+---
+
+### `GOV-013` — API Latency, Performance Targets & Configurable Bookable Open Hours
+- **Decision ID:** `GOV-013`
+- **Decision title:** Approve configurable utilization denominator parameter and internal performance test thresholds (`PROPOSED — VALIDATION REQUIRED`)
+- **Background and purpose:** [PERFORMANCE_REQUIREMENTS.md §2–3, §8](../09-quality/PERFORMANCE_REQUIREMENTS.md) sets unverified planning targets (`Mandatory Release Threshold`). Separately, `Asset / Lab Utilization (%)` in [ANALYTICS_REPORTING_SPECIFICATION.md §4.2](../08-analytics/ANALYTICS_REPORTING_SPECIFICATION.md#L79) requires `bookable_hours_in_window` for available lab operating hours per day.
+- **Available options:**
+  1. Adopt [PERFORMANCE_REQUIREMENTS.md §2](../09-quality/PERFORMANCE_REQUIREMENTS.md) `Mandatory Release Thresholds` (`CRUD p95 <= 350ms`, `<= 15` SQL queries, Cache-miss Dashboard `<= 600ms`, QR `<= 250ms`, 1k-row import `<= 45s`) strictly as **internal staging CI benchmarks** (`PROPOSED — VALIDATION REQUIRED`), plus tenant-configurable `bookable_hours_in_window` defaulting provisionally to **`8 hours/day` (`PROPOSED — VALIDATION REQUIRED`)**.
+  2. Treat numbers as commercial SLA guarantees or hardcode `8 hours/day`.
+- **Recommended option:** Option 1 (never fabricate commercial performance commitments; keep figures strictly as internal test budgets & configurable defaults labeled `PROPOSED — VALIDATION REQUIRED` pending Phase 9 `k6` telemetry & pilot campus timetable validation).
+- **Selected decision:** **`PARTIAL APPROVAL` (Architecture & Test-Budget Design Adopted `2026-11-27`; Numeric Benchmarks & `8h/day` Preserved `PENDING` Empirical Validation):**
+  - **Adopted Design (`2026-11-27`):** `bookable_hours_in_window` will be built tenant/setting-configurable (not hardcoded), and `PERFORMANCE_REQUIREMENTS.md §2` `Mandatory Release Thresholds` will be wired as CI query-count (`<= 15`) / Phase 9 `k6` staging test budgets.
+  - **Preserved Provisional Status (`PROPOSED — VALIDATION REQUIRED`):** All latency targets, capacity planning table figures (`§3`), and `8 hours/day` default open hours remain **unverified planning targets (NOT approved commercial commitments)**. Finalizing requires measured Phase 9 staging `k6` benchmarks on target hardware and pilot college timetable feedback (`Phase 10`).
+- **Rationale:** Avoids fabricating SLA guarantees before hardware/DB telemetry exists while ensuring Phase 0–8 developers enforce `<= 15` query discipline and configurable utilization parameters.
+- **Approval authority:** Product Owner + Tech Lead *(Partial authorization `2026-11-27`; empirical sign-off pending Phase 9)*
+- **Documents affected:** [PERFORMANCE_REQUIREMENTS.md](../09-quality/PERFORMANCE_REQUIREMENTS.md), [ANALYTICS_REPORTING_SPECIFICATION.md](../08-analytics/ANALYTICS_REPORTING_SPECIFICATION.md), [LABOPS_SPECIFICATION.md](../04-modules/LABOPS_SPECIFICATION.md), [ACCEPTANCE_CRITERIA.md](../09-quality/ACCEPTANCE_CRITERIA.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-14-01`)
+- **Implementation dependencies:** `PHASE-8` configurable denominator parameter (`US-ANA-01`), `PHASE-9` `k6` benchmarks (`US-OPS-02`, `PRC-14-01` remains `BLOCKED` on measured validation).
+- **Status:** `PENDING`
+- **Approval date:** *Partial engineering design adoption `2026-11-27`; empirical benchmark/value sign-off pending Phase 9*
+- **Notes:** **`8 hours/day` and latency thresholds are strictly `PROPOSED — VALIDATION REQUIRED` — not commercial SLA commitments.**
+
+---
+
+### `GOV-014` — Automated Test Coverage Baseline (`>= 85%` Approved)
+- **Decision ID:** `GOV-014`
+- **Decision title:** Approve automated code-coverage baseline (`>= 85%` core backend services + `100%` endpoint RBAC/RLS tests)
+- **Background and purpose:** [TESTING_STRATEGY.md §10](../09-quality/TESTING_STRATEGY.md#L172) notes a proposed coverage baseline across core tenancy/billing/booking/inventory backend services and `100%` endpoint RBAC/RLS isolation coverage.
+- **Available options:**
+  1. Adopt `>= 85%` core backend service coverage + `100%` endpoint RBAC & RLS coverage check as blocking CI gates.
+  2. Set a lower/alternative threshold.
+- **Recommended option:** Option 1 (`>= 85%` core backend services + `100%` endpoint RBAC/RLS isolation coverage).
+- **Selected decision:** **`APPROVED` — Automated Coverage Quality Gate (`2026-11-27`):**
+  - Require **`>= 85%`** line/branch coverage across core backend service modules (`core`, `accounts`, `organizations`, `permissions`, `subscriptions`, `billing`, `documents`, `outbox`, `labops`, `researchops`, `industryops`) plus **`100%`** positive/negative RBAC & cross-tenant RLS test coverage across API endpoints before release readiness (`Phase 9`).
+- **Rationale:** Protects critical financial, booking concurrency, stock ledger, and multi-tenant isolation invariants without mandating coverage padding on Django boilerplate (`migrations`, `apps.py`).
+- **Approval authority:** Product Owner + Tech Lead *(Approved under 2026-11-27 authorization)*
+- **Documents affected:** [TESTING_STRATEGY.md](../09-quality/TESTING_STRATEGY.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-15-01`), [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md)
+- **Implementation dependencies:** Configures `pytest-cov` in `PHASE-0` CI workflow; `PRC-15-01` unblocks from `BLOCKED` to `NOT STARTED` (awaiting full module coverage in `Phase 9`).
+- **Status:** `APPROVED`
+- **Approval date:** `2026-11-27`
+- **Notes:** Phase 0 bootstraps `pytest-cov` reporting; actual `>= 85%` enforcement applies cleanly to implemented core services as phases build.
+
+---
+
+## 5. Section 3 — Security Decisions (`GOV-015` – `GOV-019`)
+
+### `GOV-015` — Five Proposed RBAC Permissions *(Security Review Required)*
+- **Decision ID:** `GOV-015`
+- **Decision title:** Approve five proposed read/triage RBAC permissions (`organization.users.view`, `labops.maintenance.view`, `labops.calibration.view`, `labops.bookings.view`, `platform.support.manage`)
+- **Background and purpose:** [API_SPECIFICATION.md §10](../05-api/API_SPECIFICATION.md) flagged 5 permission keys not yet in [AUTHENTICATION_AUTHORIZATION.md §30](../03-security/AUTHENTICATION_AUTHORIZATION.md) to enforce least-privilege read/write separation for `auditor`/`read_only_user` and isolate platform support triage.
+- **Available options:**
+  1. Approve all 5 proposed permissions (`organization.users.view`, `labops.maintenance.view`, `labops.calibration.view`, `labops.bookings.view`, `platform.support.manage`) and merge into `AUTHENTICATION_AUTHORIZATION.md §30` prior to Phase 2 RBAC seeding.
+  2. Reject/defer separate `.view` keys and map `GET` access through existing broader keys.
+- **Recommended option:** Option 1 (`PROPOSED — VALIDATION REQUIRED` by Security Owner). **Confirmation Needed:** Security Owner sign-off on role mapping for all 5 keys prior to Phase 2 `permissions` fixture seeding (`PRC-05-01`).
+- **Selected decision:** *Pending Security Owner sign-off (staged strictly in proposed register until approved)*
+- **Rationale:** Least-privilege separation prevents read-only roles from inheriting write/request capabilities (`labops.bookings.request`, `organization.users.invite`); independent Phase 0–1 foundations proceed safely.
+- **Approval authority:** Security Owner *(Specialist Review Mandatory)*
+- **Documents affected:** [API_SPECIFICATION.md](../05-api/API_SPECIFICATION.md) (`§10`), [AUTHENTICATION_AUTHORIZATION.md](../03-security/AUTHENTICATION_AUTHORIZATION.md) (`§30`), [ACCEPTANCE_CRITERIA.md](../09-quality/ACCEPTANCE_CRITERIA.md)
+- **Implementation dependencies:** Blocks locking `PHASE-2` permission catalog seed fixtures (`US-AUT-04`, `PRC-05-01`); zero impact on `PHASE-0`.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Proposed Recommendation (Security Review)`. Do not claim Security approval prior to sign-off.
+
+---
+
+### `GOV-016` — Access-Token Lifetime (`15-Minute` Proposed Default)
+- **Decision ID:** `GOV-016`
+- **Decision title:** Approve `15-minute` Access JWT lifetime (`AUTH_ACCESS_TOKEN_TTL_MINUTES`)
+- **Background and purpose:** Balances window of exposure if an `HttpOnly` access token were compromised vs. silent refresh frequency across `POST /api/v1/auth/refresh/` (`ADR-004`, [AUTHENTICATION_AUTHORIZATION.md §4](../03-security/AUTHENTICATION_AUTHORIZATION.md)).
+- **Available options:**
+  1. **`15 minutes`** configurable default via `AUTH_ACCESS_TOKEN_TTL_MINUTES` (`PROPOSED — VALIDATION REQUIRED`).
+  2. Shorter (`5–10 minutes`) or longer (`30–60 minutes`) per Security Owner threat/risk review.
+- **Recommended option:** Implement `AUTH_ACCESS_TOKEN_TTL_MINUTES` strictly as a validated environment variable (`5..60`, provisional default `15` — **`PROPOSED — VALIDATION REQUIRED`**). **Confirmation Needed:** Security Owner / independent security review sign-off on TTL ceiling before `Phase 2` lock (`PRC-05-01`).
+- **Selected decision:** *Pending Security Owner sign-off — configurable env parameter built without hardcoding*
+- **Rationale:** Limits credential-exposure window alongside instant `permission_version` / Redis session revocation checks (`ADR-004`), while keeping Security Owner sign-off authoritative.
+- **Approval authority:** Security Owner *(Specialist Review Mandatory)*
+- **Documents affected:** [AUTHENTICATION_AUTHORIZATION.md](../03-security/AUTHENTICATION_AUTHORIZATION.md), [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR-004`), [SECURITY_SPECIFICATION.md](../03-security/SECURITY_SPECIFICATION.md), [ENVIRONMENT_CONFIGURATION.md](../10-deployment/ENVIRONMENT_CONFIGURATION.md)
+- **Implementation dependencies:** `PHASE-0` includes validated env setting (`AUTH_ACCESS_TOKEN_TTL_MINUTES=15` dev default); `PHASE-2` / `PHASE-9` security lock (`PRC-05-01`) awaits Security Owner approval.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Proposed Recommendation (Security Review)`.
+
+---
+
+### `GOV-017` — Refresh-Token Lifetime (`7-Day` Proposed Default)
+- **Decision ID:** `GOV-017`
+- **Decision title:** Approve `7-day` rotating Refresh token lifetime (`AUTH_REFRESH_TOKEN_TTL_DAYS`)
+- **Background and purpose:** Governs session idle/rolling expiry in `user_sessions` alongside single-use rotation & reuse family revocation (`ADR-004`, [AUTHENTICATION_AUTHORIZATION.md §5](../03-security/AUTHENTICATION_AUTHORIZATION.md)).
+- **Available options:**
+  1. **`7 days`** configurable default via `AUTH_REFRESH_TOKEN_TTL_DAYS` (`1..30` range, `PROPOSED — VALIDATION REQUIRED`).
+  2. Stricter cap (`1–3 days`, or shorter TTL for `platform_super_admin` sessions).
+- **Recommended option:** Implement `AUTH_REFRESH_TOKEN_TTL_DAYS` strictly as a validated env setting (`1..30`, provisional default `7` — **`PROPOSED — VALIDATION REQUIRED`**). **Confirmation Needed:** Security Owner sign-off (including any stricter SLA for `platform_super_admin`).
+- **Selected decision:** *Pending Security Owner sign-off — configurable env parameter built without hardcoding*
+- **Rationale:** Practical staff session continuity paired with mandatory refresh token-family reuse revocation; final timeout policy requires Security sign-off.
+- **Approval authority:** Security Owner *(Specialist Review Mandatory)*
+- **Documents affected:** [AUTHENTICATION_AUTHORIZATION.md](../03-security/AUTHENTICATION_AUTHORIZATION.md), [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR-004`), [ENVIRONMENT_CONFIGURATION.md](../10-deployment/ENVIRONMENT_CONFIGURATION.md)
+- **Implementation dependencies:** `PHASE-0` validated env setting (`AUTH_REFRESH_TOKEN_TTL_DAYS=7` dev default); `PHASE-2` / `PHASE-9` (`PRC-05-01`) awaits Security Owner approval.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Proposed Recommendation (Security Review)`.
+
+---
+
+### `GOV-018` — API Rate Limits *(Security Review Required)*
+- **Decision ID:** `GOV-018`
+- **Decision title:** Approve proposed API rate limits (`SECURITY_SPECIFICATION.md §12`)
+- **Background and purpose:** Protects auth, MFA, password reset, QR lookups, S3 presigning/bulk imports, and general API endpoints against brute-force and abuse ([SECURITY_SPECIFICATION.md §12](../03-security/SECURITY_SPECIFICATION.md)).
+- **Available options:**
+  1. Approve documented proposed thresholds (`login`/`mfa`: strictly `5 attempts / 5 min` reconciling `AUTH §10` with `SEC §12`; `password-reset`: `3 / 15 min`; `QR lookup`: `60 / min`; `presign & import`: `20 / min`; `general API`: `300 / min`, **`PROPOSED — VALIDATION REQUIRED`**).
+  2. Tune NAT-aware thresholds following pilot college traffic profiling.
+- **Recommended option:** Recommend Option 1 (`5 / 5 min` login & MFA, `3 / 15 min` reset, `60 / min` QR, `20 / min` presign/import, `300 / min` general API) parameterized in config/DRF throttle settings, pending Security Owner + campus NAT review. **Confirmation Needed:** Security Owner sign-off on exact brute-force windows and shared institutional Wi-Fi/NAT exemptions (`PRC-05-01`, `PRC-06-01`).
+- **Selected decision:** *Pending Security Owner sign-off*
+- **Rationale:** Balances credential stuffing protection against shared campus public NAT IPs; parameters stay configurable via settings.
+- **Approval authority:** Security Owner *(Specialist Review Mandatory)*
+- **Documents affected:** [SECURITY_SPECIFICATION.md](../03-security/SECURITY_SPECIFICATION.md), [AUTHENTICATION_AUTHORIZATION.md](../03-security/AUTHENTICATION_AUTHORIZATION.md), [TESTING_STRATEGY.md](../09-quality/TESTING_STRATEGY.md)
+- **Implementation dependencies:** `PHASE-2` auth throttling, `PHASE-3` presign throttling, `PHASE-9` verification (`US-SEC-01`, `PRC-05-01`); zero blocker for `PHASE-0`.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Proposed Recommendation (Security Review)`. Resolves `SEC §12` (`5–10`) vs `AUTH §10` (`5`) toward strict `5 / 5m` recommendation awaiting Security approval.
+
+---
+
+### `GOV-019` — ClamAV Malware Scanning Enforcement *(Security Review Required)*
+- **Decision ID:** `GOV-019`
+- **Decision title:** Decide ClamAV malware scanning enforcement (`CLEAN` mandatory vs. `SKIPPED` deferred) for pilot launch
+- **Background and purpose:** Two-step presigned uploads perform extension/MIME checks and magic-byte verification cleanly, and optionally run async ClamAV scanning (`file_records.scan_status`: `CLEAN` vs `QUARANTINED` vs `SKIPPED` when daemon deferred — [SECURITY_SPECIFICATION.md §17](../03-security/SECURITY_SPECIFICATION.md), [ENVIRONMENT_CONFIGURATION.md §1.4](../10-deployment/ENVIRONMENT_CONFIGURATION.md)).
+- **Available options:**
+  1. Enable ClamAV sidecar/service from Pilot launch (`MALWARE_SCAN_ENABLED = True`, requiring `CLEAN` before `/download-url/`).
+  2. Defer ClamAV daemon for early Pilot (`MALWARE_SCAN_ENABLED = False`, tracking `scan_status = 'SKIPPED'` explicitly without claiming malware immunity, activating ClamAV for general launch).
+- **Recommended option:** Keep `MALWARE_SCAN_ENABLED` strictly toggleable (`False` local/dev baseline, **`True` recommended in production** per `ENV_CONFIG §1.4`), enforcing extension/MIME/magic-byte validation on all uploads cleanly regardless of AV choice. **Confirmation Needed:** Security Owner risk acceptance decision for Pilot launch (`PRC-06-02`).
+- **Selected decision:** *Pending Security Owner sign-off*
+- **Rationale:** Infrastructure RAM budget vs. malware exposure tolerance for pilot uploads requires explicit Security Owner risk sign-off (`PRC-06-02`).
+- **Approval authority:** Security Owner *(Specialist Review Mandatory)*
+- **Documents affected:** [SECURITY_SPECIFICATION.md](../03-security/SECURITY_SPECIFICATION.md), [ENVIRONMENT_CONFIGURATION.md](../10-deployment/ENVIRONMENT_CONFIGURATION.md), [DEPLOYMENT_ARCHITECTURE.md](../10-deployment/DEPLOYMENT_ARCHITECTURE.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-06-02`)
+- **Implementation dependencies:** `PHASE-0` includes `MALWARE_SCAN_ENABLED` config flag (`False` local dev default); `PHASE-3` document worker implements explicit `SKIPPED` vs `CLEAN`/`QUARANTINED` path; `PHASE-9`/`PHASE-10` blocked on Security sign-off (`PRC-06-02`).
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Proposed Recommendation (Security Review)`.
+
+---
+
+## 6. Section 4 — Legal, Privacy & Compliance Decisions (`GOV-020` – `GOV-025`)
+
+*(All six items in this section live in [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md) marked **`Legal Draft Required`** / **`REQUIRES LEGAL REVIEW`** — Governance Rule 2 mandates qualified Indian legal counsel review before external onboarding or commercial launch.)*
+
+### `GOV-020` — Approve Privacy Policy *(Legal Review Required)*
+- **Decision ID:** `GOV-020`
+- **Decision title:** Draft and approve LabOps Privacy Policy (India DPDP Act 2023 / Rules 2025 aligned)
+- **Background and purpose:** Must disclose LabOps & Grievance Officer identity, personal data categories, collection purposes, retention defaults, subprocessors, Data Principal rights, and strictly necessary auth/CSRF cookie usage ([DATA_PRIVACY.md §18](../03-security/DATA_PRIVACY.md)).
+- **Available options:**
+  1. Commission Indian legal counsel draft aligned to `DATA_PRIVACY.md §18` requirements *(binding legal text cannot be generated by engineering)*.
+- **Recommended option:** Keep DPDP privacy controls (`DATA_PRIVACY.md §18` disclosure points, strictly necessary cookies only, `data_exports` + erasure/anonymization support) wired as engineering baselines, and obtain qualified Indian legal counsel drafting & approval prior to external pilot onboarding (`Phase 10`, `PRC-06-03`). **Confirmation Needed:** Signed Legal Counsel Privacy Policy + appointed Grievance Officer details.
+- **Selected decision:** *Pending Indian Legal Counsel review — non-blocked engineering continues cleanly*
+- **Rationale:** Regulatory compliance under DPDP Act 2023 / Rules 2025 requires external legal counsel sign-off (`DATA_PRIVACY.md` Disclaimer).
+- **Approval authority:** Legal *(Specialist Review Mandatory)*
+- **Documents affected:** [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md), [PILOT_ROLLOUT_PLAN.md](./PILOT_ROLLOUT_PLAN.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-06-03`)
+- **Implementation dependencies:** `PHASE-10` external pilot onboarding & public legal footer (`PRC-06-03`, `US-SEC-02`); zero blocker on `PHASE-0`–`PHASE-9`.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Proposed Baseline (Legal Review Required)`.
+
+---
+
+### `GOV-021` — Approve Terms of Service *(Legal Review Required)*
+- **Decision ID:** `GOV-021`
+- **Decision title:** Draft and approve LabOps Institutional Terms of Service
+- **Background and purpose:** Must govern annual all-in-one hybrid subscriptions (`GOV-001`–`GOV-006`), institutional data ownership, acceptable use, explicit non-certification disclaimer, limitation of liability, renewal/restricted-grace/termination mechanics, and Indian governing law ([DATA_PRIVACY.md §19](../03-security/DATA_PRIVACY.md)).
+- **Available options:**
+  1. Commission Indian legal counsel draft incorporating approved commercial framework (`GOV-001`–`GOV-006`) and `DATA_PRIVACY.md §19`.
+- **Recommended option:** Commission qualified Indian legal counsel draft aligned to approved `GOV-001`–`GOV-006` terms (hybrid tiers, tax-exclusive display, 15-day restricted grace) plus unresolved post-grace/suspension policy (`GOV-005`) once settled prior to `Phase 10` commercial onboarding (`PRC-06-03`). **Confirmation Needed:** Signed institutional ToS template approved by Legal Counsel.
+- **Selected decision:** *Pending Indian Legal Counsel review*
+- **Rationale:** Contractual liability caps and non-certification disclaimers require qualified legal drafting before pilot or paid agreements execute.
+- **Approval authority:** Legal *(Specialist Review Mandatory)*
+- **Documents affected:** [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md), [PILOT_ROLLOUT_PLAN.md](./PILOT_ROLLOUT_PLAN.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-06-03`)
+- **Implementation dependencies:** `PHASE-10` pilot charter & paid onboarding (`PRC-06-03`); non-blocking for `PHASE-0`–`PHASE-9`.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Proposed Baseline (Legal Review Required)`.
+
+---
+
+### `GOV-022` — Approve Institutional Data Processing Agreement (DPA) *(Legal Review Required)*
+- **Decision ID:** `GOV-022`
+- **Decision title:** Draft and approve B2B institutional Data Processing Agreement (DPA)
+- **Background and purpose:** Establishes contractual roles (**Data Fiduciary** Institution vs **Data Processor** LabOps, plus direct B2B buyer account boundary), processing only on institutional instructions (`tenant_context`), security safeguards, subprocessor flow-down, breach cooperation, and end-of-contract archival/deletion ([DATA_PRIVACY.md Matrix & §20](../03-security/DATA_PRIVACY.md)).
+- **Available options:**
+  1. Commission B2B institutional DPA schedule reviewed by Indian counsel under DPDP Act 2023 / Rules 2025.
+- **Recommended option:** Prepare technical security & deletion schedules (`SECURITY_SPECIFICATION.md`, `DATA_PRIVACY.md §9–15`) for Indian legal counsel to formalize the B2B DPA prior to ingesting real institutional pilot data (`Phase 10`, `PRC-06-03`). **Confirmation Needed:** Signed Legal Counsel institutional DPA.
+- **Selected decision:** *Pending Indian Legal Counsel review*
+- **Rationale:** College/university procurement requires legally verified Data Fiduciary vs. Processor boundaries.
+- **Approval authority:** Legal *(Specialist Review Mandatory)*
+- **Documents affected:** [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md), [PILOT_ROLLOUT_PLAN.md](./PILOT_ROLLOUT_PLAN.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-06-03`)
+- **Implementation dependencies:** `PHASE-10` real institutional pilot data migration (`PRC-06-03`); non-blocking for `PHASE-0`–`PHASE-9`.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Proposed Baseline (Legal Review Required)`.
+
+---
+
+### `GOV-023` — Approve Subprocessor Agreements & Register *(Legal Review Required)*
+- **Decision ID:** `GOV-023`
+- **Decision title:** Execute DPAs and approve contractual Subprocessor Register
+- **Background and purpose:** LabOps relies on external infrastructure subprocessors (managed cloud compute/PG/Redis/S3 host, transactional email provider, monitoring/Sentry — [DATA_PRIVACY.md §17](../03-security/DATA_PRIVACY.md)). Must verify DPAs, encryption, and India-region data residency guarantees per selected vendor (`GOV-026`–`GOV-029`).
+- **Available options:**
+  1. Review and execute DPAs for each contracted vendor (`GOV-026`–`GOV-029`) and publish the Subprocessor Register.
+- **Recommended option:** Enforce strict India residency & provider-neutral abstraction during engineering builds (`GOV-026`–`GOV-029`), and require Legal Counsel review & execution of vendor DPAs before deploying non-synthetic institutional data (`Phase 10`, `PRC-06-03`, `PRC-17-01`). **Confirmation Needed:** Executed vendor DPAs + Legal-approved Subprocessor Register.
+- **Selected decision:** *Pending Indian Legal Counsel review & concrete vendor contracting (`GOV-026`–`GOV-029`)*
+- **Rationale:** Contractual subprocessor authorization requires concrete vendor agreements verified by counsel.
+- **Approval authority:** Legal *(Specialist Review Mandatory)*
+- **Documents affected:** [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md) (`§17`), [DEPLOYMENT_ARCHITECTURE.md](../10-deployment/DEPLOYMENT_ARCHITECTURE.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md)
+- **Implementation dependencies:** Downstream of `GOV-026`–`GOV-029`; blocks `PHASE-10` production launch (`PRC-06-03`, `PRC-17-01`); zero blocker on `PHASE-0`–`PHASE-8`.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Proposed Baseline (Legal Review Required)`.
+
+---
+
+### `GOV-024` — Approve Student Data & Minor-Consent (`<18`) Provisions *(Legal Review Required)*
+- **Decision ID:** `GOV-024`
+- **Decision title:** Approve student participant PII scope and verifiable parental/guardian minor-consent (`<18`) contractual clauses
+- **Background and purpose:** Polytechnic and first-year college students enrolled in `student_profiles` (project teams, internships) may be under 18 years old. `DATA_PRIVACY.md` minimizes `student_profiles` (no Aadhaar/DOB/bank/address/medical data, zero student logins) while flagging DPDP minor-consent duties under Institutional Data Fiduciary obligations ([DATA_PRIVACY.md Matrix & §2](../03-security/DATA_PRIVACY.md)).
+- **Available options:**
+  1. Contractual institutional warranty inside Terms/DPA confirming the institution (Data Fiduciary) obtains required guardian notices/consents before entering minor student records, paired with minimized `student_profiles`.
+  2. Additional product age-gating or institution attestation UI step per Legal specification.
+- **Recommended option:** Keep `student_profiles` strictly PII-minimized and login-free (`ADR-003`), while obtaining Indian Legal Counsel validation on institutional warranty/attestation clauses before onboarding polytechnics or `<18` cohorts (`Phase 10`, `PRC-06-03`). **Confirmation Needed:** Legal Counsel written determination on DPDP `<18` parental consent rules & any required attestation UI workflow.
+- **Selected decision:** *Pending Indian Legal Counsel review*
+- **Rationale:** Eliminates unnecessary sensitive PII storage in MVP while ensuring legal accountability aligns with DPDP Rules 2025.
+- **Approval authority:** Legal *(Specialist Review Mandatory)*
+- **Documents affected:** [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md), [RESEARCHOPS_SPECIFICATION.md](../04-modules/RESEARCHOPS_SPECIFICATION.md), [PILOT_ROLLOUT_PLAN.md](./PILOT_ROLLOUT_PLAN.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md)
+- **Implementation dependencies:** `PHASE-10` polytechnic/first-year pilot data migration (`PRC-06-03`, `US-RES-01`); zero impact on `PHASE-0`.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Proposed Baseline (Legal Review Required)`.
+
+---
+
+### `GOV-025` — Approve Breach-Notification SLAs *(Legal + Security Review Required)*
+- **Decision ID:** `GOV-025`
+- **Decision title:** Approve DPDP security-incident & personal data breach notification SLAs and notice templates
+- **Background and purpose:** [DATA_PRIVACY.md §16](../03-security/DATA_PRIVACY.md) and [BACKUP_DISASTER_RECOVERY.md §5, §9](../10-deployment/BACKUP_DISASTER_RECOVERY.md) define engineering triage and internal `SEV-1` escalation targets (`<= 15 min` proposed target), while statutory DPB / Data Principal / Fiduciary notification SLAs require Legal + Security confirmation.
+- **Available options:**
+  1. Confirm internal detection-to-Fiduciary notification SLA and standardized breach notice format per DPDP Rules 2025.
+- **Recommended option:** Wire internal SRE incident triage runbooks, immutable audit trails, and `SEV-1` paging cleanly (`BACKUP_DISASTER_RECOVERY.md §5, §9`), and obtain joint Legal + Security sign-off on binding contractual & DPDP notification SLAs before external launch (`Phase 10`, `PRC-06-03`). **Confirmation Needed:** Joint Legal + Security approval of statutory notification windows and notice templates.
+- **Selected decision:** *Pending Legal + Security joint determination*
+- **Rationale:** Contractual breach SLAs carry regulatory consequences and must not be fabricated by engineering.
+- **Approval authority:** Legal + Security *(Specialist Review Mandatory)*
+- **Documents affected:** [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md) (`§16`), [BACKUP_DISASTER_RECOVERY.md](../10-deployment/BACKUP_DISASTER_RECOVERY.md) (`§5, §9`), [RELEASE_MANAGEMENT.md](./RELEASE_MANAGEMENT.md) (`§7`)
+- **Implementation dependencies:** `PHASE-10` incident runbooks & DPA schedules (`PRC-06-03`, `PRC-20-01`); zero blocker on `PHASE-0`–`PHASE-8`.
+- **Status:** `PENDING SPECIALIST REVIEW`
+- **Approval date:** *Pending*
+- **Notes:** Spec Baseline: `Proposed Baseline (Legal + Security Review)`.
+
+---
+
+## 7. Section 5 — Infrastructure & Engineering Decisions (`GOV-026` – `GOV-035`)
+
+### `GOV-026` — Cloud / PaaS Provider *(Architecture Approved; Vendor Procurement Pending)*
+- **Decision ID:** `GOV-026`
+- **Decision title:** Select managed cloud hosting pattern and approve cloud vendor procurement
+- **Background and purpose:** [Master PRD Sec 19.3](../labops-master-prd-architecture.md#L1731) prohibits sleeping/ephemeral free tiers lacking PITR and persistence guarantees. [DEPLOYMENT_ARCHITECTURE.md §4](../10-deployment/DEPLOYMENT_ARCHITECTURE.md) contrasts Option A (Managed Cloud Containers + Managed PG/Redis/S3), Option B (Developer PaaS), and Option C (Managed Kubernetes).
+- **Available options:** *(per `DEPLOYMENT_ARCHITECTURE.md §4`)*
+  1. **Option A — Managed Cloud Containers + Managed PG 16 / Redis / S3 in India Region** *(Recommended P0 pattern)*.
+  2. **Option B — Developer PaaS + Managed PG/Redis + S3** *(requires verifying private VPC, PgBouncer, and non-`BYPASSRLS` role support)*.
+  3. **Option C — Managed Kubernetes (EKS/GKE)** *(unnecessary operational overhead for MVP)*.
+- **Recommended option:** Adopt **Option A** architecture pattern (`Managed Cloud Containers + Managed PostgreSQL 16 w/ btree_gist, PITR & non-BYPASSRLS roles + Managed TLS Redis + Private S3-compatible bucket`); reference commercial vendor (`AWS`, `PROPOSED — VALIDATION REQUIRED`) remains open pending pre-Phase-9 cost approval & `GOV-023` Legal DPA review.
+- **Selected decision:** **`PARTIAL APPROVAL` *(Architecture Pattern Adopted `2026-11-27`; Concrete Vendor Selection Preserved `PENDING`)*:**
+  - **Adopted Pattern (`2026-11-27`):** **Option A** containerized modular monolith + Managed PG 16 + Managed Redis + Private S3; keep codebase 100% vendor-neutral (`ENVIRONMENT_CONFIGURATION.md` uses standard `DATABASE_*`, `REDIS_URL`, `S3_*` settings; local dev uses Dockerized PG 16 + Redis + MinIO).
+  - **Preserved Pending Item (`PROPOSED — VALIDATION REQUIRED`):** Exact commercial vendor selection/account purchase (e.g., `AWS` vs alternative India-region managed cloud) requires budget comparison and `GOV-023` Legal DPA execution before `Phase 9` staging / `Phase 10` provisioning.
+- **Rationale:** Rejects overengineered K8s (`Option C`) and fragile free PaaS (`Master PRD Sec 19.3`), guarantees full PostgreSQL non-`BYPASSRLS` + `btree_gist` compatibility, and keeps Phase 0–8 vendor-agnostic without fabricating commercial procurement commitments.
+- **Approval authority:** Product Owner + Tech Lead *(Pattern authorized `2026-11-27`; vendor contract pending)*
+- **Documents affected:** [DEPLOYMENT_ARCHITECTURE.md](../10-deployment/DEPLOYMENT_ARCHITECTURE.md), [ENVIRONMENT_CONFIGURATION.md](../10-deployment/ENVIRONMENT_CONFIGURATION.md), [BACKUP_DISASTER_RECOVERY.md](../10-deployment/BACKUP_DISASTER_RECOVERY.md), [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md) (`GOV-023`), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-17-01`)
+- **Implementation dependencies:** `PHASE-0` local dev container parity (`postgres:16`, `redis:7`, `minio`); concrete cloud contract & `GOV-023` DPA remain required before `PHASE-9` staging / `PHASE-10` production (`PRC-17-01` stays `BLOCKED`).
+- **Status:** `PENDING`
+- **Approval date:** *Partial architecture adoption `2026-11-27`; commercial vendor contract pending*
+- **Notes:** Spec Baseline: `Partial PO Approval (Vendor Procurement Pending)`. Code stays provider-neutral (`RELEASE_MANAGEMENT.md`).
+
+---
+
+### `GOV-027` — India Deployment Region and Availability Zones *(Policy Approved; Exact Zone Pending Vendor)*
+- **Decision ID:** `GOV-027`
+- **Decision title:** Select primary India deployment region, Multi-AZ availability zones, and optional secondary DR India zone
+- **Background and purpose:** [Master PRD Sec 24](../labops-master-prd-architecture.md#L1907) & [DEPLOYMENT_ARCHITECTURE.md §1, §4](../10-deployment/DEPLOYMENT_ARCHITECTURE.md) prioritize India cloud regions for institutional latency, DPDP posture, and cross-region backup copy feasibility ([BACKUP_DISASTER_RECOVERY.md §2–3](../10-deployment/BACKUP_DISASTER_RECOVERY.md)).
+- **Available options:**
+  1. Primary India-located Multi-AZ region (exact provider zone ID dependent on `GOV-026`, e.g., Mumbai `ap-south-1` `PROPOSED — VALIDATION REQUIRED`) + optional secondary Indian region DB snapshot / S3 replication zone.
+- **Recommended option:** Mandate **India-only data residency** with Multi-AZ HA primary + secondary Indian zone cross-region backup replication; finalize exact cloud region IDs alongside `GOV-026` vendor selection (`PROPOSED — VALIDATION REQUIRED`).
+- **Selected decision:** **`PARTIAL APPROVAL` *(India-Only Multi-AZ Residency Policy Adopted `2026-11-27`; Exact Region IDs `PENDING` `GOV-026`)*:**
+  - Require production PostgreSQL, Redis, and S3 object storage (`BlockAllPublicAccess = True`) strictly inside an Indian cloud region with Multi-AZ failover (`DEPLOYMENT_ARCHITECTURE.md §1`).
+  - Final region identifiers (`ap-south-1` / secondary Indian DR zone, `PROPOSED — VALIDATION REQUIRED`) lock once `GOV-026` commercial provider is contracted.
+- **Rationale:** Locks DPDP India data-residency architecture cleanly without locking a specific cloud vendor's zone SKU before procurement.
+- **Approval authority:** Infrastructure Owner / Product Owner *(Residency policy `2026-11-27`; exact zone pending `GOV-026`)*
+- **Documents affected:** [DEPLOYMENT_ARCHITECTURE.md](../10-deployment/DEPLOYMENT_ARCHITECTURE.md), [ENVIRONMENT_CONFIGURATION.md](../10-deployment/ENVIRONMENT_CONFIGURATION.md) (`S3_REGION`), [BACKUP_DISASTER_RECOVERY.md](../10-deployment/BACKUP_DISASTER_RECOVERY.md)
+- **Implementation dependencies:** Dependent on `GOV-026`; blocks `PHASE-9` staging cloud provisioning & `PHASE-10` (`PRC-17-01`); zero impact on `PHASE-0`–`PHASE-8`.
+- **Status:** `PENDING`
+- **Approval date:** *Partial policy adoption `2026-11-27`; exact region ID pending `GOV-026`*
+- **Notes:** Spec Baseline: `Partial Approval (Region ID Pending Vendor)`.
+
+---
+
+### `GOV-028` — Transactional Email Provider *(Abstraction Approved; Vendor Selection Pending)*
+- **Decision ID:** `GOV-028`
+- **Decision title:** Select transactional email (SMTP / API) provider
+- **Background and purpose:** Delivers invite tokens (`/accept-invite`), password resets (`30m` tokens), MFA alerts, billing invoices, and scheduled Celery `notifications` alerts with proper `SPF` / `DKIM` / `DMARC` reputation ([DEPLOYMENT_ARCHITECTURE.md §3](../10-deployment/DEPLOYMENT_ARCHITECTURE.md), [NOTIFICATION_SPECIFICATION.md](../06-business/NOTIFICATION_SPECIFICATION.md)).
+- **Available options:**
+  1. Provider-neutral Django `EMAIL_BACKEND` abstraction over managed SMTP/API transactional vendor supporting dedicated `SPF`/`DKIM`/`DMARC`, bounce tracking, and DPDP DPA (`GOV-023`) (`e.g., India-region SES / Postmark / Resend` evaluated prior to Phase 9 — **`PROPOSED — VALIDATION REQUIRED`**).
+- **Recommended option:** Implement provider-neutral Django `EMAIL_BACKEND` + console/Mailpit local dev backend cleanly in Phase 0–3, and finalize specific paid SMTP/API vendor alongside `GOV-023` Legal DPA before Phase 9 staging verification.
+- **Selected decision:** **`PARTIAL APPROVAL` *(Provider-Neutral Email Architecture Adopted `2026-11-27`; Vendor Selection `PENDING`)*:**
+  - **Adopted (`2026-11-27`):** Standard Django `EMAIL_*` SMTP/API config + Celery `notifications` queue; `SPF`/`DKIM`/`DMARC` mandatory prior to external mail; local dev uses console/local SMTP catcher (`ENVIRONMENT_CONFIGURATION.md`).
+  - **Preserved Pending (`PROPOSED — VALIDATION REQUIRED`):** Specific commercial email vendor selection and `GOV-023` Legal DPA execution before `Phase 9`/`10`.
+- **Rationale:** Zero code lock-in across transactional providers while preventing unvetted email vendor contracts before launch.
+- **Approval authority:** Tech Lead *(Architecture `2026-11-27`; vendor contract + `GOV-023` DPA pending)*
+- **Documents affected:** [DEPLOYMENT_ARCHITECTURE.md](../10-deployment/DEPLOYMENT_ARCHITECTURE.md), [ENVIRONMENT_CONFIGURATION.md](../10-deployment/ENVIRONMENT_CONFIGURATION.md) (`EMAIL_*`), [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md) (`GOV-023`)
+- **Implementation dependencies:** `PHASE-9` staging deliverability verification, `PHASE-10` production onboarding (`PRC-17-01`); zero blocker on `PHASE-0`–`PHASE-8`.
+- **Status:** `PENDING`
+- **Approval date:** *Partial architecture adoption `2026-11-27`; vendor selection pending*
+- **Notes:** Spec Baseline: `Partial Approval (Vendor Selection Pending)`.
+
+---
+
+### `GOV-029` — Monitoring and APM Provider *(Telemetry Pattern Approved; Commercial Plan Pending)*
+- **Decision ID:** `GOV-029`
+- **Decision title:** Select error tracking, uptime probing, structured log aggregation, and APM provider
+- **Background and purpose:** Docs specify Sentry-style PII-scrubbed error tracking (`send_default_pii = False`), centralized JSON log correlation (`X-Request-ID`), and `/health/live/` + `/health/ready/` uptime probes ([DEPLOYMENT_ARCHITECTURE.md §3](../10-deployment/DEPLOYMENT_ARCHITECTURE.md), [ENVIRONMENT_CONFIGURATION.md §1.4](../10-deployment/ENVIRONMENT_CONFIGURATION.md)).
+- **Available options:**
+  1. Managed Sentry SDK (`send_default_pii = False`, scrubbed headers/cookies) + stdout structured JSON logs + external `/health/live/` & `/health/ready/` uptime probing (`commercial vendor tier & data residency / GOV-023 DPA evaluation pending`).
+  2. Self-hosted error/OpenTelemetry stack.
+- **Recommended option:** Adopt Option 1 technical instrumentation pattern (`Sentry SDK` gated cleanly on optional `SENTRY_DSN` + stdout structured JSON logging + `/health/live/` & `/health/ready/`), preserving Sentry SaaS commercial plan selection & `GOV-023` Legal DPA review as **`PROPOSED — VALIDATION REQUIRED`** until Phase 9.
+- **Selected decision:** **`PARTIAL APPROVAL` *(Observability Architecture Adopted `2026-11-27`; Commercial Plan & DPA `PENDING`)*:**
+  - **Adopted (`2026-11-27`):** `SENTRY_DSN` optional hook (`send_default_pii = False`, redacted headers/tokens), structured stdout JSON logs correlated by `X-Request-ID`, and unauthenticated non-sensitive `/health/live/` + `/health/ready/` probes built from `PHASE-0`.
+  - **Preserved Pending (`PROPOSED — VALIDATION REQUIRED`):** Commercial Sentry plan / hosting region selection and `GOV-023` Legal DPA execution before `Phase 9`/`10`.
+- **Rationale:** Aligns directly with `Master PRD Sec 8.2` & `ENV_CONFIG`, builds safely with empty `SENTRY_DSN` locally in Phase 0, and defers paid SaaS commitments + subprocessor DPAs honestly.
+- **Approval authority:** Tech Lead *(Instrumentation `2026-11-27`; commercial plan + `GOV-023` DPA pending)*
+- **Documents affected:** [DEPLOYMENT_ARCHITECTURE.md](../10-deployment/DEPLOYMENT_ARCHITECTURE.md), [ENVIRONMENT_CONFIGURATION.md](../10-deployment/ENVIRONMENT_CONFIGURATION.md), [BACKUP_DISASTER_RECOVERY.md](../10-deployment/BACKUP_DISASTER_RECOVERY.md) (`§9`), [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md) (`GOV-023`)
+- **Implementation dependencies:** `PHASE-0` health probes & structured JSON logger; `PHASE-9`/`PHASE-10` commercial APM subscription & DPA (`PRC-17-01`, `PRC-20-01`).
+- **Status:** `PENDING`
+- **Approval date:** *Partial instrumentation adoption `2026-11-27`; commercial plan & DPA pending*
+- **Notes:** Spec Baseline: `Partial Approval (Plan/DPA Pending)`.
+
+---
+
+### `GOV-030` — Production RPO and RTO Targets *(Engineering Targets Adopted; SLAs Pending Phase 9 DR Drills)*
+- **Decision ID:** `GOV-030`
+- **Decision title:** Approve continuous PITR architecture & internal DR drill targets (`RPO <= 5–15m` / `RTO <= 2–4h` `PROPOSED — VALIDATION REQUIRED`)
+- **Background and purpose:** [BACKUP_DISASTER_RECOVERY.md §1](../10-deployment/BACKUP_DISASTER_RECOVERY.md) defines initial recovery targets requiring cloud vendor parity and empirical restore drill timing before any customer SLA commitment can exist.
+- **Available options:**
+  1. Adopt continuous WAL PITR + S3 versioning + mandatory pre-launch/monthly DR restore drills (`§8`) targeting internal engineering objectives of PostgreSQL RPO `<= 5–15 minutes`, platform RTO `<= 2–4 hours`, S3 RPO near-zero / RTO `<= 2 hours` (**strictly `PROPOSED — VALIDATION REQUIRED`, not contractual SLA guarantees**).
+  2. Adjust numeric recovery commitments after Phase 9 staging DR drills and `GOV-026` infra tier pricing review.
+- **Recommended option:** Option 1 — implement WAL PITR + versioned S3 + single-tenant recovery SOP cleanly without fabricating customer RPO/RTO SLA guarantees before measured Phase 9 DR drills (`PRC-19-01`, `PRC-19-02`).
+- **Selected decision:** **`PARTIAL APPROVAL` *(DR Mechanism & Internal Test Targets Adopted `2026-11-27`; SLA Commitments `PENDING` Phase 9 Verification)*:**
+  - **Adopted Mechanism (`2026-11-27`):** Continuous PostgreSQL WAL PITR + S3 Object Versioning + DB/S3 skew reconciliation + mandatory staging DR restore drill prior to launch and monthly thereafter.
+  - **Preserved Provisional Status (`PROPOSED — VALIDATION REQUIRED`):** RPO `<= 5–15 minutes` and RTO `<= 2–4 hours` (and S3 RTO `<= 2 hours`) are internal engineering drill targets **NOT guaranteed customer SLAs** until measured in `PHASE-9` Staging DR Drill (`PRC-19-02`) under contracted `GOV-026` infra (`PRC-19-01` stays `BLOCKED` until validated).
+- **Rationale:** Strictly complies with Governance Rule 3C prohibiting fabricated RPO/RTO guarantees before verified restore measurements exist.
+- **Approval authority:** Infrastructure Owner / Product Owner *(Mechanism `2026-11-27`; SLA guarantee pending Phase 9 drill)*
+- **Documents affected:** [BACKUP_DISASTER_RECOVERY.md](../10-deployment/BACKUP_DISASTER_RECOVERY.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-19-01`, `PRC-19-02`), [PILOT_ROLLOUT_PLAN.md](./PILOT_ROLLOUT_PLAN.md)
+- **Implementation dependencies:** `PHASE-9` DR restore drill measurement & `PHASE-10` SLA sign-off (`PRC-19-01`, `PRC-19-02`, `US-OPS-03`).
+- **Status:** `PENDING`
+- **Approval date:** *Partial DR mechanism adoption `2026-11-27`; SLA guarantees pending Phase 9 DR verification*
+- **Notes:** Spec Baseline: `Partial Approval (Phase 9 DR Drill Required)`. Zero RPO/RTO SLA guarantees claimed prior to empirical drill evidence.
+
+---
+
+### `GOV-031` — Backup Retention Windows *(Engineering Baseline Adopted; Vault & Legal Alignment Pending)*
+- **Decision ID:** `GOV-031`
+- **Decision title:** Approve automated database snapshot, WAL archive, monthly archival, and S3 object version retention windows
+- **Background and purpose:** [BACKUP_DISASTER_RECOVERY.md §1](../10-deployment/BACKUP_DISASTER_RECOVERY.md) proposes `30–35 days` daily snapshot + WAL PITR retention and `12 months` monthly archival snapshots, interacting with cloud vault costs (`GOV-026`) and DPDP erasure aging ([DATA_PRIVACY.md §14](../03-security/DATA_PRIVACY.md)).
+- **Available options:**
+  1. Adopt immutable off-app backup vault architecture targeting **`30–35 days`** rolling daily snapshots + WAL PITR and **`12 months`** monthly archival snapshots (`PROPOSED — VALIDATION REQUIRED`).
+  2. Adjust archival window once Legal (`GOV-020`/`GOV-022`) & CA (`GOV-008`) confirm statutory/DPDP limits and `GOV-026` pricing is known.
+- **Recommended option:** Option 1 — implement backup-isolation IAM rules (`labops_app` cannot mutate/delete backups) cleanly while keeping `30–35 days` / `12 months` labeled **`PROPOSED — VALIDATION REQUIRED`** until cloud vault sizing (`GOV-026`) and DPDP erasure aging review (`GOV-022`) conclude.
+- **Selected decision:** **`PARTIAL APPROVAL` *(Backup Isolation & Schedule Pattern Adopted `2026-11-27`; Final Windows `PENDING` Legal/Cost Alignment)*:**
+  - **Adopted (`2026-11-27`):** KMS-encrypted automated daily snapshots + continuous WAL + S3 versioning isolated from runtime web/worker IAM credentials (`BACKUP_DISASTER_RECOVERY.md §2`).
+  - **Preserved Provisional Status (`PROPOSED — VALIDATION REQUIRED`):** Specific `30–35 days` rolling & `12 months` monthly archive durations require pre-Phase-9 `GOV-026` cloud cost confirmation and Legal/CA DPDP alignment (`GOV-008`, `GOV-022`).
+- **Rationale:** Enforces backup security immediately while avoiding premature binding storage/DPDP retention commitments.
+- **Approval authority:** Infrastructure Owner *(with Legal awareness per `DATA_PRIVACY.md §14`)*
+- **Documents affected:** [BACKUP_DISASTER_RECOVERY.md](../10-deployment/BACKUP_DISASTER_RECOVERY.md), [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md) (`§14`), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-19-01`)
+- **Implementation dependencies:** `PHASE-9` backup policy IaC setup & `PHASE-10` (`PRC-19-01`, `US-OPS-03`).
+- **Status:** `PENDING`
+- **Approval date:** *Partial backup-isolation adoption `2026-11-27`; final retention windows pending cost & DPDP alignment*
+- **Notes:** Spec Baseline: `Partial Approval (Cost & DPDP Alignment Pending)`.
+
+---
+
+### `GOV-032` — Testing Tools and Frameworks *(Approved)*
+- **Decision ID:** `GOV-032`
+- **Decision title:** Approve automated backend, frontend, contract, and E2E testing frameworks
+- **Background and purpose:** [TESTING_STRATEGY.md §1–3, §9–10](../09-quality/TESTING_STRATEGY.md) proposes specific open-source test runners on top of locked Django/Next.js/PostgreSQL stack choices (`Master PRD Sec 8.2`).
+- **Available options:**
+  1. Adopt documented `PROPOSED` stack: Backend `pytest`, `pytest-django`, `factory_boy`, `freezegun`, `hypothesis`, `drf-spectacular --validate`; Frontend `Vitest`, `React Testing Library`, `MSW`, `Playwright` + `@axe-core/playwright`; mandatory real PostgreSQL 16 (never SQLite) for DB/RLS tests.
+  2. Substitute alternative runners.
+- **Recommended option:** Option 1 (`TESTING_STRATEGY.md §2–3`).
+- **Selected decision:** **`APPROVED` (`2026-11-27`):** Adopt full documented testing toolchain:
+  - **Backend:** `pytest`, `pytest-django`, `factory_boy`, `freezegun`, `hypothesis`, `drf-spectacular --validate`.
+  - **Frontend & E2E/A11y:** `Vitest`, `React Testing Library`, `MSW`, `Playwright`, `@axe-core/playwright`.
+  - **Mandatory DB Engine Rule:** Real PostgreSQL 16 under non-superuser `labops_app` (`rolbypassrls = false`); SQLite permanently prohibited for PostgreSQL/RLS verification.
+- **Rationale:** Industry-standard Python/TypeScript tooling matching async Django/Next.js workflows and real PostgreSQL RLS concurrency testing cleanly from `PHASE-0`.
+- **Approval authority:** Tech Lead / Product Owner *(Approved under 2026-11-27 authorization)*
+- **Documents affected:** [TESTING_STRATEGY.md](../09-quality/TESTING_STRATEGY.md), [DEVELOPMENT_GUIDELINES.md](./DEVELOPMENT_GUIDELINES.md), [CODING_STANDARDS.md](./CODING_STANDARDS.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-02-03`)
+- **Implementation dependencies:** Unblocks `PHASE-0` test harness & CI pipeline immediately (`PRC-02-03`).
+- **Status:** `APPROVED`
+- **Approval date:** `2026-11-27`
+- **Notes:** Active engineering baseline for `PHASE-0`–`PHASE-10`.
+
+---
+
+### `GOV-033` — Frontend Data-Fetching Library (`TanStack Query` Approved)
+- **Decision ID:** `GOV-033`
+- **Decision title:** Approve frontend server-state & cache synchronization library (`TanStack Query`)
+- **Background and purpose:** [FRONTEND_ARCHITECTURE.md §4](../07-frontend/FRONTEND_ARCHITECTURE.md#L139) designates `TanStack Query` (`React Query`) for tenant-namespaced caching (`['t', tenantId, ...]`), dashboard invalidation, and clean `queryClient.clear()` on workspace switch.
+- **Available options:**
+  1. Adopt **`TanStack Query`** per `FRONTEND_ARCHITECTURE.md §4` (with strict prohibition on optimistic updates for bookings/stock/billing/state transitions).
+  2. Alternative fetching library (`SWR` / native hooks).
+- **Recommended option:** Option 1 (`TanStack Query`).
+- **Selected decision:** **`APPROVED` (`2026-11-27`):** Adopt **`@tanstack/react-query`** (`TanStack Query`) with mandatory tenant-namespaced query keys (`['t', tenantId, ...]`), `queryClient.clear()` + `router.refresh()` on workspace switch, and zero optimistic mutations on quotas, bookings, stock, billing, or workflows.
+- **Rationale:** Guarantees deterministic cross-tenant UI cache purging alongside App Router Server Component SSR cookie forwarding.
+- **Approval authority:** Tech Lead / Product Owner *(Approved under 2026-11-27 authorization)*
+- **Documents affected:** [FRONTEND_ARCHITECTURE.md](../07-frontend/FRONTEND_ARCHITECTURE.md), [DEVELOPMENT_GUIDELINES.md](./DEVELOPMENT_GUIDELINES.md), [CODING_STANDARDS.md](./CODING_STANDARDS.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-02-03`)
+- **Implementation dependencies:** Unblocks `PHASE-0` frontend provider setup and `PHASE-2` `WorkspaceSwitcher` (`US-TNT-02`, `PRC-02-03`).
+- **Status:** `APPROVED`
+- **Approval date:** `2026-11-27`
+- **Notes:** Active engineering baseline.
+
+---
+
+### `GOV-034` — Linting, Dependency-Boundary, Security-Scan & Load-Testing Tools *(Approved)*
+- **Decision ID:** `GOV-034`
+- **Decision title:** Approve static linting, typing, module DAG boundary, secret/vuln scanning, and load-testing tools (`k6` selected)
+- **Background and purpose:** [TESTING_STRATEGY.md §10](../09-quality/TESTING_STRATEGY.md), [PERFORMANCE_REQUIREMENTS.md §7](../09-quality/PERFORMANCE_REQUIREMENTS.md), and [CODING_STANDARDS.md](./CODING_STANDARDS.md) establish static quality/security gates and leave choice between `k6` and `Locust` for load testing.
+- **Available options:**
+  1. Adopt `ruff`, `mypy`, `import-linter`, `eslint`, `prettier`, `tsc --noEmit`, `bandit`, `pip-audit`, `npm audit`, `gitleaks`, `oasdiff`, and **`k6`** for load/stress/soak testing.
+  2. Substitute `pyright` or `Locust`.
+- **Recommended option:** Option 1 (including selecting **`k6`** cleanly for lightweight scripted HTTP/load CI execution).
+- **Selected decision:** **`APPROVED` (`2026-11-27`):** Adopt:
+  - **Backend Static & DAG:** `ruff` (format + check), `mypy` (strict service typing), `import-linter` (enforcing `MODULE_DEPENDENCIES.md` acyclic DAG).
+  - **Frontend Static:** `eslint`, `prettier`, `tsc --noEmit`.
+  - **Security & API Diff:** `bandit`, `pip-audit`, `npm audit`, `gitleaks`, `oasdiff`.
+  - **Load / Stress / Soak Tool:** **`k6`** (resolved cleanly for Phase 9 scripting per `PERFORMANCE_REQUIREMENTS.md §7`).
+- **Rationale:** Zero-ambiguity CI gates enforce `Layer 4 -> 0` modular monolith boundaries from Phase 0 onward, while `k6` keeps Phase 9 contention/burst scripting deterministic and fast in CI.
+- **Approval authority:** Tech Lead / Product Owner *(Approved under 2026-11-27 authorization)*
+- **Documents affected:** [TESTING_STRATEGY.md](../09-quality/TESTING_STRATEGY.md), [PERFORMANCE_REQUIREMENTS.md](../09-quality/PERFORMANCE_REQUIREMENTS.md), [DEVELOPMENT_GUIDELINES.md](./DEVELOPMENT_GUIDELINES.md), [CODING_STANDARDS.md](./CODING_STANDARDS.md), [PRODUCTION_READINESS_CHECKLIST.md](./PRODUCTION_READINESS_CHECKLIST.md) (`PRC-02-03`)
+- **Implementation dependencies:** Unblocks `PHASE-0` `pyproject.toml`, `.importlinter`, `.eslintrc`, and GitHub Actions CI immediately (`PRC-02-03`); unlocks `PHASE-9` `k6` script design.
+- **Status:** `APPROVED`
+- **Approval date:** `2026-11-27`
+- **Notes:** Resolves open `k6` vs `Locust` choice in favor of **`k6`**.
+
+---
+
+### `GOV-035` — `UUIDv7` & Trigger-Based Immutability Implementation Defaults *(Approved)*
+- **Decision ID:** `GOV-035`
+- **Decision title:** Approve Python-generated `UUIDv7` PKs, trigger-based append-only immutability (`prevent_immutable_mutation()`), optimistic `version` locking columns, and PgBouncer transaction-mode defaults
+- **Background and purpose:** [DATABASE_DESIGN.md §5, §13, §17](../02-database/DATABASE_DESIGN.md) and [DATABASE_CONSTRAINTS.md §1, §10–13](../02-database/DATABASE_CONSTRAINTS.md) mark specific PostgreSQL implementation mechanisms as `Proposed Implementation Details`.
+- **Available options:**
+  1. Adopt all documented `DATABASE_DESIGN` & `DATABASE_CONSTRAINTS` defaults: Python `UUIDv7` PK generator, `REVOKE UPDATE, DELETE` + `prevent_immutable_mutation()` triggers on append-only ledgers, optional `BEFORE DELETE` operational-history check on `assets`, `version INTEGER` optimistic locks on `maintenance_tickets`/`research_projects`, narrow `SECURITY DEFINER` helpers (`auth_get_user_memberships`, `auth_lookup_invitation`, `claim_outbox_batch` owned by `labops_migrator` with `search_path = public, pg_temp`), `billing_invoices` `ISSUED`/`PAID` immutability trigger, and PgBouncer transaction-mode defaults (`DATABASE_CONN_MAX_AGE = 0`, `SET LOCAL`).
+  2. Delay or omit triggers/UUIDv7.
+- **Recommended option:** Option 1 (`DATABASE_DESIGN.md`, `DATABASE_CONSTRAINTS.md`).
+- **Selected decision:** **`APPROVED` (`2026-11-27`):** Adopt all documented SQL/Python defaults under Option 1 across `PHASE-0` core models (`UUID7Field`, `TenantScopedModel`, `tenant_context`) and `PHASE-1`+ DDL migrations.
+- **Rationale:** Guarantees B-tree index locality on high-write tables, defense-in-depth ledger immutability, zero PgBouncer GUC bleed across pooled connections, and zero `BYPASSRLS` on `labops_app`.
+- **Approval authority:** Tech Lead / Product Owner *(Approved under 2026-11-27 authorization)*
+- **Documents affected:** [DATABASE_DESIGN.md](../02-database/DATABASE_DESIGN.md), [DATABASE_CONSTRAINTS.md](../02-database/DATABASE_CONSTRAINTS.md), [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md), [CODING_STANDARDS.md](./CODING_STANDARDS.md), [DEPLOYMENT_ARCHITECTURE.md](../10-deployment/DEPLOYMENT_ARCHITECTURE.md)
+- **Implementation dependencies:** Directly governs `PHASE-0` `apps.core` `UUID7Field`, `TenantScopedModel`, `tenant_context()`, and PostgreSQL role init DDL, plus `PHASE-1` initial migrations (`PRC-03-01`, `PRC-03-02`, `PRC-03-03`).
+- **Status:** `APPROVED`
+- **Approval date:** `2026-11-27`
+- **Notes:** Active engineering baseline cleanly unblocking `PHASE-0` and `PHASE-1` database design.
+
+---
+
+## 8. Governance Resolution Summary (`2026-11-27`)
+
+### A. Final Classification Tally (`35 / 35` Tracked Decisions)
+1. **`APPROVED` (`12`):** `GOV-001`, `GOV-002`, `GOV-004`, `GOV-005`, `GOV-009`, `GOV-010`, `GOV-011`, `GOV-014`, `GOV-032`, `GOV-033`, `GOV-034`, `GOV-035` *(where `GOV-001`, `002`, `004`, `005` preserve explicit unresolved numeric/innovation/post-grace sub-decisions as `PENDING`)*.
+2. **`PENDING` — Partial Approval / Provisional Targets (`8`):** `GOV-003` *(add-on capability approved; limits/counting/pricing pending)*, `GOV-013`, `GOV-026`, `GOV-027`, `GOV-028`, `GOV-029`, `GOV-030`, `GOV-031` *(engineering architectures/test budgets approved; commercial vendors, numeric quotas, and SLA guarantees strictly labeled `PROPOSED — VALIDATION REQUIRED`)*.
+3. **`PENDING SPECIALIST REVIEW` (`15`):** `GOV-006` *(PO `tax_exclusive` approved; CA pending)*, `GOV-007` *(CA)*, `GOV-008` *(CA + Legal)*, `GOV-012` *(Legal + PO trademark)*, `GOV-015`–`GOV-019` *(Security Owner)*, `GOV-020`–`GOV-024` *(Legal)*, `GOV-025` *(Legal + Security)*.
+
+### B. Conflicts Identified & Recorded Resolutions (`2026-11-27`)
+1. **`GOV-005` Restricted Grace vs. Prior Full-Write `GRACE_PERIOD` Draft:** Prior Wave 1–6 drafts (`ADR-012 §7.2`, `SUBSCRIPTION_BILLING_SPECIFICATION.md §6`, `BUSINESS_LOGIC_SPECIFICATION.md §4`, `MULTI_TENANCY_SPECIFICATION.md §1`) assumed full read/write continued during `GRACE_PERIOD`. **Resolution:** Preserved approved `GOV-005` (`15-day` restricted read-only grace: login + reads + admin renew allowed; new bookings/projects/operational transactions disabled; no auto-delete; post-grace policy pending) and synchronized dependent specs cleanly without modifying the canonical Master PRD.
+2. **`GOV-004` Separate Project Quotas vs. Legacy Single `max_research_projects` Key:** `DATA_DICTIONARY.md §7.3` previously allowed only `max_research_projects`. **Resolution:** Preserved `GOV-004`, preserved `ADR-008` unified table, and synchronized `DATA_DICTIONARY.md §7.3` + `RESEARCHOPS_SPECIFICATION.md` + `SUBSCRIPTION_BILLING_SPECIFICATION.md` to add `max_student_projects` and configurable `INNOVATION` quota support while leaving numeric caps pending.
+3. **`GOV-002` Four Tier Names vs. Legacy Master PRD Tier Names (`Campus`, `Institution Plus`, `University`):** **Resolution:** Preserved approved `GOV-002` names (`Starter`, `Growth`, `Professional`, `Enterprise`), synchronized downstream billing/dictionary/tenancy specs, and left canonical Master PRD Section 7.2 untouched per Section 5 rules.
+4. **`GOV-001` / `GOV-003` Hybrid Add-Ons vs. Fixed-Tier Only Assumption:** **Resolution:** Synchronized `SUBSCRIPTION_BILLING_SPECIFICATION.md` and `ADR-012` alignment notes to support optional independent resource add-on overrides on `subscription_entitlements` while keeping pricing figures and rates explicitly unresolved.
+5. **`GOV-018` Rate-Limit Variance (`SEC §12` `5–10 / 5m` vs. `AUTH §10` `5 / 5m`):** **Resolution:** Recommended unifying on `5 / 5m` for login & TOTP MFA verification, preserved strictly as `PENDING SPECIALIST REVIEW` for Security Owner sign-off.
+
+### C. Explicit `PHASE-0` Authorization Boundary
+- **Unblocked for Immediate `PHASE-0` Build:** Project repository structure, Django/DRF + Next.js App Router/TypeScript/Tailwind/`shadcn/ui` bootstrap, approved `TanStack Query` + Design System CSS tokens (`GOV-011`, `GOV-033`), approved `pytest`/`Vitest`/`Playwright`/`ruff`/`mypy`/`import-linter`/`bandit`/`gitleaks` CI configs (`GOV-032`, `GOV-034`), approved `UUIDv7`/`TenantScopedModel`/`tenant_context`/PG16 non-`BYPASSRLS` `labops_app` role init & guards (`GOV-035`), `/health/live/` + `/health/ready/`, fail-fast env validator, and unified `API_ERROR_HANDLING.md` exception envelope.
+- **Strictly Excluded / Isolated Pending Later Phases & Specialist Gates:** Do not start `PHASE-1`–`PHASE-10`, do not seed commercial prices/quotas/GST rates, do not purchase/lock external cloud/email/APM vendors prematurely, and do not mark specialist/untested checklist items as `PASSED`.

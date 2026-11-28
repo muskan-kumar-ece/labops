@@ -1,0 +1,56 @@
+openapi: 3.0.3
+info:
+  title: LabOps API
+  version: 1.0.0
+  description: Unified Institutional Operations & Innovation Platform REST API (LabOps,
+    ResearchOps, IndustryOps).
+paths:
+  /health/live/:
+    get:
+      operationId: health_live_retrieve
+      description: Lightweight liveness check confirming Django process loop responds.
+      summary: Service liveness probe
+      tags:
+      - System Health
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+          description: ''
+  /health/ready/:
+    get:
+      operationId: health_ready_retrieve
+      description: Readiness probe verifying PostgreSQL (labops_app role) and Redis
+        connectivity.
+      summary: Database and Redis readiness probe
+      tags:
+      - System Health
+      security:
+      - {}
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+          description: ''
+components:
+  schemas:
+    HealthStatus:
+      type: object
+      description: OpenAPI schema serializer for health probe responses.
+      properties:
+        status:
+          type: string
+        service:
+          type: string
+        request_id:
+          type: string
+      required:
+      - request_id
+      - service
+      - status

@@ -1,0 +1,76 @@
+# Enforce MODULE_DEPENDENCIES.md §4 & §8 Acyclic Layering (Layer 4 -> 3 -> 2 -> 1 -> 0)
+# GOV-034 APPROVED 2026-11-27
+
+[importlinter]
+root_package = apps
+include_external_packages = False
+
+[importlinter:contract:architecture-layers]
+name = Modular Monolith Layer Hierarchy (Layer 4 -> 3 -> 2 -> 1 -> 0)
+type = layers
+layers =
+    apps.platform_admin
+    apps.integrations | apps.analytics | apps.reports | apps.notifications
+    apps.labops | apps.industryops
+    apps.researchops
+    apps.billing
+    apps.subscriptions
+    apps.documents
+    apps.permissions
+    apps.organizations
+    apps.accounts
+    apps.outbox
+    apps.audit
+    apps.core
+
+[importlinter:contract:researchops-independence]
+name = ResearchOps must never depend on LabOps or IndustryOps
+type = forbidden
+source_modules =
+    apps.researchops
+forbidden_modules =
+    apps.labops
+    apps.industryops
+    apps.notifications
+    apps.analytics
+    apps.reports
+    apps.integrations
+
+[importlinter:contract:labops-industryops-isolation]
+name = LabOps and IndustryOps must never import each other directly
+type = forbidden
+source_modules =
+    apps.labops
+forbidden_modules =
+    apps.industryops
+
+[importlinter:contract:industryops-labops-isolation]
+name = IndustryOps must never import LabOps directly
+type = forbidden
+source_modules =
+    apps.industryops
+forbidden_modules =
+    apps.labops
+
+[importlinter:contract:shared-core-zero-domain-imports]
+name = Shared Core Foundation must never import operational or cross-cutting modules
+type = forbidden
+source_modules =
+    apps.core
+    apps.accounts
+    apps.organizations
+    apps.permissions
+    apps.documents
+    apps.audit
+    apps.outbox
+    apps.subscriptions
+    apps.billing
+forbidden_modules =
+    apps.labops
+    apps.researchops
+    apps.industryops
+    apps.analytics
+    apps.reports
+    apps.notifications
+    apps.integrations
+    apps.platform_admin

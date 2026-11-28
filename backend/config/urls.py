@@ -1,0 +1,17 @@
+"""Root URL configuration for LabOps backend."""
+
+from django.urls import path, re_path
+from drf_spectacular.views import SpectacularAPIView
+
+from apps.core.health import APINotFoundView, LivenessProbeView, ReadinessProbeView
+
+urlpatterns = [
+    path("health/live/", LivenessProbeView.as_view(), name="health-live"),
+    path("health/ready/", ReadinessProbeView.as_view(), name="health-ready"),
+    path("api/v1/schema/", SpectacularAPIView.as_view(), name="schema-v1"),
+    re_path(
+        r"^api/v1/.*$",
+        APINotFoundView.as_view(),
+        name="api-v1-not-found",
+    ),
+]

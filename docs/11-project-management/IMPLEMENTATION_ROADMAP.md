@@ -1,0 +1,311 @@
+# LabOps — Implementation Roadmap
+
+**Document Status:** Active (Wave 7 — Implementation Readiness & Project Management)  
+**Primary Source of Truth:** [labops-master-prd-architecture.md](../labops-master-prd-architecture.md) (`Sec 17`, `Sec 18`, `Sec 24`)  
+**Upstream Contracts:** [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) | [SYSTEM_ARCHITECTURE.md](../01-architecture/SYSTEM_ARCHITECTURE.md) | [MODULE_DEPENDENCIES.md](../01-architecture/MODULE_DEPENDENCIES.md) | [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) | [API_SPECIFICATION.md](../05-api/API_SPECIFICATION.md) | [ACCEPTANCE_CRITERIA.md](../09-quality/ACCEPTANCE_CRITERIA.md)
+
+> **Planning & Governance Disclaimer:** Phases below represent a **dependency-ordered engineering sequence**, **not** committed calendar dates, approved budgets, or staffed headcount schedules. While the Master PRD sets an aggressive **`12-week` initial development target**, actual execution dates depend on staffing and explicit sign-offs across open **`PROPOSED`** and **`UNRESOLVED`** gates listed in Section 2.
+
+---
+
+## 1. Strategic Sequencing & Dependency Logic
+
+LabOps is **one unified modular monolith** (`Django + DRF`, `Next.js App Router`, shared `PostgreSQL 16` with `FORCE RLS`, `Celery + Redis`, private S3 storage) delivering **LabOps**, **ResearchOps**, and **IndustryOps** together under a single all-in-one annual subscription (`ACCEPTED`).
+
+### Key Structural Adjustments from `Master PRD Sec 17`
+Based on `MODULE_DEPENDENCIES.md` and `INTEGRATION_ARCHITECTURE.md`:
+1. **Layering Precedence:** Shared Core (`Phase 1`–`Phase 3`) precedes operational modules (`Phase 4`–`Phase 6`).
+2. **`ResearchOps` Service Contract Sequencing:** Because `LabOps` (`bookings.research_project_id`, `stock_transactions.research_project_id`) and `IndustryOps` (`sponsored_projects`, `internship_applications`, `collaboration_outcomes`) depend cleanly on read/service interfaces in `researchops` (`Layer 2B`), **ResearchOps core schema & selector/service contracts** either finalize before `LabOps` booking/stock project-linking (`Phase 4` late) or execute in parallel between `Phase 4` and `Phase 5`, leaving `researchops` itself dependency-free of `labops` and `industryops`.
+3. **Commercial Quota Guard Before Operational Modules:** Subscription & entitlement enforcement structures (`Phase 3`) precede operational module builds so quota checks (`max_laboratories`, `max_assets`, `max_research_projects`, `max_companies`, `max_storage_bytes`) and `EXPIRED_RESTRICTED` guards compile cleanly once rather than retrofitting later.
+
+```mermaid
+flowchart LR
+    P0["Phase 0\nSetup & CI"] --> P1["Phase 1\nDB & Multi-Tenancy"]
+    P1 --> P2["Phase 2\nAuth, RBAC & Platform Admin"]
+    P2 --> P3["Phase 3\nShared Services & Billing Foundations"]
+    P3 --> P4["Phase 4\nLabOps MVP"]
+    P3 --> P5["Phase 5\nResearchOps MVP"]
+    P5 --> P6["Phase 6\nIndustryOps MVP"]
+    P4 --> P7["Phase 7\nCross-Module Workflows A-E"]
+    P5 --> P7
+    P6 --> P7
+    P7 --> P8["Phase 8\nAnalytics & Reporting"]
+    P8 --> P9["Phase 9\nQA, Security & DR Hardening"]
+    P9 --> P10["Phase 10\nPilot & Production Launch"]
+```
+
+---
+
+## 2. Decision & Approval Gates Controlling Execution
+
+No engineering phase may ship unapproved defaults silently into production. Unresolved items are tracked under standard Wave 7 labels:
+
+| Unresolved / Proposed Item | Governance Label | Blocked Phase(s) |
+|---|---|---|
+| Cloud hosting pattern (`Option A` / India residency / SMTP / Sentry / WAL PITR) adopted; **concrete vendor contracts, region IDs, retention & RPO/RTO SLA targets (`PROPOSED — VALIDATION REQUIRED`)** (`GOV-026`–`031`) | **`PENDING`** / **`REQUIRES PROCUREMENT + PHASE 9 DR VALIDATION`** | `Phase 9` (Staging stress/DR), `Phase 10` (Production provisioning) |
+| API/dashboard latency benchmarks & `8h/day` utilization default (`PERFORMANCE_REQUIREMENTS.md §2`, `GOV-013`) | **`PENDING` (`PROPOSED — VALIDATION REQUIRED`)** | `Phase 9` (`k6` empirical release validation), `Phase 8` config default validation |
+| Commercial pricing & limits (`GOV-001`–`005`): models/tiers/add-ons/project-separation/`15d` restricted grace **APPROVED**; **actual prices, add-on rates, numeric quotas, `INNOVATION` quota rule & post-grace suspension policy remain unresolved** | **`PENDING` Sub-Decisions** (`GOV-001`–`005`) | `Phase 10` (Commercial billing & live pilot plan seeding; code builds config-driven from `Phase 3`) |
+| `tax_inclusive = false` (`GOV-006` PO Approved); **`gst_rate_bps`, `sac_code`, CA GST review & statutory retention (`GOV-006`–`008`)** | **`PENDING SPECIALIST REVIEW`** *(CA / Legal Review)* | `Phase 10` (Paid invoicing launch) |
+| `FOLLOW_LAB_LOCK` booking default (`ADR-011`, `GOV-009`), `PSC-01`–`PSC-09` P1 deferral (`GOV-010`), `>=85%` coverage (`GOV-014`), testing/linting/`k6`/`TanStack Query`/`UUIDv7` (`GOV-032`–`035`), Design tokens (`GOV-011`) | **`APPROVED` (`2026-11-27`)** | **Unblocked** — Ready for `Phase 0`–`Phase 4` engineering execution |
+| Proposed RBAC additions (`API_SPECIFICATION.md §10`, `GOV-015`), Access JWT (`15m`)/Refresh (`7d`) TTLs, rate limits, ClamAV policy (`GOV-016`–`019`) | **`PENDING SPECIALIST REVIEW`** *(Security Owner)* | `Phase 2`, `Phase 3` (Documents), `Phase 9` (Security sign-off) |
+| Brand trademark clearance (`GOV-012`), DPDP Privacy Policy, Terms of Service, DPA, Subprocessor Register, minor (`<18`) clauses, breach SLA (`GOV-020`–`025`) | **`PENDING SPECIALIST REVIEW`** *(Legal Counsel)* | `Phase 10` (External pilot onboarding & public launch) |
+
+---
+
+## 3. Dependency-Ordered Phase Specifications
+
+### Phase 0 — Project Setup and Engineering Foundation
+
+| Field | Specification |
+|---|---|
+| **Phase ID** | `PHASE-0` |
+| **Objective** | Establish monorepo/project layout, locked toolchains, containerized PostgreSQL 16 + Redis dev parity, environment validation stubs, and blocking CI checks without weakening production parity. |
+| **Scope** | Repository structure, local Python/Django + Next.js/TypeScript setup, PostgreSQL 16 w/ `btree_gist` & 3 DB roles (`labops_migrator`, `labops_app`, `labops_platform_admin`), Redis 7+, local S3-compatible emulator (MinIO), `import-linter` contract skeleton, `drf-spectacular` config, CI lint/type/test pipeline (`PROPOSED` tools in `TESTING_STRATEGY.md`). |
+| **Dependencies** | None (Specification Waves 0–6 active). |
+| **Backend work** | Bootstrap Django + DRF modular monolith layout (`config/`, `apps/`), health endpoints (`/health/live/`, `/health/ready/`), fail-fast `AppConfig.ready()` env validator, custom JSON exception handler matching `API_ERROR_HANDLING.md`, base `TenantScopedModel` & `TenantScopedManager`. |
+| **Frontend work** | Bootstrap Next.js App Router + strict TypeScript + Tailwind CSS + initial `shadcn/ui` primitives + Design System CSS custom properties (`PROPOSED` tokens in `DESIGN_SYSTEM.md`), `openapi-typescript` codegen pipeline stub, Vitest + Playwright harness. |
+| **Database work** | Local PostgreSQL 16 init script installing `btree_gist`, creating non-superuser `labops_app` (`NOBYPASSRLS`), `labops_migrator`, and `labops_platform_admin`, PgBouncer local transaction-pool config test. |
+| **Security work** | Pre-commit/CI `gitleaks`, `bandit`, `ruff`, `eslint`, `.gitignore` blocking `.env`/secrets, zero secrets in `NEXT_PUBLIC_*`, `DEBUG=False` guard. |
+| **Testing work** | Smoke CI pipeline executing dummy `pytest` against real PG 16 as `labops_app`, `vitest`, `tsc --noEmit`, `import-linter`, and `spectacular --validate`. |
+| **Deliverables** | Runnable local workspace, passing skeleton CI workflow, generated base OpenAPI schema, baseline Design System UI kit. |
+| **Exit criteria** | Fresh engineer boots full stack locally; CI passes lint/typecheck/DAG checks/PG-16 `labops_app` verification (`rolbypassrls = false`). |
+| **Risks** | Developer machines skipping PostgreSQL 16 for SQLite (mitigated by strict prohibition in CI and dev tooling); local S3 CORS mismatch. |
+| **Approval dependencies** | Engineering alignment on `PROPOSED` dev/CI tools (`pytest`, `Vitest`, `Playwright`, `ruff`, `import-linter`, TanStack Query). |
+
+#### Phase 0 Exit-Criteria Verification Matrix (`2026-11-28`)
+
+| Exit Criterion | Status | Exact Blocker / Evidence | Required Action | Responsible Party | Blocks `PHASE-1`? |
+|---|---|---|---|---|---|
+| Monorepo layout, Django/DRF + Next.js static checks, unit suites, security audits & OpenAPI codegen (`ruff`, `mypy`, `lint-imports`, `bandit`, `pip-audit`, `eslint`, `tsc`, `vitest`, `next build`, `npm audit`) | **`PASSED`** | Locally executed and verified exit `0` across backend and frontend | Re-run cleanly on every PR in CI | Engineering | No *(Cleared)* |
+| Fresh engineer boots full Docker/PostgreSQL 16/Redis/MinIO/PgBouncer stack locally (`docker compose up -d`, `01-init-roles-and-extensions.sql`, `migrate`, `runserver`) | **`BLOCKED`** | Docker Desktop, WSL2 Linux distro, PostgreSQL 16, and Redis are absent on verification host; `manage.py runserver` fails at `check_migrations()` | Install WSL2 distro + Docker Desktop (or native PG 16 + Redis), run Compose stack & apply `01-init-roles-and-extensions.sql` | Workstation / SRE / Dev Lead | **Yes** |
+| Real PostgreSQL 16 role, extension (`btree_gist`, `pgcrypto`), migration consistency & RLS integration (`test_postgres_rls.py`) | **`BLOCKED`** | `pytest -m postgres_rls` fails with `psycopg.errors.ConnectionTimeout` on `localhost:5432` | Run Stage 6–8 in Docker PG 16 or GitHub Actions runner against `test_labops_ci` under `labops_app` | SRE / Backend Lead | **Yes** |
+| Full-stack Playwright E2E smoke suite (`npm run test:e2e`) desktop + mobile Chromium | **`FAILED` / Partial** | UI/WCAG & frontend 404 passed (`4/4`); API-proxy health & JSON error checks failed `500` (`4/4`) because Django dev server cannot start without PG 16 | Boot Docker PG 16 + Redis, run `runserver` + `next start`, re-run `npm run test:e2e` | Frontend / QA / Dev Lead | **Yes** *(for full-stack baseline)* |
+| GitHub Actions CI workflow (`.github/workflows/ci.yml`) remote execution | **`NOT RUN`** | Local-only repository (`no remote` configured); workflow audited statically and fixed for `test_labops_ci` + `labops_migrator` vs `labops_app` role split + `e2e-smoke` job | Push authorized repo to GitHub and verify green `backend-checks`, `frontend-checks`, `e2e-smoke`, and `secret-scan` | Engineering Lead | **Yes** |
+
+---
+
+### Phase 1 — Database and Multi-Tenant Foundation
+
+| Field | Specification |
+|---|---|
+| **Phase ID** | `PHASE-1` |
+| **Objective** | Implement the core 81-table DDL hierarchy foundations, PostgreSQL `FORCE ROW LEVEL SECURITY`, transaction-local tenant binding, PgBouncer safety, and immutable audit primitives. |
+| **Scope** | Shared Core tables (Tier 1 & Tier 2/3 foundations: `users`, `user_sessions`, `permissions`, `tenants`, `campuses`, `departments`, `memberships`, `invitations`, `roles`, `role_permissions`, `membership_roles`, `membership_permissions`, `institution_relationships`, `audit_logs`, `platform_audit_logs`), `UUIDv7` PKs, composite FKs, `SECURITY DEFINER` pre-tenant functions, and DB connection routers. |
+| **Dependencies** | `PHASE-0`. |
+| **Backend work** | `TenantContextMiddleware`, `tenant_context(tenant_id)` context manager (`SELECT set_config('app.current_tenant_id', %s, true)`), `DATABASES['platform_admin']` Django router, immutable `AuditService.log(...)`, redacted logging filter. |
+| **Frontend work** | Base error/loading/empty states, structured API envelope error mapper (`API_ERROR_HANDLING.md`). |
+| **Database work** | Author initial schema migrations under `labops_migrator`; apply `ENABLE` + `FORCE ROW LEVEL SECURITY` (`AS RESTRICTIVE FOR ALL TO labops_app`) across Tier 2/3 tables; create `prevent_immutable_mutation()` trigger + `REVOKE UPDATE, DELETE` on `audit_logs`/`platform_audit_logs`; enforce `Tenant -> Campus -> Department` composite FKs; create `auth_get_user_memberships` and `auth_lookup_invitation`. |
+| **Security work** | Reject/ignore client `X-Tenant-ID`/`?tenant_id=`; ensure zero `app.is_platform_admin` GUC exists; test PG fail-closed behavior (`NULLIF` returns empty set / blocks inserts when unset). |
+| **Testing work** | Cross-tenant isolation suite under `labops_app`, PgBouncer transaction-mode session bleed test across sequential tenant requests, composite FK violation tests, immutability trigger tests. |
+| **Deliverables** | Migrated Tier 1–3 foundation schema, verified `TenantContextMiddleware`, passing non-superuser RLS isolation test suite. |
+| **Exit criteria** | Zero failing RLS isolation tests; Tenant A queries under Tenant B context return 0 rows (`404`); cross-tenant FK injection rejected by PostgreSQL. |
+| **Risks** | Django model defaults bypassing `SET LOCAL` outside explicit `transaction.atomic()`; migrations accidentally granting table ownership to `labops_app`. |
+| **Approval dependencies** | Confirmation of `UUIDv7` & trigger-based immutability implementation defaults (`DATABASE_CONSTRAINTS.md`). |
+
+---
+
+### Phase 2 — Authentication and Platform Governance
+
+| Field | Specification |
+|---|---|
+| **Phase ID** | `PHASE-2` |
+| **Objective** | Deliver invite-only authentication, rotating cookie JWT sessions, CSRF, mandatory admin TOTP MFA, server-side tenant switching, 15-role RBAC + overrides, and Platform Super Admin Control Plane. |
+| **Scope** | Login/logout/logout-all, refresh token family reuse detection, password reset, invite verify/accept (`72h` token), MFA enroll/verify/backup codes, tenant membership switcher, custom roles & `GRANT`/`DENY` overrides, `ScopeResolver`, `Platform Control Plane` tenant/plan/audit/support APIs. |
+| **Dependencies** | `PHASE-1`; **`REQUIRES SECURITY APPROVAL`** on proposed RBAC keys (`API_SPECIFICATION.md §10`) & JWT/TTL defaults (`AUTH §4`). |
+| **Backend work** | Argon2id password hashing; `HttpOnly` cookie issuer (`labops_access`, `labops_refresh`, `csrftoken`); single-use refresh rotation + family revocation; `ScopeResolver` (`TENANT`, `CAMPUS`, `DEPARTMENT`, `OWNED_ONLY`); permission evaluator (`permission_version` cache invalidation); `/api/v1/auth/*` & `/api/v1/platform/*` endpoints; rate-limit decorators. |
+| **Frontend work** | `(auth)` routes (`/login`, `/mfa`, `/accept-invite`, `/forgot-password`, `/reset-password`), `(platform)/layout.tsx` SSR cookie forwarding (`server-fetch.ts`), `client.ts` CSRF header + single-flight `401` refresh lock, `WorkspaceSwitcher`, `(platform-admin)/platform/*` UI, Role & Permission management screens. |
+| **Database work** | Seed global `permissions` catalog, 15 default role templates + inactive `student_portal_user`, `platform_audit_logs` write constraints, `user_sessions` indexes. |
+| **Security work** | Enforce mandatory MFA gate (`MFA_ENROLLMENT_REQUIRED`) for `platform_super_admin`, `institution_owner`, `institution_admin`/`university_admin`; verify `mfa=true` & `reason` requirement on `/api/v1/platform/*`; block `platform.*` permissions inside tenant custom roles; validate CSRF & Origin. |
+| **Testing work** | Full RBAC permission matrix suite (positive + negative per role), refresh reuse revocation test, CSRF rejection test, MFA bypass test, rate-limit `429` test, Playwright login/MFA/invite/switch-tenant journeys. |
+| **Deliverables** | Complete zero-trust Auth/RBAC system, Control Plane tenant provisioner (atomically creating Tenant + Default Main Campus + 15 Roles + Owner Invite). |
+| **Exit criteria** | Invited owner enrolls MFA, logs in, switches tenants safely (`queryClient.clear()`), delegates scoped custom role, and unauthorized roles receive `403`. |
+| **Risks** | Race conditions on concurrent SSR/client silent token refresh; incomplete Redis permission cache invalidation (`permission_version` drift). |
+| **Approval dependencies** | **Security Approval** for `15m`/`7d` JWT TTLs, proposed rate limits (`SEC §12`), and 5 proposed `.view`/support permissions (`API_SPECIFICATION.md §10`). |
+
+---
+
+### Phase 3 — Shared Platform Services & Commercial Governance Foundations
+
+| Field | Specification |
+|---|---|
+| **Phase ID** | `PHASE-3` |
+| **Objective** | Build organization hierarchy, private S3 document pipeline, transactional outbox + Celery/Redis async engine, in-app/email notifications, data exports, and config-driven subscription/billing/quota foundations. |
+| **Scope** | Campuses, departments, staff invitations & `max_staff_users` check (`ADR-003`), two-step presigned S3 upload/confirm/download (`file_records`), `outbox_events` + `outbox_processed_consumers` + Beat safety sweep, notifications & preferences, `data_exports` + formula sanitization, `subscription_plans`, `subscriptions`, `subscription_entitlements`, `billing_invoices`, `payment_transactions`, `SubscriptionGuard`. |
+| **Dependencies** | `PHASE-2`. |
+| **Backend work** | `/api/v1/organization/*`, `/api/v1/documents/*`, `/api/v1/notifications/*`, `/api/v1/billing/*`, `/api/v1/platform/tenants/{id}/invoices/`, `/payments/{id}/verify/`; `SubscriptionGuard` (`403 SUBSCRIPTION_EXPIRED`, `403 QUOTA_EXCEEDED`); `Idempotency-Key` storage (24h TTL); `claim_outbox_batch()` Celery worker & Beat tasks (`ACTIVE → GRACE_PERIOD → EXPIRED_RESTRICTED`); PDF invoice/export generator. |
+| **Frontend work** | `(platform)/organization/*` (profile, campuses, departments, members, audit logs, exports), `NotificationBell` & preferences, `(platform)/billing/` (UTR submission + invoice history), Platform Admin invoice/payment UI, `GRACE_PERIOD` & `EXPIRED_RESTRICTED` read-only banners, shared reusable `FileUploader`, `DataTable`, `StatCard`, `Drawer`, `Dialog`. |
+| **Database work** | DDL for Billing/Subscriptions (6 tables), Notifications (2 tables), `file_records`, `data_exports`, `support_tickets`, `outbox_events`, `outbox_processed_consumers`; PG checks (`includes_all_modules = true`, invoice GST sum `CHECK`, active subscription partial unique index). |
+| **Security work** | Block `.svg`/executables, verify magic bytes on `confirm`, enforce `max_storage_bytes` quota, generate 60–300s `Content-Disposition: attachment` URLs, CSV `= + - @` prefix escaping, atomic quota locking (`SELECT ... FOR UPDATE`), confirm `data_exports` works during `EXPIRED_RESTRICTED`. |
+| **Testing work** | Outbox rollback atomicity + `DEAD_LETTER` fault injection, duplicate consumer dedup test, quota race test on concurrent invites, expiry read-only integration test, S3 upload spoofed `.exe` rejection (`415`). |
+| **Deliverables** | End-to-end onboarding + billing settlement + document upload/download + outbox notification + data export engine ready for modules. |
+| **Exit criteria** | Manual invoice issued → UTR verified → tenant becomes `ACTIVE` with all 3 modules unlocked; notification arrives via outbox; expired tenant blocks operational writes while exporting data cleanly. |
+| **Risks** | Long DB locks if S3 calls accidentally wrap inside transactions; duplicate Beat runs without singleton RedBeat/DB lock; GST formula/rounding ambiguity. |
+| **Approval dependencies** | **Security Approval** for ClamAV optional staging vs production activation (`ENVIRONMENT_CONFIGURATION.md`); **PO/CA awareness** (code remains DB-driven while GST/pricing/grace remain unconfirmed until `Phase 10`). |
+
+---
+
+### Phase 4 — LabOps MVP (Module A)
+
+| Field | Specification |
+|---|---|
+| **Phase ID** | `PHASE-4` |
+| **Objective** | Deliver complete P0 Laboratory Operations Management: labs, equipment/assets, authenticated QR, maintenance, calibration, atomic inventory, suppliers/purchases, `btree_gist` bookings, and bulk `.csv`/`.xlsx` asset import. |
+| **Scope** | All 25 LabOps tables (`LABOPS_SPECIFICATION.md` §1–§4 `P0`), all `/api/v1/labops/*` endpoints, mobile-first QR workflows (`/q/[qrIdentifier]`, `/labops/scan`), CSV/XLSX bulk asset import (`import_jobs`), and LabOps module dashboard UI. *(Defers `PSC-01`, `PSC-02`, and `TRANSFER_IN`/`OUT` to `P1`/`P2`.)* |
+| **Dependencies** | `PHASE-3` (plus `ResearchOps` `research_projects` table & selector contract if `bookings.research_project_id` / `stock_transactions.research_project_id` composite FKs apply immediately—note `researchops` base project table can migrate in `Phase 4` startup or wire via `Phase 5`/`Phase 7`). |
+| **Backend work** | Services & ViewSets for laboratories, categories, assets (`128-bit+` `qr_identifier`, PNG/SVG label generator), assignments, atomic transfers, operational lifecycle guards (`409 ASSET_HAS_OPERATIONAL_HISTORY`), maintenance tickets/records, append-only calibration + Beat due alerts, `SELECT ... FOR UPDATE` stock ledger + adjustments, suppliers/purchases, `bookings` `EXCLUDE` + configurable `FOLLOW_LAB_LOCK` service check, Celery `import_jobs` (`PREVIEW_READY` → commit). |
+| **Frontend work** | `/labops/*` pages (laboratories, assets + printable QR labels, asset detail tabs, mobile `/scan` + `/q/[qrIdentifier]`, maintenance kanban/table + resolution form, calibration compliance log, consumables + ledger/adjustments, suppliers/purchases, booking calendar + conflict alert UI, 3-step import wizard). |
+| **Database work** | All 25 LabOps tables with `FORCE RLS`, composite hierarchy FKs, partial unique indexes (`uq_asset_active_custodian`, `uq_calib_latest`, `uq_maint_current_tech`), `excl_bookings_asset_overlap` & `excl_bookings_lab_overlap` (`btree_gist`), immutable triggers on `stock_transactions` & `asset_status_history`. |
+| **Security work** | Unauthenticated QR `/q/{qr}` redirects to `/login?next=` with zero asset disclosure; cross-tenant QR/UUID yields `404`; scoped `ScopeResolver` checks on labs/depts; strict `import_jobs` formula neutralization & size/row cap; non-bypassable booking/inventory state checks. |
+| **Testing work** | Booking concurrency race test (`ThreadPoolExecutor` → 1 `200`, N `409 BOOKING_CONFLICT`), inventory 10-thread exhaustion test (`4` pass, `6` `409 INSUFFICIENT_STOCK`), `FOLLOW_LAB_LOCK` vs `EXCLUSIVE_INDEPENDENT` parameterized tests, asset delete protection test, maintenance-to-booking impact test, Playwright QR/booking/import journeys. |
+| **Deliverables** | Fully functional LabOps module capable of importing real institutional spreadsheets and running day-to-day lab, asset, stock, maintenance, and booking workflows. |
+| **Exit criteria** | All `AC-LAB-01` through `AC-LAB-09` pass in automated tests; zero stock arithmetic or double-booking failures under contention. |
+| **Risks** | **`FOLLOW_LAB_LOCK` unresolved approval** causing rework if changed late (keep cleanly parameterized via `assets.booking_mode` & `laboratories.lock_contained_assets`); slow `.xlsx` parsing memory spikes on Celery workers. |
+| **Approval dependencies** | **Product Owner Approval** on `FOLLOW_LAB_LOCK` default (`ADR-011`) and `max_assets` active-only counting (`SUBSCRIPTION_BILLING_SPECIFICATION.md §3`). |
+
+---
+
+### Phase 5 — ResearchOps MVP (Module B)
+
+| Field | Specification |
+|---|---|
+| **Phase ID** | `PHASE-5` |
+| **Objective** | Deliver complete P0 Research & Innovation Management: faculty profiles, non-login student profiles (`ADR-003`), unified 3-type research projects (`ADR-008`), guides, milestones, funding ledger, publications, patents, and innovation/prototypes. |
+| **Scope** | All 15 ResearchOps tables (`RESEARCHOPS_SPECIFICATION.md` `P0`), `/api/v1/researchops/*` endpoints, ResearchOps UI routes, Beat milestone overdue transition/alerts. *(Defers student CSV bulk import and `PSC-03`, `PSC-04`, `PSC-05`, `grant_applications` to `P1`/`P2`.)* |
+| **Dependencies** | `PHASE-3` (parallelizable with `PHASE-4` once `Phase 3` passes; must expose `researchops.services` / `selectors` for `Phase 6` & `Phase 7`). |
+| **Backend work** | `faculty_profiles` & minimized `student_profiles` services (`0` `max_staff_users` consumption); unified `research_projects` (`FACULTY_RESEARCH`, `STUDENT_PROJECT`, `INNOVATION`) + `innovation_projects` 1:1 extension (`TRL 1–9`); `project_guides` & mutually exclusive `research_project_members`; `research_milestones` + Beat daily sweep; append-only `funding_transactions`; `publications` + `publication_authors` + `patents` verification (`SUBMITTED → VERIFIED` blocking self-verification); `prototype_records`. |
+| **Frontend work** | `/researchops/*` pages: faculty directory/profile, student participant registry, unified project explorer w/ filtered tabs (`Research Projects`, `Student Projects`, `Innovation`), project workspace tabs (Team/Guides, Milestones, Funding Ledger, Documents, Prototypes, Lab Usage), publication & patent verification queues. |
+| **Database work** | All 15 ResearchOps tables with `FORCE RLS`, `chk_project_member_participant` (`num_nonnulls = 1`), `innovation_projects` TRL `1–9` check, `project_status_history` & `funding_transactions` immutability triggers + `REVOKE UPDATE, DELETE`. |
+| **Security work** | Student PII minimization (`DATA_PRIVACY.md` — zero Aadhaar/home address/health/bank fields), block self-verification on own publications/patents, enforce `max_research_projects` quota on non-draft transition, scope HOD/Faculty visibility accurately. |
+| **Testing work** | XOR member check constraint tests, self-verification block (`403`), milestone overdue Beat sweep (`freezegun`), funding immutability & balance math tests, student zero-seat-consumption test, Playwright project/milestone journeys. |
+| **Deliverables** | Complete ResearchOps module supporting faculty, student capstone, and TRL innovation workflows end-to-end. |
+| **Exit criteria** | All `AC-RES-01` through `AC-RES-06` pass; `researchops.services` interface ready for `IndustryOps` and `LabOps` linking. |
+| **Risks** | **`max_research_projects` quota rule ambiguity** on whether `STUDENT_PROJECT` shares the cap (`SUBSCRIPTION_BILLING_SPECIFICATION.md §3` `Unresolved`). |
+| **Approval dependencies** | **Product Owner Approval** on `STUDENT_PROJECT` counting inside `max_research_projects`; **Legal Review** on minor student notice representations (`DATA_PRIVACY.md`). |
+
+---
+
+### Phase 6 — IndustryOps MVP (Module C)
+
+| Field | Specification |
+|---|---|
+| **Phase ID** | `PHASE-6` |
+| **Objective** | Deliver complete P0 Industry Collaboration Management: companies, business contacts, interactions, MoU lifecycle + expiry alerts, officer-managed internships, industrial visits, expert sessions, sponsored collaborations, and outcomes. |
+| **Scope** | All 13 IndustryOps tables (`INDUSTRYOPS_SPECIFICATION.md` `P0`), `/api/v1/industryops/*` endpoints, IndustryOps UI routes, Beat MoU expiry & internship deadline sweeps. *(Defers `PSC-06`, `PSC-07`, `PSC-08`, and future external partner portal to `P1`/`P2`.)* |
+| **Dependencies** | `PHASE-3`, `PHASE-5` (needs `student_profiles` for internships and `researchops.services` for sponsored projects & outcomes). |
+| **Backend work** | `companies` (`max_companies` quota), `company_contacts` (no login, `ADR-009`), `company_interactions` timeline, `mou_agreements` + `mou_status_history` + Beat `EXPIRING_SOON` (60d/30d/7d) & `EXPIRED` sweeps, officer-managed `internship_opportunities` (`INTERNAL_OFFICER`), `internship_applications`, `student_internships` (with PPO & certificate attachment), `faculty_industry_visits`, `expert_sessions`, `sponsored_projects` + `Idempotency-Key`, `collaboration_outcomes`. |
+| **Frontend work** | `/industryops/*` pages: company directory & timeline detail, MoU registry w/ expiry alert badges, internship board & placement pipeline + PPO tracking, industrial visits, expert sessions, sponsored projects drawer, collaboration outcomes log. |
+| **Database work** | All 13 IndustryOps tables with `FORCE RLS`, composite FKs, unique `(opportunity_id, student_profile_id)`, `uq_sponsored_research_project` partial unique index, `mou_status_history` immutability trigger, `end_date >= start_date` checks. |
+| **Security work** | Confirm zero external company login routes exist (`ADR-009`), protect corporate contact PII & unpublished MoU/SOW PDFs behind signed download URLs, enforce `industryops.*` officer scopes cleanly. |
+| **Testing work** | Duplicate application (`409`), duplicate sponsorship link (`409`), MoU date/expiry Beat transitions (`freezegun`), internship completion + certificate download, Playwright MoU & internship journeys. |
+| **Deliverables** | Complete IndustryOps module managing the full partner lifecycle without external portal exposure. |
+| **Exit criteria** | All `AC-IND-01` through `AC-IND-05` pass; zero cross-module ORM table mutations (strictly uses `researchops.services`). |
+| **Risks** | Departmental HOD vs tenant-wide Officer scoping edge cases on company vs department-linked visits/internships. |
+| **Approval dependencies** | Standard P0 scope already **ACCEPTED** (`ADR-009`); `PSC-06`–`PSC-08` remain **PROPOSED (`P1`)**. |
+
+---
+
+### Phase 7 — Cross-Module Integration (`Workflows A–E`)
+
+| Field | Specification |
+|---|---|
+| **Phase ID** | `PHASE-7` |
+| **Objective** | Wire and verify all 5 end-to-end cross-module workflows (`A`–`E`), boundary DAG rules, atomic rollbacks, outbox consumer deduplication, and failure recovery across `IndustryOps ↔ ResearchOps ↔ LabOps`. |
+| **Scope** | Workflows **A** (Sponsored IoT Project), **B** (QR → Maintenance → Booking Impact → Restore), **C** (Student Innovation Project), **D** (Industry Internship + PPO + Outcome), **E** (Multi-Campus University vs. Isolated Affiliated College metadata); `apps/integrations/` orchestrators & outbox consumers. |
+| **Dependencies** | `PHASE-4`, `PHASE-5`, `PHASE-6`. |
+| **Backend work** | Atomic `industryops -> researchops.services.create_project_for_sponsorship(...)` linking; `bookings.research_project_id` & `stock_transactions.research_project_id` project cost/usage attribution + selectors; asset outage webhook/service flagging `impact_flagged = true` on upcoming `APPROVED`/`PENDING` bookings; outbox consumers for notifications & analytics version invalidation; multi-campus `university_admin` vs `campus_admin` isolation verification. |
+| **Frontend work** | Linked badges/navigation deep links across modules (Sponsored Project ↔ Research Project ↔ Lab Bookings & Consumable Usage ↔ Collaboration Outcomes); booking impact warning indicator UI; multi-campus filter & `institution_relationships` admin view. |
+| **Database work** | Verify cross-module composite FKs (`ON DELETE RESTRICT` / `SET NULL`), single-writer authority audit across schemas, `outbox_events` & `outbox_processed_consumers` indexes. |
+| **Security work** | Verify cross-tenant cross-module FK injection fails (e.g., linking Tenant B's `research_project_id` on Tenant A's `booking` or `sponsored_project`), confirm zero cross-tenant data leaks through `institution_relationships` (`ADR-007`), enforce caller permissions on both sides of linked workflows. |
+| **Testing work** | Full integration & failure-injection suite (`TESTING_STRATEGY.md §8`): quota failure mid-sponsorship rollback test, worker crash mid-outbox redelivery test, duplicate outbox delivery dedup test, `import-linter` strict DAG check, `AC-XMOD-A`–`E` verification. |
+| **Deliverables** | End-to-end verified Workflows A–E matching the 10-minute integrated product demo (`Master PRD Sec 21.4`). |
+| **Exit criteria** | All 5 cross-module workflows (`AC-XMOD-A`–`E`) and failure-injection tests pass cleanly in PostgreSQL CI; zero `import-linter` violations. |
+| **Risks** | Accidental bidirectional Python imports violating `MODULE_DEPENDENCIES.md`; partial UI failure messaging when quota blocks mid-workflow. |
+| **Approval dependencies** | None (cross-module contracts `ADR-006`, `ADR-007`, `ADR-010` are **ACCEPTED**). |
+
+---
+
+### Phase 8 — Analytics and Reporting
+
+| Field | Specification |
+|---|---|
+| **Phase ID** | `PHASE-8` |
+| **Objective** | Deliver the unified institutional dashboard, all 3 module dashboards (`12 + 11 + 9 + 6 = 38` canonical metrics), Recharts visualizations, Redis metric caching + outbox invalidation, and asynchronous CSV/XLSX/PDF report exports. |
+| **Scope** | `/api/v1/analytics/dashboard/`, `/analytics/trends/`, `/labops/dashboard/`, `/researchops/dashboard/`, `/industryops/dashboard/`, 4 standard `P0` reports (`Institutional Executive Summary`, `LabOps`, `ResearchOps`, `IndustryOps`), `analytics` Redis caching (`60–300s` TTL + version counter), Celery `imports_exports` report generation. *(Excludes `P2` Wave 5 recurring emailed digests & read replicas.)* |
+| **Dependencies** | `PHASE-7` (requires all operational modules + outbox events populating metrics cleanly). |
+| **Backend work** | Single-pass bounded SQL aggregations (`COUNT FILTER`, `SUM`, `AVG`, `COALESCE`) strictly inside `tenant_context` + `ScopeResolver`; date-range filters; Redis tenant-scoped cache layer invalidated via outbox consumer; async PDF/CSV/XLSX export generator with formula neutralization (`= + - @ \t \r`). |
+| **Frontend work** | `(platform)/dashboard/` 8-widget institutional home, dynamic-imported `Recharts` visualizations (`barChart`, `trendLine`, `donutSummary`) with populated & zero-data states, `/reports/` export launcher + download status poller, module dashboard KPI ribbons matching exact `ScopeResolver` role ceilings. |
+| **Database work** | Verify tenant-first composite & partial indexes cover every dashboard & trend query via `EXPLAIN ANALYZE`; enforce pagination/bounded windows. |
+| **Security work** | `ScopeResolver` ceiling tests ensuring Dept Head never sees other departments' metrics/exports; verify Redis cache keys always isolate by `{tenant_id}:{scope_hash}`; verify zero unauthenticated export URLs & formula neutralization in CSV outputs. |
+| **Testing work** | Exact formula unit tests across all 38 metrics (`AC-LAB-10`, `AC-RES-07`, `AC-IND-06`), N+1 query-count CI assertions (`<= 15` queries max), empty/populated Recharts UI tests, Playwright dashboard + export download (`Journey #20`). |
+| **Deliverables** | Live scoped institutional and module dashboards + 4 downloadable sanitized report formats. |
+| **Exit criteria** | All 38 canonical metrics reconcile against database state; cache invalidates deterministically on outbox mutations; CSV/PDF exports pass security review. |
+| **Risks** | Subtle metric divergence between Wave 4 module notes and Wave 5 Metric Dictionary (Wave 5 `ANALYTICS_REPORTING_SPECIFICATION.md` 38 metrics is authoritative); slow unindexed trend aggregations under larger synthetic tenants. |
+| **Approval dependencies** | Confirmation of configurable assumptions (e.g., default daily bookable hours `8h/day` for Utilization %). |
+
+---
+
+### Phase 9 — Quality Assurance, Security and Operational Hardening
+
+| Field | Specification |
+|---|---|
+| **Phase ID** | `PHASE-9` |
+| **Objective** | Execute full regression, Playwright E2E, OWASP-guided security verification, `k6`/`Locust` performance load testing, WCAG 2.2 AA accessibility checks, staging provisioning, and live PostgreSQL + S3 backup/DR drills. |
+| **Scope** | Staging deployment mirroring production topology (`India region`), full 20 Playwright desktop/mobile E2E journeys, `@axe-core/playwright` checks, security matrix audit (`TESTING_STRATEGY.md §7`), load/stress/contention/soak suites (`PERFORMANCE_REQUIREMENTS.md §7`), Sentry PII-scrubbed monitoring + readiness probes, DR restore drills (`BACKUP_DISASTER_RECOVERY.md §8`). |
+| **Dependencies** | `PHASE-8`; **`REQUIRES INFRASTRUCTURE APPROVAL`** for staging/prod cloud hosting, email, monitoring vendors, and RPO/RTO targets; **`REQUIRES SECURITY APPROVAL`** for security test baseline & AV stance. |
+| **Backend work** | Finalize `manage.py check --deploy`, OpenAPI drift verification, Sentry `SensitiveExceptionReporterFilter` & PII scrubbing, Celery worker timeouts & `noeviction` Redis verification, single-tenant recovery extraction dry-run script verification. |
+| **Frontend work** | Production `next build` bundle/dynamic-import audit, PWA service worker verification (confirming zero cached tenant API responses), responsive mobile (`360px`–`390px`) & keyboard accessibility fixes (`@axe-core/playwright`). |
+| **Database work** | Staging PITR WAL restore drill under `labops_app` (`pg_checksums` + RLS suite + `EXCLUDE` constraint validation), S3 versioning skew reconciliation test, `pg_stat_statements` scan audit (>10k synthetic rows), pre-deploy snapshot automation test. |
+| **Security work** | Execute all 10 OWASP-guided verification tests + 6-layer isolation/IDOR/QR/CSRF/upload checks; dependency audit (`pip-audit`, `npm audit`, `bandit`, `gitleaks`); verify zero real customer PII exists in staging. |
+| **Testing work** | Full green CI (`Stages 1–13`), all `38` `AC-*` specs verified in staging, multi-hour soak & peak burst `k6`/`Locust` benchmarks measured against `Mandatory Release Thresholds`. |
+| **Deliverables** | Signed staging QA report, measured load benchmark report, signed DR drill evidence log, clean security finding log. |
+| **Exit criteria** | Zero `P0` defects, zero failing `labops_app` RLS tests, zero Critical/High CVEs, passing baseline load test, and verified staging PostgreSQL + S3 restore drill. |
+| **Risks** | Unresolved vendor/budget sign-off delaying staging parity; performance bottlenecks on multi-campus report queries discovered late; `pg_stat_statements` finding missing composite index. |
+| **Approval dependencies** | **Infrastructure Approval** (hosting/email/Sentry/RPO-RTO), **Security Approval** (security sign-off), **Product Owner Approval** (performance gates). |
+
+---
+
+### Phase 10 — Pilot Onboarding and Production Launch
+
+| Field | Specification |
+|---|---|
+| **Phase ID** | `PHASE-10` |
+| **Objective** | Provision production environment in India region, execute controlled institutional pilots (>=2 pilot colleges/universities), validate real data imports & 3-module workflows, obtain Go/No-Go sign-off, and transition to paid annual subscriptions. |
+| **Scope** | Production infrastructure deployment, legal documents publication (Privacy Policy, Terms, DPA, Subprocessor Register), final commercial/GST/grace configuration seeding, pilot onboarding & `.csv`/`.xlsx` dry-run/live asset migration, role-based staff training, structured UAT, defect triage, formal Go/No-Go gate, and post-launch `SEV-1`–`SEV-4` monitoring (`PILOT_ROLLOUT_PLAN.md` & `PRODUCTION_READINESS_CHECKLIST.md`). |
+| **Dependencies** | `PHASE-9` complete + ALL blocking **`REQUIRES PRODUCT OWNER APPROVAL`**, **`REQUIRES SECURITY APPROVAL`**, **`REQUIRES LEGAL REVIEW`**, and **`REQUIRES INFRASTRUCTURE APPROVAL`** gates signed. |
+| **Backend work** | Seed approved commercial plans, limits, GST rules, and `grace_period_days`; provision production pilot tenants via Control Plane; verify email SPF/DKIM/DMARC deliverability & Beat schedules. |
+| **Frontend work** | Publish final approved brand/Design System tokens (pending trademark/brand clearance), legal notice links at invite acceptance, production PWA & support feedback intake links. |
+| **Database work** | Trigger pre-launch production baseline snapshot + PITR verification; monitor live `pg_stat_statements` & connection pool metrics; execute monthly DR staging drills on schedule. |
+| **Security work** | Enforce production TLS 1.2/1.3, HSTS, strict `CSP`, `COOKIE_SECURE=True`, KMS backup encryption, non-superuser `labops_app` startup assertions, emergency key rotation readiness. |
+| **Testing work** | Production read-only live/ready health smoke check, pilot institution UAT sign-off (`>=80%` pilot assets imported cleanly, `>=70%` pilot staff activated, >=1 real workflow in all 3 modules per `Master PRD Sec 20`). |
+| **Deliverables** | Active production LabOps SaaS, >=2 active/completed institutional pilots, >=1 converted annual paying customer (`Master PRD Sec 25`), signed Production Readiness Checklist & operational runbooks. |
+| **Exit criteria** | Completed `PRODUCTION_READINESS_CHECKLIST.md` with zero open `BLOCKER` items, formal Go decision, repeatable onboarding & billing pipeline verified. |
+| **Risks** | Delayed CA/legal tax or DPDP reviews blocking commercial invoicing; poor legacy spreadsheet hygiene at pilot colleges slowing asset import; single-campus vs multi-campus university expectation drift. |
+| **Approval dependencies** | **ALL remaining gates:** Final Pricing/Quotas/Grace/Tax CA approval (**PO + Legal/Tax**), DPA/Privacy/Terms/Minor clauses (**Legal**), Production Infra/DR SLA (**Infra**), Final Security & Go/No-Go Release Sign-Off (**PO + Engineering/Security Lead**). |
+
+---
+
+## 4. Critical Path, Parallelization & Priority Scope Partition
+
+### Critical Path (`Strict Sequential Bottleneck`)
+`PHASE-0 (CI + Real PG 16)` → `PHASE-1 (81-table Tiering, FORCE RLS, Composite FKs)` → `PHASE-2 (Cookie JWT/MFA/RBAC/Control Plane)` → `PHASE-3 (Billing Guard, S3 Presign, Outbox/Celery)` → `PHASE-5 core research_projects/student_profiles` → `PHASE-6 (IndustryOps Sponsored & Internships)` → `PHASE-7 (Cross-Module Workflows A–E)` → `PHASE-8 (Unified Analytics & Exports)` → `PHASE-9 (E2E + Load + Security + DR Drills)` → `PHASE-10 (Pilot + Production Launch)`.
+
+### High-Value Parallelizable Streams
+- **After `PHASE-0`:** Frontend Design System primitives & Auth route layouts can develop alongside `PHASE-1` DB RLS migrations using OpenAPI contract mocks (`MSW`).
+- **After `PHASE-3`:** `PHASE-4` (LabOps) and `PHASE-5` (ResearchOps) run cleanly in parallel (provided `researchops` models/migrations land early so `LabOps` optional `research_project_id` FKs resolve).
+- **Frontend vs Backend inside `PHASE-4`–`PHASE-8`:** OpenAPI schema generation (`drf-spectacular`) allows frontend TypeScript generation & TanStack Query hooks to advance concurrently with backend integration tests.
+- **External Non-Engineering Work (Parallel from `PHASE-0` onward):** Trademark/brand clearance, CA GST/SAC review, DPDP Privacy/Terms/DPA drafting, cloud vendor benchmarking, and pilot college outreach (`Master PRD Sec 17 Phase 0`: 15 stakeholder interviews, >=3 EOIs, >=2 pilot commitments) MUST start in parallel at `Phase 0` so legal/commercial gates never stall `Phase 10`.
+
+### High-Risk Engineering Tasks
+1. **Non-`BYPASSRLS` Connection Pooling (`PgBouncer` + `SET LOCAL`):** Any ORM query escaping `@transaction.atomic()` or relying on session state breaks fail-closed RLS or leaks context across pooled connections.
+2. **`btree_gist` Concurrency & `FOLLOW_LAB_LOCK` Locking:** Simultaneous booking approvals and room-vs-asset containment require lock ordering free of PostgreSQL deadlocks.
+3. **Atomic Stock Ledger (`inventory_balances` + `stock_transactions`):** Partial failures or floating-point rounding breaks stock invariants.
+4. **Transactional Outbox & Singleton Beat:** Unmonitored Redis loss or duplicate Beat schedulers causes missed/duplicate alerts (`outbox_processed_consumers` & `dedup_key` mandatory).
+5. **Single-Tenant Recovery Isolation:** Shared DB cluster precludes naive whole-cluster PITR for a single institution's data mistake (`BACKUP_DISASTER_RECOVERY.md §6`).
+
+### P0 Launch Requirements vs. P1 / P2 Deferred Capabilities
+
+| Scope Classification | Included Capabilities | Source Authority |
+|---|---|---|
+| **`P0` (Mandatory Simultaneous MVP Launch)** | Shared core (Auth, MFA for admins, 15 roles + overrides, Campuses/Depts, S3 presign docs, Outbox In-App+Email 30 events, Audit logs, Annual manual invoice/bank-transfer billing, Quotas, Grace + `EXPIRED_RESTRICTED` exports); **LabOps MVP** (Labs, Assets/QR, Transfers, Corrective Maintenance, Calibration recordkeeping, Stock Ledger/Adjustments, Suppliers/Purchases, Bookings w/ `EXCLUDE`, CSV/XLSX bulk asset import); **ResearchOps MVP** (Faculty/Student non-login profiles, Unified 3-type projects, Guides, Milestones, Funding Ledger, Pubs/Patents verification, TRL & Prototypes); **IndustryOps MVP** (Companies/Contacts/Interactions, MoUs + expiry, Officer internships + PPOs, Visits, Sessions, Sponsored projects, Outcomes); **Workflows A–E**; **38 Analytics metrics & 4 exports**. | `Master PRD Sec 4, 17, 24`; Wave 4–6 Specs |
+| **`P1` (Post-Launch Stabilization / Wave 1)** | `PSC-01` (`laboratory_documents`), `PSC-02` `ticket_type` manual PM tagging, Inter-location inventory `TRANSFER_IN`/`OUT`, Student CSV/Excel bulk import (`import_jobs`), `PSC-03` (Milestone review/approval flow), `PSC-04` (`patent_inventors`), `PSC-05` (`prototype_test_logs`), `PSC-06` (Internship eligibility/feedback fields), `PSC-07` (`visit_participants`/HOD approval), `PSC-08` (`terms_summary`/session report), `PSC-09` (`TRIAL`/`PAST_DUE` enum states), Downgrade pre-check queue, 90% quota alerts, 14 `P1` notification events, Bounded impersonation & ClamAV strict enforcement if deferred in pilot. | `LABOPS`, `RESEARCHOPS`, `INDUSTRYOPS`, `SUBSCRIPTION_BILLING`, `NOTIFICATION`, `BUSINESS_LOGIC §5` |
+| **`P2` / Future Expansion (Waves 2–5)** | `PSC-02` recurring `preventive_maintenance_schedules`, Grant pre-sanction pipeline (`grant_applications`), External Company Portal (`external_partner`, `ADR-009`), Self-service Student Portal (`student_portal_user`, `ADR-003`), Institutional SSO (Google/Entra/SAML/OIDC), Mandatory MFA for all staff, Online payment gateway (Razorpay + `webhook_events`), SMS/WhatsApp channels (DLT), Scheduled recurring emailed digests, Read replicas & materialized analytics views, AI-assisted reporting. | `Master PRD Sec 13.1, 16, 18`; `ADR-003`, `ADR-004`, `ADR-009` |

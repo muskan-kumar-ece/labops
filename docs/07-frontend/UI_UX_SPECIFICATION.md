@@ -1,0 +1,111 @@
+# LabOps — UI/UX Specification
+
+**Document Status:** Active (Wave 5 — Frontend & Product Experience)  
+**Primary Source of Truth:** [labops-master-prd-architecture.md](../labops-master-prd-architecture.md) (`Sec 6`)  
+**Companion Frontend Specs:** [DESIGN_SYSTEM.md](./DESIGN_SYSTEM.md) | [FRONTEND_ARCHITECTURE.md](./FRONTEND_ARCHITECTURE.md)  
+**RBAC & Module Contracts:** [AUTHENTICATION_AUTHORIZATION.md](../03-security/AUTHENTICATION_AUTHORIZATION.md) | [LABOPS_SPECIFICATION.md](../04-modules/LABOPS_SPECIFICATION.md) | [RESEARCHOPS_SPECIFICATION.md](../04-modules/RESEARCHOPS_SPECIFICATION.md) | [INDUSTRYOPS_SPECIFICATION.md](../04-modules/INDUSTRYOPS_SPECIFICATION.md)
+
+---
+
+## 1. Product Experience Principles
+
+LabOps serves diverse institutional users—from university principals and research directors to lab technicians scanning equipment QR tags on mobile phones. The UX optimizes for:
+
+1. **Unified Institutional Workspace:** `LabOps`, `ResearchOps`, and `IndustryOps` live under one shell, one workspace switcher, one global notification inbox, and one consistent table/drawer/form language.
+2. **Role-Focused Clarity Over Clutter:** Users land on role-appropriate summaries and contextual actions rather than wading through dozens of unrelated admin modules.
+3. **Desktop-First Administration, Mobile-Ready Operations:** Dense management tables, import wizards, and multi-axis analytics target desktop viewports (`>= 1024px`), while QR scanning, fault reporting, ticket updates, and booking approvals work smoothly on mobile browsers and installable PWAs (`>= 360px`).
+4. **Accessible & Non-Technical Friendly:** Clear plain-English + Indian academic terminology (`₹` INR formatting, Indian numbering/dates where localized, explicit status pills, inline validation, helpful empty states).
+5. **Graceful Degradation on Expiry:** When a tenant enters `GRACE_PERIOD`, persistent non-blocking renewal banners appear for admins; when `EXPIRED_RESTRICTED`, mutation CTAs disable cleanly with clear explanations while historical reads, billing settlement, and `data_exports` remain usable (`ADR-012`).
+
+---
+
+## 2. User Role Experiences (Canonical Roles)
+
+Every role maps strictly to [AUTHENTICATION_AUTHORIZATION.md](../03-security/AUTHENTICATION_AUTHORIZATION.md) (no unapproved roles added):
+
+| Canonical Role | Landing Page | Visible Navigation | Primary Actions & Data Visibility | Restricted Functionality |
+|---|---|---|---|---|
+| **Platform Super Admin** (`platform_super_admin`) | `/platform/tenants` | Platform Tenants, Plans, Invoices & Payments, Support Tickets, Platform Audit | Onboard/suspend tenants, configure plans & GST invoices, verify bank transfers, view `platform_audit_logs` | Cannot access tenant operational workflows without bounded audited support grant |
+| **Institution Owner** (`institution_owner`) | `/dashboard` (Unified Institutional) | All Modules (`LabOps`, `ResearchOps`, `IndustryOps`), Organization, Reports, Billing, Audit | Full tenant visibility, billing/payment proofs, data exports, security & role setup, MFA mandatory | None within own tenant |
+| **Institution Admin / University Admin** (`institution_admin`, `university_admin`) | `/dashboard` | All Modules, Organization, Reports, Billing, Audit | Manage campuses/departments, staff invites, custom roles, cross-campus oversight | None within own tenant (MFA mandatory) |
+| **Campus Admin** (`campus_admin`) | `/dashboard` (Campus-scoped) | All Modules (filtered to assigned campuses), Campus Org/Users, Reports | Manage labs/assets/staff/projects within `scoped_campus_ids` | Cannot view or edit other campuses or tenant-wide billing |
+| **Department Head (HOD)** (`department_head`) | `/dashboard` (Dept-scoped) | LabOps, ResearchOps, IndustryOps (dept-relevant views), Reports | Approve dept projects & guides, oversee dept labs/assets/bookings, review dept KPIs | Cannot manage org billing, global roles, or other departments |
+| **Lab Manager** (`lab_manager`) | `/labops` (LabOps Dashboard) | LabOps (all), ResearchOps (read-only projects), Reports | Manage assigned labs, assets, QR labels, bulk import, assign/close tickets, calibration, inventory adjustments, approve bookings | Cannot edit ResearchOps funding/pubs, IndustryOps, or billing |
+| **Lab Technician** (`lab_technician`) | `/labops/maintenance` | LabOps (Labs, Assets/QR, Maintenance, Calibration, Inventory, Bookings request) | Scan QR, log `maintenance_records`, request parts/stock issues/receipts, request bookings | Cannot approve `stock_adjustments`, delete/decommission assets, or approve bookings |
+| **Faculty Member** (`faculty_member`) | `/researchops` | ResearchOps (Profiles, Projects, Pubs, Patents), LabOps (QR/faults, Bookings request), IndustryOps (read/visits) | Maintain `faculty_profiles`, create/lead projects, track milestones/grants/pubs, book labs/assets | Cannot approve bookings/projects or edit other faculty profiles |
+| **Research Coordinator / Director** (`research_coordinator`, `research_director`) | `/researchops` | ResearchOps (all), IndustryOps (read-only), LabOps (assets/labs read), Reports | Approve/review projects, assign guides, verify publications & patents, export research KPIs | Cannot manage LabOps inventory/maintenance or billing |
+| **Industry Relations Officer** (`industry_relations_officer`) | `/industryops` | IndustryOps (all), ResearchOps (projects read/sponsorship link), Reports | Manage companies, contacts, interactions, MoUs, sponsored projects, visits, sessions, outcomes | Cannot manage LabOps assets/bookings or edit ResearchOps milestones |
+| **Placement Officer** (`placement_officer`) | `/industryops/internships` | IndustryOps (Companies, MoUs read, Internships, Visits, Outcomes), ResearchOps (`student_profiles`), Reports | Manage internship opportunities, student applications, active internships, PPO outcomes | Cannot edit LabOps, ResearchOps projects/grants, or MoUs |
+| **Inventory Manager** (`inventory_manager`) | `/labops/inventory` | LabOps (Inventory, Suppliers, Purchases, Assets read, Maintenance create), Reports | Manage consumables, locations, receipts/issues, approve `stock_adjustments`, suppliers & POs | Cannot approve bookings or edit ResearchOps/IndustryOps |
+| **Auditor / Read-Only User** (`auditor`, `read_only_user`) | `/dashboard` | Authorized read views (`auditor` includes Audit Logs & Billing view; `read_only_user` excludes Audit & Billing) | Inspect ledgers, history, calibration certs, reports (`auditor` can view exports) | **Zero** create/edit/approve/delete actions across entire UI |
+
+*(Finance/Procurement stakeholders from the Master PRD map to `institution_owner` / `institution_admin` / `auditor` or custom roles holding `billing.subscription.view`/`manage` and `labops.suppliers.manage` without inventing a separate unapproved system role.)*
+
+---
+
+## 3. Application Structure & Navigation
+
+### 3.1 Page & Shell Hierarchy
+- **Public & Auth Shell (`(auth)/`):** `/login`, `/mfa`, `/accept-invite`, `/forgot-password`, `/reset-password` (and unauthenticated `/q/[qrIdentifier]` redirector). Clean centered card, institution-agnostic LabOps header, zero leaked tenant metadata.
+- **Platform Control Plane (`(platform-admin)/platform/...`):** Dedicated isolated navigation rail for `Platform Super Admin` (`Tenants`, `Plans`, `Billing & Verification`, `Support Tickets`, `Platform Audit`).
+- **Institutional Workspace (`(platform)/...`):**
+  - **Top Utility Bar:** Tenant Name + Workspace Switcher (when multi-tenant), Global Search shortcut, Subscription Status Pill (`PILOT` / `GRACE` / `EXPIRED`), Notification Bell (unread badge + drawer), User Profile & Session Menu.
+  - **Left Collapsible Sidebar:** `Dashboard`, `Organization`, `LabOps`, `ResearchOps`, `IndustryOps`, `Reports & Analytics`, `Billing & Settings` (sections hidden automatically if user holds zero permissions in that group).
+  - **Mobile Bottom/Drawer Nav:** Compact drawer + quick-action FAB (`Scan QR`, `Report Issue`, `Request Booking`).
+
+---
+
+## 4. Module Pages & Interaction Specifications
+
+### 4.1 LabOps Pages (`/labops/...`)
+
+| Page | Primary Users | Displayed Data & Main Actions | Permissions & States |
+|---|---|---|---|
+| **LabOps Dashboard** (`/labops`) | `lab_manager`, `department_head`, `institution_admin` | 11 module dashboard KPI cards (`LABOPS_SPECIFICATION.md §3.8`, computed from `ANALYTICS_REPORTING_SPECIFICATION.md §4.2` definitions + queue cards), maintenance priority queue, upcoming/overdue calibration list, low-stock alerts, today's bookings | `analytics.dashboard.view`; skeleton cards while loading; zero-state onboarding CTA ("Add your first Laboratory") |
+| **Laboratories List & Detail** (`/labops/laboratories`, `/[id]`) | Lab Staff, HODs, Faculty | Filterable table (`campus`, `dept`, `type`, `status`), room/capacity/in-charge; detail tabs (`Overview`, `Assets`, `Bookings`, `Maintenance`) | `labops.laboratories.view` / `.manage`; empty state; responsive stacked cards on mobile |
+| **Equipment & Asset Register** (`/labops/assets`) | `lab_manager`, `department_head`, `lab_technician`, `faculty_member` | Searchable table (`asset_code`, `name`, `category`, `lab`, `operational_status`, `qr_identifier`), filters, **Register Asset**, **Bulk Import CSV/XLSX**, **Export CSV** | `labops.assets.view` / `.create` / `.import`; quota banner if near `max_assets` |
+| **Asset Detail** (`/labops/assets/[id]`) | Scoped Staff | Header w/ status badge & QR preview/download; Tabs: `Overview & Specs`, `Custodian & Transfers`, `Maintenance`, `Calibration`, `Bookings`, `Documents`; Actions: `Assign`, `Transfer`, `Change Status / Decommission`, `Report Fault`, `Book Asset` | `labops.assets.view` / `.update` / `.decommission`; **Delete** hidden/disabled once operational history exists (`409` guard) |
+| **QR Scanner / Lookup** (`/q/[qrIdentifier]` & `/labops/scan`) | `lab_technician`, `faculty_member`, `lab_manager` | Mobile camera QR scanner + asset quick card showing operational status, lab location, last calibration, and big primary **"Report Maintenance"** & **"Request Booking"** buttons | Auth required (`labops.assets.view`); `404` non-disclosure screen if invalid or cross-tenant |
+| **Maintenance Board / List** (`/labops/maintenance`, `/[id]`) | `lab_manager`, `lab_technician`, `faculty_member` | Filterable queue (`status`, `priority`, `assigned_to`), SLA age; detail view w/ `Assign Technician`, `Add Repair Record + Cost (₹)`, `Upload Photos`, `Verify & Close` | `labops.maintenance.create` / `.assign` / `.close`; status transition wizard blocks closing without worklog |
+| **Calibration Management** (`/labops/calibration`) | `lab_manager`, `lab_technician` | Tabs: `Alerts (Overdue / Due Soon)` and `Calibration History`; register calibration modal w/ provider, next due date, result (`PASS`/`FAIL`), certificate PDF upload | `labops.calibration.manage`; prominent disclaimer note (*Operational recordkeeping only*) |
+| **Inventory & Stock Ledger** (`/labops/inventory`, `/[id]`) | `inventory_manager`, `lab_manager`, `lab_technician` | Tabs: `Consumables & Balances`, `Locations`, `Immutable Stock Ledger`, `Pending Adjustments`; quick drawer for `Issue` (optional Research Project link) / `Receipt` / `Request Adjustment` | `labops.inventory.view` / `.transact` / `.adjust`; low-stock warning badges |
+| **Suppliers & Purchases** (`/labops/suppliers`) | `inventory_manager`, `lab_manager` | Vendor directory + `purchase_records` log w/ `₹` cost and invoice attachment | `labops.inventory.view` / `labops.suppliers.manage` |
+| **Booking Calendar & Detail** (`/labops/bookings`, `/[id]`) | All Staff (`request`), `lab_manager` (`approve`) | Week/Day calendar + List toggle filtered by lab/asset; Request modal w/ optional `research_project_id` link; Approve/Reject drawer surfacing conflict warnings & `FOLLOW_LAB_LOCK` *(Proposed)* conflicts cleanly | `labops.bookings.request` / `.approve`; `409 BOOKING_CONFLICT` inline slot-picker guidance |
+| **Asset Bulk Import Wizard** (`/labops/assets/import`) | `lab_manager`, `institution_admin` | 3-step stepper: `1. Download Template & Upload` → `2. Dry-Run Validation Preview (Valid vs Error rows + Error CSV)` → `3. Confirm Async Import` | `labops.assets.import`; polling/progress bar for `import_jobs` |
+
+### 4.2 ResearchOps Pages (`/researchops/...`)
+
+| Page | Primary Users | Displayed Data & Main Actions | Permissions & States |
+|---|---|---|---|
+| **ResearchOps Dashboard** (`/researchops`) | `research_director`, `research_coordinator`, `department_head`, `faculty_member` | 13 module dashboard KPI cards (`RESEARCHOPS_SPECIFICATION.md §4.9`, computed from `ANALYTICS_REPORTING_SPECIFICATION.md §4.3` definitions + project-type breakdown), overdue milestone alerts, grant spend bar chart | `analytics.dashboard.view`; dept/campus filter bar |
+| **Faculty Directory & Profile** (`/researchops/faculty`, `/[id]`) | Faculty, Coordinators, HODs | Searchable faculty cards/table (`research_areas`, ORCID/Scopus, linked projects & verified publications count); edit own profile drawer | `researchops.projects.view` / `researchops.profiles.manage` |
+| **Student Records Directory** (`/researchops/students`) | `faculty_member`, `research_coordinator`, `placement_officer`, `department_head` | Institution-managed `student_profiles` (`roll_number`, `program`, `graduation_year`, linked projects & internships) — clear badge noting *"No student login required in MVP"* | `researchops.students.manage`; hidden from unauthorized staff |
+| **Projects List & Unified Workspace** (`/researchops/projects`, `/[id]`) | Faculty, Coordinators, HODs, Industry Officers | Filter tabs: `All`, `Faculty Research`, `Student Projects`, `Innovation`; Workspace tabs: `Overview & Status`, `Team & Guides`, `Milestones`, `Funding & Spend`, `Lab Bookings & Usage`, `Publications & Patents`, `Prototypes`, `Documents` | `researchops.projects.view` / `.create` / `.update` / `.approve` |
+| **Funding, Publications, Patents & Prototypes** | Faculty, Coordinators, Directors | Dedicated index pages (`/researchops/funding`, `/publications`, `/patents`, `/prototypes`) + contextual project tabs; immutable `funding_transactions` ledger; `Verify / Reject` actions on pubs/patents | `researchops.funding.manage`, `.publications.verify`, `.patents.verify`, `.innovation.manage` |
+
+### 4.3 IndustryOps Pages (`/industryops/...`)
+
+| Page | Primary Users | Displayed Data & Main Actions | Permissions & States |
+|---|---|---|---|
+| **IndustryOps Dashboard** (`/industryops`) | `industry_relations_officer`, `placement_officer`, `institution_owner` | 11 module dashboard KPI cards (`INDUSTRYOPS_SPECIFICATION.md §5.8`, computed from `ANALYTICS_REPORTING_SPECIFICATION.md §4.4` definitions + split partner/MoU cards), MoU expiry timeline (next 60d), active internships & PPO count, sponsored projects & outcomes | `analytics.dashboard.view` |
+| **Company Directory & Detail** (`/industryops/companies`, `/[id]`) | Industry/Placement Officers | Partner list (`sector`, `city`, `status`, active MoUs); Detail tabs: `Overview`, `Contacts`, `Interactions Timeline`, `MoUs`, `Internships`, `Sponsored Projects`, `Visits & Sessions`, `Outcomes & Docs` | `industryops.companies.view` / `.manage` |
+| **MoU Registry** (`/industryops/mous`) | Industry Officers, Admins | Agreement list w/ expiry countdown badges (`ACTIVE`, `EXPIRING_SOON`, `EXPIRED`), signed PDF viewer, renewal workflow | `industryops.mous.manage` |
+| **Internships Hub** (`/industryops/internships`) | `placement_officer`, `industry_relations_officer` | Tabs: `Opportunities (Officer-Managed)`, `Applications Pipeline`, `Active & Completed Internships` w/ PPO toggle and completion cert upload | `industryops.internships.manage` |
+| **Sponsored Projects, Visits, Sessions & Outcomes** | Industry Officers, Faculty, Coordinators | Dedicated pages (`/industryops/sponsored-projects`, `/visits`, `/expert-sessions`, `/outcomes`); Sponsored Project creation drawer includes one-click **"Create & Link ResearchOps Project"** option; Outcomes drawer links existing `ResearchProject` / `Publication` / `Patent` | `industryops.sponsored_projects.manage`, `.visits.manage`, `.outcomes.manage` |
+
+### 4.4 Shared Organization, Reports, Billing & Platform Pages
+- **Organization (`/organization/...`):** `profile`, `campuses` (simplified/hidden when `max_campuses == 1`), `departments`, `members` (staff seat meter vs `max_staff_users`), `roles` (custom role builder & override modal), `audit-logs`, `exports`.
+- **Reports & Analytics (`/reports`):** Unified cross-module executive dashboard + parameterized CSV/PDF report generator (`data_exports`).
+- **Billing (`/billing`):** All-in-one subscription summary (showing all 3 modules active), quota meters, annual invoices list, bank-transfer UTR submission modal.
+- **Notifications (`/notifications`):** Full paginated inbox + category preference settings.
+
+---
+
+## 5. Shared UX Patterns & Destructive Action Safeguards
+
+- **Data Tables:** Sticky header, column sort, debounced search (`300ms`), multi-facet filter chips, server pagination (`25`/`50`/`100`), CSV export button, responsive card fallback on `<768px`, and skeleton rows during fetch.
+- **Forms & Validation:** Inline field validation on blur/submit; server `field_errors` mapped automatically onto form inputs; disabled submit button during flight to avoid double-POST; `Idempotency-Key` attached per form session.
+- **Drawers vs. Modals:** Use side **Drawers** (`Sheet`) for quick creation/inspection without losing table context (assign technician, log stock issue, add interaction); use centered **Modals** (`Dialog`) for focused alerts and confirmations.
+- **Destructive & Irreversible Action Confirmation:**
+  - Actions like `Decommission / Dispose Asset`, `Suspend/Revoke Membership`, `Approve Stock Adjustment`, `Terminate MoU`, or `Delete History-Free Draft` require an explicit confirmation modal summarizing the downstream impact (e.g., *"Asset will become unbookable; repair/calibration history remains preserved"*), optionally requiring a typed reason recorded permanently in `audit_logs` / `*_status_history`.
+- **Standard Empty / Loading / Error States:** Every page defines explicit skeleton loading state, permission-aware empty state with a single clear CTA, and recoverable error state showing `request_id` for support.

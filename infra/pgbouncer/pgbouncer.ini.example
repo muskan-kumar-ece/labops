@@ -1,0 +1,17 @@
+# Reference PgBouncer Configuration for Transaction Pooling Mode
+# DATABASE_DESIGN.md §17, GOV-035:
+#   - Mandatory pool_mode = transaction (works safely with SET LOCAL app.current_tenant_id)
+#   - Django MUST keep DATABASE_CONN_MAX_AGE = 0
+
+[databases]
+labops = host=postgres port=5432 dbname=labops_dev
+
+[pgbouncer]
+listen_addr = 0.0.0.0
+listen_port = 6432
+auth_type = scram-sha-256
+auth_file = /etc/pgbouncer/userlist.txt
+pool_mode = transaction
+max_client_conn = 200
+default_pool_size = 25
+ignore_startup_parameters = extra_float_digits
