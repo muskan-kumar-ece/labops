@@ -10,7 +10,7 @@
 ## Status Summary & Gate Tracking Legend
 
 - **Specifications (`Waves 0–7` Docs):** Complete across all 24 readiness domains below (`43/43` checklist items traced). **Documentation completion must never be treated as implementation completion or operational approval.**
-- **Execution Gate Status (`PHASE-0` Final Verification — `2026-11-28` Host Runtime Blocked):** **`0 PASSED` | `0 FAILED` | `2 IN PROGRESS` | `33 NOT STARTED` | `8 BLOCKED`**
+- **Execution Gate Status (`PHASE-0` Final Verification — `2026-11-28` Host Runtime Blocked; see [PHASE_0_RUNTIME_VERIFICATION_REPORT.md](./PHASE_0_RUNTIME_VERIFICATION_REPORT.md)):** **`0 PASSED` | `0 FAILED` | `2 IN PROGRESS` | `33 NOT STARTED` | `8 BLOCKED`**
   - `BLOCKED`: Remaining `8` items blocked on unresolved external specialist (`CA`, `Security`, `Legal`), commercial pricing/vendor procurement, or unvalidated SLA/DR benchmarks (`PRC-01-04`, `PRC-05-01`, `PRC-06-02`, `PRC-06-03`, `PRC-14-01`, `PRC-16-01`, `PRC-17-01`, `PRC-19-01`).
   - `IN PROGRESS`: `PRC-02-01` and `PRC-02-03` passed local `import-linter`, `ruff`, `mypy`, `bandit`, `pip-audit`, `python manage.py check`, OpenAPI schema/TS codegen, `prettier`, `eslint`, `tsc`, `vitest`, `next build`, `npm audit`, and frontend-only Playwright UI/404/WCAG checks (`4/4` desktop + mobile passed), while backend `manage.py runserver`, full-stack API Playwright (`4/4` failed `500`), PostgreSQL 16 role/RLS (`test_postgres_rls.py` failed timeout), Redis, PgBouncer, and remote GitHub CI remain blocked/pending live Docker + PostgreSQL 16 + Redis runtime.
   - `NOT STARTED`: Pending build, integration, PostgreSQL constraint/RLS, or release tasks (including `PRC-01-02`, `PRC-01-03`, `PRC-15-01` whose governance decisions resolved on `2026-11-27`).

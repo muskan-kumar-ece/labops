@@ -73,6 +73,7 @@ No engineering phase may ship unapproved defaults silently into production. Unre
 | **Approval dependencies** | Engineering alignment on `PROPOSED` dev/CI tools (`pytest`, `Vitest`, `Playwright`, `ruff`, `import-linter`, TanStack Query). |
 
 #### Phase 0 Exit-Criteria Verification Matrix (`2026-11-28`)
+*(Full evidence ledger: [PHASE_0_RUNTIME_VERIFICATION_REPORT.md](./PHASE_0_RUNTIME_VERIFICATION_REPORT.md))*
 
 | Exit Criterion | Status | Exact Blocker / Evidence | Required Action | Responsible Party | Blocks `PHASE-1`? |
 |---|---|---|---|---|---|
