@@ -1,5 +1,5 @@
-# Verified Phase-0 documentation prose false positives (zero secrets in c7b4b38):
-# 1) Sample header value: "Idempotency-Key: 99a1b2c3-d4e5-4f67-8901-abcdef123456"
+# Verified historical false-positive fingerprints (non-secret documentation prose)
 c7b4b38f3a6069213f227f6a68d3ae1909f149d8:docs/05-api/API_SPECIFICATION.md:generic-api-key:357
-# 2) Story dependency note: "- **Dependencies:** API: Middleware/DRF filters..."
 c7b4b38f3a6069213f227f6a68d3ae1909f149d8:docs/11-project-management/EPICS_USER_STORIES.md:generic-api-key:711
+79d99740caacfb7eca76e5ad566215766f66fdd5:.gitleaksignore:generic-api-key:2
+79d99740caacfb7eca76e5ad566215766f66fdd5:.gitleaksignore:generic-api-key:4
