@@ -37,10 +37,14 @@ test.describe("Phase 0 Shell Smoke, API Connectivity, Error Handling & A11y", ()
     expect(liveJson.service).toBe("labops-api");
 
     const schemaRes = await request.get("/api/v1/schema/");
-    expect(schemaRes.status()).toBe(200);
-    const schemaText = await schemaRes.text();
-    expect(schemaText).toContain("openapi:");
-    expect(schemaText).toContain("/health/live/");
+    expect(schemaRes.status()).toBe(401);
+    const schemaErr = (await schemaRes.json()) as {
+      error: { code: string; request_id: string };
+    };
+    expect(schemaErr.error.request_id).toMatch(/^req_/);
+
+    const csrfRes = await request.get("/api/v1/auth/csrf/");
+    expect(csrfRes.status()).toBe(200);
   });
 
   test("verifies backend canonical JSON error envelopes through Next.js proxy", async ({

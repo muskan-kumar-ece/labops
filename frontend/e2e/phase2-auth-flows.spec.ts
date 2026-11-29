@@ -111,7 +111,7 @@ test.describe("Phase 2 Authenticated Flows, SSR MFA Gate & Accessibility", () =>
     );
     expect(blocking).toEqual([]);
 
-    await page.getByRole("button", { name: /Sign Out/i }).click();
+    await page.getByRole("button", { name: "Sign Out", exact: true }).click();
     await page.waitForURL(/\/login/);
 
     // Verify revoked session no longer accesses SSR protected /dashboard
@@ -153,6 +153,12 @@ test.describe("Phase 2 Authenticated Flows, SSR MFA Gate & Accessibility", () =>
     await page.getByRole("button", { name: /Verify & Continue/i }).click();
 
     await page.waitForURL(/\/dashboard/);
+    const schemaRes = await page.request.get("/api/v1/schema/");
+    expect(schemaRes.status()).toBe(200);
+    const schemaText = await schemaRes.text();
+    expect(schemaText).toContain("openapi:");
+    expect(schemaText).toContain("/health/live/");
+
     await page.goto("/settings");
     await expect(
       page.getByRole("heading", { level: 1, name: /Security & Active Sessions/i })
@@ -167,7 +173,7 @@ test.describe("Phase 2 Authenticated Flows, SSR MFA Gate & Accessibility", () =>
     );
     expect(blocking).toEqual([]);
 
-    await page.getByRole("button", { name: /Sign Out/i }).click();
+    await page.getByRole("button", { name: "Sign Out", exact: true }).click();
     await page.waitForURL(/\/login/);
   });
 });
