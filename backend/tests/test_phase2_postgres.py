@@ -477,10 +477,20 @@ class TestPhase2PostgresEndToEnd(TransactionTestCase):
         )
         assert inv_fac_b.status_code == 201
         fac_token_b = inv_fac_b.json()["accept_path"].split("token=")[1]
+        # Session was revoked when Tenant A became SUSPENDED; unauthenticated invite
+        # accept for an existing user requires confirming existing password (400).
         assert (
             fac_client.post(
                 "/api/v1/auth/invitations/accept/",
                 {"token": fac_token_b},
+                format="json",
+            ).status_code
+            == 400
+        )
+        assert (
+            fac_client.post(
+                "/api/v1/auth/invitations/accept/",
+                {"token": fac_token_b, "password": "FacultyStrongPass!2026"},
                 format="json",
             ).status_code
             == 200

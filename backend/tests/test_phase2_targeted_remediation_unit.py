@@ -20,7 +20,11 @@ from apps.core.exceptions import (
 )
 from apps.core.middleware import bind_verified_request_context
 from apps.organizations.models import ScopeLevel
-from apps.organizations.org_services import create_department, update_department
+from apps.organizations.org_services import (
+    create_department,
+    update_campus,
+    update_department,
+)
 from apps.permissions.auth_services import rotate_refresh_session
 from apps.permissions.evaluator import EvaluatedRBAC, ScopeResolver
 from apps.permissions.org_views import (
@@ -588,3 +592,35 @@ def test_rotate_refresh_session_commits_family_revocation_before_raising() -> No
 
     assert exits == [None]
     assert expired_saved == [["revoked_at", "revoked_reason"]]
+
+
+def test_update_campus_blocks_non_tenant_scope_clearing_is_default() -> None:
+    """Campus-scoped callers receive 403 before 409 when clearing is_default."""
+    tid = uuid.uuid4()
+    campus_id = uuid.uuid4()
+    campus_scope = _make_scope(
+        level=ScopeLevel.CAMPUS,
+        campus_ids=(campus_id,),
+        membership_id=uuid.uuid4(),
+    )
+    default_campus = SimpleNamespace(
+        id=campus_id,
+        tenant_id=tid,
+        is_default=True,
+        code="MAIN",
+    )
+    with (
+        patch("apps.organizations.org_services.active_tenant_id", return_value=tid),
+        pytest.raises(
+            PermissionDeniedDomainError,
+            match="Changing the default institutional campus requires institution-wide",
+        ),
+    ):
+        update_campus(
+            tenant_id=tid,
+            campus=default_campus,  # type: ignore[arg-type]
+            is_default=False,
+            actor_user_id=uuid.uuid4(),
+            actor_membership_id=campus_scope.membership.id,
+            caller_scope=campus_scope,
+        )

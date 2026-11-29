@@ -246,7 +246,7 @@ def update_campus(
     """Update campus details safely while protecting the sole active default campus."""
     _require_matching_tenant(tenant_id)
     if (
-        is_default is True
+        is_default is not None
         and caller_scope is not None
         and getattr(caller_scope, "scope_level", None) != ScopeLevel.TENANT
     ):
