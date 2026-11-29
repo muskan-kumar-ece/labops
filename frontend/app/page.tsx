@@ -60,12 +60,14 @@ export default function HomePage() {
           <nav aria-label="Primary navigation" className="flex items-center gap-3">
             <Link
               href="/api/v1/schema/"
+              prefetch={false}
               className="rounded-[var(--radius-md)] px-3 py-2 text-[13px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
             >
               OpenAPI v1
             </Link>
             <Link
               href="/health/live/"
+              prefetch={false}
               className="inline-flex h-9 items-center rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[13px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]"
             >
               API Health

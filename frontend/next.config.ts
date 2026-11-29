@@ -13,11 +13,11 @@ const nextConfig: NextConfig = {
     return [
       {
         source: "/api/v1/:path*",
-        destination: `${normalized}/:path*`,
+        destination: `${normalized}/:path*/`,
       },
       {
         source: "/health/:path*",
-        destination: `${backendOrigin}/health/:path*`,
+        destination: `${backendOrigin}/health/:path*/`,
       },
     ];
   },

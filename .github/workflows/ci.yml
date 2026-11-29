@@ -262,3 +262,8 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Full repository history secret scan (Gitleaks)
+        run: |
+          GITLEAKS_BIN="$(find /tmp -maxdepth 3 -name gitleaks -type f 2>/dev/null | head -n 1)"
+          test -n "$GITLEAKS_BIN"
+          "$GITLEAKS_BIN" detect --source . --redact --verbose --exit-code 2
