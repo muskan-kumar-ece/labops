@@ -34,6 +34,7 @@ python_files = ["test_*.py", "*_test.py"]
 addopts = "-q --strict-markers"
 markers = [
     "postgres_rls: Tests requiring real PostgreSQL 16 server with labops_app NOBYPASSRLS role and btree_gist",
+    "cloud_live: Live connectivity tests requiring Neon PostgreSQL 16 and Upstash Redis credentials",
     "unit: Pure Python/Django unit and architecture tests runnable offline",
 ]
 

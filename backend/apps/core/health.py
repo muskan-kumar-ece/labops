@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import ssl
+from typing import Any
+
 from django.conf import settings
 from django.db import connection
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -73,10 +76,18 @@ class ReadinessProbeView(APIView):
             failed_checks.append("postgresql")
 
         try:
+            redis_kwargs: dict[str, Any] = {
+                "socket_connect_timeout": 1.5,
+                "socket_timeout": 1.5,
+            }
+            if str(settings.REDIS_URL).strip().lower().startswith("rediss://"):
+                redis_kwargs["ssl_cert_reqs"] = ssl.CERT_REQUIRED
+                redis_kwargs["ssl_check_hostname"] = bool(
+                    getattr(settings, "REDIS_SSL_CHECK_HOSTNAME", True)
+                )
             redis_client = Redis.from_url(
                 settings.REDIS_URL,
-                socket_connect_timeout=1.5,
-                socket_timeout=1.5,
+                **redis_kwargs,
             )
             try:
                 redis_client.ping()

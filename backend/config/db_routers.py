@@ -28,16 +28,23 @@ def is_platform_admin_db_context() -> bool:
     return _PLATFORM_ADMIN_ALIAS_ACTIVE.get()
 
 
+def _is_control_plane_model(model: type[Any]) -> bool:
+    meta = getattr(model, "_meta", None)
+    if meta is not None and getattr(meta, "app_label", None) == "platform_admin":
+        return True
+    return bool(getattr(model, "requires_platform_admin_db", False))
+
+
 class PlatformControlPlaneRouter:
     """Isolate ordinary runtime tenant models from platform_admin credentials."""
 
     def db_for_read(self, model: type[Any], **hints: Any) -> str | None:
-        if getattr(model, "_meta", None) and model._meta.app_label == "platform_admin":
+        if _is_control_plane_model(model):
             return "platform_admin" if is_platform_admin_db_context() else "default"
         return "default"
 
     def db_for_write(self, model: type[Any], **hints: Any) -> str | None:
-        if getattr(model, "_meta", None) and model._meta.app_label == "platform_admin":
+        if _is_control_plane_model(model):
             if not is_platform_admin_db_context():
                 raise PermissionError(
                     "Platform control-plane writes require platform_admin_db_context()."

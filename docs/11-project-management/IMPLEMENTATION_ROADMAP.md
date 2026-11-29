@@ -103,6 +103,16 @@ No engineering phase may ship unapproved defaults silently into production. Unre
 | **Risks** | Django model defaults bypassing `SET LOCAL` outside explicit `transaction.atomic()`; migrations accidentally granting table ownership to `labops_app`. |
 | **Approval dependencies** | Confirmation of `UUIDv7` & trigger-based immutability implementation defaults (`DATABASE_CONSTRAINTS.md`). |
 
+#### Phase 1 Execution & Verification Status (`2026-11-29` — Dockerless Workflow)
+*(Baseline strategy: [PHASE_1_PROGRESS_REPORT.md](./PHASE_1_PROGRESS_REPORT.md) | Remediation: [PHASE_1_REMEDIATION_REPORT.md](./PHASE_1_REMEDIATION_REPORT.md) | Pre-CI Readiness & Fix: [PHASE_1_PRE_CI_READINESS_REPORT.md](./PHASE_1_PRE_CI_READINESS_REPORT.md) & [PHASE_1_PRE_CI_REMEDIATION_REPORT.md](./PHASE_1_PRE_CI_REMEDIATION_REPORT.md))*
+
+> **Dockerless Product Owner Directive:** Docker Desktop, WSL2 Ubuntu, and local PostgreSQL/Redis installations are permanently excluded on this developer workstation. Local verification executes offline static/typing/DAG/security/migration/unit suites while live PostgreSQL 16 + Redis checks target GitHub Actions CI containers (Approach B) or a future provisioned isolated managed dev database (Approach A).
+
+| Phase-1 Deliverable | Status | Local Offline Evidence (`2026-11-28` / `2026-11-29`) | Pending Live PG 16 / Redis Verification (`BLOCKED` Locally) |
+|---|---|---|---|
+| Runtime Tenancy & Audit Primitives (`VerifiedSessionTenantMiddleware`, `TenantContextMiddleware`, savepoint-safe `tenant_context()`, `PlatformControlPlaneRouter`, `AuditService` redaction) | **Implemented / Offline Verified** | `ruff`, `mypy`, `lint-imports`, `bandit`, `pip-audit`, `spectacular --validate` passed; Phase-1 remediation: **`40` backend tests passed, `93%` coverage** (`43 passed, 2 deselected` after pre-CI regression additions, **`93%` coverage**) | Live PgBouncer / PG 16 RLS, `/health/ready/` runtime DB role check, & Redis `/0`+`/1` checks (`2` deselected `postgres_rls` tests + `e2e-smoke` in GitHub CI; **`BLOCKED` / `NOT VERIFIED` locally**) |
+| `15` Shared Core Tier 1–3 Tables & Reversible Migrations (`accounts`, `organizations`, `permissions`, `audit`, `FORCE RLS`, composite FKs, triggers, `SECURITY DEFINER` helpers) | **Implemented / Offline Verified** | `manage.py check`, `makemigrations --check --dry-run`, `test_migrations_and_sql.py`, `test_tier1_models.py`, `test_tier2_tier3_models.py` passed (Phase-1 remediation: **`40` backend tests passed, `93%` coverage**; post-pre-CI: **`43 passed, 2 deselected`**, **`93%` coverage**) | Live `migrate` / `migrate zero -> migrate` under `labops_migrator` + `pytest -m postgres_rls` (`2` deselected PG 16 tests) (**`BLOCKED` / `NOT VERIFIED` locally**; Phase-1 Exit Gate before `PHASE-2`) |
+
 ---
 
 ### Phase 2 — Authentication and Platform Governance

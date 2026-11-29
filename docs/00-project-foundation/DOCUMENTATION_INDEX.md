@@ -241,6 +241,9 @@ flowchart TD
 | Final Documentation Audit | [DOCUMENTATION_FINAL_AUDIT.md](../11-project-management/DOCUMENTATION_FINAL_AUDIT.md) | Cross-wave consistency audit across Waves 1–7 covering product, tenancy, DB, security, API, commercial, and doc integrity | All Sections | Complete Docs Suite | Wave 7 | **Active (Wave 7 Complete)** |
 | Governance Decision Register | [GOVERNANCE_DECISION_REGISTER.md](../11-project-management/GOVERNANCE_DECISION_REGISTER.md) | Canonical governance resolution tracker for `GOV-001`–`GOV-035` (`12 APPROVED`, `8 PENDING [Partial PO/Eng Approval]`, `15 PENDING SPECIALIST REVIEW`) | Sec 7, 13, 19, 24 | Final Audit, ADRs | Wave 7 | **Active (`2026-11-27` Resolved)** |
 | Phase 0 Runtime Verification Report | [PHASE_0_RUNTIME_VERIFICATION_REPORT.md](../11-project-management/PHASE_0_RUNTIME_VERIFICATION_REPORT.md) | Empirical Phase-0 verification ledger covering host environment, PostgreSQL/Redis/PgBouncer runtime status, Playwright desktop/mobile E2E, CI audit, and `PHASE-1` hold recommendation | Sec 8, 9, 17 | Roadmap, Checklist, CI | Phase 0 | **Active (`2026-11-28` Runtime Blocked)** |
+| Phase 1 Progress Report | [PHASE_1_PROGRESS_REPORT.md](../11-project-management/PHASE_1_PROGRESS_REPORT.md) | Dockerless database/Redis strategy comparison (`Approach A` vs. `Approach B`), `15`-table Tier 1–3 schema & `FORCE RLS` implementation ledger, offline check metrics, and live PG 16 CI exit gates | Sec 9, 10, 17 | Roadmap, Checklist, Data Dict | Phase 1 | **Active (`2026-11-28` Offline Verified; PG 16 CI Pending)** |
+| Phase 1 Architecture & Security Audit | [PHASE_1_ARCHITECTURE_SECURITY_AUDIT.md](../11-project-management/PHASE_1_ARCHITECTURE_SECURITY_AUDIT.md) | Pre-Phase-2 adversarial architecture, schema, PostgreSQL security, auth, and audit logging review identifying `C-01`, `H-01`–`H-05`, and `M-01`–`M-07` (`HOLD` recommendation) | Sec 9, 10, 13, 17 | Progress Report, DB Specs | Phase 1 | **Active (`2026-11-28` Remediated; Findings Preserved)** |
+| Phase 1 Remediation Report | [PHASE_1_REMEDIATION_REPORT.md](../11-project-management/PHASE_1_REMEDIATION_REPORT.md) | Full trace of confirmed audit findings (`C-01`, `H-01`–`H-05`, `M-01`–`M-07`), code/migration fixes, offline regression results (`40/40`, `93%` coverage), CI updates, and PG 16/Redis blockers | Sec 9, 10, 13, 17 | Audit Report, CI Workflow | Phase 1 | **Active (`2026-11-28` Code Complete; PG 16 CI Pending)** |
 
 ---
 
@@ -280,7 +283,7 @@ All 12 foundational ADRs are documented in [ARCHITECTURE_DECISIONS.md](./ARCHITE
 
 ## 8. Next Recommended Action — Governance Resolution & `PHASE-0` Authorization
 
-**All seven planned documentation waves (`Waves 1–7`) atop canonical Wave 0 Master PRD plus final remediation, governance resolution, and Phase-0 runtime verification reporting (`2026-11-28`, `45` documents total) are synchronized.**
+**All seven planned documentation waves (`Waves 1–7`) atop canonical Wave 0 Master PRD plus final remediation, governance resolution, Phase-0 verification, Phase-1 progress, Phase-1 security audit, and Phase-1 remediation reporting (`2026-11-28`, `48` documents total) are synchronized.**
 
 Per explicit Product Owner authorization (`2026-11-27`) in [GOVERNANCE_DECISION_REGISTER.md](../11-project-management/GOVERNANCE_DECISION_REGISTER.md):
 1. **`PHASE-0` (Project Setup & Engineering Foundation) in [IMPLEMENTATION_ROADMAP.md](../11-project-management/IMPLEMENTATION_ROADMAP.md) is authorized and in execution.**

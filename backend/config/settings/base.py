@@ -5,31 +5,27 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from config.settings._env import (
+    build_databases_config,
+    build_redis_cache_config,
+    build_redis_tls_kwargs,
+    load_project_dotenv,
+)
+from config.settings._env import (
+    configure_shared_test_databases as configure_shared_test_databases,
+)
+from config.settings._env import (
+    get_env_bool as get_env_bool,
+)
+from config.settings._env import (
+    get_env_int as get_env_int,
+)
+from config.settings._env import (
+    get_env_list as get_env_list,
+)
+
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
-
-
-def get_env_bool(name: str, default: bool = False) -> bool:
-    """Parse boolean environment variable safely."""
-    raw = os.environ.get(name)
-    if raw is None:
-        return default
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
-
-
-def get_env_int(name: str, default: int) -> int:
-    """Parse integer environment variable."""
-    raw = os.environ.get(name)
-    if raw is None or not raw.strip():
-        return default
-    return int(raw.strip())
-
-
-def get_env_list(name: str, default: list[str] | None = None) -> list[str]:
-    """Parse comma-separated environment list cleanly."""
-    raw = os.environ.get(name)
-    if raw is None:
-        return list(default or [])
-    return [item.strip() for item in raw.split(",") if item.strip()]
+load_project_dotenv(BASE_DIR)
 
 
 LABOPS_ENVIRONMENT = os.environ.get("LABOPS_ENVIRONMENT", "local")
@@ -82,6 +78,8 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "apps.core.middleware.ClientTenantHeaderRejectMiddleware",
+    "apps.organizations.auth.VerifiedSessionTenantMiddleware",
+    "apps.core.middleware.TenantContextMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -106,48 +104,10 @@ TEMPLATES = [
     },
 ]
 
-# PostgreSQL 16 Role Separation (ENVIRONMENT_CONFIGURATION.md §1.3, ADR-005)
-# SQLite is strictly prohibited across CI and runtime environments.
-_IS_MIGRATION_JOB = get_env_bool("LABOPS_MIGRATION_JOB", default=False)
-_DEFAULT_DB_USER = (
-    os.environ.get("DATABASE_MIGRATOR_USER", "")
-    if _IS_MIGRATION_JOB and os.environ.get("DATABASE_MIGRATOR_USER")
-    else os.environ.get("DATABASE_APP_USER", "labops_app")
-)
-_DEFAULT_DB_PASSWORD = (
-    os.environ.get("DATABASE_MIGRATOR_PASSWORD", "")
-    if _IS_MIGRATION_JOB and os.environ.get("DATABASE_MIGRATOR_USER")
-    else os.environ.get("DATABASE_APP_PASSWORD", "")
-)
-_DB_HOST = os.environ.get("DATABASE_HOST", "localhost")
-_DB_PORT = os.environ.get("DATABASE_PORT", "5432")
-_DB_NAME = os.environ.get("DATABASE_NAME", "labops_dev")
-_DB_SSL_MODE = os.environ.get("DATABASE_SSL_MODE", "prefer")
-_DB_CONN_MAX_AGE = get_env_int("DATABASE_CONN_MAX_AGE", 0)
-_DB_CONNECT_TIMEOUT = get_env_int("DATABASE_CONNECT_TIMEOUT", 5)
-
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": _DB_NAME,
-        "USER": _DEFAULT_DB_USER,
-        "PASSWORD": _DEFAULT_DB_PASSWORD,
-        "HOST": _DB_HOST,
-        "PORT": _DB_PORT,
-        "CONN_MAX_AGE": _DB_CONN_MAX_AGE,
-        "OPTIONS": {"sslmode": _DB_SSL_MODE, "connect_timeout": _DB_CONNECT_TIMEOUT},
-    },
-    "platform_admin": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": _DB_NAME,
-        "USER": os.environ.get("DATABASE_ADMIN_USER", "labops_platform_admin"),
-        "PASSWORD": os.environ.get("DATABASE_ADMIN_PASSWORD", ""),
-        "HOST": _DB_HOST,
-        "PORT": _DB_PORT,
-        "CONN_MAX_AGE": _DB_CONN_MAX_AGE,
-        "OPTIONS": {"sslmode": _DB_SSL_MODE, "connect_timeout": _DB_CONNECT_TIMEOUT},
-    },
-}
+# PostgreSQL 16 Role & Endpoint Separation (ENVIRONMENT_CONFIGURATION.md §1.3, ADR-005)
+# Supports Neon pooled (DATABASE_URL) vs direct migration (DATABASE_URL_UNPOOLED)
+# and discrete DATABASE_* creds. SQLite is strictly prohibited everywhere.
+DATABASES, _IS_MIGRATION_JOB = build_databases_config()
 
 DATABASE_ROUTERS = ["config.db_routers.PlatformControlPlaneRouter"]
 
@@ -178,6 +138,10 @@ USE_TZ = True
 
 STATIC_URL = "static/"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+AUTH_USER_MODEL = "accounts.User"
+# auth.E003: case-insensitive uq_users_email_lower enforces uniqueness at PG level.
+# models.E034: PostgreSQL 16 permits 63-byte identifiers for DD §2.6-2.7 index names.
+SILENCED_SYSTEM_CHECKS = ["auth.E003", "models.E034"]
 
 # Cookies, Auth & Security Configurable Defaults (GOV-016/017/019 Pending Review)
 COOKIE_SECURE = get_env_bool("COOKIE_SECURE", default=True)
@@ -196,15 +160,70 @@ AUTH_REFRESH_TOKEN_TTL_DAYS = get_env_int("AUTH_REFRESH_TOKEN_TTL_DAYS", 7)
 MFA_ENCRYPTION_KEY = os.environ.get("MFA_ENCRYPTION_KEY", "")
 DEFAULT_GRACE_PERIOD_DAYS = get_env_int("DEFAULT_GRACE_PERIOD_DAYS", 15)
 
-# Redis & Celery (Cache DB /0 vs Broker DB /1 per ENV_CONFIG §1.4)
-REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
-CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://localhost:6379/1")
+# Redis, Django Cache & Celery (Supports Upstash rediss:// TLS + DB /0 prefixing,
+# and separate /0 vs /1 logical DBs on standard/local Redis per ENV_CONFIG §1.4)
+REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0").strip()
+CELERY_BROKER_URL = os.environ.get(
+    "CELERY_BROKER_URL", "redis://localhost:6379/1"
+).strip()
+CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND", "").strip() or None
+REDIS_SOCKET_CONNECT_TIMEOUT = get_env_int("REDIS_SOCKET_CONNECT_TIMEOUT", 5)
+REDIS_SOCKET_TIMEOUT = get_env_int("REDIS_SOCKET_TIMEOUT", 5)
+REDIS_SSL_CHECK_HOSTNAME = get_env_bool("REDIS_SSL_CHECK_HOSTNAME", default=True)
+REDIS_CACHE_KEY_PREFIX = (
+    os.environ.get("REDIS_CACHE_KEY_PREFIX", "labops:v1:cache").strip()
+    or "labops:v1:cache"
+)
+CELERY_BROKER_KEY_PREFIX = (
+    os.environ.get("CELERY_BROKER_KEY_PREFIX", "labops:v1:celery:").strip()
+    or "labops:v1:celery:"
+)
+
+CACHES = build_redis_cache_config(
+    REDIS_URL,
+    key_prefix=REDIS_CACHE_KEY_PREFIX,
+    socket_connect_timeout=REDIS_SOCKET_CONNECT_TIMEOUT,
+    socket_timeout=REDIS_SOCKET_TIMEOUT,
+    check_hostname=REDIS_SSL_CHECK_HOSTNAME,
+)
+
+if CELERY_BROKER_URL.lower().startswith("rediss://"):
+    CELERY_BROKER_USE_SSL = build_redis_tls_kwargs(
+        check_hostname=REDIS_SSL_CHECK_HOSTNAME
+    )
+if isinstance(CELERY_RESULT_BACKEND, str) and CELERY_RESULT_BACKEND.lower().startswith(
+    "rediss://"
+):
+    CELERY_REDIS_BACKEND_USE_SSL = build_redis_tls_kwargs(
+        check_hostname=REDIS_SSL_CHECK_HOSTNAME
+    )
+
 CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = "json"
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = "UTC"
 CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    "global_keyprefix": CELERY_BROKER_KEY_PREFIX,
+    "visibility_timeout": get_env_int("CELERY_VISIBILITY_TIMEOUT", 3600),
+    "socket_connect_timeout": REDIS_SOCKET_CONNECT_TIMEOUT,
+    "socket_timeout": REDIS_SOCKET_TIMEOUT,
+    "retry_on_timeout": True,
+    "health_check_interval": get_env_int("CELERY_REDIS_HEALTH_CHECK_INTERVAL", 30),
+}
+if CELERY_RESULT_BACKEND:
+    CELERY_RESULT_BACKEND_TRANSPORT_OPTIONS = {
+        "global_keyprefix": os.environ.get(
+            "CELERY_RESULT_KEY_PREFIX", "labops:v1:celery_result:"
+        ).strip()
+        or "labops:v1:celery_result:",
+        "socket_connect_timeout": REDIS_SOCKET_CONNECT_TIMEOUT,
+        "socket_timeout": REDIS_SOCKET_TIMEOUT,
+        "retry_on_timeout": True,
+    }
 CELERY_TASK_DEFAULT_QUEUE = "outbox"
 CELERY_TASK_QUEUES = {
     "outbox": {"exchange": "outbox", "routing_key": "outbox"},
@@ -216,12 +235,37 @@ CELERY_TASK_QUEUES = {
     "scheduled": {"exchange": "scheduled", "routing_key": "scheduled"},
 }
 
-# Private S3 Storage & Malware Scan Flags
-S3_BUCKET_NAME = os.environ.get("S3_BUCKET_NAME", "")
-S3_REGION = os.environ.get("S3_REGION", "ap-south-1")
-S3_ENDPOINT_URL = os.environ.get("S3_ENDPOINT_URL", "")
+# Private S3-Compatible Storage (Cloudflare R2 / AWS S3 / local MinIO) & AV Flags
+_RAW_S3_REGION = (os.environ.get("S3_REGION") or "").strip()
+_S3_REGION_EXPLICIT = bool(_RAW_S3_REGION)
+S3_BUCKET_NAME = os.environ.get("S3_BUCKET_NAME", "").strip()
+S3_ENDPOINT_URL = os.environ.get("S3_ENDPOINT_URL", "").strip()
+S3_REGION = (
+    _RAW_S3_REGION
+    if _S3_REGION_EXPLICIT
+    else (
+        "auto"
+        if "r2.cloudflarestorage.com" in S3_ENDPOINT_URL.lower()
+        else "ap-south-1"
+    )
+)
+S3_ACCESS_KEY_ID = os.environ.get("S3_ACCESS_KEY_ID", "").strip()
+S3_SECRET_ACCESS_KEY = os.environ.get("S3_SECRET_ACCESS_KEY", "").strip()
+S3_ADDRESSING_STYLE = os.environ.get("S3_ADDRESSING_STYLE", "").strip()
+S3_SIGNATURE_VERSION = "s3v4"
 CLAMAV_HOST = os.environ.get("CLAMAV_HOST", "")
 MALWARE_SCAN_ENABLED = get_env_bool("MALWARE_SCAN_ENABLED", default=False)
+
+# Transactional Email (provider-neutral SMTP abstraction; ENV_CONFIG §1.4)
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "localhost")
+EMAIL_PORT = get_env_int("EMAIL_PORT", 1025)
+EMAIL_HOST_USER = os.environ.get("EMAIL_USER", os.environ.get("EMAIL_HOST_USER", ""))
+EMAIL_HOST_PASSWORD = os.environ.get(
+    "EMAIL_PASSWORD", os.environ.get("EMAIL_HOST_PASSWORD", "")
+)
+EMAIL_USE_TLS = get_env_bool("EMAIL_USE_TLS", default=False)
+EMAIL_USE_SSL = get_env_bool("EMAIL_USE_SSL", default=False)
+DEFAULT_FROM_EMAIL = os.environ.get("FROM_EMAIL", "noreply@localhost")
 
 DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024  # 10 MB
 
@@ -232,7 +276,9 @@ SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
 
 # Django REST Framework (Default-Deny + Standard Error Envelope + OpenAPI v1)
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": [],
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "apps.organizations.auth.LabOpsCookieJWTAuthentication",
+    ],
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],

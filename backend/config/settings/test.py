@@ -7,6 +7,12 @@ import os
 import secrets
 
 from .base import *  # noqa: F403
+from .base import configure_shared_test_databases as _configure_shared_test_databases
+from .base import get_env_bool as _get_env_bool
+
+# Force both default (labops_app) and platform_admin (labops_platform_admin)
+# to share the same disposable test_ database while keeping separate role identities.
+TEST_DATABASE_NAME = _configure_shared_test_databases(DATABASES)  # noqa: F405
 
 LABOPS_ENVIRONMENT = "test"
 DEBUG = False
@@ -25,4 +31,7 @@ PASSWORD_HASHERS = [
 ]
 EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
 LABOPS_STRICT_ENV_VALIDATION = False
-LABOPS_VERIFY_DB_ROLE_ON_STARTUP = False
+# Default False so offline unit tests stay runnable; honor "true" in E2E/CI.
+LABOPS_VERIFY_DB_ROLE_ON_STARTUP = _get_env_bool(
+    "LABOPS_VERIFY_DB_ROLE_ON_STARTUP", default=False
+)

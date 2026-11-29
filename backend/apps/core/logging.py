@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
@@ -15,6 +16,7 @@ _USER_ID_CTX: ContextVar[str] = ContextVar("labops_log_user_id", default="")
 REDACTED = "[REDACTED]"
 SENSITIVE_KEY_TOKENS = (
     "password",
+    "passwd",
     "token",
     "cookie",
     "secret",
@@ -22,7 +24,36 @@ SENSITIVE_KEY_TOKENS = (
     "authorization",
     "csrf",
     "private_key",
+    "signing_key",
+    "api_key",
+    "apikey",
+    "recovery_code",
+    "backup_code",
+    "passcode",
+    "credential",
+    "bearer",
+    "session_id",
+    "session_key",
+    "totp",
     "dsn",
+)
+# Short markers matched on segment boundaries so benign words stay intact
+_WORD_BOUNDARY_KEY_PATTERN = re.compile(r"(?:^|[^a-z0-9])(otp|pin|jwt)(?:$|[^a-z0-9])")
+
+_BEARER_PATTERN = re.compile(r"(?i)\b(Bearer)\s+(?!\[REDACTED\])[A-Za-z0-9\-._~+/]+=*")
+_URL_CREDS_PATTERN = re.compile(
+    r"(https?|postgres(?:ql)?|rediss?)://([^:/@\s]+):(?!\[REDACTED\])([^@\s]+)@"
+)
+_QUERY_SECRET_PATTERN = re.compile(
+    r"(?i)([?&](?:token|password|passwd|secret|api_key|apikey|signing_key|"
+    r"session_id|session_key|otp|totp|recovery_code|backup_code|csrf)=)"
+    r"(?!\[REDACTED\])[^&\s#]+"
+)
+_INLINE_KV_PATTERN = re.compile(
+    r"(?i)\b(password|passwd|secret|token|refresh_token|access_token|api_key|"
+    r"apikey|signing_key|otp|totp|recovery_code|recovery_codes|backup_code|"
+    r"backup_codes|session_id|session_key|csrf|cookie|mfa_secret|credential)"
+    r"(\s*[:=]\s*)(?!\[REDACTED\])(?:\"[^\"]*\"|'[^']*'|[^\s,;\}\]]+)"
 )
 
 
@@ -54,13 +85,25 @@ def get_current_request_id() -> str:
 
 
 def is_sensitive_key(key: str) -> bool:
-    """Return True if key name matches sensitive credential/PII patterns."""
+    """Return True if key name matches sensitive credential/secret/auth patterns."""
     lower = key.lower()
-    return any(marker in lower for marker in SENSITIVE_KEY_TOKENS)
+    if any(marker in lower for marker in SENSITIVE_KEY_TOKENS):
+        return True
+    return bool(_WORD_BOUNDARY_KEY_PATTERN.search(lower))
+
+
+def redact_text(text: str) -> str:
+    """Scrub embedded bearer tokens, URL credentials, query secrets & KV pairs."""
+    if not text:
+        return text
+    scrubbed = _BEARER_PATTERN.sub(rf"\1 {REDACTED}", text)
+    scrubbed = _URL_CREDS_PATTERN.sub(rf"\1://\2:{REDACTED}@", scrubbed)
+    scrubbed = _QUERY_SECRET_PATTERN.sub(rf"\1{REDACTED}", scrubbed)
+    return _INLINE_KV_PATTERN.sub(rf"\1\2{REDACTED}", scrubbed)
 
 
 def redact_value(value: Any) -> Any:
-    """Recursively scrub sensitive dict/list values prior to logging."""
+    """Recursively scrub sensitive dict, list, or string values."""
     if isinstance(value, dict):
         return {
             str(k): (REDACTED if is_sensitive_key(str(k)) else redact_value(v))
@@ -70,7 +113,21 @@ def redact_value(value: Any) -> Any:
         return [redact_value(item) for item in value]
     if isinstance(value, tuple):
         return tuple(redact_value(item) for item in value)
+    if isinstance(value, str):
+        return redact_text(value)
     return value
+
+
+def sanitize_audit_payload(payload: dict[str, Any] | None) -> dict[str, Any]:
+    """Validate and recursively redact JSON audit payload dicts."""
+    if payload is None:
+        return {}
+    if not isinstance(payload, dict):
+        raise ValueError("Audit payload must serialize to a JSON object.")
+    redacted = redact_value(payload)
+    if not isinstance(redacted, dict):
+        raise ValueError("Audit payload must serialize to a JSON object.")
+    return redacted
 
 
 class RequestContextLogFilter(logging.Filter):
@@ -84,9 +141,20 @@ class RequestContextLogFilter(logging.Filter):
 
 
 class SensitiveDataRedactionFilter(logging.Filter):
-    """Redact credential/token/cookie attributes attached to log records."""
+    """Redact credentials/tokens across message, args, exceptions & extra_data."""
 
     def filter(self, record: logging.LogRecord) -> bool:
+        if record.args:
+            try:
+                formatted = record.getMessage()
+            except (TypeError, ValueError):
+                formatted = f"{record.msg} {redact_value(record.args)}"
+            record.msg = redact_text(formatted)
+            record.args = ()
+        elif isinstance(record.msg, str):
+            record.msg = redact_text(record.msg)
+        if isinstance(record.exc_text, str):
+            record.exc_text = redact_text(record.exc_text)
         extra_data = getattr(record, "extra_data", None)
         if isinstance(extra_data, dict):
             record.extra_data = redact_value(extra_data)
@@ -97,11 +165,12 @@ class StructuredJSONFormatter(logging.Formatter):
     """Emit compact stdout JSON log entries per SYSTEM_ARCHITECTURE.md §17."""
 
     def format(self, record: logging.LogRecord) -> str:
+        raw_message = record.getMessage()
         payload: dict[str, Any] = {
             "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "level": record.levelname,
             "logger": record.name,
-            "message": record.getMessage(),
+            "message": redact_text(raw_message),
             "request_id": getattr(record, "request_id", ""),
             "tenant_id": getattr(record, "tenant_id", ""),
             "user_id": getattr(record, "user_id", ""),
@@ -113,4 +182,7 @@ class StructuredJSONFormatter(logging.Formatter):
         extra_data = getattr(record, "extra_data", None)
         if extra_data is not None:
             payload["details"] = redact_value(extra_data)
+        if record.exc_info:
+            exc_rendered = self.formatException(record.exc_info)
+            payload["exception"] = redact_text(exc_rendered)
         return json.dumps(payload, default=str)

@@ -1,13 +1,71 @@
-"""Correlation Request-ID and client-header spoof rejection middleware."""
+"""Request-ID correlation, header spoof rejection & sealed tenant context binding."""
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
 from django.http import HttpRequest, HttpResponse
 
 from apps.core.logging import clear_log_context, set_log_context
 from apps.core.models import generate_uuid7
+from apps.core.tenancy import active_tenant_id, coerce_uuid, tenant_context
+
+_CONTEXT_SEAL = object()
+_SEALED_ATTR = "_labops_verified_request_context"
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedRequestTenantContext:
+    """Opaque server-verified request auth/tenant binding (cannot be spoofed)."""
+
+    tenant_id: uuid.UUID | None
+    user: Any
+    session: Any = None
+    membership: Any = None
+    auth_error: str | None = None
+    _seal: object = _CONTEXT_SEAL
+
+
+def bind_verified_request_context(
+    request: HttpRequest,
+    *,
+    tenant_id: uuid.UUID | str | None,
+    user: Any,
+    session: Any = None,
+    membership: Any = None,
+    auth_error: str | None = None,
+) -> VerifiedRequestTenantContext:
+    """Attach server-verified auth/tenant binding strictly via internal seal."""
+    validated_tenant = coerce_uuid(tenant_id) if tenant_id is not None else None
+    ctx = VerifiedRequestTenantContext(
+        tenant_id=validated_tenant,
+        user=user,
+        session=session,
+        membership=membership,
+        auth_error=auth_error,
+    )
+    setattr(request, _SEALED_ATTR, ctx)
+    return ctx
+
+
+def get_verified_request_context(
+    request: HttpRequest,
+) -> VerifiedRequestTenantContext | None:
+    """Retrieve verified context only when sealed by trusted auth middleware."""
+    raw = getattr(request, _SEALED_ATTR, None)
+    if isinstance(raw, VerifiedRequestTenantContext) and raw._seal is _CONTEXT_SEAL:
+        return raw
+    return None
+
+
+def clear_verified_request_context(request: HttpRequest) -> None:
+    """Clear sealed request context cleanly."""
+    if hasattr(request, _SEALED_ATTR):
+        delattr(request, _SEALED_ATTR)
+    request.tenant_id = None  # type: ignore[attr-defined]
 
 
 class RequestIDMiddleware:
@@ -36,9 +94,50 @@ class ClientTenantHeaderRejectMiddleware:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
-        # Phase 1/2 derives tenant_id only from verified server-signed JWT/session.
-        request.tenant_id = None  # type: ignore[attr-defined]
+        # Wipe any prior public or sealed tenant attributes on request entry.
+        clear_verified_request_context(request)
         request.ignored_client_tenant_override = bool(  # type: ignore[attr-defined]
             request.META.get("HTTP_X_TENANT_ID") or request.GET.get("tenant_id")
         )
         return self.get_response(request)
+
+
+class TenantContextMiddleware:
+    """Bind strictly server-sealed tenant context into PostgreSQL RLS fail-closed."""
+
+    def __init__(self, get_response: Callable[[HttpRequest], HttpResponse]) -> None:
+        self.get_response = get_response
+
+    def __call__(self, request: HttpRequest) -> HttpResponse:
+        # Never read or trust public request.tenant_id, headers, or query params.
+        verified = get_verified_request_context(request)
+        if verified is None or verified.tenant_id is None:
+            if active_tenant_id() is not None:
+                raise RuntimeError(
+                    "Unexpected stale tenant_context active on unbound request."
+                )
+            request.tenant_id = None  # type: ignore[attr-defined]
+            user_id = (
+                str(verified.user.pk)
+                if verified is not None
+                and verified.user is not None
+                and getattr(verified.user, "pk", None) is not None
+                else None
+            )
+            set_log_context(tenant_id="", user_id=user_id)
+            return self.get_response(request)
+
+        validated_tenant = verified.tenant_id
+        user_id = (
+            str(verified.user.pk)
+            if verified.user is not None
+            and getattr(verified.user, "pk", None) is not None
+            else None
+        )
+        request.tenant_id = validated_tenant  # type: ignore[attr-defined]
+        set_log_context(tenant_id=str(validated_tenant), user_id=user_id)
+        try:
+            with tenant_context(validated_tenant):
+                return self.get_response(request)
+        finally:
+            clear_verified_request_context(request)

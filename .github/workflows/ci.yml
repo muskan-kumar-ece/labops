@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   backend-checks:
     name: Backend Lint, Typecheck, DAG, OpenAPI & Real PG 16 Tests
@@ -88,7 +91,7 @@ jobs:
           PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE test_labops_ci;"
           PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d test_labops_ci -v ON_ERROR_STOP=1 -f infra/postgres/init/01-init-roles-and-extensions.sql
 
-      - name: Stage 7a — Apply migrations under labops_migrator role only
+      - name: Stage 7a — Apply migrations & verify full rollback/re-apply under labops_migrator
         working-directory: backend
         env:
           LABOPS_MIGRATION_JOB: "true"
@@ -98,17 +101,29 @@ jobs:
           python manage.py check
           python manage.py makemigrations --check --dry-run
           python manage.py migrate --noinput
+          python manage.py migrate audit zero --noinput
+          python manage.py migrate permissions zero --noinput
+          python manage.py migrate organizations 0001 --noinput
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF has_table_privilege('labops_platform_admin', 'tenants', 'SELECT') THEN RAISE EXCEPTION 'REGRESSION H-05: labops_platform_admin retains SELECT on tenants after rollback'; END IF; END \$\$;"
+          python manage.py migrate organizations zero --noinput
+          python manage.py migrate accounts zero --noinput
+          python manage.py migrate --noinput
           DATABASE_NAME=test_labops_ci python manage.py migrate --noinput
 
-      - name: Stage 7b — Validate OpenAPI schema as runtime role (labops_app)
+      - name: Stage 7b — Verify OpenAPI schema & live PG/Redis connectivity as labops_app
         working-directory: backend
+        env:
+          LABOPS_VERIFY_DB_ROLE_ON_STARTUP: "true"
         run: |
           python manage.py check
           python manage.py spectacular --validate --fail-on-warn
+          python -c "import django; django.setup(); from django.conf import settings; from redis import Redis; from django.db import connection; from apps.core.env_validation import assert_non_bypassrls_runtime_role; assert settings.LABOPS_VERIFY_DB_ROLE_ON_STARTUP is True; cur = connection.cursor(); assert_non_bypassrls_runtime_role(cur); r0 = Redis.from_url(settings.REDIS_URL); r1 = Redis.from_url(settings.CELERY_BROKER_URL); assert r0.ping() and r1.ping(); r0.close(); r1.close(); print('PG16 + Redis ready OK')"
 
-      - name: Stage 8 — Pytest suite (Unit + Real PostgreSQL 16 labops_app checks)
+      - name: Stage 8 — Pytest suite (Sequential Single-DB Unit + Real PostgreSQL 16 labops_app checks)
         working-directory: backend
-        run: pytest --reuse-db --cov=apps --cov-report=term-missing
+        run: |
+          python -c "import os, django; os.environ['DJANGO_SETTINGS_MODULE']='config.settings.test'; from django.conf import settings; assert settings.DATABASES['default']['TEST']['NAME'] == settings.DATABASES['platform_admin']['TEST']['NAME'] == 'test_labops_ci'; assert settings.DATABASES['default']['USER'] == 'labops_app'; assert settings.DATABASES['platform_admin']['USER'] == 'labops_platform_admin'"
+          pytest --reuse-db -m "not cloud_live" --cov=apps --cov-report=term-missing
 
   frontend-checks:
     name: Frontend Format, Lint, Typecheck, Vitest & Next Build
@@ -226,16 +241,20 @@ jobs:
           FRONT_PID=$!
           trap "kill $BACK_PID $FRONT_PID || true" EXIT
           for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8000/health/live/ >/dev/null && curl -fsS http://127.0.0.1:3000 >/dev/null; then
+            if curl -fsS http://127.0.0.1:8000/health/live/ >/dev/null && curl -fsS http://127.0.0.1:8000/health/ready/ >/dev/null && curl -fsS http://127.0.0.1:3000 >/dev/null; then
               break
             fi
             sleep 1
           done
+          curl -fsS http://127.0.0.1:8000/health/ready/ | grep -q '"status":"ready"'
           cd frontend && npm run test:e2e
 
   secret-scan:
     name: Secret Detection (Gitleaks)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
         with:

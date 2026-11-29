@@ -5,6 +5,11 @@
 **/.env
 **/.env.*
 !**/.env.example
+.envrc
+**/.envrc
+*credentials*.json
+*.credentials
+*.secret
 *.pem
 *.key
 *.crt

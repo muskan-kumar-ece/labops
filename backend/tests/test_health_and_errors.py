@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib
+import os
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -146,3 +148,44 @@ def test_unknown_api_v1_route_returns_canonical_json_404(
     assert body["error"]["code"] == "RESOURCE_NOT_FOUND"
     assert body["error"]["status"] == 404
     assert body["error"]["request_id"] == response["X-Request-ID"]
+
+
+def test_preci02_test_settings_honor_verify_db_role_env_var() -> None:
+    import config.settings.test as test_settings
+
+    try:
+        cleaned_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k != "LABOPS_VERIFY_DB_ROLE_ON_STARTUP"
+        }
+        with patch.dict(os.environ, cleaned_env, clear=True):
+            reloaded = importlib.reload(test_settings)
+            assert reloaded.LABOPS_VERIFY_DB_ROLE_ON_STARTUP is False
+
+        with patch.dict(os.environ, {"LABOPS_VERIFY_DB_ROLE_ON_STARTUP": "true"}):
+            reloaded = importlib.reload(test_settings)
+            assert reloaded.LABOPS_VERIFY_DB_ROLE_ON_STARTUP is True
+    finally:
+        importlib.reload(test_settings)
+
+
+def test_preci02_readiness_probe_rejects_bypassrls_role_when_enabled(
+    api_client: APIClient,
+) -> None:
+    mock_cursor = MagicMock()
+    mock_cursor.__enter__.return_value = mock_cursor
+    mock_cursor.fetchone.side_effect = [(1,), (False, True)]
+
+    mock_redis = MagicMock()
+    with (
+        patch("apps.core.health.connection.cursor", return_value=mock_cursor),
+        patch("apps.core.health.Redis.from_url", return_value=mock_redis),
+        override_settings(LABOPS_VERIFY_DB_ROLE_ON_STARTUP=True),
+    ):
+        response = api_client.get("/health/ready/")
+
+    assert response.status_code == 503
+    body = response.json()
+    assert body["error"]["code"] == "SERVICE_UNAVAILABLE"
+    assert body["error"]["details"]["unhealthy_dependencies"] == ["postgresql"]
