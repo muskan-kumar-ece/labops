@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import uuid
 from contextlib import nullcontext
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainError
+from apps.core.exceptions import (
+    AuthenticationRequiredError,
+    LabOpsAPIError,
+    PermissionDeniedDomainError,
+    ValidationDomainError,
+)
 from apps.core.middleware import bind_verified_request_context
 from apps.organizations.models import ScopeLevel
 from apps.organizations.org_services import create_department, update_department
+from apps.permissions.auth_services import rotate_refresh_session
 from apps.permissions.evaluator import EvaluatedRBAC, ScopeResolver
 from apps.permissions.org_views import (
     DepartmentDetailView,
@@ -516,3 +524,67 @@ def test_audit_low_01_and_02_head_membership_and_delete_role_checks() -> None:
                 membership_id=actor_mid,
             ),
         )
+
+
+def test_rotate_refresh_session_commits_family_revocation_before_raising() -> None:
+    """Refresh reuse & expiry must commit session revocations outside atomic()."""
+    exits: list[object] = []
+
+    class _RecordingAtomic:
+        def __enter__(self) -> None:
+            return None
+
+        def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> bool:
+            exits.append(exc_type)
+            return False
+
+    family_id = uuid.uuid4()
+    reused_session = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        token_family_id=family_id,
+        revoked_at=timezone.now(),
+        revoked_reason="ROTATED",
+        expires_at=timezone.now() + timedelta(days=1),
+        user=SimpleNamespace(status="ACTIVE"),
+    )
+
+    with (
+        patch("apps.permissions.auth_services.transaction.atomic", _RecordingAtomic),
+        patch("apps.permissions.auth_services.UserSession.objects") as m_us,
+        pytest.raises(LabOpsAPIError, match="Refresh token reuse detected"),
+    ):
+        (
+            m_us.select_for_update.return_value.select_related.return_value.filter.return_value.first.return_value
+        ) = reused_session
+        rotate_refresh_session(raw_refresh_token="R" * 40)
+
+    # Exiting atomic() with exc_type=None commits UPDATE user_sessions before raising!
+    assert exits == [None]
+    m_us.filter.assert_called_once()
+    m_us.filter.return_value.update.assert_called_once()
+
+    exits.clear()
+    expired_saved: list[list[str]] = []
+    expired_session = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        token_family_id=family_id,
+        revoked_at=None,
+        revoked_reason=None,
+        expires_at=timezone.now() - timedelta(minutes=1),
+        user=SimpleNamespace(status="ACTIVE"),
+        save=lambda update_fields: expired_saved.append(list(update_fields)),
+    )
+    with (
+        patch("apps.permissions.auth_services.transaction.atomic", _RecordingAtomic),
+        patch("apps.permissions.auth_services.UserSession.objects") as m_us2,
+        pytest.raises(AuthenticationRequiredError, match="expired"),
+    ):
+        (
+            m_us2.select_for_update.return_value.select_related.return_value.filter.return_value.first.return_value
+        ) = expired_session
+        rotate_refresh_session(raw_refresh_token="E" * 40)
+
+    assert exits == [None]
+    assert expired_saved == [["revoked_at", "revoked_reason"]]

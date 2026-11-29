@@ -141,12 +141,13 @@ class TestPhase2PostgreSQL16Regressions(TransactionTestCase):
 
     @pytest.mark.postgres_rls
     @pytest.mark.django_db(databases=("default", "platform_admin"))
+    @override_settings(AUTH_LOGIN_RATE_LIMIT_MAX=50, AUTH_MFA_RATE_LIMIT_MAX=50)
     def test_c01_cross_tenant_switch_invite_accept_and_platform_bypass(self) -> None:
         """P2-PUSH-C01: middleware skips stale tenant on auth & platform routes."""
         run_tag = generate_uuid7().hex[-12:]
         plat_admin, plat_pw = self._create_platform_admin(run_tag)
         owner_email = f"owner.{run_tag}@alpha.edu"
-        owner_pw = f"OwnerPass!{run_tag}88"
+        owner_pw = "VaultedKey!Alpha2026"
 
         # 1. Onboard Tenant A and Tenant B
         res_a = onboard_tenant(
@@ -179,7 +180,7 @@ class TestPhase2PostgreSQL16Regressions(TransactionTestCase):
 
         # Invite non-MFA staff member into Tenant A, then Tenant B
         staff_email = f"multi.staff.{run_tag}@alpha.edu"
-        staff_pw = f"StaffPass!{run_tag}77"
+        staff_pw = "MultiWorkspace!2026#"
         with tenant_context(res_a.tenant.id):
             ro_role_a = Role.objects.get(
                 tenant_id=res_a.tenant.id, slug="read_only_user"
@@ -293,13 +294,18 @@ class TestPhase2PostgreSQL16Regressions(TransactionTestCase):
 
     @pytest.mark.postgres_rls
     @pytest.mark.django_db(databases=("default", "platform_admin"))
-    @override_settings(LABOPS_ENVIRONMENT="test", LABOPS_STRICT_ENV_VALIDATION=False)
+    @override_settings(
+        LABOPS_ENVIRONMENT="test",
+        LABOPS_STRICT_ENV_VALIDATION=False,
+        AUTH_LOGIN_RATE_LIMIT_MAX=50,
+        AUTH_MFA_RATE_LIMIT_MAX=50,
+    )
     def test_c04_c05_h01_h03_rbac_scope_mfa_reset_and_sql_privileges(self) -> None:
         """PG16 verification of C04, C05, H01, H03, H04 & column-level SQL grants."""
         run_tag = generate_uuid7().hex[-12:]
         plat_admin, plat_pw = self._create_platform_admin(run_tag)
         owner_email = f"owner2.{run_tag}@alpha.edu"
-        owner_pw = f"OwnerPass!{run_tag}99"
+        owner_pw = "VaultedKey!Gamma2026"
 
         res_a = onboard_tenant(
             actor_user_id=plat_admin.id,
@@ -430,7 +436,7 @@ class TestPhase2PostgreSQL16Regressions(TransactionTestCase):
             }
 
         campus_admin_email = f"cadmin.{run_tag}@gamma.edu"
-        campus_admin_pw = f"CampusAdm!{run_tag}11"
+        campus_admin_pw = "CampusShield!9021A"
         inv_ca = owner_client.post(
             "/api/v1/organization/invitations/",
             data={
@@ -446,7 +452,7 @@ class TestPhase2PostgreSQL16Regressions(TransactionTestCase):
         tok_ca = inv_ca.json()["accept_path"].split("token=")[1]
 
         inst_admin_email = f"iadmin.{run_tag}@gamma.edu"
-        inst_admin_pw = f"InstAdmin!{run_tag}22"
+        inst_admin_pw = "InstAdminKey!8842B"
         inv_ia = owner_client.post(
             "/api/v1/organization/invitations/",
             data={
@@ -462,7 +468,7 @@ class TestPhase2PostgreSQL16Regressions(TransactionTestCase):
         tok_ia = inv_ia.json()["accept_path"].split("token=")[1]
 
         staff_b_email = f"staffb.{run_tag}@gamma.edu"
-        staff_b_pw = f"StaffBPass!{run_tag}33"
+        staff_b_pw = "StaffDeltaKey!7319C"
         inv_sb = owner_client.post(
             "/api/v1/organization/invitations/",
             data={
@@ -707,7 +713,7 @@ class TestPhase2PostgreSQL16Regressions(TransactionTestCase):
                 data={
                     "token": tok_ia2,
                     "full_name": "Inst Admin Two",
-                    "password": f"InstAdm2!{run_tag}44",
+                    "password": "SecondAdminKey!4409",
                 },
                 format="json",
                 **_csrf_headers(ia2_client),
@@ -772,7 +778,7 @@ class TestPhase2PostgreSQL16Regressions(TransactionTestCase):
                 data={
                     "token": inv_del.json()["accept_path"].split("token=")[1],
                     "full_name": "Delegate Admin",
-                    "password": f"DelegPass!{run_tag}55",
+                    "password": "DelegateKey!6190D",
                 },
                 format="json",
                 **_csrf_headers(del_client),
@@ -803,7 +809,7 @@ class TestPhase2PostgreSQL16Regressions(TransactionTestCase):
                 data={
                     "token": inv_vic.json()["accept_path"].split("token=")[1],
                     "full_name": "Campus Victim",
-                    "password": f"VictimPass!{run_tag}66",
+                    "password": "VictimScopeKey!4401E",
                 },
                 format="json",
                 **_csrf_headers(vic_client),
@@ -865,7 +871,7 @@ class TestPhase2PostgreSQL16Regressions(TransactionTestCase):
                 data={
                     "token": inv_ca2.json()["accept_path"].split("token=")[1],
                     "full_name": "Campus Admin Two",
-                    "password": f"CampusAdm2!{run_tag}77",
+                    "password": "CampusPeerKey!3387F",
                 },
                 format="json",
                 **_csrf_headers(ca2_client),

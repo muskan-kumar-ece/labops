@@ -643,6 +643,12 @@ def rotate_refresh_session(
 
     token_hash = hash_token(cleaned)
     now = timezone.now()
+    deferred_error: Exception | None = None
+    new_session: UserSession | None = None
+    new_raw_refresh = ""
+    membership: Membership | None = None
+    tenant_id: uuid.UUID | None = None
+
     with transaction.atomic():
         session = (
             UserSession.objects.select_for_update()
@@ -651,9 +657,10 @@ def rotate_refresh_session(
             .first()
         )
         if session is None:
-            raise AuthenticationRequiredError("Refresh token is invalid or expired.")
-
-        if session.revoked_at is not None:
+            deferred_error = AuthenticationRequiredError(
+                "Refresh token is invalid or expired."
+            )
+        elif session.revoked_at is not None:
             if session.revoked_reason in {"ROTATED", "MFA_UPGRADED"}:
                 UserSession.objects.filter(
                     token_family_id=session.token_family_id,
@@ -667,45 +674,53 @@ def rotate_refresh_session(
                     session.user_id,
                     session.token_family_id,
                 )
-                raise LabOpsAPIError(
+                # Exit transaction cleanly so family revocation commits before raising.
+                deferred_error = LabOpsAPIError(
                     "Refresh token reuse detected; session family has been revoked.",
                     code="REFRESH_TOKEN_REUSE_DETECTED",
                     status_code=401,
                 )
-            raise AuthenticationRequiredError("Session has already been revoked.")
-
-        if session.expires_at <= now or session.user.status != UserStatus.ACTIVE:
+            else:
+                deferred_error = AuthenticationRequiredError(
+                    "Session has already been revoked."
+                )
+        elif session.expires_at <= now or session.user.status != UserStatus.ACTIVE:
             session.revoked_at = now
             session.revoked_reason = "EXPIRED_OR_INACTIVE_USER"
             session.save(update_fields=["revoked_at", "revoked_reason"])
-            raise AuthenticationRequiredError("Session has expired.")
-
-        membership: Membership | None = None
-        tenant_id = session.active_tenant_id
-        if tenant_id is not None:
-            tenant, membership = _load_membership_if_active(
-                user_id=session.user_id, tenant_id=tenant_id
-            )
-            if tenant is None or membership is None:
-                raise TenantAccessDeniedError(
-                    "Workspace membership or tenant status is inactive."
+            # Exit transaction cleanly so expired-session revocation commits.
+            deferred_error = AuthenticationRequiredError("Session has expired.")
+        else:
+            tenant_id = session.active_tenant_id
+            if tenant_id is not None:
+                tenant, membership = _load_membership_if_active(
+                    user_id=session.user_id, tenant_id=tenant_id
                 )
+                if tenant is None or membership is None:
+                    deferred_error = TenantAccessDeniedError(
+                        "Workspace membership or tenant status is inactive."
+                    )
 
-        new_raw_refresh = generate_opaque_token(48)
-        new_session = UserSession.objects.create(
-            user=session.user,
-            active_tenant_id=tenant_id,
-            token_family_id=session.token_family_id,
-            refresh_token_hash=hash_token(new_raw_refresh),
-            mfa_verified_at=session.mfa_verified_at,
-            ip_address=ip_address,
-            user_agent=(user_agent or "")[:512],
-            last_used_at=now,
-            expires_at=now + refresh_token_ttl(),
-        )
-        session.revoked_at = now
-        session.revoked_reason = "ROTATED"
-        session.save(update_fields=["revoked_at", "revoked_reason"])
+            if deferred_error is None:
+                new_raw_refresh = generate_opaque_token(48)
+                new_session = UserSession.objects.create(
+                    user=session.user,
+                    active_tenant_id=tenant_id,
+                    token_family_id=session.token_family_id,
+                    refresh_token_hash=hash_token(new_raw_refresh),
+                    mfa_verified_at=session.mfa_verified_at,
+                    ip_address=ip_address,
+                    user_agent=(user_agent or "")[:512],
+                    last_used_at=now,
+                    expires_at=now + refresh_token_ttl(),
+                )
+                session.revoked_at = now
+                session.revoked_reason = "ROTATED"
+                session.save(update_fields=["revoked_at", "revoked_reason"])
+
+    if deferred_error is not None:
+        raise deferred_error
+    assert new_session is not None and session is not None
 
     mfa_ok = new_session.mfa_verified_at is not None
     access_jwt = issue_access_jwt(
