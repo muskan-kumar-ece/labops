@@ -216,6 +216,15 @@ def validate_environment(*, strict: bool | None = None) -> None:
 
     secret_key = str(getattr(settings, "SECRET_KEY", "") or "")
     jwt_key = str(getattr(settings, "JWT_SIGNING_KEY", "") or "")
+    jwt_alg = str(getattr(settings, "JWT_SIGNING_ALGORITHM", "HS256") or "HS256")
+    samesite = str(getattr(settings, "COOKIE_SAMESITE", "Lax") or "Lax").strip()
+    frontend_origin = str(getattr(settings, "FRONTEND_ORIGIN", "") or "").strip()
+    mfa_key = str(getattr(settings, "MFA_ENCRYPTION_KEY", "") or "").strip()
+
+    if jwt_alg not in {"HS256", "HS384", "HS512", "RS256", "ES256"}:
+        errors.append("JWT_SIGNING_ALGORITHM must be a supported signing algorithm.")
+    if samesite not in {"Lax", "Strict", "None"}:
+        errors.append("COOKIE_SAMESITE must be one of Lax, Strict, or None.")
 
     access_ttl = int(getattr(settings, "AUTH_ACCESS_TOKEN_TTL_MINUTES", 15))
     refresh_ttl = int(getattr(settings, "AUTH_REFRESH_TOKEN_TTL_DAYS", 7))
@@ -242,6 +251,33 @@ def validate_environment(*, strict: bool | None = None) -> None:
             errors.append("JWT_SIGNING_KEY must be at least 50 characters.")
         if secret_key and jwt_key and secret_key == jwt_key:
             errors.append("JWT_SIGNING_KEY must differ from DJANGO_SECRET_KEY.")
+
+        if not mfa_key or mfa_key == "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=":
+            errors.append(
+                "MFA_ENCRYPTION_KEY must be configured cleanly in staging/production."
+            )
+        else:
+            try:
+                from cryptography.fernet import Fernet
+
+                Fernet(mfa_key.encode("ascii"))
+            except Exception:
+                errors.append(
+                    "MFA_ENCRYPTION_KEY must be a valid URL-safe base64 Fernet key."
+                )
+
+        parsed_fe = urlparse(frontend_origin)
+        fe_host = (parsed_fe.hostname or "").strip().lower()
+        if (
+            not frontend_origin
+            or parsed_fe.scheme.lower() != "https"
+            or not fe_host
+            or _is_local_host(fe_host)
+        ):
+            errors.append(
+                "FRONTEND_ORIGIN must be an HTTPS non-local origin in "
+                "staging/production."
+            )
 
         allowed_hosts = list(getattr(settings, "ALLOWED_HOSTS", []))
         if not allowed_hosts or "*" in allowed_hosts:

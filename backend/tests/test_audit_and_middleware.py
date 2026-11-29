@@ -61,16 +61,20 @@ def _make_access_jwt(
     session_id: uuid.UUID,
     tenant_id: uuid.UUID | None,
     expired: bool = False,
+    purpose: str | None = "access",
 ) -> str:
     now = timezone.now()
     exp = now - timedelta(minutes=1) if expired else now + timedelta(minutes=15)
+    payload: dict[str, object] = {
+        "sub": str(user_id),
+        "sid": str(session_id),
+        "tid": str(tenant_id) if tenant_id is not None else None,
+        "exp": int(exp.timestamp()),
+    }
+    if purpose is not None:
+        payload["purpose"] = purpose
     return jwt.encode(
-        {
-            "sub": str(user_id),
-            "sid": str(session_id),
-            "tid": str(tenant_id) if tenant_id is not None else None,
-            "exp": int(exp.timestamp()),
-        },
+        payload,
         settings.JWT_SIGNING_KEY,
         algorithm=settings.JWT_SIGNING_ALGORITHM,
     )
@@ -633,3 +637,104 @@ def test_audit_service_redaction_ip_normalization_and_append_only_guards() -> No
     req_factory = RequestFactory()
     assert auth.authenticate(Request(req_factory.get("/"))) is None
     assert redact_value("Bearer abc.xyz.123") == "Bearer [REDACTED]"
+
+
+def test_h07_jwt_requires_explicit_access_purpose_claim() -> None:
+    """P2-PUSH-H07: missing or wrong purpose claim rejected even with valid HMAC."""
+    user_id = uuid.uuid4()
+    sess_id = uuid.uuid4()
+    tenant_id = uuid.uuid4()
+    user = User(id=user_id, email="u@iit.edu.in", full_name="User", status="ACTIVE")
+    session = UserSession(
+        id=sess_id,
+        user=user,
+        active_tenant_id=tenant_id,
+        token_family_id=uuid.uuid4(),
+        refresh_token_hash="r" * 64,
+        expires_at=timezone.now() + timedelta(days=1),
+    )
+    tenant = Tenant(
+        id=tenant_id,
+        name="IIT",
+        slug="iit",
+        institution_type="UNIVERSITY",
+        legal_name="IIT Trust",
+        billing_email="b@iit.edu.in",
+        status=TenantStatus.ACTIVE,
+    )
+    membership = Membership(
+        tenant_id=tenant_id,
+        user=user,
+        status=MembershipStatus.ACTIVE,
+    )
+
+    api_factory = APIRequestFactory()
+    drf_view = _DummyProtectedView.as_view()
+    chain = RequestIDMiddleware(
+        ClientTenantHeaderRejectMiddleware(
+            VerifiedSessionTenantMiddleware(TenantContextMiddleware(drf_view))
+        )
+    )
+
+    for bad_purpose in (None, "refresh", "mfa_challenge"):
+        req = api_factory.get("/api/v1/organization/profile/")
+        req.COOKIES[ACCESS_COOKIE_NAME] = _make_access_jwt(
+            user_id=user_id,
+            session_id=sess_id,
+            tenant_id=tenant_id,
+            purpose=bad_purpose,
+        )
+        with (
+            patch("apps.organizations.auth.UserSession.objects.select_related") as m_us,
+            patch("apps.organizations.auth.Tenant.objects.filter") as m_tf,
+            patch("apps.organizations.auth.Membership.objects.filter") as m_mf,
+        ):
+            m_us.return_value.filter.return_value.first.return_value = session
+            m_tf.return_value.exclude.return_value.first.return_value = tenant
+            m_mf.return_value.first.return_value = membership
+            res = chain(req)
+        assert res.status_code == 401
+
+
+def test_c01_tenant_context_middleware_skips_auth_and_platform_prefixes() -> None:
+    """P2-PUSH-C01: middleware never binds stale tenant on auth/platform routes."""
+    factory = RequestFactory()
+    tenant_id = uuid.uuid4()
+    user = MagicMock(is_authenticated=True, pk=uuid.uuid4())
+    observed: list[tuple[str, object]] = []
+
+    def inner_view(request: object) -> HttpResponse:
+        path = getattr(request, "path", "")
+        observed.append((path, active_tenant_id()))
+        return HttpResponse("ok")
+
+    mock_conn = MagicMock()
+    mock_conn.in_atomic_block = False
+    mock_conn.needs_rollback = False
+    mock_conn.cursor.return_value.__enter__.return_value = MagicMock()
+
+    mw = TenantContextMiddleware(inner_view)
+    for path in (
+        "/api/v1/auth/switch-tenant/",
+        "/api/v1/auth/invitations/accept/",
+        "/api/v1/platform/tenants/",
+        "/health/",
+        "/api/v1/organization/campuses/",
+    ):
+        req = factory.get(path)
+        bind_verified_request_context(req, tenant_id=tenant_id, user=user)
+        with (
+            patch("apps.core.tenancy.connection", mock_conn),
+            patch("apps.core.tenancy.transaction.atomic"),
+        ):
+            mw(req)
+        clear_verified_request_context(req)
+        assert active_tenant_id() is None
+
+    assert observed == [
+        ("/api/v1/auth/switch-tenant/", None),
+        ("/api/v1/auth/invitations/accept/", None),
+        ("/api/v1/platform/tenants/", None),
+        ("/health/", None),
+        ("/api/v1/organization/campuses/", tenant_id),
+    ]

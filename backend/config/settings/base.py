@@ -145,18 +145,48 @@ SILENCED_SYSTEM_CHECKS = ["auth.E003", "models.E034"]
 
 # Cookies, Auth & Security Configurable Defaults (GOV-016/017/019 Pending Review)
 COOKIE_SECURE = get_env_bool("COOKIE_SECURE", default=True)
-COOKIE_SAMESITE = os.environ.get("COOKIE_SAMESITE", "Lax")
+COOKIE_SAMESITE = (os.environ.get("COOKIE_SAMESITE", "Lax") or "Lax").strip() or "Lax"
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SECURE = COOKIE_SECURE
 SESSION_COOKIE_SAMESITE = COOKIE_SAMESITE
 CSRF_COOKIE_SECURE = COOKIE_SECURE
 CSRF_COOKIE_SAMESITE = COOKIE_SAMESITE
 CSRF_HEADER_NAME = "HTTP_X_CSRFTOKEN"
+FRONTEND_ORIGIN = (
+    os.environ.get("FRONTEND_ORIGIN", "http://localhost:3000").strip()
+    or "http://localhost:3000"
+)
+TRUSTED_PROXY_IPS: tuple[str, ...] = tuple(
+    hop.strip()
+    for hop in os.environ.get("TRUSTED_PROXY_IPS", "").split(",")
+    if hop.strip()
+)
 
 JWT_SIGNING_ALGORITHM = os.environ.get("JWT_SIGNING_ALGORITHM", "HS256")
 JWT_SIGNING_KEY = os.environ.get("JWT_SIGNING_KEY", "")
 AUTH_ACCESS_TOKEN_TTL_MINUTES = get_env_int("AUTH_ACCESS_TOKEN_TTL_MINUTES", 15)
 AUTH_REFRESH_TOKEN_TTL_DAYS = get_env_int("AUTH_REFRESH_TOKEN_TTL_DAYS", 7)
+AUTH_PASSWORD_RESET_TTL_SECONDS = get_env_int("AUTH_PASSWORD_RESET_TTL_SECONDS", 1800)
+AUTH_INVITATION_EXPIRY_HOURS = get_env_int("AUTH_INVITATION_EXPIRY_HOURS", 72)
+# Configurable GOV-018 rate-limit thresholds (Pending Security Owner sign-off)
+AUTH_LOGIN_RATE_LIMIT_MAX = get_env_int("AUTH_LOGIN_RATE_LIMIT_MAX", 5)
+AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS = get_env_int(
+    "AUTH_LOGIN_RATE_LIMIT_WINDOW_SECONDS", 300
+)
+AUTH_MFA_RATE_LIMIT_MAX = get_env_int("AUTH_MFA_RATE_LIMIT_MAX", 5)
+AUTH_MFA_RATE_LIMIT_WINDOW_SECONDS = get_env_int(
+    "AUTH_MFA_RATE_LIMIT_WINDOW_SECONDS", 300
+)
+AUTH_PASSWORD_RESET_RATE_LIMIT_MAX = get_env_int(
+    "AUTH_PASSWORD_RESET_RATE_LIMIT_MAX", 3
+)
+AUTH_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS = get_env_int(
+    "AUTH_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS", 900
+)
+# GOV-015 proposed permissions toggle (False until Security Owner approval)
+LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS = get_env_bool(
+    "LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS", default=False
+)
 MFA_ENCRYPTION_KEY = os.environ.get("MFA_ENCRYPTION_KEY", "")
 DEFAULT_GRACE_PERIOD_DAYS = get_env_int("DEFAULT_GRACE_PERIOD_DAYS", 15)
 
@@ -299,7 +329,18 @@ SPECTACULAR_SETTINGS = {
     ),
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    "SERVE_PERMISSIONS": ["rest_framework.permissions.IsAuthenticated"],
     "COMPONENT_SPLIT_REQUEST": True,
+    "ENUM_NAME_OVERRIDES": {
+        "OrgUnitStatusEnum": "apps.organizations.models.OrgUnitStatus.choices",
+        "TenantStatusEnum": "apps.organizations.models.TenantStatus.choices",
+        "InvitationStatusEnum": "apps.organizations.models.InvitationStatus.choices",
+        "MembershipStatusEnum": "apps.organizations.models.MembershipStatus.choices",
+        "InstitutionRelationshipStatusEnum": (
+            "apps.organizations.models.InstitutionRelationshipStatus.choices"
+        ),
+        "ScopeLevelEnum": "apps.organizations.models.ScopeLevel.choices",
+    },
 }
 
 # Structured Logging with Redaction (CODING_STANDARDS §1, SECURITY_SPEC §26)

@@ -91,7 +91,7 @@ jobs:
           PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE test_labops_ci;"
           PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d test_labops_ci -v ON_ERROR_STOP=1 -f infra/postgres/init/01-init-roles-and-extensions.sql
 
-      - name: Stage 7a — Apply migrations & verify full rollback/re-apply under labops_migrator
+      - name: Stage 7a — Phase-1 -> Phase-2 migration upgrade & populated-DB rollback/re-apply
         working-directory: backend
         env:
           LABOPS_MIGRATION_JOB: "true"
@@ -100,13 +100,90 @@ jobs:
         run: |
           python manage.py check
           python manage.py makemigrations --check --dry-run
+          # 1. Apply Phase-1 baseline migrations cleanly first
+          python manage.py migrate accounts 0002 --noinput
+          python manage.py migrate organizations 0004 --noinput
+          python manage.py migrate audit 0002 --noinput
+          python manage.py migrate permissions 0004 --noinput
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF has_any_column_privilege('labops_platform_admin', 'users', 'UPDATE') THEN RAISE EXCEPTION 'Baseline phase-1 accounts/0002 unexpectedly has UPDATE on users'; END IF; IF (SELECT COUNT(*) FROM permissions) <> 0 THEN RAISE EXCEPTION 'Baseline phase-1 permissions table unexpectedly populated'; END IF; END \$\$;"
+
+          # 2. Apply Phase-2 migrations & verify grants + seeded catalog + FORCE RLS
           python manage.py migrate --noinput
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_rls_count INT; BEGIN IF NOT has_column_privilege('labops_platform_admin', 'users', 'mfa_enabled', 'UPDATE') OR has_column_privilege('labops_platform_admin', 'users', 'password_hash', 'UPDATE') THEN RAISE EXCEPTION 'REGRESSION accounts/0003: unexpected column UPDATE privileges on users'; END IF; IF (SELECT COUNT(*) FROM permissions) < 52 THEN RAISE EXCEPTION 'REGRESSION permissions/0005: seeded permissions missing'; END IF; SELECT COUNT(*) INTO v_rls_count FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname IN ('tenants','campuses','departments','memberships','invitations','institution_relationships','roles','role_permissions','membership_roles','membership_permissions','audit_logs') AND c.relrowsecurity AND c.relforcerowsecurity; IF v_rls_count <> 11 THEN RAISE EXCEPTION 'REGRESSION FORCE RLS count mismatch: expected 11, got %', v_rls_count; END IF; END \$\$;"
+
+          # 3. Populate representative tenant + child RBAC records via legitimate runtime roles
+          #    (never weakening FORCE RLS policies for labops_app or labops_migrator)
+          LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import django
+
+          django.setup()
+          from apps.accounts.models import User
+          from apps.core.tenancy import tenant_context
+          from apps.organizations.models import (
+              Campus,
+              InstitutionType,
+              Membership,
+              Tenant,
+              TenantStatus,
+          )
+          from apps.permissions.models import (
+              MembershipPermission,
+              Permission,
+              PermissionOverrideEffect,
+              Role,
+              RolePermission,
+          )
+          from config.db_routers import platform_admin_db_context
+
+          with platform_admin_db_context():
+              t = Tenant.objects.create(
+                  name="CI Rollback Tenant",
+                  slug="ci-rollback-check",
+                  institution_type=InstitutionType.PRIVATE_UNIVERSITY,
+                  legal_name="CI Trust",
+                  billing_email="ci@labops.internal",
+                  status=TenantStatus.PILOT,
+              )
+          u = User.objects.create_user(
+              email="ci-rollback@labops.internal",
+              password="CIRollbackPass!2026",
+              full_name="CI Rollback Member",
+          )
+          with tenant_context(t.id):
+              c = Campus.objects.create(
+                  tenant_id=t.id, name="CI Main", code="MAIN", is_default=True
+              )
+              m = Membership.objects.create(
+                  tenant_id=t.id, user=u, primary_campus_id=c.id
+              )
+              r = Role.objects.create(tenant_id=t.id, slug="ci_role", name="CI Role")
+              p = Permission.objects.filter(is_platform_only=False).first()
+              assert p is not None
+              RolePermission.objects.create(tenant_id=t.id, role_id=r.id, permission=p)
+              MembershipPermission.objects.create(
+                  tenant_id=t.id,
+                  membership_id=m.id,
+                  permission=p,
+                  effect=PermissionOverrideEffect.GRANT,
+                  reason="CI populated rollback verification",
+              )
+          PY
+
+          # 4. Rollback Phase-2 migrations on populated DB & verify zero leaked temp policies
+          python manage.py migrate permissions 0004 --noinput
+          python manage.py migrate accounts 0002 --noinput
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_tmp INT; BEGIN IF (SELECT COUNT(*) FROM permissions) <> 0 THEN RAISE EXCEPTION 'REGRESSION permissions/0005: unseed failed on populated DB'; END IF; SELECT COUNT(*) INTO v_tmp FROM pg_policies WHERE schemaname = 'public' AND policyname LIKE '_tmp_migrator_%'; IF v_tmp <> 0 THEN RAISE EXCEPTION 'REGRESSION permissions/0005: temporary migrator policies leaked'; END IF; IF has_any_column_privilege('labops_platform_admin', 'users', 'UPDATE') THEN RAISE EXCEPTION 'REGRESSION accounts/0003: labops_platform_admin retains UPDATE on users after rollback'; END IF; END \$\$;"
+
+          # 5. Re-apply Phase-2, verify full rollback-to-zero ordering, then restore clean DBs
+          python manage.py migrate --noinput
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF (SELECT COUNT(*) FROM permissions) < 52 THEN RAISE EXCEPTION 'REGRESSION permissions/0005: re-apply count mismatch'; END IF; IF NOT has_column_privilege('labops_platform_admin', 'users', 'mfa_enabled', 'UPDATE') THEN RAISE EXCEPTION 'REGRESSION accounts/0003: re-apply grant missing'; END IF; END \$\$;"
           python manage.py migrate audit zero --noinput
           python manage.py migrate permissions zero --noinput
           python manage.py migrate organizations 0001 --noinput
           PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF has_table_privilege('labops_platform_admin', 'tenants', 'SELECT') THEN RAISE EXCEPTION 'REGRESSION H-05: labops_platform_admin retains SELECT on tenants after rollback'; END IF; END \$\$;"
           python manage.py migrate organizations zero --noinput
           python manage.py migrate accounts zero --noinput
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF to_regclass('public.users') IS NOT NULL THEN RAISE EXCEPTION 'REGRESSION accounts/zero: users table still present'; END IF; END \$\$;"
           python manage.py migrate --noinput
           DATABASE_NAME=test_labops_ci python manage.py migrate --noinput
 
@@ -203,6 +280,9 @@ jobs:
       DATABASE_SSL_MODE: disable
       DATABASE_CONN_MAX_AGE: "0"
       LABOPS_VERIFY_DB_ROLE_ON_STARTUP: "true"
+      CSRF_TRUSTED_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
+      AUTH_LOGIN_RATE_LIMIT_MAX: "30"
+      AUTH_MFA_RATE_LIMIT_MAX: "30"
       REDIS_URL: redis://localhost:6379/0
       CELERY_BROKER_URL: redis://localhost:6379/1
       INTERNAL_API_BASE_URL: http://127.0.0.1:8000/api/v1
@@ -221,6 +301,22 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
+      - name: Generate ephemeral CI crypto keys
+        run: |
+          python - <<'PY'
+          import base64
+          import os
+          import secrets
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              fh.write(f"DJANGO_SECRET_KEY={secrets.token_urlsafe(48)}\n")
+              fh.write(f"JWT_SIGNING_KEY={secrets.token_urlsafe(48)}\n")
+              fh.write(
+                  "MFA_ENCRYPTION_KEY="
+                  f"{base64.urlsafe_b64encode(secrets.token_bytes(32)).decode('ascii')}\n"
+              )
+          PY
+
       - name: Initialize DB and install runtimes
         run: |
           PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d labops_ci -v ON_ERROR_STOP=1 -f infra/postgres/init/01-init-roles-and-extensions.sql
@@ -228,6 +324,85 @@ jobs:
           python -m pip install --upgrade pip setuptools
           pip install -r requirements.txt
           LABOPS_MIGRATION_JOB=true DATABASE_MIGRATOR_USER=labops_migrator DATABASE_MIGRATOR_PASSWORD=local_dev_migrator_change_me python manage.py migrate --noinput
+          python - <<'PY'
+          import os
+          import django
+
+          django.setup()
+          from apps.accounts.auth_crypto import encrypt_totp_secret, generate_backup_codes, generate_totp_secret
+          from apps.accounts.models import User
+          from apps.core.tenancy import tenant_context
+          from apps.organizations.models import Campus, InstitutionType, Membership, ScopeLevel, Tenant, TenantStatus
+          from apps.permissions.models import MembershipRole, Role
+          from apps.permissions.role_services import seed_tenant_default_roles
+          from config.db_routers import platform_admin_db_context
+
+          assert os.environ.get("DATABASE_HOST") == "localhost"
+          assert os.environ.get("DATABASE_NAME") == "labops_ci"
+
+          with platform_admin_db_context():
+              t = Tenant.objects.create(
+                  name="E2E Institutional Workspace",
+                  slug="e2e-ci-workspace",
+                  institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                  legal_name="E2E Institutional Trust",
+                  billing_email="billing@e2e.labops.internal",
+                  status=TenantStatus.ACTIVE,
+              )
+          with tenant_context(t.id):
+              campus = Campus.objects.create(tenant_id=t.id, name="Main Campus", code="MAIN", is_default=True)
+              roles = seed_tenant_default_roles(t.id).roles_by_slug
+              for tag in ("desktop", "mobile"):
+                  owner = User.objects.create_user(
+                      email=f"e2e-owner-{tag}@labops.internal",
+                      password="E2EOwnerPass!2026",
+                      full_name=f"E2E Owner {tag.title()}",
+                  )
+                  m = Membership.objects.create(
+                      tenant_id=t.id,
+                      user=owner,
+                      scope_level=ScopeLevel.TENANT,
+                      primary_campus_id=campus.id,
+                  )
+                  MembershipRole.objects.create(
+                      tenant_id=t.id,
+                      membership_id=m.id,
+                      role_id=roles["institution_owner"].id,
+                  )
+              admin_secrets: dict[str, str] = {}
+              for tag in ("desktop", "mobile"):
+                  secret = generate_totp_secret()
+                  _, recovery_hashes = generate_backup_codes()
+                  admin_u = User.objects.create_user(
+                      email=f"e2e-admin-{tag}@labops.internal",
+                      password="E2EAdminPass!2026",
+                      full_name=f"E2E Enrolled Admin {tag.title()}",
+                      mfa_enabled=True,
+                      mfa_secret_encrypted=encrypt_totp_secret(secret),
+                      mfa_recovery_hashes=recovery_hashes,
+                  )
+                  am = Membership.objects.create(
+                      tenant_id=t.id,
+                      user=admin_u,
+                      scope_level=ScopeLevel.TENANT,
+                      primary_campus_id=campus.id,
+                  )
+                  MembershipRole.objects.create(
+                      tenant_id=t.id,
+                      membership_id=am.id,
+                      role_id=roles["institution_admin"].id,
+                  )
+                  admin_secrets[tag] = secret
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              fh.write("PLAYWRIGHT_E2E_OWNER_DESKTOP_EMAIL=e2e-owner-desktop@labops.internal\n")
+              fh.write("PLAYWRIGHT_E2E_OWNER_MOBILE_EMAIL=e2e-owner-mobile@labops.internal\n")
+              fh.write("PLAYWRIGHT_E2E_OWNER_PASSWORD=E2EOwnerPass!2026\n")
+              fh.write("PLAYWRIGHT_E2E_ADMIN_DESKTOP_EMAIL=e2e-admin-desktop@labops.internal\n")
+              fh.write("PLAYWRIGHT_E2E_ADMIN_MOBILE_EMAIL=e2e-admin-mobile@labops.internal\n")
+              fh.write("PLAYWRIGHT_E2E_ADMIN_PASSWORD=E2EAdminPass!2026\n")
+              fh.write(f"PLAYWRIGHT_E2E_ADMIN_DESKTOP_SECRET={admin_secrets['desktop']}\n")
+              fh.write(f"PLAYWRIGHT_E2E_ADMIN_MOBILE_SECRET={admin_secrets['mobile']}\n")
+          PY
           cd ../frontend
           npm ci
           npx playwright install --with-deps chromium

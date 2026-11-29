@@ -72,4 +72,37 @@ describe("Frontend API Client & Query Namespacing", () => {
     ]);
     expect(() => tenantQueryKey("", "labops")).toThrow();
   });
+
+  it("refreshes X-CSRFToken after 401 token refresh rotation before retrying unsafe request", async () => {
+    document.cookie = "csrftoken=csrf_stale_token; path=/";
+    const fetchMock = vi.fn().mockImplementation(async (input: string) => {
+      if (input.endsWith("/auth/refresh/")) {
+        document.cookie = "csrftoken=csrf_rotated_token; path=/";
+        return new Response(JSON.stringify({ authenticated: true }), { status: 200 });
+      }
+      if (fetchMock.mock.calls.length === 1) {
+        return new Response(JSON.stringify({ error: { code: "AUTH_REQUIRED" } }), {
+          status: 401,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ saved: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const out = await apiFetch<{ saved: boolean }>("/organization/campuses/", {
+      method: "POST",
+      body: { name: "North", code: "NTH" },
+    });
+
+    expect(out.saved).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const firstHeaders = (fetchMock.mock.calls[0]?.[1] as RequestInit).headers as Headers;
+    const retryHeaders = (fetchMock.mock.calls[2]?.[1] as RequestInit).headers as Headers;
+    expect(firstHeaders.get("X-CSRFToken")).toBe("csrf_stale_token");
+    expect(retryHeaders.get("X-CSRFToken")).toBe("csrf_rotated_token");
+  });
 });

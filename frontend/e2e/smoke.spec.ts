@@ -72,4 +72,39 @@ test.describe("Phase 0 Shell Smoke, API Connectivity, Error Handling & A11y", ()
     expect(apiNotFoundJson.error.status).toBe(404);
     expect(apiNotFoundJson.error.request_id).toMatch(/^req_/);
   });
+
+  test("enforces unauthenticated redirect and WCAG 2.2 AA auth routes", async ({
+    page,
+    request,
+  }) => {
+    await page.goto("/dashboard");
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByRole("heading", { name: /Sign in to LabOps/i })).toBeVisible();
+
+    await page.goto("/organization/members");
+    await expect(page).toHaveURL(/\/login$/);
+
+    await page.goto("/platform/tenants");
+    await expect(page).toHaveURL(/\/login$/);
+
+    const loginAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag22aa"])
+      .analyze();
+    expect(loginAxe.violations).toEqual([]);
+
+    await page.goto("/forgot-password");
+    await expect(page.getByRole("heading", { name: /^Reset Password$/i })).toBeVisible();
+    const forgotAxe = await new AxeBuilder({ page })
+      .withTags(["wcag2a", "wcag2aa", "wcag22aa"])
+      .analyze();
+    expect(forgotAxe.violations).toEqual([]);
+
+    const csrfRes = await request.get("/api/v1/auth/csrf/");
+    expect(csrfRes.status()).toBe(200);
+    const csrfJson = (await csrfRes.json()) as { csrf_token: string };
+    expect(csrfJson.csrf_token.length).toBeGreaterThan(10);
+
+    const meUnauth = await request.get("/api/v1/auth/me/");
+    expect(meUnauth.status()).toBe(401);
+  });
 });

@@ -4,6 +4,633 @@
  */
 
 export interface paths {
+    "/api/v1/auth/csrf/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue fresh CSRF cookie token for cookie-based mutations. */
+        get: operations["api_v1_auth_csrf_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/invitations/accept/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Accept staff invitation, create/link user & membership, and authenticate. */
+        post: operations["api_v1_auth_invitations_accept_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/invitations/verify/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Verify raw invitation token status before showing onboarding form. */
+        post: operations["api_v1_auth_invitations_verify_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/login/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Authenticate credentials and issue HttpOnly session cookies or MFA challenge. */
+        post: operations["api_v1_auth_login_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Revoke current server session and clear HttpOnly auth cookies. */
+        post: operations["api_v1_auth_logout_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout-all/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Revoke all active sessions for current user across devices. */
+        post: operations["api_v1_auth_logout_all_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/me/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Return active authenticated user, workspace, role & permission context. */
+        get: operations["api_v1_auth_me_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/memberships/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List institutional workspaces eligible for switcher. */
+        get: operations["api_v1_auth_memberships_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/mfa/enroll/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Generate encrypted TOTP provisioning URI for MFA setup. */
+        post: operations["api_v1_auth_mfa_enroll_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/mfa/verify/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Verify 6-digit TOTP or recovery backup code and upgrade session to mfa=true. */
+        post: operations["api_v1_auth_mfa_verify_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-reset/confirm/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Consume single-use reset token, update password, and revoke active sessions. */
+        post: operations["api_v1_auth_password_reset_confirm_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-reset/request/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Request single-use password reset token without user enumeration. */
+        post: operations["api_v1_auth_password_reset_request_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/refresh/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Rotate HttpOnly refresh cookie atomically with token-family reuse revocation. */
+        post: operations["api_v1_auth_refresh_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sessions/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List user's active non-revoked sessions across devices. */
+        get: operations["api_v1_auth_sessions_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sessions/{session_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Revoke one active session owned by the authenticated user. */
+        delete: operations["api_v1_auth_sessions_destroy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/switch-tenant/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Re-bind active session to another active workspace & rotate access JWT. */
+        post: operations["api_v1_auth_switch_tenant_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/audit-logs/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Inspect append-only institutional audit logs cleanly. */
+        get: operations["api_v1_organization_audit_logs_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/campuses/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped institutional campuses or register a new campus. */
+        get: operations["api_v1_organization_campuses_list"];
+        put?: never;
+        /** @description List scoped institutional campuses or register a new campus. */
+        post: operations["api_v1_organization_campuses_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/campuses/{campus_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve, update, or delete an unused non-default campus. */
+        get: operations["api_v1_organization_campuses_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description Retrieve, update, or delete an unused non-default campus. */
+        delete: operations["api_v1_organization_campuses_destroy"];
+        options?: never;
+        head?: never;
+        /** @description Retrieve, update, or delete an unused non-default campus. */
+        patch: operations["api_v1_organization_campuses_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/organization/departments/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped campus departments or create a new department. */
+        get: operations["api_v1_organization_departments_list"];
+        put?: never;
+        /** @description List scoped campus departments or create a new department. */
+        post: operations["api_v1_organization_departments_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/departments/{department_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve, update, or delete an unused department. */
+        get: operations["api_v1_organization_departments_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description Retrieve, update, or delete an unused department. */
+        delete: operations["api_v1_organization_departments_destroy"];
+        options?: never;
+        head?: never;
+        /** @description Retrieve, update, or delete an unused department. */
+        patch: operations["api_v1_organization_departments_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/organization/invitations/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List pending/historical staff invitations or invite a new staff user. */
+        get: operations["api_v1_organization_invitations_list"];
+        put?: never;
+        /** @description List pending/historical staff invitations or invite a new staff user. */
+        post: operations["api_v1_organization_invitations_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/invitations/{invitation_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Revoke a PENDING institutional invitation. */
+        delete: operations["api_v1_organization_invitations_destroy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/memberships/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped institutional staff memberships. */
+        get: operations["api_v1_organization_memberships_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/memberships/{membership_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Inspect or update membership roles, scope, and status. */
+        get: operations["api_v1_organization_memberships_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Inspect or update membership roles, scope, and status. */
+        patch: operations["api_v1_organization_memberships_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/organization/memberships/{membership_id}/overrides/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Replace per-membership GRANT/DENY overrides atomically. */
+        put: operations["api_v1_organization_memberships_overrides_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/memberships/{membership_id}/reset-mfa/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Tenant owner/admin MFA reset for a locked-out non-platform member. */
+        post: operations["api_v1_organization_memberships_reset_mfa_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/permissions/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List global non-platform permissions assignable to tenant roles. */
+        get: operations["api_v1_organization_permissions_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/profile/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or safely update current institution's metadata profile. */
+        get: operations["api_v1_organization_profile_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or safely update current institution's metadata profile. */
+        patch: operations["api_v1_organization_profile_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/organization/relationships/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or register metadata-only inter-institution relationships. */
+        get: operations["api_v1_organization_relationships_list"];
+        put?: never;
+        /** @description List or register metadata-only inter-institution relationships. */
+        post: operations["api_v1_organization_relationships_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/roles/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List predefined + custom roles or create a new custom institutional role. */
+        get: operations["api_v1_organization_roles_list"];
+        put?: never;
+        /** @description List predefined + custom roles or create a new custom institutional role. */
+        post: operations["api_v1_organization_roles_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/roles/{role_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve, update permissions, or delete an unused custom role. */
+        get: operations["api_v1_organization_roles_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description Retrieve, update permissions, or delete an unused custom role. */
+        delete: operations["api_v1_organization_roles_destroy"];
+        options?: never;
+        head?: never;
+        /** @description Retrieve, update permissions, or delete an unused custom role. */
+        patch: operations["api_v1_organization_roles_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/platform/audit-logs/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Inspect append-only platform control-plane audit logs. */
+        get: operations["api_v1_platform_audit_logs_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List institutional tenants or onboard a brand-new institution tenant. */
+        get: operations["api_v1_platform_tenants_list"];
+        put?: never;
+        /** @description List institutional tenants or onboard a brand-new institution tenant. */
+        post: operations["api_v1_platform_tenants_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{tenant_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Inspect single tenant detail or transition tenant status safely. */
+        get: operations["api_v1_platform_tenants_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Inspect single tenant detail or transition tenant status safely. */
+        patch: operations["api_v1_platform_tenants_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/platform/users/{user_id}/reset-mfa/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Audited emergency MFA reset for any user account. */
+        post: operations["api_v1_platform_users_reset_mfa_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health/live/": {
         parameters: {
             query?: never;
@@ -48,12 +675,652 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Institutional campus read representation. */
+        Campus: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            readonly name: string;
+            readonly code: string;
+            readonly address: string;
+            readonly is_default: boolean;
+            readonly status: components["schemas"]["OrgUnitStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create or update campus payload. */
+        CampusWriteRequest: {
+            name?: string;
+            code?: string;
+            address?: string;
+            is_default?: boolean;
+            status?: components["schemas"]["OrgUnitStatusEnum"];
+        };
+        /** @description Campus-bound department read representation. */
+        Department: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            readonly name: string;
+            readonly code: string;
+            /** Format: uuid */
+            readonly head_membership_id: string | null;
+            readonly status: components["schemas"]["OrgUnitStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create campus-bound department payload. */
+        DepartmentCreateRequest: {
+            /** Format: uuid */
+            campus_id: string;
+            name: string;
+            code: string;
+            /** Format: uuid */
+            head_membership_id?: string | null;
+        };
+        /**
+         * @description * `GRANT` - Grant
+         *     * `DENY` - Deny
+         * @enum {string}
+         */
+        EffectEnum: "GRANT" | "DENY";
         /** @description OpenAPI schema serializer for health probe responses. */
         HealthStatus: {
             status: string;
             service: string;
             request_id: string;
         };
+        /** @description Metadata-only university/college relationship view. */
+        InstitutionRelationship: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly related_tenant_id: string | null;
+            readonly related_institution_name: string;
+            readonly relationship_type: components["schemas"]["RelationshipTypeEnum"];
+            /** Format: date */
+            readonly effective_from: string | null;
+            /** Format: date */
+            readonly effective_to: string | null;
+            readonly status: components["schemas"]["InstitutionRelationshipStatusEnum"];
+            readonly notes: string;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /** @description Create metadata-only institutional relationship. */
+        InstitutionRelationshipCreateRequest: {
+            related_institution_name: string;
+            relationship_type: components["schemas"]["RelationshipTypeEnum"];
+            /** Format: uuid */
+            related_tenant_id?: string | null;
+            /** Format: date */
+            effective_from?: string | null;
+            /** Format: date */
+            effective_to?: string | null;
+            /** @default  */
+            notes: string;
+        };
+        /**
+         * @description * `ACTIVE` - Active
+         *     * `INACTIVE` - Inactive
+         *     * `ENDED` - Ended
+         * @enum {string}
+         */
+        InstitutionRelationshipStatusEnum: "ACTIVE" | "INACTIVE" | "ENDED";
+        /**
+         * @description * `ENGINEERING_COLLEGE` - Engineering College
+         *     * `POLYTECHNIC` - Polytechnic
+         *     * `SCIENCE_COLLEGE` - Science College
+         *     * `PRIVATE_UNIVERSITY` - Private University
+         *     * `DEEMED_UNIVERSITY` - Deemed University
+         *     * `MULTI_CAMPUS_UNIVERSITY` - Multi-Campus University
+         *     * `RESEARCH_INSTITUTE` - Research Institute
+         *     * `OTHER` - Other
+         * @enum {string}
+         */
+        InstitutionTypeEnum: "ENGINEERING_COLLEGE" | "POLYTECHNIC" | "SCIENCE_COLLEGE" | "PRIVATE_UNIVERSITY" | "DEEMED_UNIVERSITY" | "MULTI_CAMPUS_UNIVERSITY" | "RESEARCH_INSTITUTE" | "OTHER";
+        /** @description Tenant staff invitation summary (never exposes token_hash). */
+        Invitation: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: email */
+            readonly email: string;
+            readonly full_name: string;
+            readonly intended_role_ids: unknown;
+            /** Format: uuid */
+            readonly primary_campus_id: string | null;
+            /** Format: uuid */
+            readonly primary_department_id: string | null;
+            /** Format: uuid */
+            readonly invited_by_membership_id: string | null;
+            readonly status: components["schemas"]["InvitationStatusEnum"];
+            /** Format: date-time */
+            readonly expires_at: string;
+            /** Format: date-time */
+            readonly accepted_at: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /** @description Accept invitation and create/bind institutional user + membership. */
+        InvitationAcceptRequestRequest: {
+            token: string;
+            full_name?: string;
+            password?: string;
+            phone?: string;
+        };
+        /** @description Issue new institutional staff invitation. */
+        InvitationCreateRequest: {
+            /** Format: email */
+            email: string;
+            full_name?: string;
+            intended_role_ids: string[];
+            /** Format: uuid */
+            primary_campus_id?: string | null;
+            /** Format: uuid */
+            primary_department_id?: string | null;
+        };
+        /**
+         * @description * `PENDING` - Pending
+         *     * `ACCEPTED` - Accepted
+         *     * `EXPIRED` - Expired
+         *     * `REVOKED` - Revoked
+         * @enum {string}
+         */
+        InvitationStatusEnum: "PENDING" | "ACCEPTED" | "EXPIRED" | "REVOKED";
+        /** @description Verify invitation token validity prior to acceptance form submission. */
+        InvitationVerifyRequestRequest: {
+            token: string;
+        };
+        /** @description Email/password authentication request. */
+        LoginRequestRequest: {
+            /** Format: email */
+            email: string;
+            password: string;
+            /** Format: uuid */
+            tenant_id?: string | null;
+        };
+        /** @description Start TOTP enrollment using active session or 5-minute challenge JWT. */
+        MFAEnrollRequestRequest: {
+            challenge_token?: string;
+        };
+        /** @description Complete MFA enrollment or challenge using 6-digit TOTP or recovery code. */
+        MFAVerifyRequestRequest: {
+            challenge_token?: string;
+            code?: string;
+            recovery_code?: string;
+        };
+        /** @description Replace membership-level GRANT/DENY overrides. */
+        MembershipOverridesUpdateRequest: {
+            overrides: components["schemas"]["OverrideItemRequest"][];
+        };
+        /**
+         * @description * `INVITED` - Invited
+         *     * `ACTIVE` - Active
+         *     * `SUSPENDED` - Suspended
+         *     * `REVOKED` - Revoked
+         * @enum {string}
+         */
+        MembershipStatusEnum: "INVITED" | "ACTIVE" | "SUSPENDED" | "REVOKED";
+        /** @description Tenant member directory item. */
+        MembershipSummary: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly user_id: string;
+            /** Format: email */
+            readonly email: string;
+            readonly full_name: string;
+            readonly mfa_enabled: boolean;
+            readonly status: string;
+            readonly scope_level: string;
+            /** Format: uuid */
+            readonly primary_campus_id: string | null;
+            /** Format: uuid */
+            readonly primary_department_id: string | null;
+            readonly scoped_campus_ids: string[];
+            readonly scoped_department_ids: string[];
+            readonly permission_version: number;
+            /** Format: date-time */
+            readonly joined_at: string | null;
+            readonly roles: {
+                [key: string]: unknown;
+            }[];
+            readonly overrides: {
+                [key: string]: unknown;
+            }[];
+        };
+        /**
+         * @description * `platform` - Platform
+         *     * `organization` - Organization
+         *     * `labops` - LabOps
+         *     * `researchops` - ResearchOps
+         *     * `industryops` - IndustryOps
+         *     * `billing` - Billing
+         *     * `analytics` - Analytics
+         * @enum {string}
+         */
+        ModuleNamespaceEnum: "platform" | "organization" | "labops" | "researchops" | "industryops" | "billing" | "analytics";
+        /**
+         * @description * `ACTIVE` - Active
+         *     * `INACTIVE` - Inactive
+         * @enum {string}
+         */
+        OrgUnitStatusEnum: "ACTIVE" | "INACTIVE";
+        /** @description Single GRANT or DENY membership override entry. */
+        OverrideItemRequest: {
+            permission_code: string;
+            effect: components["schemas"]["EffectEnum"];
+            /** @default  */
+            reason: string;
+        };
+        PaginatedCampusList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Campus"][];
+        };
+        PaginatedDepartmentList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Department"][];
+        };
+        PaginatedInstitutionRelationshipList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["InstitutionRelationship"][];
+        };
+        PaginatedInvitationList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Invitation"][];
+        };
+        PaginatedMembershipSummaryList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["MembershipSummary"][];
+        };
+        PaginatedPermissionCatalogList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["PermissionCatalog"][];
+        };
+        PaginatedPlatformAuditLogList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["PlatformAuditLog"][];
+        };
+        PaginatedPlatformTenantList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["PlatformTenant"][];
+        };
+        PaginatedRoleDetailList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["RoleDetail"][];
+        };
+        PaginatedTenantAuditLogList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["TenantAuditLog"][];
+        };
+        /** @description Consume single-use password reset token and apply new password. */
+        PasswordResetConfirmRequestRequest: {
+            token: string;
+            new_password: string;
+        };
+        /** @description Request single-use password reset link. */
+        PasswordResetRequestRequest: {
+            /** Format: email */
+            email: string;
+        };
+        /** @description Create or update campus payload. */
+        PatchedCampusWriteRequest: {
+            name?: string;
+            code?: string;
+            address?: string;
+            is_default?: boolean;
+            status?: components["schemas"]["OrgUnitStatusEnum"];
+        };
+        /** @description Partial update department payload. */
+        PatchedDepartmentUpdateRequest: {
+            name?: string;
+            code?: string;
+            /** Format: uuid */
+            head_membership_id?: string | null;
+            status?: components["schemas"]["OrgUnitStatusEnum"];
+        };
+        /** @description Update membership status, institutional scope, and role assignments. */
+        PatchedMembershipUpdateRequest: {
+            status?: components["schemas"]["MembershipStatusEnum"];
+            scope_level?: components["schemas"]["ScopeLevelEnum"];
+            scoped_campus_ids?: string[];
+            scoped_department_ids?: string[];
+            role_ids?: string[];
+        };
+        /** @description Update tenant lifecycle status or core metadata with mandatory audit reason. */
+        PatchedPlatformTenantUpdateRequest: {
+            status?: components["schemas"]["TenantStatusEnum"];
+            name?: string;
+            /** Format: email */
+            billing_email?: string;
+            timezone?: string;
+            reason?: string;
+        };
+        /** @description Update role details and permissions. */
+        PatchedRoleUpdateRequest: {
+            name?: string;
+            description?: string;
+            default_scope?: components["schemas"]["ScopeLevelEnum"];
+            is_active?: boolean;
+            permission_codes?: string[];
+        };
+        /** @description Safe institutional profile representation. */
+        PatchedTenantProfileRequest: {
+            name?: string;
+            legal_name?: string;
+            registration_identifier?: string;
+            gstin?: string | null;
+            /** Format: email */
+            billing_email?: string;
+            address?: string;
+            state_code?: string;
+            timezone?: string;
+        };
+        /** @description Assignable tenant permission item. */
+        PermissionCatalog: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly code: string;
+            readonly module_namespace: components["schemas"]["ModuleNamespaceEnum"];
+            readonly resource: string;
+            readonly action: string;
+            readonly description: string;
+        };
+        /** @description Append-only platform control-plane audit entry. */
+        PlatformAuditLog: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly actor_user_id: string;
+            /** Format: uuid */
+            readonly target_tenant_id: string | null;
+            readonly action: string;
+            readonly reason: string;
+            readonly metadata: unknown;
+            readonly ip_address: string | null;
+            readonly request_id: string;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /** @description Mandatory reason for platform-audited user MFA reset. */
+        PlatformMFAResetRequestRequest: {
+            reason: string;
+            /** Format: uuid */
+            target_tenant_id?: string | null;
+        };
+        /** @description Institutional tenant metadata record. */
+        PlatformTenant: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly name: string;
+            readonly slug: string;
+            readonly institution_type: components["schemas"]["InstitutionTypeEnum"];
+            readonly legal_name: string;
+            readonly registration_identifier: string;
+            readonly gstin: string | null;
+            /** Format: email */
+            readonly billing_email: string;
+            readonly address: string;
+            readonly state_code: string;
+            readonly timezone: string;
+            readonly status: components["schemas"]["TenantStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Onboard new institution + default Main Campus + 15 roles + owner invitation. */
+        PlatformTenantCreateRequest: {
+            name: string;
+            slug: string;
+            institution_type: components["schemas"]["InstitutionTypeEnum"];
+            legal_name: string;
+            /** Format: email */
+            billing_email: string;
+            /** Format: email */
+            owner_email: string;
+            owner_full_name: string;
+            reason: string;
+            /** @default  */
+            registration_identifier: string;
+            gstin?: string | null;
+            /** @default  */
+            address: string;
+            /** @default  */
+            state_code: string;
+            /** @default Asia/Kolkata */
+            timezone: string;
+            /** @default PILOT */
+            status: components["schemas"]["PlatformTenantCreateStatusEnum"];
+            /** @default Main Campus */
+            default_campus_name: string;
+            /** @default MAIN */
+            default_campus_code: string;
+        };
+        /**
+         * @description * `PENDING_ACTIVATION` - Pending Activation
+         *     * `PILOT` - Pilot
+         *     * `ACTIVE` - Active
+         * @enum {string}
+         */
+        PlatformTenantCreateStatusEnum: "PENDING_ACTIVATION" | "PILOT" | "ACTIVE";
+        /**
+         * @description * `AFFILIATING_UNIVERSITY` - Affiliating University
+         *     * `AFFILIATED_COLLEGE` - Affiliated College
+         *     * `CONSTITUENT_INSTITUTE` - Constituent Institute
+         *     * `RESEARCH_CONSORTIUM` - Research Consortium
+         * @enum {string}
+         */
+        RelationshipTypeEnum: "AFFILIATING_UNIVERSITY" | "AFFILIATED_COLLEGE" | "CONSTITUENT_INSTITUTE" | "RESEARCH_CONSORTIUM";
+        /** @description Create custom role request. */
+        RoleCreateRequest: {
+            name: string;
+            slug: string;
+            /** @default  */
+            description: string;
+            /** @default DEPARTMENT */
+            default_scope: components["schemas"]["ScopeLevelEnum"];
+            permission_codes?: string[];
+        };
+        /** @description Role representation with bound permission codes. */
+        RoleDetail: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            readonly name: string;
+            readonly slug: string;
+            readonly description: string;
+            readonly default_scope: string;
+            readonly is_system_role: boolean;
+            readonly is_portal_role: boolean;
+            readonly is_active: boolean;
+            readonly permission_codes: string[];
+            readonly member_count: number;
+        };
+        /**
+         * @description * `TENANT` - Institution-Wide
+         *     * `CAMPUS` - Campus-Scoped
+         *     * `DEPARTMENT` - Department-Scoped
+         *     * `OWNED_ONLY` - Owned Records Only
+         * @enum {string}
+         */
+        ScopeLevelEnum: "TENANT" | "CAMPUS" | "DEPARTMENT" | "OWNED_ONLY";
+        /** @description Workspace switch target tenant UUID. */
+        SwitchTenantRequestRequest: {
+            /** Format: uuid */
+            tenant_id: string;
+        };
+        /** @description Append-only tenant audit trail item. */
+        TenantAuditLog: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly actor_user_id: string | null;
+            /** Format: uuid */
+            readonly actor_membership_id: string | null;
+            readonly action: string;
+            readonly resource_type: string;
+            /** Format: uuid */
+            readonly resource_id: string | null;
+            readonly changes: unknown;
+            readonly ip_address: string | null;
+            readonly request_id: string;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /** @description Safe institutional profile representation. */
+        TenantProfile: {
+            /** Format: uuid */
+            readonly id: string;
+            name: string;
+            readonly slug: string;
+            readonly institution_type: string;
+            legal_name: string;
+            registration_identifier?: string;
+            gstin?: string | null;
+            /** Format: email */
+            billing_email: string;
+            address?: string;
+            state_code?: string;
+            timezone?: string;
+            readonly status: string;
+        };
+        /**
+         * @description * `PENDING_ACTIVATION` - Pending Activation
+         *     * `PILOT` - Pilot
+         *     * `ACTIVE` - Active
+         *     * `GRACE_PERIOD` - Grace Period (Read-Only)
+         *     * `EXPIRED_RESTRICTED` - Expired (Restricted)
+         *     * `SUSPENDED` - Suspended
+         *     * `TERMINATED` - Terminated
+         * @enum {string}
+         */
+        TenantStatusEnum: "PENDING_ACTIVATION" | "PILOT" | "ACTIVE" | "GRACE_PERIOD" | "EXPIRED_RESTRICTED" | "SUSPENDED" | "TERMINATED";
     };
     responses: never;
     parameters: never;
@@ -63,6 +1330,1172 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    api_v1_auth_csrf_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSRF cookie initialized. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_invitations_accept_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationAcceptRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["InvitationAcceptRequestRequest"];
+                "multipart/form-data": components["schemas"]["InvitationAcceptRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Invitation accepted & logged in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_invitations_verify_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationVerifyRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["InvitationVerifyRequestRequest"];
+                "multipart/form-data": components["schemas"]["InvitationVerifyRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Invitation preview metadata. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_login_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["LoginRequestRequest"];
+                "multipart/form-data": components["schemas"]["LoginRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Login result or MFA challenge. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_logout_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session logged out. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_logout_all_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All sessions revoked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_me_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current auth context. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_memberships_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description User workspaces. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_mfa_enroll_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MFAEnrollRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MFAEnrollRequestRequest"];
+                "multipart/form-data": components["schemas"]["MFAEnrollRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description TOTP secret and otpauth URI. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_mfa_verify_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["MFAVerifyRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MFAVerifyRequestRequest"];
+                "multipart/form-data": components["schemas"]["MFAVerifyRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Verified MFA session & cookies. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_password_reset_confirm_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetConfirmRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PasswordResetConfirmRequestRequest"];
+                "multipart/form-data": components["schemas"]["PasswordResetConfirmRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Password updated and sessions revoked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_password_reset_request_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PasswordResetRequestRequest"];
+                "multipart/form-data": components["schemas"]["PasswordResetRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Generic reset acknowledgment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_refresh_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rotated access and refresh cookies. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_sessions_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active user sessions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_sessions_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session revoked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_switch_tenant_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchTenantRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["SwitchTenantRequestRequest"];
+                "multipart/form-data": components["schemas"]["SwitchTenantRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated active workspace context. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_organization_audit_logs_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedTenantAuditLogList"];
+                };
+            };
+        };
+    };
+    api_v1_organization_campuses_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCampusList"];
+                };
+            };
+        };
+    };
+    api_v1_organization_campuses_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CampusWriteRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CampusWriteRequest"];
+                "multipart/form-data": components["schemas"]["CampusWriteRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Campus"];
+                };
+            };
+        };
+    };
+    api_v1_organization_campuses_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campus_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Campus"];
+                };
+            };
+        };
+    };
+    api_v1_organization_campuses_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campus_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Campus deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_organization_campuses_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                campus_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedCampusWriteRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedCampusWriteRequest"];
+                "multipart/form-data": components["schemas"]["PatchedCampusWriteRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Campus"];
+                };
+            };
+        };
+    };
+    api_v1_organization_departments_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedDepartmentList"];
+                };
+            };
+        };
+    };
+    api_v1_organization_departments_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DepartmentCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["DepartmentCreateRequest"];
+                "multipart/form-data": components["schemas"]["DepartmentCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Department"];
+                };
+            };
+        };
+    };
+    api_v1_organization_departments_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                department_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Department"];
+                };
+            };
+        };
+    };
+    api_v1_organization_departments_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                department_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Department deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_organization_departments_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                department_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedDepartmentUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedDepartmentUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedDepartmentUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Department"];
+                };
+            };
+        };
+    };
+    api_v1_organization_invitations_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedInvitationList"];
+                };
+            };
+        };
+    };
+    api_v1_organization_invitations_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["InvitationCreateRequest"];
+                "multipart/form-data": components["schemas"]["InvitationCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invitation"];
+                };
+            };
+        };
+    };
+    api_v1_organization_invitations_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invitation"];
+                };
+            };
+        };
+    };
+    api_v1_organization_memberships_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMembershipSummaryList"];
+                };
+            };
+        };
+    };
+    api_v1_organization_memberships_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipSummary"];
+                };
+            };
+        };
+    };
+    api_v1_organization_memberships_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedMembershipUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedMembershipUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedMembershipUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipSummary"];
+                };
+            };
+        };
+    };
+    api_v1_organization_memberships_overrides_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MembershipOverridesUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MembershipOverridesUpdateRequest"];
+                "multipart/form-data": components["schemas"]["MembershipOverridesUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipSummary"];
+                };
+            };
+        };
+    };
+    api_v1_organization_memberships_reset_mfa_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Member MFA reset. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_organization_permissions_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedPermissionCatalogList"];
+                };
+            };
+        };
+    };
+    api_v1_organization_profile_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantProfile"];
+                };
+            };
+        };
+    };
+    api_v1_organization_profile_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedTenantProfileRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedTenantProfileRequest"];
+                "multipart/form-data": components["schemas"]["PatchedTenantProfileRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantProfile"];
+                };
+            };
+        };
+    };
+    api_v1_organization_relationships_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedInstitutionRelationshipList"];
+                };
+            };
+        };
+    };
+    api_v1_organization_relationships_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstitutionRelationshipCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["InstitutionRelationshipCreateRequest"];
+                "multipart/form-data": components["schemas"]["InstitutionRelationshipCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstitutionRelationship"];
+                };
+            };
+        };
+    };
+    api_v1_organization_roles_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedRoleDetailList"];
+                };
+            };
+        };
+    };
+    api_v1_organization_roles_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoleCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["RoleCreateRequest"];
+                "multipart/form-data": components["schemas"]["RoleCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleDetail"];
+                };
+            };
+        };
+    };
+    api_v1_organization_roles_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleDetail"];
+                };
+            };
+        };
+    };
+    api_v1_organization_roles_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Custom role deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_organization_roles_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                role_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedRoleUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedRoleUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedRoleUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoleDetail"];
+                };
+            };
+        };
+    };
+    api_v1_platform_audit_logs_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedPlatformAuditLogList"];
+                };
+            };
+        };
+    };
+    api_v1_platform_tenants_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedPlatformTenantList"];
+                };
+            };
+        };
+    };
+    api_v1_platform_tenants_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformTenantCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PlatformTenantCreateRequest"];
+                "multipart/form-data": components["schemas"]["PlatformTenantCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformTenant"];
+                };
+            };
+        };
+    };
+    api_v1_platform_tenants_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformTenant"];
+                };
+            };
+        };
+    };
+    api_v1_platform_tenants_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedPlatformTenantUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedPlatformTenantUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedPlatformTenantUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformTenant"];
+                };
+            };
+        };
+    };
+    api_v1_platform_users_reset_mfa_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformMFAResetRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PlatformMFAResetRequestRequest"];
+                "multipart/form-data": components["schemas"]["PlatformMFAResetRequestRequest"];
+            };
+        };
+        responses: {
+            /** @description User MFA reset & sessions revoked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     health_live_retrieve: {
         parameters: {
             query?: never;

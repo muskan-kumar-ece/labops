@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,6 +16,14 @@ from apps.core.tenancy import active_tenant_id, coerce_uuid, tenant_context
 
 _CONTEXT_SEAL = object()
 _SEALED_ATTR = "_labops_verified_request_context"
+_REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+# Cross-tenant auth & platform control-plane routes explicitly bind their own
+# target tenant_context() (if any), avoiding nested TenantContextMissingError 500s.
+_AMBIENT_TENANT_BYPASS_PREFIXES = (
+    "/api/v1/auth/",
+    "/api/v1/platform/",
+    "/health/",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +35,7 @@ class VerifiedRequestTenantContext:
     session: Any = None
     membership: Any = None
     auth_error: str | None = None
+    mfa_verified: bool = False
     _seal: object = _CONTEXT_SEAL
 
 
@@ -37,6 +47,7 @@ def bind_verified_request_context(
     session: Any = None,
     membership: Any = None,
     auth_error: str | None = None,
+    mfa_verified: bool = False,
 ) -> VerifiedRequestTenantContext:
     """Attach server-verified auth/tenant binding strictly via internal seal."""
     validated_tenant = coerce_uuid(tenant_id) if tenant_id is not None else None
@@ -46,6 +57,7 @@ def bind_verified_request_context(
         session=session,
         membership=membership,
         auth_error=auth_error,
+        mfa_verified=bool(mfa_verified),
     )
     setattr(request, _SEALED_ATTR, ctx)
     return ctx
@@ -76,7 +88,11 @@ class RequestIDMiddleware:
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         incoming = request.META.get("HTTP_X_REQUEST_ID", "").strip()
-        request_id = incoming[:64] if incoming else f"req_{generate_uuid7().hex}"
+        request_id = (
+            incoming
+            if incoming and _REQUEST_ID_PATTERN.match(incoming)
+            else f"req_{generate_uuid7().hex}"
+        )
         request.request_id = request_id  # type: ignore[attr-defined]
         set_log_context(request_id=request_id)
         try:
@@ -111,7 +127,11 @@ class TenantContextMiddleware:
     def __call__(self, request: HttpRequest) -> HttpResponse:
         # Never read or trust public request.tenant_id, headers, or query params.
         verified = get_verified_request_context(request)
-        if verified is None or verified.tenant_id is None:
+        if (
+            verified is None
+            or verified.tenant_id is None
+            or request.path.startswith(_AMBIENT_TENANT_BYPASS_PREFIXES)
+        ):
             if active_tenant_id() is not None:
                 raise RuntimeError(
                     "Unexpected stale tenant_context active on unbound request."
@@ -124,8 +144,18 @@ class TenantContextMiddleware:
                 and getattr(verified.user, "pk", None) is not None
                 else None
             )
-            set_log_context(tenant_id="", user_id=user_id)
-            return self.get_response(request)
+            log_tid = (
+                str(verified.tenant_id)
+                if verified is not None
+                and verified.tenant_id is not None
+                and not request.path.startswith("/api/v1/platform/")
+                else ""
+            )
+            set_log_context(tenant_id=log_tid, user_id=user_id)
+            try:
+                return self.get_response(request)
+            finally:
+                clear_verified_request_context(request)
 
         validated_tenant = verified.tenant_id
         user_id = (

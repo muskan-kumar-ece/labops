@@ -12,7 +12,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.http import HttpRequest, HttpResponse
 from django.utils import timezone
 from drf_spectacular.extensions import OpenApiAuthenticationExtension
-from rest_framework.authentication import BaseAuthentication
+from rest_framework.authentication import BaseAuthentication, CSRFCheck
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.request import Request
 
@@ -48,10 +48,12 @@ def _decode_access_jwt(raw_token: str) -> dict[str, Any]:
         raw_token,
         secret,
         algorithms=[alg],
-        options={"require": ["sub", "sid", "exp"]},
+        options={"require": ["sub", "sid", "exp", "purpose"]},
     )
     if not isinstance(payload, dict):
         raise jwt.InvalidTokenError("Malformed JWT payload.")
+    if payload.get("purpose") != "access":
+        raise jwt.InvalidTokenError("Token purpose is not valid for session access.")
     return payload
 
 
@@ -140,6 +142,9 @@ class VerifiedSessionTenantMiddleware:
                 )
                 return self.get_response(request)
 
+        mfa_verified = bool(claims.get("mfa", False)) and (
+            session.mfa_verified_at is not None
+        )
         request.user = session.user
         bind_verified_request_context(
             request,
@@ -147,8 +152,27 @@ class VerifiedSessionTenantMiddleware:
             user=session.user,
             session=session,
             membership=membership,
+            mfa_verified=mfa_verified,
         )
         return self.get_response(request)
+
+
+def _enforce_csrf(raw_req: HttpRequest) -> None:
+    if getattr(raw_req, "_dont_enforce_csrf_checks", False):
+        return
+    if raw_req.method in {"GET", "HEAD", "OPTIONS", "TRACE"}:
+        return
+    check = CSRFCheck(lambda _req: HttpResponse())
+    check.process_request(raw_req)
+    reason = check.process_view(raw_req, lambda _req: HttpResponse(), (), {})
+    if reason:
+        from apps.core.exceptions import LabOpsAPIError
+
+        raise LabOpsAPIError(
+            "CSRF token missing or invalid.",
+            code="CSRF_VALIDATION_FAILED",
+            status_code=403,
+        )
 
 
 class LabOpsCookieJWTAuthentication(BaseAuthentication):
@@ -163,6 +187,7 @@ class LabOpsCookieJWTAuthentication(BaseAuthentication):
             raise AuthenticationFailed(ctx.auth_error)
         if ctx.user is None or not getattr(ctx.user, "is_authenticated", False):
             return None
+        _enforce_csrf(raw_req)
         return (ctx.user, ctx.session)
 
 

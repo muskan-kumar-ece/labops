@@ -36,7 +36,14 @@ async function refreshSessionSingleFlight(): Promise<boolean> {
   if (!inflightRefreshPromise) {
     inflightRefreshPromise = (async () => {
       try {
-        const csrfToken = getCsrfTokenFromDocument();
+        let csrfToken = getCsrfTokenFromDocument();
+        if (!csrfToken) {
+          await fetch(resolveApiUrl("/auth/csrf/"), {
+            method: "GET",
+            credentials: "include",
+          });
+          csrfToken = getCsrfTokenFromDocument();
+        }
         const headers = new Headers();
         if (csrfToken) {
           headers.set("X-CSRFToken", csrfToken);
@@ -55,6 +62,11 @@ async function refreshSessionSingleFlight(): Promise<boolean> {
     })();
   }
   return inflightRefreshPromise;
+}
+
+/** Public single-flight cookie refresh helper used by SSR SessionRefreshGate. */
+export async function refreshSessionWithCsrf(): Promise<boolean> {
+  return refreshSessionSingleFlight();
 }
 
 async function parseErrorResponse(response: Response): Promise<LabOpsClientError> {
@@ -95,35 +107,46 @@ export async function apiFetch<TResponse>(
   options: ApiFetchOptions = {}
 ): Promise<TResponse> {
   const method = (options.method ?? "GET").toUpperCase();
-  const headers = new Headers(options.headers);
-  headers.set("Accept", "application/json");
+  const baseHeaders = new Headers(options.headers);
+  baseHeaders.set("Accept", "application/json");
+  const hasExplicitCsrf = baseHeaders.has("X-CSRFToken");
 
   let serializedBody: BodyInit | undefined;
   if (options.body !== undefined) {
     if (options.body instanceof FormData || typeof options.body === "string") {
       serializedBody = options.body;
     } else {
-      headers.set("Content-Type", "application/json");
+      if (!baseHeaders.has("Content-Type")) {
+        baseHeaders.set("Content-Type", "application/json");
+      }
       serializedBody = JSON.stringify(options.body);
     }
   }
 
-  if (UNSAFE_METHODS.has(method)) {
-    const csrfToken = getCsrfTokenFromDocument();
-    if (csrfToken && !headers.has("X-CSRFToken")) {
-      headers.set("X-CSRFToken", csrfToken);
-    }
-  }
-
   const targetUrl = resolveApiUrl(path);
-  const execute = () =>
-    fetch(targetUrl, {
+  const execute = async () => {
+    const reqHeaders = new Headers(baseHeaders);
+    if (UNSAFE_METHODS.has(method) && !hasExplicitCsrf) {
+      let csrfToken = getCsrfTokenFromDocument();
+      if (!csrfToken && !path.includes("/auth/csrf/")) {
+        await fetch(resolveApiUrl("/auth/csrf/"), {
+          method: "GET",
+          credentials: "include",
+        });
+        csrfToken = getCsrfTokenFromDocument();
+      }
+      if (csrfToken) {
+        reqHeaders.set("X-CSRFToken", csrfToken);
+      }
+    }
+    return fetch(targetUrl, {
       ...options,
       method,
-      headers,
+      headers: reqHeaders,
       body: serializedBody,
       credentials: "include",
     });
+  };
 
   let response = await execute();
 

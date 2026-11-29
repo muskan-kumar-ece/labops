@@ -8,6 +8,7 @@ from typing import Any
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import Http404
 from rest_framework import status
 from rest_framework.exceptions import (
@@ -221,6 +222,25 @@ def labops_exception_handler(exc: Exception, context: dict[str, Any]) -> Respons
         return Response(payload, status=exc.status_code)
 
     drf_resp = drf_default_handler(exc, context)
+
+    if isinstance(exc, DjangoValidationError):
+        messages = (
+            list(exc.messages) if hasattr(exc, "messages") else ["Invalid input value."]
+        )
+        return Response(
+            build_error_envelope(
+                code="VALIDATION_ERROR",
+                message=messages[0] if messages else "Invalid input value.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+                request_id=request_id,
+                field_errors={
+                    "non_field_errors": [
+                        {"code": "INVALID", "message": msg} for msg in messages
+                    ]
+                },
+            ),
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
     if isinstance(exc, ValidationError):
         return Response(

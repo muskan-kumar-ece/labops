@@ -72,6 +72,12 @@ export default function HomePage() {
             >
               API Health
             </Link>
+            <Link
+              href="/login"
+              className="inline-flex h-9 items-center rounded-[var(--radius-md)] bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-foreground)] transition-colors hover:opacity-95"
+            >
+              Sign In
+            </Link>
           </nav>
         </div>
       </header>

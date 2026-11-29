@@ -190,3 +190,130 @@ def test_rls_fks_triggers_remediation_and_reverse_ddl_invariants() -> None:
     assert "REVOKE ALL ON platform_audit_logs FROM labops_app;" in audit2
     assert "auth_get_user_memberships(p_user_id UUID)" in org2
     assert "SET search_path = public, pg_temp" in org2
+
+
+PHASE2_MIGRATION_MODULES = (
+    ("accounts", "apps.accounts.migrations.0003_phase2_admin_user_mfa_grants"),
+    ("permissions", "apps.permissions.migrations.0005_seed_canonical_permissions"),
+)
+
+
+def test_phase2_migrations_sql_grants_snapshot_and_rls_unseed() -> None:
+    """Verify Phase-2 migrations: DAG leaves, column allowlists, and RLS-safe unseed."""
+    import ast
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from django.db.migrations.loader import MigrationLoader
+
+    from apps.permissions.catalog import CANONICAL_PERMISSIONS
+
+    loader = MigrationLoader(connection=None, load=False)
+    loader.load_disk()
+    loader.build_graph()
+    disk = loader.disk_migrations
+    assert ("accounts", "0003_phase2_admin_user_mfa_grants") in disk
+    assert ("permissions", "0005_seed_canonical_permissions") in disk
+    assert ("accounts", "0002_user_session_fk_and_grants") in disk[
+        ("accounts", "0003_phase2_admin_user_mfa_grants")
+    ].dependencies
+    assert ("permissions", "0004_platform_permission_rbac_triggers") in disk[
+        ("permissions", "0005_seed_canonical_permissions")
+    ].dependencies
+
+    # Verify accounts/0003 least-privilege column UPDATE allowlist
+    acct3_mod = "apps.accounts.migrations.0003_phase2_admin_user_mfa_grants"
+    fwd_sql = _collect_sql(acct3_mod, reverse=False)
+    rev_sql = _collect_sql(acct3_mod, reverse=True)
+    assert "GRANT UPDATE (" in fwd_sql
+    for col in (
+        "mfa_enabled",
+        "mfa_secret_encrypted",
+        "mfa_recovery_hashes",
+        "status",
+        "updated_at",
+    ):
+        assert col in fwd_sql
+    for forbidden_col in ("password_hash", "email", "is_platform_admin"):
+        assert forbidden_col not in fwd_sql
+    assert "TO labops_platform_admin;" in fwd_sql
+    assert "REVOKE UPDATE ON users FROM labops_platform_admin;" in rev_sql
+
+    # Verify permissions/0005 inline snapshot isolation + exact 52 catalog match
+    perm5_mod = importlib.import_module(
+        "apps.permissions.migrations.0005_seed_canonical_permissions"
+    )
+    perm5_path = Path(perm5_mod.__file__)
+    perm5_ast = ast.parse(perm5_path.read_text(encoding="utf-8"))
+    imported_modules = [
+        node.module
+        for node in ast.walk(perm5_ast)
+        if isinstance(node, ast.ImportFrom) and node.module
+    ]
+    assert "apps.permissions.catalog" not in imported_modules
+    assert len(perm5_mod._PHASE2_SEEDED_PERMISSIONS) == 52
+    assert len(CANONICAL_PERMISSIONS) == 52
+    assert {
+        (code, desc, is_plat)
+        for code, desc, is_plat in perm5_mod._PHASE2_SEEDED_PERMISSIONS
+    } == {(p.code, p.description, p.is_platform_only) for p in CANONICAL_PERMISSIONS}
+
+    # Verify _unseed_canonical_permissions executes temp RLS policies + finally cleanup
+    executed_sql: list[str] = []
+    mock_cursor = MagicMock()
+
+    def _record_execute(sql: str, params: object = None) -> None:
+        executed_sql.append(sql)
+        if "DELETE FROM membership_permissions" in sql and params == ["FAIL"]:
+            raise RuntimeError("simulated delete error")
+
+    mock_cursor.execute.side_effect = _record_execute
+    cm_cursor = MagicMock()
+    cm_cursor.__enter__.return_value = mock_cursor
+    cm_cursor.__exit__.return_value = False
+    schema_editor = SimpleNamespace(
+        connection=SimpleNamespace(vendor="postgresql", cursor=lambda: cm_cursor)
+    )
+
+    perm5_mod._unseed_canonical_permissions(SimpleNamespace(), schema_editor)
+    assert any(
+        "CREATE POLICY _tmp_migrator_unseed_rp ON role_permissions" in q
+        for q in executed_sql
+    )
+    assert any(
+        "CREATE POLICY _tmp_migrator_unseed_mp ON membership_permissions" in q
+        for q in executed_sql
+    )
+    del_rp = next(
+        i for i, q in enumerate(executed_sql) if "DELETE FROM role_permissions" in q
+    )
+    del_mp = next(
+        i
+        for i, q in enumerate(executed_sql)
+        if "DELETE FROM membership_permissions" in q
+    )
+    del_perm = next(
+        i for i, q in enumerate(executed_sql) if "DELETE FROM permissions" in q
+    )
+    assert del_rp < del_mp < del_perm
+    assert executed_sql[-2:] == [
+        "DROP POLICY IF EXISTS _tmp_migrator_unseed_mp ON membership_permissions;",
+        "DROP POLICY IF EXISTS _tmp_migrator_unseed_rp ON role_permissions;",
+    ]
+
+    # Verify finally cleanup still drops both temporary policies on SQL failure
+    executed_sql.clear()
+
+    def _fail_delete(sql: str, params: object = None) -> None:
+        executed_sql.append(sql)
+        if "DELETE FROM membership_permissions" in sql:
+            raise RuntimeError("forced failure during rollback")
+
+    mock_cursor.execute.side_effect = _fail_delete
+    with pytest.raises(RuntimeError, match="forced failure during rollback"):
+        perm5_mod._unseed_canonical_permissions(SimpleNamespace(), schema_editor)
+    assert executed_sql[-2:] == [
+        "DROP POLICY IF EXISTS _tmp_migrator_unseed_mp ON membership_permissions;",
+        "DROP POLICY IF EXISTS _tmp_migrator_unseed_rp ON role_permissions;",
+    ]

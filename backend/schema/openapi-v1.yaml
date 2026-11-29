@@ -5,6 +5,1196 @@ info:
   description: Unified Institutional Operations & Innovation Platform REST API (LabOps,
     ResearchOps, IndustryOps).
 paths:
+  /api/v1/auth/csrf/:
+    get:
+      operationId: api_v1_auth_csrf_retrieve
+      description: Issue fresh CSRF cookie token for cookie-based mutations.
+      tags:
+      - api
+      security:
+      - {}
+      responses:
+        '200':
+          description: CSRF cookie initialized.
+  /api/v1/auth/invitations/accept/:
+    post:
+      operationId: api_v1_auth_invitations_accept_create
+      description: Accept staff invitation, create/link user & membership, and authenticate.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationAcceptRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InvitationAcceptRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InvitationAcceptRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      - {}
+      responses:
+        '200':
+          description: Invitation accepted & logged in.
+  /api/v1/auth/invitations/verify/:
+    post:
+      operationId: api_v1_auth_invitations_verify_create
+      description: Verify raw invitation token status before showing onboarding form.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationVerifyRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InvitationVerifyRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InvitationVerifyRequestRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          description: Invitation preview metadata.
+  /api/v1/auth/login/:
+    post:
+      operationId: api_v1_auth_login_create
+      description: Authenticate credentials and issue HttpOnly session cookies or
+        MFA challenge.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LoginRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/LoginRequestRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          description: Login result or MFA challenge.
+  /api/v1/auth/logout/:
+    post:
+      operationId: api_v1_auth_logout_create
+      description: Revoke current server session and clear HttpOnly auth cookies.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          description: Session logged out.
+  /api/v1/auth/logout-all/:
+    post:
+      operationId: api_v1_auth_logout_all_create
+      description: Revoke all active sessions for current user across devices.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          description: All sessions revoked.
+  /api/v1/auth/me/:
+    get:
+      operationId: api_v1_auth_me_retrieve
+      description: Return active authenticated user, workspace, role & permission
+        context.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          description: Current auth context.
+  /api/v1/auth/memberships/:
+    get:
+      operationId: api_v1_auth_memberships_retrieve
+      description: List institutional workspaces eligible for switcher.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          description: User workspaces.
+  /api/v1/auth/mfa/enroll/:
+    post:
+      operationId: api_v1_auth_mfa_enroll_create
+      description: Generate encrypted TOTP provisioning URI for MFA setup.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MFAEnrollRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MFAEnrollRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MFAEnrollRequestRequest'
+      security:
+      - labopsCookieAuth: []
+      - {}
+      responses:
+        '200':
+          description: TOTP secret and otpauth URI.
+  /api/v1/auth/mfa/verify/:
+    post:
+      operationId: api_v1_auth_mfa_verify_create
+      description: Verify 6-digit TOTP or recovery backup code and upgrade session
+        to mfa=true.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MFAVerifyRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MFAVerifyRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MFAVerifyRequestRequest'
+      security:
+      - labopsCookieAuth: []
+      - {}
+      responses:
+        '200':
+          description: Verified MFA session & cookies.
+  /api/v1/auth/password-reset/confirm/:
+    post:
+      operationId: api_v1_auth_password_reset_confirm_create
+      description: Consume single-use reset token, update password, and revoke active
+        sessions.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirmRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirmRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PasswordResetConfirmRequestRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          description: Password updated and sessions revoked.
+  /api/v1/auth/password-reset/request/:
+    post:
+      operationId: api_v1_auth_password_reset_request_create
+      description: Request single-use password reset token without user enumeration.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PasswordResetRequestRequest'
+        required: true
+      security:
+      - {}
+      responses:
+        '200':
+          description: Generic reset acknowledgment.
+  /api/v1/auth/refresh/:
+    post:
+      operationId: api_v1_auth_refresh_create
+      description: Rotate HttpOnly refresh cookie atomically with token-family reuse
+        revocation.
+      tags:
+      - api
+      security:
+      - {}
+      responses:
+        '200':
+          description: Rotated access and refresh cookies.
+  /api/v1/auth/sessions/:
+    get:
+      operationId: api_v1_auth_sessions_retrieve
+      description: List user's active non-revoked sessions across devices.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          description: Active user sessions.
+  /api/v1/auth/sessions/{session_id}/:
+    delete:
+      operationId: api_v1_auth_sessions_destroy
+      description: Revoke one active session owned by the authenticated user.
+      parameters:
+      - in: path
+        name: session_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          description: Session revoked.
+  /api/v1/auth/switch-tenant/:
+    post:
+      operationId: api_v1_auth_switch_tenant_create
+      description: Re-bind active session to another active workspace & rotate access
+        JWT.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SwitchTenantRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SwitchTenantRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SwitchTenantRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          description: Updated active workspace context.
+  /api/v1/organization/audit-logs/:
+    get:
+      operationId: api_v1_organization_audit_logs_list
+      description: Inspect append-only institutional audit logs cleanly.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedTenantAuditLogList'
+          description: ''
+  /api/v1/organization/campuses/:
+    get:
+      operationId: api_v1_organization_campuses_list
+      description: List scoped institutional campuses or register a new campus.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCampusList'
+          description: ''
+    post:
+      operationId: api_v1_organization_campuses_create
+      description: List scoped institutional campuses or register a new campus.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampusWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CampusWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CampusWriteRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Campus'
+          description: ''
+  /api/v1/organization/campuses/{campus_id}/:
+    get:
+      operationId: api_v1_organization_campuses_retrieve
+      description: Retrieve, update, or delete an unused non-default campus.
+      parameters:
+      - in: path
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Campus'
+          description: ''
+    patch:
+      operationId: api_v1_organization_campuses_partial_update
+      description: Retrieve, update, or delete an unused non-default campus.
+      parameters:
+      - in: path
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCampusWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedCampusWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedCampusWriteRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Campus'
+          description: ''
+    delete:
+      operationId: api_v1_organization_campuses_destroy
+      description: Retrieve, update, or delete an unused non-default campus.
+      parameters:
+      - in: path
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Campus deleted.
+  /api/v1/organization/departments/:
+    get:
+      operationId: api_v1_organization_departments_list
+      description: List scoped campus departments or create a new department.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedDepartmentList'
+          description: ''
+    post:
+      operationId: api_v1_organization_departments_create
+      description: List scoped campus departments or create a new department.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DepartmentCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DepartmentCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DepartmentCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Department'
+          description: ''
+  /api/v1/organization/departments/{department_id}/:
+    get:
+      operationId: api_v1_organization_departments_retrieve
+      description: Retrieve, update, or delete an unused department.
+      parameters:
+      - in: path
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Department'
+          description: ''
+    patch:
+      operationId: api_v1_organization_departments_partial_update
+      description: Retrieve, update, or delete an unused department.
+      parameters:
+      - in: path
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedDepartmentUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedDepartmentUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedDepartmentUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Department'
+          description: ''
+    delete:
+      operationId: api_v1_organization_departments_destroy
+      description: Retrieve, update, or delete an unused department.
+      parameters:
+      - in: path
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Department deleted.
+  /api/v1/organization/invitations/:
+    get:
+      operationId: api_v1_organization_invitations_list
+      description: List pending/historical staff invitations or invite a new staff
+        user.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInvitationList'
+          description: ''
+    post:
+      operationId: api_v1_organization_invitations_create
+      description: List pending/historical staff invitations or invite a new staff
+        user.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InvitationCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InvitationCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+          description: ''
+  /api/v1/organization/invitations/{invitation_id}/:
+    delete:
+      operationId: api_v1_organization_invitations_destroy
+      description: Revoke a PENDING institutional invitation.
+      parameters:
+      - in: path
+        name: invitation_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+          description: ''
+  /api/v1/organization/memberships/:
+    get:
+      operationId: api_v1_organization_memberships_list
+      description: List scoped institutional staff memberships.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMembershipSummaryList'
+          description: ''
+  /api/v1/organization/memberships/{membership_id}/:
+    get:
+      operationId: api_v1_organization_memberships_retrieve
+      description: Inspect or update membership roles, scope, and status.
+      parameters:
+      - in: path
+        name: membership_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipSummary'
+          description: ''
+    patch:
+      operationId: api_v1_organization_memberships_partial_update
+      description: Inspect or update membership roles, scope, and status.
+      parameters:
+      - in: path
+        name: membership_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedMembershipUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedMembershipUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedMembershipUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipSummary'
+          description: ''
+  /api/v1/organization/memberships/{membership_id}/overrides/:
+    put:
+      operationId: api_v1_organization_memberships_overrides_update
+      description: Replace per-membership GRANT/DENY overrides atomically.
+      parameters:
+      - in: path
+        name: membership_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MembershipOverridesUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MembershipOverridesUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MembershipOverridesUpdateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipSummary'
+          description: ''
+  /api/v1/organization/memberships/{membership_id}/reset-mfa/:
+    post:
+      operationId: api_v1_organization_memberships_reset_mfa_create
+      description: Tenant owner/admin MFA reset for a locked-out non-platform member.
+      parameters:
+      - in: path
+        name: membership_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          description: Member MFA reset.
+  /api/v1/organization/permissions/:
+    get:
+      operationId: api_v1_organization_permissions_list
+      description: List global non-platform permissions assignable to tenant roles.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPermissionCatalogList'
+          description: ''
+  /api/v1/organization/profile/:
+    get:
+      operationId: api_v1_organization_profile_retrieve
+      description: Retrieve or safely update current institution's metadata profile.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantProfile'
+          description: ''
+    patch:
+      operationId: api_v1_organization_profile_partial_update
+      description: Retrieve or safely update current institution's metadata profile.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedTenantProfileRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedTenantProfileRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedTenantProfileRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantProfile'
+          description: ''
+  /api/v1/organization/relationships/:
+    get:
+      operationId: api_v1_organization_relationships_list
+      description: List or register metadata-only inter-institution relationships.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInstitutionRelationshipList'
+          description: ''
+    post:
+      operationId: api_v1_organization_relationships_create
+      description: List or register metadata-only inter-institution relationships.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InstitutionRelationshipCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InstitutionRelationshipCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InstitutionRelationshipCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InstitutionRelationship'
+          description: ''
+  /api/v1/organization/roles/:
+    get:
+      operationId: api_v1_organization_roles_list
+      description: List predefined + custom roles or create a new custom institutional
+        role.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedRoleDetailList'
+          description: ''
+    post:
+      operationId: api_v1_organization_roles_create
+      description: List predefined + custom roles or create a new custom institutional
+        role.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/RoleCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/RoleCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleDetail'
+          description: ''
+  /api/v1/organization/roles/{role_id}/:
+    get:
+      operationId: api_v1_organization_roles_retrieve
+      description: Retrieve, update permissions, or delete an unused custom role.
+      parameters:
+      - in: path
+        name: role_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleDetail'
+          description: ''
+    patch:
+      operationId: api_v1_organization_roles_partial_update
+      description: Retrieve, update permissions, or delete an unused custom role.
+      parameters:
+      - in: path
+        name: role_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedRoleUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedRoleUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedRoleUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoleDetail'
+          description: ''
+    delete:
+      operationId: api_v1_organization_roles_destroy
+      description: Retrieve, update permissions, or delete an unused custom role.
+      parameters:
+      - in: path
+        name: role_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Custom role deleted.
+  /api/v1/platform/audit-logs/:
+    get:
+      operationId: api_v1_platform_audit_logs_list
+      description: Inspect append-only platform control-plane audit logs.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPlatformAuditLogList'
+          description: ''
+  /api/v1/platform/tenants/:
+    get:
+      operationId: api_v1_platform_tenants_list
+      description: List institutional tenants or onboard a brand-new institution tenant.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPlatformTenantList'
+          description: ''
+    post:
+      operationId: api_v1_platform_tenants_create
+      description: List institutional tenants or onboard a brand-new institution tenant.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlatformTenantCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PlatformTenantCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PlatformTenantCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformTenant'
+          description: ''
+  /api/v1/platform/tenants/{tenant_id}/:
+    get:
+      operationId: api_v1_platform_tenants_retrieve
+      description: Inspect single tenant detail or transition tenant status safely.
+      parameters:
+      - in: path
+        name: tenant_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformTenant'
+          description: ''
+    patch:
+      operationId: api_v1_platform_tenants_partial_update
+      description: Inspect single tenant detail or transition tenant status safely.
+      parameters:
+      - in: path
+        name: tenant_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPlatformTenantUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPlatformTenantUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPlatformTenantUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformTenant'
+          description: ''
+  /api/v1/platform/users/{user_id}/reset-mfa/:
+    post:
+      operationId: api_v1_platform_users_reset_mfa_create
+      description: Audited emergency MFA reset for any user account.
+      parameters:
+      - in: path
+        name: user_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlatformMFAResetRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PlatformMFAResetRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PlatformMFAResetRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          description: User MFA reset & sessions revoked.
   /health/live/:
     get:
       operationId: health_live_retrieve
@@ -40,6 +1230,150 @@ paths:
           description: ''
 components:
   schemas:
+    Campus:
+      type: object
+      description: Institutional campus read representation.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        code:
+          type: string
+          readOnly: true
+        address:
+          type: string
+          readOnly: true
+        is_default:
+          type: boolean
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/OrgUnitStatusEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - address
+      - code
+      - created_at
+      - id
+      - is_default
+      - name
+      - status
+      - tenant_id
+      - updated_at
+    CampusWriteRequest:
+      type: object
+      description: Create or update campus payload.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        address:
+          type: string
+        is_default:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/OrgUnitStatusEnum'
+    Department:
+      type: object
+      description: Campus-bound department read representation.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        code:
+          type: string
+          readOnly: true
+        head_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/OrgUnitStatusEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - campus_id
+      - code
+      - created_at
+      - head_membership_id
+      - id
+      - name
+      - status
+      - tenant_id
+      - updated_at
+    DepartmentCreateRequest:
+      type: object
+      description: Create campus-bound department payload.
+      properties:
+        campus_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        head_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - campus_id
+      - code
+      - name
+    EffectEnum:
+      enum:
+      - GRANT
+      - DENY
+      type: string
+      description: |-
+        * `GRANT` - Grant
+        * `DENY` - Deny
     HealthStatus:
       type: object
       description: OpenAPI schema serializer for health probe responses.
@@ -54,3 +1388,1319 @@ components:
       - request_id
       - service
       - status
+    InstitutionRelationship:
+      type: object
+      description: Metadata-only university/college relationship view.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        related_tenant_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        related_institution_name:
+          type: string
+          readOnly: true
+        relationship_type:
+          allOf:
+          - $ref: '#/components/schemas/RelationshipTypeEnum'
+          readOnly: true
+        effective_from:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        effective_to:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/InstitutionRelationshipStatusEnum'
+          readOnly: true
+        notes:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - effective_from
+      - effective_to
+      - id
+      - notes
+      - related_institution_name
+      - related_tenant_id
+      - relationship_type
+      - status
+      - tenant_id
+    InstitutionRelationshipCreateRequest:
+      type: object
+      description: Create metadata-only institutional relationship.
+      properties:
+        related_institution_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        relationship_type:
+          $ref: '#/components/schemas/RelationshipTypeEnum'
+        related_tenant_id:
+          type: string
+          format: uuid
+          nullable: true
+        effective_from:
+          type: string
+          format: date
+          nullable: true
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+        notes:
+          type: string
+          default: ''
+      required:
+      - related_institution_name
+      - relationship_type
+    InstitutionRelationshipStatusEnum:
+      enum:
+      - ACTIVE
+      - INACTIVE
+      - ENDED
+      type: string
+      description: |-
+        * `ACTIVE` - Active
+        * `INACTIVE` - Inactive
+        * `ENDED` - Ended
+    InstitutionTypeEnum:
+      enum:
+      - ENGINEERING_COLLEGE
+      - POLYTECHNIC
+      - SCIENCE_COLLEGE
+      - PRIVATE_UNIVERSITY
+      - DEEMED_UNIVERSITY
+      - MULTI_CAMPUS_UNIVERSITY
+      - RESEARCH_INSTITUTE
+      - OTHER
+      type: string
+      description: |-
+        * `ENGINEERING_COLLEGE` - Engineering College
+        * `POLYTECHNIC` - Polytechnic
+        * `SCIENCE_COLLEGE` - Science College
+        * `PRIVATE_UNIVERSITY` - Private University
+        * `DEEMED_UNIVERSITY` - Deemed University
+        * `MULTI_CAMPUS_UNIVERSITY` - Multi-Campus University
+        * `RESEARCH_INSTITUTE` - Research Institute
+        * `OTHER` - Other
+    Invitation:
+      type: object
+      description: Tenant staff invitation summary (never exposes token_hash).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        intended_role_ids:
+          readOnly: true
+        primary_campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        primary_department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        invited_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/InvitationStatusEnum'
+          readOnly: true
+        expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+        accepted_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - accepted_at
+      - created_at
+      - email
+      - expires_at
+      - full_name
+      - id
+      - intended_role_ids
+      - invited_by_membership_id
+      - primary_campus_id
+      - primary_department_id
+      - status
+      - tenant_id
+    InvitationAcceptRequestRequest:
+      type: object
+      description: Accept invitation and create/bind institutional user + membership.
+      properties:
+        token:
+          type: string
+          minLength: 20
+          maxLength: 256
+        full_name:
+          type: string
+          maxLength: 150
+        password:
+          type: string
+          writeOnly: true
+          maxLength: 256
+        phone:
+          type: string
+          maxLength: 24
+      required:
+      - token
+    InvitationCreateRequest:
+      type: object
+      description: Issue new institutional staff invitation.
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+        full_name:
+          type: string
+          maxLength: 150
+        intended_role_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          minItems: 1
+        primary_campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        primary_department_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - email
+      - intended_role_ids
+    InvitationStatusEnum:
+      enum:
+      - PENDING
+      - ACCEPTED
+      - EXPIRED
+      - REVOKED
+      type: string
+      description: |-
+        * `PENDING` - Pending
+        * `ACCEPTED` - Accepted
+        * `EXPIRED` - Expired
+        * `REVOKED` - Revoked
+    InvitationVerifyRequestRequest:
+      type: object
+      description: Verify invitation token validity prior to acceptance form submission.
+      properties:
+        token:
+          type: string
+          minLength: 20
+          maxLength: 256
+      required:
+      - token
+    LoginRequestRequest:
+      type: object
+      description: Email/password authentication request.
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 256
+        tenant_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - email
+      - password
+    MFAEnrollRequestRequest:
+      type: object
+      description: Start TOTP enrollment using active session or 5-minute challenge
+        JWT.
+      properties:
+        challenge_token:
+          type: string
+    MFAVerifyRequestRequest:
+      type: object
+      description: Complete MFA enrollment or challenge using 6-digit TOTP or recovery
+        code.
+      properties:
+        challenge_token:
+          type: string
+        code:
+          type: string
+          maxLength: 16
+        recovery_code:
+          type: string
+          maxLength: 32
+    MembershipOverridesUpdateRequest:
+      type: object
+      description: Replace membership-level GRANT/DENY overrides.
+      properties:
+        overrides:
+          type: array
+          items:
+            $ref: '#/components/schemas/OverrideItemRequest'
+      required:
+      - overrides
+    MembershipStatusEnum:
+      enum:
+      - INVITED
+      - ACTIVE
+      - SUSPENDED
+      - REVOKED
+      type: string
+      description: |-
+        * `INVITED` - Invited
+        * `ACTIVE` - Active
+        * `SUSPENDED` - Suspended
+        * `REVOKED` - Revoked
+    MembershipSummary:
+      type: object
+      description: Tenant member directory item.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        user_id:
+          type: string
+          format: uuid
+          readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        mfa_enabled:
+          type: boolean
+          readOnly: true
+        status:
+          type: string
+          readOnly: true
+        scope_level:
+          type: string
+          readOnly: true
+        primary_campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        primary_department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        scoped_campus_ids:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        scoped_department_ids:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        permission_version:
+          type: integer
+          readOnly: true
+        joined_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        roles:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+        overrides:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+      required:
+      - email
+      - full_name
+      - id
+      - joined_at
+      - mfa_enabled
+      - overrides
+      - permission_version
+      - primary_campus_id
+      - primary_department_id
+      - roles
+      - scope_level
+      - scoped_campus_ids
+      - scoped_department_ids
+      - status
+      - user_id
+    ModuleNamespaceEnum:
+      enum:
+      - platform
+      - organization
+      - labops
+      - researchops
+      - industryops
+      - billing
+      - analytics
+      type: string
+      description: |-
+        * `platform` - Platform
+        * `organization` - Organization
+        * `labops` - LabOps
+        * `researchops` - ResearchOps
+        * `industryops` - IndustryOps
+        * `billing` - Billing
+        * `analytics` - Analytics
+    OrgUnitStatusEnum:
+      enum:
+      - ACTIVE
+      - INACTIVE
+      type: string
+      description: |-
+        * `ACTIVE` - Active
+        * `INACTIVE` - Inactive
+    OverrideItemRequest:
+      type: object
+      description: Single GRANT or DENY membership override entry.
+      properties:
+        permission_code:
+          type: string
+          minLength: 1
+          maxLength: 100
+        effect:
+          $ref: '#/components/schemas/EffectEnum'
+        reason:
+          type: string
+          default: ''
+          maxLength: 255
+      required:
+      - effect
+      - permission_code
+    PaginatedCampusList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Campus'
+    PaginatedDepartmentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Department'
+    PaginatedInstitutionRelationshipList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/InstitutionRelationship'
+    PaginatedInvitationList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invitation'
+    PaginatedMembershipSummaryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MembershipSummary'
+    PaginatedPermissionCatalogList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PermissionCatalog'
+    PaginatedPlatformAuditLogList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlatformAuditLog'
+    PaginatedPlatformTenantList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlatformTenant'
+    PaginatedRoleDetailList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleDetail'
+    PaginatedTenantAuditLogList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantAuditLog'
+    PasswordResetConfirmRequestRequest:
+      type: object
+      description: Consume single-use password reset token and apply new password.
+      properties:
+        token:
+          type: string
+          minLength: 20
+          maxLength: 256
+        new_password:
+          type: string
+          writeOnly: true
+          minLength: 10
+          maxLength: 256
+      required:
+      - new_password
+      - token
+    PasswordResetRequestRequest:
+      type: object
+      description: Request single-use password reset link.
+      properties:
+        email:
+          type: string
+          format: email
+          minLength: 1
+      required:
+      - email
+    PatchedCampusWriteRequest:
+      type: object
+      description: Create or update campus payload.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        address:
+          type: string
+        is_default:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/OrgUnitStatusEnum'
+    PatchedDepartmentUpdateRequest:
+      type: object
+      description: Partial update department payload.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        head_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        status:
+          $ref: '#/components/schemas/OrgUnitStatusEnum'
+    PatchedMembershipUpdateRequest:
+      type: object
+      description: Update membership status, institutional scope, and role assignments.
+      properties:
+        status:
+          $ref: '#/components/schemas/MembershipStatusEnum'
+        scope_level:
+          $ref: '#/components/schemas/ScopeLevelEnum'
+        scoped_campus_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        scoped_department_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        role_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+    PatchedPlatformTenantUpdateRequest:
+      type: object
+      description: Update tenant lifecycle status or core metadata with mandatory
+        audit reason.
+      properties:
+        status:
+          $ref: '#/components/schemas/TenantStatusEnum'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        billing_email:
+          type: string
+          format: email
+          minLength: 1
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 64
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
+    PatchedRoleUpdateRequest:
+      type: object
+      description: Update role details and permissions.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+        default_scope:
+          $ref: '#/components/schemas/ScopeLevelEnum'
+        is_active:
+          type: boolean
+        permission_codes:
+          type: array
+          items:
+            type: string
+            minLength: 1
+    PatchedTenantProfileRequest:
+      type: object
+      description: Safe institutional profile representation.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        legal_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        registration_identifier:
+          type: string
+          maxLength: 100
+        gstin:
+          type: string
+          nullable: true
+          maxLength: 15
+        billing_email:
+          type: string
+          format: email
+          minLength: 1
+        address:
+          type: string
+        state_code:
+          type: string
+          maxLength: 10
+        timezone:
+          type: string
+          minLength: 1
+          maxLength: 64
+    PermissionCatalog:
+      type: object
+      description: Assignable tenant permission item.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        code:
+          type: string
+          readOnly: true
+        module_namespace:
+          allOf:
+          - $ref: '#/components/schemas/ModuleNamespaceEnum'
+          readOnly: true
+        resource:
+          type: string
+          readOnly: true
+        action:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+      required:
+      - action
+      - code
+      - description
+      - id
+      - module_namespace
+      - resource
+    PlatformAuditLog:
+      type: object
+      description: Append-only platform control-plane audit entry.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        actor_user_id:
+          type: string
+          format: uuid
+          readOnly: true
+        target_tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        action:
+          type: string
+          readOnly: true
+        reason:
+          type: string
+          readOnly: true
+        metadata:
+          readOnly: true
+        ip_address:
+          type: string
+          readOnly: true
+          nullable: true
+        request_id:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - action
+      - actor_user_id
+      - created_at
+      - id
+      - ip_address
+      - metadata
+      - reason
+      - request_id
+      - target_tenant_id
+    PlatformMFAResetRequestRequest:
+      type: object
+      description: Mandatory reason for platform-audited user MFA reset.
+      properties:
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
+        target_tenant_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - reason
+    PlatformTenant:
+      type: object
+      description: Institutional tenant metadata record.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        slug:
+          type: string
+          readOnly: true
+        institution_type:
+          allOf:
+          - $ref: '#/components/schemas/InstitutionTypeEnum'
+          readOnly: true
+        legal_name:
+          type: string
+          readOnly: true
+        registration_identifier:
+          type: string
+          readOnly: true
+        gstin:
+          type: string
+          readOnly: true
+          nullable: true
+        billing_email:
+          type: string
+          format: email
+          readOnly: true
+        address:
+          type: string
+          readOnly: true
+        state_code:
+          type: string
+          readOnly: true
+        timezone:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/TenantStatusEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - address
+      - billing_email
+      - created_at
+      - gstin
+      - id
+      - institution_type
+      - legal_name
+      - name
+      - registration_identifier
+      - slug
+      - state_code
+      - status
+      - timezone
+      - updated_at
+    PlatformTenantCreateRequest:
+      type: object
+      description: Onboard new institution + default Main Campus + 15 roles + owner
+        invitation.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        slug:
+          type: string
+          minLength: 1
+          maxLength: 100
+        institution_type:
+          $ref: '#/components/schemas/InstitutionTypeEnum'
+        legal_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        billing_email:
+          type: string
+          format: email
+          minLength: 1
+        owner_email:
+          type: string
+          format: email
+          minLength: 1
+        owner_full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
+        registration_identifier:
+          type: string
+          default: ''
+          maxLength: 100
+        gstin:
+          type: string
+          nullable: true
+          maxLength: 15
+        address:
+          type: string
+          default: ''
+        state_code:
+          type: string
+          default: ''
+          maxLength: 10
+        timezone:
+          type: string
+          default: Asia/Kolkata
+          maxLength: 64
+        status:
+          allOf:
+          - $ref: '#/components/schemas/PlatformTenantCreateStatusEnum'
+          default: PILOT
+        default_campus_name:
+          type: string
+          default: Main Campus
+          maxLength: 160
+        default_campus_code:
+          type: string
+          default: MAIN
+          maxLength: 32
+      required:
+      - billing_email
+      - institution_type
+      - legal_name
+      - name
+      - owner_email
+      - owner_full_name
+      - reason
+      - slug
+    PlatformTenantCreateStatusEnum:
+      enum:
+      - PENDING_ACTIVATION
+      - PILOT
+      - ACTIVE
+      type: string
+      description: |-
+        * `PENDING_ACTIVATION` - Pending Activation
+        * `PILOT` - Pilot
+        * `ACTIVE` - Active
+    RelationshipTypeEnum:
+      enum:
+      - AFFILIATING_UNIVERSITY
+      - AFFILIATED_COLLEGE
+      - CONSTITUENT_INSTITUTE
+      - RESEARCH_CONSORTIUM
+      type: string
+      description: |-
+        * `AFFILIATING_UNIVERSITY` - Affiliating University
+        * `AFFILIATED_COLLEGE` - Affiliated College
+        * `CONSTITUENT_INSTITUTE` - Constituent Institute
+        * `RESEARCH_CONSORTIUM` - Research Consortium
+    RoleCreateRequest:
+      type: object
+      description: Create custom role request.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        slug:
+          type: string
+          minLength: 1
+          maxLength: 80
+        description:
+          type: string
+          default: ''
+        default_scope:
+          allOf:
+          - $ref: '#/components/schemas/ScopeLevelEnum'
+          default: DEPARTMENT
+        permission_codes:
+          type: array
+          items:
+            type: string
+            minLength: 1
+      required:
+      - name
+      - slug
+    RoleDetail:
+      type: object
+      description: Role representation with bound permission codes.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        slug:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        default_scope:
+          type: string
+          readOnly: true
+        is_system_role:
+          type: boolean
+          readOnly: true
+        is_portal_role:
+          type: boolean
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        permission_codes:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        member_count:
+          type: integer
+          readOnly: true
+      required:
+      - default_scope
+      - description
+      - id
+      - is_active
+      - is_portal_role
+      - is_system_role
+      - member_count
+      - name
+      - permission_codes
+      - slug
+      - tenant_id
+    ScopeLevelEnum:
+      enum:
+      - TENANT
+      - CAMPUS
+      - DEPARTMENT
+      - OWNED_ONLY
+      type: string
+      description: |-
+        * `TENANT` - Institution-Wide
+        * `CAMPUS` - Campus-Scoped
+        * `DEPARTMENT` - Department-Scoped
+        * `OWNED_ONLY` - Owned Records Only
+    SwitchTenantRequestRequest:
+      type: object
+      description: Workspace switch target tenant UUID.
+      properties:
+        tenant_id:
+          type: string
+          format: uuid
+      required:
+      - tenant_id
+    TenantAuditLog:
+      type: object
+      description: Append-only tenant audit trail item.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        actor_user_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        actor_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        action:
+          type: string
+          readOnly: true
+        resource_type:
+          type: string
+          readOnly: true
+        resource_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        changes:
+          readOnly: true
+        ip_address:
+          type: string
+          readOnly: true
+          nullable: true
+        request_id:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - action
+      - actor_membership_id
+      - actor_user_id
+      - changes
+      - created_at
+      - id
+      - ip_address
+      - request_id
+      - resource_id
+      - resource_type
+      - tenant_id
+    TenantProfile:
+      type: object
+      description: Safe institutional profile representation.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        slug:
+          type: string
+          readOnly: true
+        institution_type:
+          type: string
+          readOnly: true
+        legal_name:
+          type: string
+          maxLength: 255
+        registration_identifier:
+          type: string
+          maxLength: 100
+        gstin:
+          type: string
+          nullable: true
+          maxLength: 15
+        billing_email:
+          type: string
+          format: email
+        address:
+          type: string
+        state_code:
+          type: string
+          maxLength: 10
+        timezone:
+          type: string
+          maxLength: 64
+        status:
+          type: string
+          readOnly: true
+      required:
+      - billing_email
+      - id
+      - institution_type
+      - legal_name
+      - name
+      - slug
+      - status
+    TenantStatusEnum:
+      enum:
+      - PENDING_ACTIVATION
+      - PILOT
+      - ACTIVE
+      - GRACE_PERIOD
+      - EXPIRED_RESTRICTED
+      - SUSPENDED
+      - TERMINATED
+      type: string
+      description: |-
+        * `PENDING_ACTIVATION` - Pending Activation
+        * `PILOT` - Pilot
+        * `ACTIVE` - Active
+        * `GRACE_PERIOD` - Grace Period (Read-Only)
+        * `EXPIRED_RESTRICTED` - Expired (Restricted)
+        * `SUSPENDED` - Suspended
+        * `TERMINATED` - Terminated
+  securitySchemes:
+    labopsCookieAuth:
+      type: apiKey
+      in: cookie
+      name: labops_access
+      description: Server-signed HttpOnly access JWT verified per session.

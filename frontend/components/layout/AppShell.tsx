@@ -1,0 +1,236 @@
+"use client";
+
+import {
+  Building2,
+  FileSearch,
+  KeyRound,
+  LayoutDashboard,
+  LogOut,
+  MapPin,
+  Menu,
+  Network,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { ReactNode, useState } from "react";
+
+import { WorkspaceSwitcher } from "@/components/layout/WorkspaceSwitcher";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Sheet } from "@/components/ui/sheet";
+import { useAuth } from "@/lib/auth/context";
+import { cn } from "@/lib/utils";
+
+interface NavItem {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  visible: boolean;
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const { auth, can, canAny, logout } = useAuth();
+  const pathname = usePathname();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const navItems: NavItem[] = [
+    {
+      href: "/dashboard",
+      label: "Workspace Overview",
+      icon: LayoutDashboard,
+      visible: true,
+    },
+    {
+      href: "/organization/profile",
+      label: "Institution Profile",
+      icon: Building2,
+      visible: true,
+    },
+    {
+      href: "/organization/campuses",
+      label: "Campuses",
+      icon: MapPin,
+      visible: true,
+    },
+    {
+      href: "/organization/departments",
+      label: "Departments",
+      icon: Network,
+      visible: true,
+    },
+    {
+      href: "/organization/members",
+      label: "Staff & Invitations",
+      icon: Users,
+      visible: canAny("organization.users.invite", "organization.roles.manage"),
+    },
+    {
+      href: "/organization/roles",
+      label: "Roles & Permissions",
+      icon: ShieldCheck,
+      visible: canAny("organization.roles.manage", "organization.users.invite"),
+    },
+    {
+      href: "/organization/audit-logs",
+      label: "Audit Trail",
+      icon: FileSearch,
+      visible: can("organization.audit.view"),
+    },
+    {
+      href: "/settings",
+      label: "Security & Sessions",
+      icon: KeyRound,
+      visible: true,
+    },
+  ].filter((item) => item.visible);
+
+  const renderLinks = (onNavigate?: () => void) => (
+    <nav aria-label="Workspace navigation" className="flex flex-col gap-1">
+      {navItems.map((item) => {
+        const active =
+          pathname === item.href ||
+          (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
+        const Icon = item.icon;
+        return (
+          <Link
+            key={item.href}
+            href={item.href}
+            onClick={onNavigate}
+            className={cn(
+              "flex h-9 items-center gap-2.5 rounded-[var(--radius-md)] px-3 text-[13px] font-medium transition-colors",
+              active
+                ? "bg-[var(--primary-subtle)] text-[var(--primary)]"
+                : "text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+            )}
+          >
+            <Icon className="size-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">{item.label}</span>
+          </Link>
+        );
+      })}
+    </nav>
+  );
+
+  return (
+    <div className="flex min-h-[100dvh] bg-[var(--background)] text-[var(--foreground)]">
+      {/* Desktop sidebar */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--card)] lg:flex">
+        <div className="flex h-16 items-center gap-2.5 border-b border-[var(--border)] px-5">
+          <span className="inline-flex size-8 items-center justify-center rounded-[var(--radius-md)] bg-[var(--primary)] font-mono text-[13px] font-semibold text-[var(--primary-foreground)]">
+            LO
+          </span>
+          <div className="min-w-0">
+            <p className="text-[14px] font-semibold leading-none tracking-[-0.01em]">
+              LabOps
+            </p>
+            <p className="mt-1 truncate text-[11px] text-[var(--muted-foreground)]">
+              {auth?.active_tenant?.name ?? "Institutional Workspace"}
+            </p>
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto p-3">{renderLinks()}</div>
+        <div className="border-t border-[var(--border)] p-3">
+          <div className="rounded-[var(--radius-md)] bg-[var(--muted)]/60 p-3">
+            <p className="truncate text-[13px] font-medium text-[var(--foreground)]">
+              {auth?.user.full_name}
+            </p>
+            <p className="truncate text-[12px] text-[var(--muted-foreground)]">
+              {auth?.user.email}
+            </p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {auth?.mfa_verified ? (
+                <Badge variant="success">MFA Verified</Badge>
+              ) : auth?.requires_mfa || auth?.user.mfa_enabled ? (
+                <Link
+                  href={auth?.user.mfa_enabled ? "/mfa" : "/mfa?enroll=1"}
+                  className="rounded-full"
+                >
+                  <Badge variant="warning">MFA Required</Badge>
+                </Link>
+              ) : (
+                <Badge variant="outline">MFA Optional</Badge>
+              )}
+              {auth?.membership ? (
+                <Badge variant="info">{auth.membership.scope_level}</Badge>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* Mobile navigation drawer */}
+      <Sheet
+        open={mobileNavOpen}
+        onClose={() => setMobileNavOpen(false)}
+        title={auth?.active_tenant?.name ?? "LabOps Workspace"}
+      >
+        {renderLinks(() => setMobileNavOpen(false))}
+      </Sheet>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--card)] px-4 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+              className="inline-flex size-9 items-center justify-center rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] lg:hidden"
+            >
+              <Menu className="size-4" aria-hidden="true" />
+            </button>
+            <WorkspaceSwitcher />
+          </div>
+
+          <div className="flex items-center gap-2">
+            {auth && auth.requires_mfa && !auth.mfa_verified ? (
+              <Link
+                href={auth.user.mfa_enabled ? "/mfa" : "/mfa?enroll=1"}
+                className="inline-flex h-8 items-center rounded-[var(--radius-md)] bg-[var(--warning)] px-3 text-[12px] font-semibold text-white"
+              >
+                {auth.user.mfa_enabled ? "Verify MFA Session" : "Complete MFA Setup"}
+              </Link>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label="Sign Out"
+              onClick={() => void logout()}
+            >
+              <LogOut className="size-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Sign Out</span>
+            </Button>
+          </div>
+        </header>
+
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {auth?.requires_mfa && !auth.mfa_verified ? (
+            <div
+              role="alert"
+              className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-[var(--warning)] bg-[var(--warning-subtle)] p-4 text-[13px]"
+            >
+              <div>
+                <p className="font-semibold text-[var(--foreground)]">
+                  Multi-Factor Authentication Enrollment Required
+                </p>
+                <p className="mt-0.5 text-[var(--muted-foreground)]">
+                  Your administrative role requires TOTP authenticator verification before
+                  editing organization governance settings.
+                </p>
+              </div>
+              <Link
+                href={auth.user.mfa_enabled ? "/mfa" : "/mfa?enroll=1"}
+                className="inline-flex h-9 items-center rounded-[var(--radius-md)] bg-[var(--primary)] px-4 text-[13px] font-medium text-[var(--primary-foreground)]"
+              >
+                {auth.user.mfa_enabled ? "Verify MFA Now" : "Enroll TOTP Now"}
+              </Link>
+            </div>
+          ) : null}
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}
