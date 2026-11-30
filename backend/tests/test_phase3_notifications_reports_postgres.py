@@ -342,7 +342,6 @@ class TestPhase3NotificationsReportsPostgresIntegration(TransactionTestCase):
                 "apps.documents.services.get_object_storage_config", return_value=cfg
             ),
             patch("apps.documents.services.create_s3_client", return_value=s3_mock),
-            patch("apps.reports.services.get_object_storage_config", return_value=cfg),
         ):
             job_done = execute_data_export_job(tenant_id=tenant_a_id, export_id=exp_id)
             assert job_done.status == ExportJobStatus.COMPLETED
