@@ -193,12 +193,9 @@ class TestPostgresRLSIntegration(TransactionTestCase):
                         tenant_id=tenant_a_id
                     ).delete()
                     Invitation.objects.filter(tenant_id=tenant_a_id).delete()
-            if state.get("plat_perm_id") is not None:
-                Permission.objects.filter(id=state["plat_perm_id"]).delete()
-            if state.get("perm_id") is not None:
-                Permission.objects.filter(id=state["perm_id"]).delete()
-            if state.get("bob_id") is not None:
-                User.objects.filter(id=state["bob_id"]).delete()
+            # Note: perm, plat_perm, and bob stay run_tag-isolated in the ephemeral
+            # test_ DB (alongside alice/super_admin) because labops_app has
+            # REVOKE ALL ON platform_user_permissions blocking ORM cascade cleanup.
             with platform_admin_db_context():
                 Tenant.objects.filter(
                     id__in=[

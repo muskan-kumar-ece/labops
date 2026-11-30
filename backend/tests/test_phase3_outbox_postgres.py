@@ -54,7 +54,7 @@ class TestPhase3OutboxPostgresIntegration(TransactionTestCase):
             conn.close()
 
     def _create_tenant(self, slug_prefix: str) -> Tenant:
-        tag = generate_uuid7().hex[:8]
+        tag = generate_uuid7().hex[-12:]
         with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
             tenant = Tenant.objects.create(
                 name=f"Outbox Tenant {tag}",

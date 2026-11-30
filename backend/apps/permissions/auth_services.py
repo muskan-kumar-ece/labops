@@ -187,10 +187,12 @@ def build_auth_context_payload(
     permissions: list[str] = []
     requires_mfa = bool(user.is_platform_admin)
 
+    subscription_payload: dict[str, Any] | None = None
     if tenant_id is not None and membership is not None:
         with tenant_context(tenant_id):
             tenant = Tenant.objects.filter(id=tenant_id).first()
             rbac = evaluate_membership_rbac(membership)
+            sub_state = resolve_subscription_state(tenant_id=tenant_id)
         if tenant is not None:
             active_tenant_payload = {
                 "id": str(tenant.id),
@@ -220,14 +222,6 @@ def build_auth_context_payload(
         roles = list(rbac.roles)
         permissions = sorted(rbac.permissions)
         requires_mfa = requires_mfa or rbac.requires_mfa
-    platform_permissions = (
-        sorted(evaluate_platform_rbac(user))
-        if bool(getattr(user, "is_platform_admin", False))
-        else []
-    )
-    subscription_payload: dict[str, Any] | None = None
-    if tenant_id is not None and membership is not None:
-        sub_state = resolve_subscription_state(tenant_id=tenant_id)
         if sub_state is not None:
             subscription_payload = {
                 "status": sub_state.status,
@@ -236,6 +230,11 @@ def build_auth_context_payload(
                 "expires_at": sub_state.expires_at,
                 "grace_ends_at": sub_state.grace_ends_at,
             }
+    platform_permissions = (
+        sorted(evaluate_platform_rbac(user))
+        if bool(getattr(user, "is_platform_admin", False))
+        else []
+    )
 
     return {
         "user": {

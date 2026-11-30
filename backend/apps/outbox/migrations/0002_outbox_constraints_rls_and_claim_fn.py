@@ -191,21 +191,22 @@ VOLATILE
 SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
+#variable_conflict use_column
 DECLARE
     v_limit INTEGER := GREATEST(1, LEAST(COALESCE(p_limit, 25), 100));
 BEGIN
     -- Escalate poison-pill expired leases that already exhausted retry ceiling.
-    UPDATE outbox_events
+    UPDATE outbox_events AS u
     SET
         processing_status = 'DEAD_LETTER',
-        retry_count = retry_count + 1,
+        retry_count = u.retry_count + 1,
         last_error = COALESCE(
-            NULLIF(last_error, ''),
+            NULLIF(u.last_error, ''),
             'Worker lease expired repeatedly before completion'
         )
-    WHERE processing_status = 'PROCESSING'
-      AND next_retry_at <= clock_timestamp()
-      AND retry_count >= 5;
+    WHERE u.processing_status = 'PROCESSING'
+      AND u.next_retry_at <= clock_timestamp()
+      AND u.retry_count >= 5;
 
     RETURN QUERY
     WITH eligible AS (

@@ -84,7 +84,7 @@ class TestPhase3BillingPostgresIntegration(TransactionTestCase):
         self._cleanup_tenants: list[uuid.UUID] = []
         self._cleanup_users: list[uuid.UUID] = []
 
-        tag = generate_uuid7().hex[:8]
+        tag = generate_uuid7().hex[-12:]
         with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
             admin_user = User.objects.create_platform_admin(
                 f"bill-admin-{tag}@labops.internal",
@@ -175,7 +175,9 @@ class TestPhase3BillingPostgresIntegration(TransactionTestCase):
                 status=MembershipStatus.ACTIVE,
             )
             MembershipRole.objects.create(
-                tenant_id=tenant_a_id, membership=member_a, role=seeded.owner_role
+                tenant_id=tenant_a_id,
+                membership_id=member_a.id,
+                role_id=seeded.owner_role.id,
             )
             campus_a = Campus.objects.get(tenant_id=tenant_a_id, code="MAIN")
 

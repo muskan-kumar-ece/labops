@@ -352,7 +352,7 @@ def test_c05_h09_store_generated_file_and_invoice_export_lifecycle() -> None:
             "reason": "annual renewal invoice",
         },
         format="json",
-        HTTP_IDEMPOTENCY_KEY="inv-outer-fail-1",
+        HTTP_IDEMPOTENCY_KEY="inv-1111",
     )
     bind_verified_request_context(
         req, tenant_id=None, user=admin_user, mfa_verified=True
@@ -1100,3 +1100,78 @@ def test_adversarial_edge_cases_from_post_remediation_audit() -> None:
             proof_req, tenant_id=tid, file_id=fid
         )
         assert resp_404.status_code == 404
+
+
+@pytest.mark.unit
+def test_ci_remediation_auth_context_subscription_and_outbox_claim_sql() -> None:
+    """Verify Stage-G CI fixes: tenant_context around sub lookup & PL/pgSQL alias."""
+    tid = generate_uuid7()
+
+    # 1. build_auth_context_payload invokes resolve_subscription_state inside tc
+    inside_tc = {"active": False, "seen_during_resolve": False}
+
+    @contextmanager
+    def _track_auth_tc(bound_tid: uuid.UUID):
+        del bound_tid
+        inside_tc["active"] = True
+        try:
+            yield
+        finally:
+            inside_tc["active"] = False
+
+    def _check_sub(*, tenant_id: uuid.UUID):
+        del tenant_id
+        inside_tc["seen_during_resolve"] = inside_tc["active"]
+
+    user_stub = SimpleNamespace(
+        id=generate_uuid7(),
+        email="staff@labops.internal",
+        full_name="Staff",
+        phone="",
+        is_platform_admin=False,
+        mfa_enabled=False,
+        status=UserStatus.ACTIVE,
+    )
+    mem_stub = SimpleNamespace(
+        id=generate_uuid7(),
+        scope_level="TENANT",
+        primary_campus_id=None,
+        primary_department_id=None,
+        scoped_campus_ids=[],
+        scoped_department_ids=[],
+        permission_version=1,
+    )
+    with (
+        patch(
+            "apps.permissions.auth_services.lookup_user_memberships", return_value=[]
+        ),
+        patch(
+            "apps.permissions.auth_services.tenant_context", side_effect=_track_auth_tc
+        ),
+        patch("apps.permissions.auth_services.Tenant.objects") as mock_t,
+        patch(
+            "apps.permissions.auth_services.evaluate_membership_rbac",
+            return_value=SimpleNamespace(roles=(), permissions=(), requires_mfa=False),
+        ),
+        patch(
+            "apps.permissions.auth_services.resolve_subscription_state",
+            side_effect=_check_sub,
+        ),
+    ):
+        mock_t.filter.return_value.first.return_value = None
+        build_auth_context_payload(
+            user=user_stub, session=None, membership=mem_stub, tenant_id=tid
+        )
+    assert inside_tc["seen_during_resolve"] is True
+
+    # 2. Outbox claim_outbox_batch migration avoids PL/pgSQL variable ambiguity
+    outbox_mig = (
+        Path(__file__).resolve().parents[1]
+        / "apps"
+        / "outbox"
+        / "migrations"
+        / "0002_outbox_constraints_rls_and_claim_fn.py"
+    ).read_text(encoding="utf-8")
+    assert "#variable_conflict use_column" in outbox_mig
+    assert "UPDATE outbox_events AS u" in outbox_mig
+    assert "WHERE u.processing_status = 'PROCESSING'" in outbox_mig

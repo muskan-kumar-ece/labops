@@ -58,7 +58,7 @@ class TestPhase3DocumentsPostgresIntegration(TransactionTestCase):
             conn.close()
 
     def _bootstrap_member(self, prefix: str) -> tuple[Tenant, Membership, APIClient]:
-        tag = generate_uuid7().hex[:8]
+        tag = generate_uuid7().hex[-12:]
         with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
             tenant = Tenant.objects.create(
                 name=f"Doc Tenant {tag}",
@@ -87,8 +87,8 @@ class TestPhase3DocumentsPostgresIntegration(TransactionTestCase):
             )
             MembershipRole.objects.create(
                 tenant_id=tenant.id,
-                membership=membership,
-                role=seeded.owner_role,
+                membership_id=membership.id,
+                role_id=seeded.owner_role.id,
             )
 
         with platform_admin_db_context():

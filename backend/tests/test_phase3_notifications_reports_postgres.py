@@ -79,7 +79,7 @@ class TestPhase3NotificationsReportsPostgresIntegration(TransactionTestCase):
         self._cleanup_tenants: list[uuid.UUID] = []
         self._cleanup_users: list[uuid.UUID] = []
 
-        tag = generate_uuid7().hex[:8]
+        tag = generate_uuid7().hex[-12:]
         with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
             OutboxEvent.objects.using("platform_admin").filter(
                 processing_status="PENDING"
@@ -175,7 +175,9 @@ class TestPhase3NotificationsReportsPostgresIntegration(TransactionTestCase):
                 status=MembershipStatus.ACTIVE,
             )
             MembershipRole.objects.create(
-                tenant_id=tenant_a_id, membership=member_a, role=seeded_a.owner_role
+                tenant_id=tenant_a_id,
+                membership_id=member_a.id,
+                role_id=seeded_a.owner_role.id,
             )
 
         with tenant_context(tenant_b_id):
@@ -187,7 +189,9 @@ class TestPhase3NotificationsReportsPostgresIntegration(TransactionTestCase):
                 status=MembershipStatus.ACTIVE,
             )
             MembershipRole.objects.create(
-                tenant_id=tenant_b_id, membership=member_b, role=seeded_b.owner_role
+                tenant_id=tenant_b_id,
+                membership_id=member_b.id,
+                role_id=seeded_b.owner_role.id,
             )
 
         with platform_admin_db_context():
