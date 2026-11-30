@@ -5,6 +5,7 @@ import { KeyRound, ShieldAlert, Sliders, UserPlus, Users, XCircle } from "lucide
 import { FormEvent, useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
+import { ServerPagination } from "@/components/shared/DataTable";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { Badge } from "@/components/ui/badge";
@@ -41,57 +42,81 @@ import {
 export default function MembersAndInvitationsPage() {
   const { auth, can } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
+  const mfaSatisfied = !auth?.requires_mfa || auth?.mfa_verified;
   const canInvite = can("organization.users.invite");
   const canManageRoles = can("organization.roles.manage");
   const canViewMembers = canInvite || canManageRoles;
   const queryClient = useQueryClient();
 
   const [tab, setTab] = useState<"members" | "invitations">("members");
+  const [membersPage, setMembersPage] = useState(1);
+  const [membersPageSize, setMembersPageSize] = useState(25);
+  const [invitesPage, setInvitesPage] = useState(1);
+  const [invitesPageSize, setInvitesPageSize] = useState(25);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(
     null
   );
   const [notice, setNotice] = useState<string | null>(null);
 
   const membersQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "members") : ["idle", "members"],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "members", membersPage, membersPageSize)
+      : ["idle", "members"],
     queryFn: () =>
-      apiFetch<PaginatedResponse<MemberRecord>>("/organization/memberships/"),
-    enabled: Boolean(tenantId && canViewMembers),
+      apiFetch<PaginatedResponse<MemberRecord>>(
+        `/organization/memberships/?page=${membersPage}&page_size=${membersPageSize}`
+      ),
+    enabled: Boolean(tenantId && canViewMembers && mfaSatisfied),
   });
 
   const invitesQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "invitations") : ["idle", "invites"],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "invitations", invitesPage, invitesPageSize)
+      : ["idle", "invites"],
     queryFn: () =>
-      apiFetch<PaginatedResponse<InvitationRecord>>("/organization/invitations/"),
-    enabled: Boolean(tenantId && canInvite),
+      apiFetch<PaginatedResponse<InvitationRecord>>(
+        `/organization/invitations/?page=${invitesPage}&page_size=${invitesPageSize}`
+      ),
+    enabled: Boolean(tenantId && canInvite && mfaSatisfied),
   });
 
   const rolesQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "roles") : ["idle", "roles"],
-    queryFn: () => apiFetch<{ results: RoleRecord[] }>("/organization/roles/"),
-    enabled: Boolean(tenantId && canViewMembers),
+    queryKey: tenantId ? tenantQueryKey(tenantId, "roles", "all") : ["idle", "roles"],
+    queryFn: () =>
+      apiFetch<{ results: RoleRecord[] }>("/organization/roles/?page_size=100"),
+    enabled: Boolean(tenantId && canViewMembers && mfaSatisfied),
   });
 
   const permissionsQuery = useQuery({
     queryKey: tenantId
-      ? tenantQueryKey(tenantId, "perm-catalog")
+      ? tenantQueryKey(tenantId, "perm-catalog", "all")
       : ["idle", "perm-catalog"],
     queryFn: () =>
-      apiFetch<{ results: PermissionCatalogItem[] }>("/organization/permissions/"),
-    enabled: Boolean(tenantId && canManageRoles),
+      apiFetch<{ results: PermissionCatalogItem[] }>(
+        "/organization/permissions/?page_size=100"
+      ),
+    enabled: Boolean(tenantId && canManageRoles && mfaSatisfied),
   });
 
   const campusesQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "campuses") : ["idle", "campuses"],
-    queryFn: () => apiFetch<PaginatedResponse<CampusRecord>>("/organization/campuses/"),
-    enabled: Boolean(tenantId && canViewMembers),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "campuses", "dropdown")
+      : ["idle", "campuses"],
+    queryFn: () =>
+      apiFetch<PaginatedResponse<CampusRecord>>("/organization/campuses/?page_size=100"),
+    enabled: Boolean(tenantId && canViewMembers && mfaSatisfied),
   });
 
   const deptsQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "departments") : ["idle", "depts"],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "departments", "dropdown")
+      : ["idle", "depts"],
     queryFn: () =>
-      apiFetch<PaginatedResponse<DepartmentRecord>>("/organization/departments/"),
-    enabled: Boolean(tenantId && canViewMembers),
+      apiFetch<PaginatedResponse<DepartmentRecord>>(
+        "/organization/departments/?page_size=100"
+      ),
+    enabled: Boolean(tenantId && canViewMembers && mfaSatisfied),
   });
 
   // Invite modal state
@@ -131,6 +156,7 @@ export default function MembersAndInvitationsPage() {
       }),
     onSuccess: (created) => {
       setInviteOpen(false);
+      setModalError(null);
       setInvEmail("");
       setInvName("");
       setInvRoleIds([]);
@@ -145,6 +171,11 @@ export default function MembersAndInvitationsPage() {
       });
     },
     onError: (err) => {
+      setModalError(
+        err instanceof LabOpsClientError
+          ? `${err.message} (request_id: ${err.requestId})`
+          : "Unable to create invitation."
+      );
       setError(
         err instanceof LabOpsClientError
           ? { message: err.message, requestId: err.requestId }
@@ -187,12 +218,18 @@ export default function MembersAndInvitationsPage() {
     },
     onSuccess: () => {
       setEditingMember(null);
+      setModalError(null);
       setError(null);
       void queryClient.invalidateQueries({
         queryKey: tenantQueryKey(tenantId, "members"),
       });
     },
     onError: (err) => {
+      setModalError(
+        err instanceof LabOpsClientError
+          ? `${err.message} (request_id: ${err.requestId})`
+          : "Unable to update membership."
+      );
       setError(
         err instanceof LabOpsClientError
           ? { message: err.message, requestId: err.requestId }
@@ -216,12 +253,18 @@ export default function MembersAndInvitationsPage() {
     },
     onSuccess: () => {
       setOverrideMember(null);
+      setModalError(null);
       setError(null);
       void queryClient.invalidateQueries({
         queryKey: tenantQueryKey(tenantId, "members"),
       });
     },
     onError: (err) => {
+      setModalError(
+        err instanceof LabOpsClientError
+          ? `${err.message} (request_id: ${err.requestId})`
+          : "Unable to save permission overrides."
+      );
       setError(
         err instanceof LabOpsClientError
           ? { message: err.message, requestId: err.requestId }
@@ -264,9 +307,11 @@ export default function MembersAndInvitationsPage() {
   function handleInviteSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (invRoleIds.length === 0) {
+      setModalError("Select at least one intended staff role.");
       setError({ message: "Select at least one intended staff role." });
       return;
     }
+    setModalError(null);
     inviteMutation.mutate();
   }
 
@@ -287,6 +332,7 @@ export default function MembersAndInvitationsPage() {
           <Button
             type="button"
             onClick={() => {
+              setModalError(null);
               setError(null);
               setInviteOpen(true);
             }}
@@ -326,14 +372,14 @@ export default function MembersAndInvitationsPage() {
             {
               id: "members",
               label: "Active & Historical Members",
-              count: membersQuery.data?.results.length,
+              count: membersQuery.data?.count ?? membersQuery.data?.results.length,
             },
             ...(canInvite
               ? [
                   {
                     id: "invitations",
                     label: "Invitations",
-                    count: invitesQuery.data?.results.length,
+                    count: invitesQuery.data?.count ?? invitesQuery.data?.results.length,
                   },
                 ]
               : []),
@@ -361,116 +407,147 @@ export default function MembersAndInvitationsPage() {
               onRetry={() => void membersQuery.refetch()}
             />
           ) : (membersQuery.data?.results.length ?? 0) === 0 ? (
-            <EmptyState
-              title="No memberships in current scope"
-              description="Invited staff appear here once they activate their membership."
-              icon={<Users className="size-5" aria-hidden="true" />}
-            />
+            <div className="space-y-3">
+              <EmptyState
+                title="No memberships in current scope"
+                description="Invited staff appear here once they activate their membership."
+                icon={<Users className="size-5" aria-hidden="true" />}
+              />
+              {membersPage > 1 && membersQuery.data?.count !== undefined ? (
+                <ServerPagination
+                  page={membersPage}
+                  pageSize={membersPageSize}
+                  totalCount={membersQuery.data.count}
+                  onPageChange={setMembersPage}
+                  onPageSizeChange={(nextSize) => {
+                    setMembersPageSize(nextSize);
+                    setMembersPage(1);
+                  }}
+                />
+              ) : null}
+            </div>
           ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Staff Member</TableHead>
-                  <TableHead>Roles</TableHead>
-                  <TableHead>Scope</TableHead>
-                  <TableHead>MFA</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {(membersQuery.data?.results ?? []).map((m) => (
-                  <TableRow key={m.id}>
-                    <TableCell>
-                      <p className="font-medium">{m.full_name}</p>
-                      <p className="text-[12px] text-[var(--muted-foreground)]">
-                        {m.email}
-                      </p>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex flex-wrap gap-1">
-                        {m.roles.map((r) => (
-                          <Badge key={r.id} variant="outline" className="font-mono">
-                            {r.slug}
-                          </Badge>
-                        ))}
-                        {m.overrides.length > 0 ? (
-                          <Badge variant="warning">
-                            {m.overrides.length} override(s)
-                          </Badge>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant="info">{m.scope_level}</Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={m.mfa_enabled ? "success" : "outline"}>
-                        {m.mfa_enabled ? "Enabled" : "Off"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={m.status === "ACTIVE" ? "success" : "destructive"}>
-                        {m.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="inline-flex flex-wrap justify-end gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => {
-                            setEditingMember(m);
-                            setEditStatus(m.status);
-                            setEditScope(m.scope_level);
-                            setEditRoleIds(m.roles.map((r) => r.id));
-                            setError(null);
-                          }}
+            <>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Staff Member</TableHead>
+                    <TableHead>Roles</TableHead>
+                    <TableHead>Scope</TableHead>
+                    <TableHead>MFA</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {(membersQuery.data?.results ?? []).map((m) => (
+                    <TableRow key={m.id}>
+                      <TableCell>
+                        <p className="font-medium">{m.full_name}</p>
+                        <p className="text-[12px] text-[var(--muted-foreground)]">
+                          {m.email}
+                        </p>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap gap-1">
+                          {m.roles.map((r) => (
+                            <Badge key={r.id} variant="outline" className="font-mono">
+                              {r.slug}
+                            </Badge>
+                          ))}
+                          {m.overrides.length > 0 ? (
+                            <Badge variant="warning">
+                              {m.overrides.length} override(s)
+                            </Badge>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant="info">{m.scope_level}</Badge>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={m.mfa_enabled ? "success" : "outline"}>
+                          {m.mfa_enabled ? "Enabled" : "Off"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={m.status === "ACTIVE" ? "success" : "destructive"}
                         >
-                          <Sliders className="size-3.5" aria-hidden="true" />
-                          <span>Access</span>
-                        </Button>
-                        <PermissionGate permission="organization.roles.manage">
+                          {m.status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="inline-flex flex-wrap justify-end gap-1">
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
                             onClick={() => {
-                              setOverrideMember(m);
-                              setOvList(
-                                m.overrides.map((o) => ({
-                                  permission_code: o.permission_code,
-                                  effect: o.effect,
-                                  reason: o.reason,
-                                }))
-                              );
-                              setOvPerm(permissionsQuery.data?.results[0]?.code ?? "");
+                              setEditingMember(m);
+                              setEditStatus(m.status);
+                              setEditScope(m.scope_level);
+                              setEditRoleIds(m.roles.map((r) => r.id));
                               setError(null);
                             }}
                           >
-                            <ShieldAlert className="size-3.5" aria-hidden="true" />
-                            <span>Overrides</span>
+                            <Sliders className="size-3.5" aria-hidden="true" />
+                            <span>Access</span>
                           </Button>
-                        </PermissionGate>
-                        {canInvite && m.mfa_enabled ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={resetMfaMutation.isPending}
-                            onClick={() => resetMfaMutation.mutate(m.id)}
-                          >
-                            <KeyRound className="size-3.5" aria-hidden="true" />
-                            <span>Reset MFA</span>
-                          </Button>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                          <PermissionGate permission="organization.roles.manage">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setOverrideMember(m);
+                                setOvList(
+                                  m.overrides.map((o) => ({
+                                    permission_code: o.permission_code,
+                                    effect: o.effect,
+                                    reason: o.reason,
+                                  }))
+                                );
+                                setOvPerm(permissionsQuery.data?.results[0]?.code ?? "");
+                                setModalError(null);
+                                setError(null);
+                              }}
+                            >
+                              <ShieldAlert className="size-3.5" aria-hidden="true" />
+                              <span>Overrides</span>
+                            </Button>
+                          </PermissionGate>
+                          {canInvite && m.mfa_enabled ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={resetMfaMutation.isPending}
+                              onClick={() => resetMfaMutation.mutate(m.id)}
+                            >
+                              <KeyRound className="size-3.5" aria-hidden="true" />
+                              <span>Reset MFA</span>
+                            </Button>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+              {membersQuery.data?.count !== undefined ? (
+                <ServerPagination
+                  page={membersPage}
+                  pageSize={membersPageSize}
+                  totalCount={membersQuery.data.count}
+                  onPageChange={setMembersPage}
+                  onPageSizeChange={(nextSize) => {
+                    setMembersPageSize(nextSize);
+                    setMembersPage(1);
+                  }}
+                />
+              ) : null}
+            </>
           )
         ) : invitesQuery.isLoading ? (
           <Skeleton className="h-44 w-full" />
@@ -490,54 +567,82 @@ export default function MembersAndInvitationsPage() {
             onRetry={() => void invitesQuery.refetch()}
           />
         ) : (invitesQuery.data?.results.length ?? 0) === 0 ? (
-          <EmptyState
-            title="No invitations issued yet"
-            description="Invite institutional staff members cleanly with single-use 72-hour onboarding tokens."
-          />
+          <div className="space-y-3">
+            <EmptyState
+              title="No invitations issued yet"
+              description="Invite institutional staff members cleanly with single-use 72-hour onboarding tokens."
+            />
+            {invitesPage > 1 && invitesQuery.data?.count !== undefined ? (
+              <ServerPagination
+                page={invitesPage}
+                pageSize={invitesPageSize}
+                totalCount={invitesQuery.data.count}
+                onPageChange={setInvitesPage}
+                onPageSizeChange={(nextSize) => {
+                  setInvitesPageSize(nextSize);
+                  setInvitesPage(1);
+                }}
+              />
+            ) : null}
+          </div>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Invitee</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Expires</TableHead>
-                <TableHead className="text-right">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {(invitesQuery.data?.results ?? []).map((inv) => (
-                <TableRow key={inv.id}>
-                  <TableCell>
-                    <p className="font-medium">{inv.full_name || inv.email}</p>
-                    <p className="text-[12px] text-[var(--muted-foreground)]">
-                      {inv.email}
-                    </p>
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant={inv.status === "PENDING" ? "warning" : "outline"}>
-                      {inv.status}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="tabular-nums text-[12px] text-[var(--muted-foreground)]">
-                    {new Date(inv.expires_at).toLocaleString()}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    {inv.status === "PENDING" ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => revokeInviteMutation.mutate(inv.id)}
-                      >
-                        <XCircle className="size-3.5" aria-hidden="true" />
-                        <span>Revoke</span>
-                      </Button>
-                    ) : null}
-                  </TableCell>
+          <>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Invitee</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Expires</TableHead>
+                  <TableHead className="text-right">Action</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {(invitesQuery.data?.results ?? []).map((inv) => (
+                  <TableRow key={inv.id}>
+                    <TableCell>
+                      <p className="font-medium">{inv.full_name || inv.email}</p>
+                      <p className="text-[12px] text-[var(--muted-foreground)]">
+                        {inv.email}
+                      </p>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant={inv.status === "PENDING" ? "warning" : "outline"}>
+                        {inv.status}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="tabular-nums text-[12px] text-[var(--muted-foreground)]">
+                      {new Date(inv.expires_at).toLocaleString()}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {inv.status === "PENDING" ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => revokeInviteMutation.mutate(inv.id)}
+                        >
+                          <XCircle className="size-3.5" aria-hidden="true" />
+                          <span>Revoke</span>
+                        </Button>
+                      ) : null}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            {invitesQuery.data?.count !== undefined ? (
+              <ServerPagination
+                page={invitesPage}
+                pageSize={invitesPageSize}
+                totalCount={invitesQuery.data.count}
+                onPageChange={setInvitesPage}
+                onPageSizeChange={(nextSize) => {
+                  setInvitesPageSize(nextSize);
+                  setInvitesPage(1);
+                }}
+              />
+            ) : null}
+          </>
         )}
       </PermissionGate>
 
@@ -631,6 +736,12 @@ export default function MembersAndInvitationsPage() {
             </div>
           </fieldset>
 
+          {modalError ? (
+            <p role="alert" className="text-[12px] text-[var(--destructive)]">
+              {modalError}
+            </p>
+          ) : null}
+
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setInviteOpen(false)}>
               Cancel
@@ -707,6 +818,12 @@ export default function MembersAndInvitationsPage() {
               ))}
             </div>
           </fieldset>
+
+          {modalError ? (
+            <p role="alert" className="text-[12px] text-[var(--destructive)]">
+              {modalError}
+            </p>
+          ) : null}
 
           <div className="flex justify-end gap-2">
             <Button
@@ -803,6 +920,12 @@ export default function MembersAndInvitationsPage() {
               </div>
             ))}
           </div>
+
+          {modalError ? (
+            <p role="alert" className="text-[12px] text-[var(--destructive)]">
+              {modalError}
+            </p>
+          ) : null}
 
           <div className="flex justify-end gap-2">
             <Button

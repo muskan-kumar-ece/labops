@@ -1,6 +1,14 @@
 "use client";
 
-import { ArrowLeft, Building2, FileSearch, LogOut, ShieldAlert } from "lucide-react";
+import {
+  ArrowLeft,
+  Building2,
+  CreditCard,
+  FileSearch,
+  LifeBuoy,
+  LogOut,
+  ShieldAlert,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ReactNode } from "react";
@@ -16,6 +24,8 @@ export function PlatformAdminShell({ children }: { children: ReactNode }) {
 
   const links = [
     { href: "/platform/tenants", label: "Institution Tenants", icon: Building2 },
+    { href: "/platform/plans", label: "Subscription Plans", icon: CreditCard },
+    { href: "/platform/support-tickets", label: "Support Triage", icon: LifeBuoy },
     { href: "/platform/audit-logs", label: "Platform Audit Log", icon: FileSearch },
   ];
 
@@ -24,7 +34,7 @@ export function PlatformAdminShell({ children }: { children: ReactNode }) {
       <header className="sticky top-0 z-30 border-b border-[var(--warning)]/35 bg-[var(--card)]">
         <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
-            <span className="inline-flex size-8 items-center justify-center rounded-[var(--radius-md)] bg-[var(--warning)] text-white">
+            <span className="inline-flex size-8 items-center justify-center rounded-[var(--radius-md)] bg-[var(--warning-solid)] text-white">
               <ShieldAlert className="size-4" aria-hidden="true" />
             </span>
             <div>
@@ -73,11 +83,13 @@ export function PlatformAdminShell({ children }: { children: ReactNode }) {
           >
             {links.map((item) => {
               const Icon = item.icon;
-              const active = pathname === item.href;
+              const active =
+                pathname === item.href || pathname.startsWith(`${item.href}/`);
               return (
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={active ? "page" : undefined}
                   className={cn(
                     "inline-flex h-8 shrink-0 items-center gap-2 rounded-[var(--radius-md)] px-3 text-[13px] font-medium transition-colors",
                     active

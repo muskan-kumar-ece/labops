@@ -5,6 +5,7 @@ import { FileSearch } from "lucide-react";
 import { useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
+import { ServerPagination } from "@/components/shared/DataTable";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { Badge } from "@/components/ui/badge";
@@ -26,20 +27,28 @@ import { PaginatedResponse, TenantAuditRecord } from "@/lib/auth/types";
 export default function TenantAuditLogsPage() {
   const { auth, can } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
+  const mfaSatisfied = !auth?.requires_mfa || auth?.mfa_verified;
   const canViewAudit = can("organization.audit.view");
   const [actionFilter, setActionFilter] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
 
   const auditQuery = useQuery({
     queryKey: tenantId
-      ? tenantQueryKey(tenantId, "audit-logs", actionFilter)
+      ? tenantQueryKey(tenantId, "audit-logs", actionFilter, page, pageSize)
       : ["idle", "audit-logs"],
-    queryFn: () =>
-      apiFetch<PaginatedResponse<TenantAuditRecord>>(
-        actionFilter.trim()
-          ? `/organization/audit-logs/?action=${encodeURIComponent(actionFilter.trim())}`
-          : "/organization/audit-logs/"
-      ),
-    enabled: Boolean(tenantId && canViewAudit),
+    queryFn: () => {
+      const qs = new URLSearchParams();
+      qs.set("page", String(page));
+      qs.set("page_size", String(pageSize));
+      if (actionFilter.trim()) {
+        qs.set("action", actionFilter.trim());
+      }
+      return apiFetch<PaginatedResponse<TenantAuditRecord>>(
+        `/organization/audit-logs/?${qs.toString()}`
+      );
+    },
+    enabled: Boolean(tenantId && canViewAudit && mfaSatisfied),
   });
 
   return (
@@ -59,7 +68,10 @@ export default function TenantAuditLogsPage() {
               aria-label="Filter audit actions"
               placeholder="Filter action (e.g. rbac.role)"
               value={actionFilter}
-              onChange={(e) => setActionFilter(e.target.value)}
+              onChange={(e) => {
+                setPage(1);
+                setActionFilter(e.target.value);
+              }}
             />
           </div>
         ) : null}
@@ -92,46 +104,75 @@ export default function TenantAuditLogsPage() {
             onRetry={() => void auditQuery.refetch()}
           />
         ) : (auditQuery.data?.results.length ?? 0) === 0 ? (
-          <EmptyState
-            title="No matching audit events"
-            description="Immutable tenant audit records appear here when security or configuration events occur."
-            icon={<FileSearch className="size-5" aria-hidden="true" />}
-          />
+          <div className="space-y-3">
+            <EmptyState
+              title="No matching audit events"
+              description="Immutable tenant audit records appear here when security or configuration events occur."
+              icon={<FileSearch className="size-5" aria-hidden="true" />}
+            />
+            {auditQuery.data?.count !== undefined &&
+            (page > 1 || auditQuery.data.count > 0) ? (
+              <ServerPagination
+                page={page}
+                pageSize={pageSize}
+                totalCount={auditQuery.data.count}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            ) : null}
+          </div>
         ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Timestamp</TableHead>
-                <TableHead>Action</TableHead>
-                <TableHead>Resource</TableHead>
-                <TableHead>Request ID</TableHead>
-                <TableHead>Summary</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {(auditQuery.data?.results ?? []).map((row) => (
-                <TableRow key={row.id}>
-                  <TableCell className="tabular-nums text-[12px] text-[var(--muted-foreground)]">
-                    {new Date(row.created_at).toLocaleString()}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant="outline" className="font-mono">
-                      {row.action}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="font-mono text-[12px]">
-                    {row.resource_type}
-                  </TableCell>
-                  <TableCell className="font-mono text-[11px] text-[var(--muted-foreground)]">
-                    {row.request_id || "—"}
-                  </TableCell>
-                  <TableCell className="max-w-xs truncate font-mono text-[11px] text-[var(--muted-foreground)]">
-                    {JSON.stringify(row.changes)}
-                  </TableCell>
+          <>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Timestamp</TableHead>
+                  <TableHead>Action</TableHead>
+                  <TableHead>Resource</TableHead>
+                  <TableHead>Request ID</TableHead>
+                  <TableHead>Summary</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {(auditQuery.data?.results ?? []).map((row) => (
+                  <TableRow key={row.id}>
+                    <TableCell className="tabular-nums text-[12px] text-[var(--muted-foreground)]">
+                      {new Date(row.created_at).toLocaleString()}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline" className="font-mono">
+                        {row.action}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="font-mono text-[12px]">
+                      {row.resource_type}
+                    </TableCell>
+                    <TableCell className="font-mono text-[11px] text-[var(--muted-foreground)]">
+                      {row.request_id || "—"}
+                    </TableCell>
+                    <TableCell className="max-w-xs truncate font-mono text-[11px] text-[var(--muted-foreground)]">
+                      {JSON.stringify(row.changes)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            {auditQuery.data?.count !== undefined ? (
+              <ServerPagination
+                page={page}
+                pageSize={pageSize}
+                totalCount={auditQuery.data.count}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+              />
+            ) : null}
+          </>
         )}
       </PermissionGate>
     </div>

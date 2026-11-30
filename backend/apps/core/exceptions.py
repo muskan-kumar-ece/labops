@@ -129,6 +129,18 @@ class IdempotencyKeyMismatchError(LabOpsAPIError):
     default_detail = "The supplied Idempotency-Key was reused with a different payload."
 
 
+class FileTooLargeError(LabOpsAPIError):
+    status_code = status.HTTP_413_REQUEST_ENTITY_TOO_LARGE
+    default_code = "FILE_TOO_LARGE"
+    default_detail = "The uploaded file exceeds the allowed size limit."
+
+
+class UnsupportedFileTypeError(LabOpsAPIError):
+    status_code = status.HTTP_415_UNSUPPORTED_MEDIA_TYPE
+    default_code = "UNSUPPORTED_FILE_TYPE"
+    default_detail = "The uploaded file extension, MIME type, or content is rejected."
+
+
 class ServiceUnavailableDomainError(LabOpsAPIError):
     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     default_code = "SERVICE_UNAVAILABLE"

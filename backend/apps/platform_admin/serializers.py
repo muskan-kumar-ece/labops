@@ -73,6 +73,10 @@ class PlatformTenantCreateSerializer(serializers.Serializer[dict[str, Any]]):
     default_campus_code = serializers.CharField(
         required=False, allow_blank=True, default="MAIN", max_length=32
     )
+    plan_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    plan_code = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=32
+    )
 
 
 class PlatformTenantUpdateSerializer(serializers.Serializer[dict[str, Any]]):
@@ -109,3 +113,55 @@ class PlatformAuditLogSerializer(serializers.ModelSerializer[PlatformAuditLog]):
             "created_at",
         ]
         read_only_fields = fields
+
+
+class PlatformTenantDefaultCampusSerializer(serializers.Serializer[dict[str, Any]]):
+    """Auto-created Main Campus summary in tenant onboarding response."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    code = serializers.CharField()
+
+
+class PlatformTenantOwnerInvitationSerializer(serializers.Serializer[dict[str, Any]]):
+    """Owner invitation metadata in tenant onboarding response."""
+
+    id = serializers.UUIDField()
+    email = serializers.EmailField()
+    expires_at = serializers.DateTimeField()
+    accept_path = serializers.CharField(required=False)
+
+
+class PlatformTenantOnboardResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """Response payload for POST /api/v1/platform/tenants/."""
+
+    tenant = PlatformTenantSerializer()
+    default_campus = PlatformTenantDefaultCampusSerializer()
+    seeded_roles_count = serializers.IntegerField()
+    owner_invitation = PlatformTenantOwnerInvitationSerializer()
+
+
+class PlatformTenantMetricsSerializer(serializers.Serializer[dict[str, Any]]):
+    """Tenant usage count summary on control-plane tenant detail."""
+
+    campus_count = serializers.IntegerField()
+    member_count = serializers.IntegerField()
+
+
+class PlatformTenantMemberSummarySerializer(serializers.Serializer[dict[str, Any]]):
+    """Minimal tenant member summary for control-plane MFA/account support."""
+
+    membership_id = serializers.UUIDField()
+    user_id = serializers.UUIDField()
+    email = serializers.EmailField()
+    full_name = serializers.CharField()
+    mfa_enabled = serializers.BooleanField()
+    status = serializers.CharField()
+
+
+class PlatformTenantDetailResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """Response payload for GET /api/v1/platform/tenants/{tenant_id}/."""
+
+    tenant = PlatformTenantSerializer()
+    metrics = PlatformTenantMetricsSerializer()
+    members = PlatformTenantMemberSummarySerializer(many=True)

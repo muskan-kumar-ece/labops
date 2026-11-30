@@ -5,6 +5,7 @@ import { Edit3, MapPin, Plus, Trash2 } from "lucide-react";
 import { FormEvent, useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
+import { ServerPagination } from "@/components/shared/DataTable";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { Badge } from "@/components/ui/badge";
@@ -28,13 +29,21 @@ import { CampusRecord, PaginatedResponse } from "@/lib/auth/types";
 export default function CampusesPage() {
   const { auth, can } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
+  const mfaSatisfied = !auth?.requires_mfa || auth?.mfa_verified;
   const canManage = can("organization.campuses.manage");
   const queryClient = useQueryClient();
 
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const campusesQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "campuses") : ["idle", "campuses"],
-    queryFn: () => apiFetch<PaginatedResponse<CampusRecord>>("/organization/campuses/"),
-    enabled: Boolean(tenantId),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "campuses", page, pageSize)
+      : ["idle", "campuses"],
+    queryFn: () =>
+      apiFetch<PaginatedResponse<CampusRecord>>(
+        `/organization/campuses/?page=${page}&page_size=${pageSize}`
+      ),
+    enabled: Boolean(tenantId && mfaSatisfied),
   });
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -42,6 +51,7 @@ export default function CampusesPage() {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [address, setAddress] = useState("");
+  const [modalError, setModalError] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(
     null
   );
@@ -51,6 +61,7 @@ export default function CampusesPage() {
     setName("");
     setCode("");
     setAddress("");
+    setModalError(null);
     setError(null);
     setModalOpen(true);
   }
@@ -60,6 +71,7 @@ export default function CampusesPage() {
     setName(c.name);
     setCode(c.code);
     setAddress(c.address);
+    setModalError(null);
     setError(null);
     setModalOpen(true);
   }
@@ -79,12 +91,18 @@ export default function CampusesPage() {
     },
     onSuccess: () => {
       setModalOpen(false);
+      setModalError(null);
       setError(null);
       void queryClient.invalidateQueries({
         queryKey: tenantQueryKey(tenantId, "campuses"),
       });
     },
     onError: (err) => {
+      const msg =
+        err instanceof LabOpsClientError
+          ? `${err.message} (request_id: ${err.requestId})`
+          : "Unable to save campus.";
+      setModalError(msg);
       setError(
         err instanceof LabOpsClientError
           ? { message: err.message, requestId: err.requestId }
@@ -161,69 +179,97 @@ export default function CampusesPage() {
           onRetry={() => void campusesQuery.refetch()}
         />
       ) : (campusesQuery.data?.results.length ?? 0) === 0 ? (
-        <EmptyState
-          title="No campuses visible"
-          description="Campuses scoped to your institution will appear here."
-          icon={<MapPin className="size-5" aria-hidden="true" />}
-        />
+        <div className="space-y-3">
+          <EmptyState
+            title="No campuses visible"
+            description="Campuses scoped to your institution will appear here."
+            icon={<MapPin className="size-5" aria-hidden="true" />}
+          />
+          {page > 1 && campusesQuery.data?.count !== undefined ? (
+            <ServerPagination
+              page={page}
+              pageSize={pageSize}
+              totalCount={campusesQuery.data.count}
+              onPageChange={setPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
+            />
+          ) : null}
+        </div>
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Campus Name</TableHead>
-              <TableHead>Code</TableHead>
-              <TableHead>Address</TableHead>
-              <TableHead>Status</TableHead>
-              {canManage ? <TableHead className="text-right">Actions</TableHead> : null}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(campusesQuery.data?.results ?? []).map((campus) => (
-              <TableRow key={campus.id}>
-                <TableCell className="font-medium">
-                  <div className="flex items-center gap-2">
-                    <span>{campus.name}</span>
-                    {campus.is_default ? <Badge variant="info">Default</Badge> : null}
-                  </div>
-                </TableCell>
-                <TableCell className="font-mono text-[12px]">{campus.code}</TableCell>
-                <TableCell className="text-[var(--muted-foreground)]">
-                  {campus.address || "—"}
-                </TableCell>
-                <TableCell>
-                  <Badge variant={campus.status === "ACTIVE" ? "success" : "outline"}>
-                    {campus.status}
-                  </Badge>
-                </TableCell>
-                {canManage ? (
-                  <TableCell className="text-right">
-                    <div className="inline-flex items-center gap-1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => openEdit(campus)}
-                      >
-                        <Edit3 className="size-3.5" aria-hidden="true" />
-                        <span>Edit</span>
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={campus.is_default || deleteMutation.isPending}
-                        onClick={() => deleteMutation.mutate(campus.id)}
-                      >
-                        <Trash2 className="size-3.5" aria-hidden="true" />
-                        <span>Delete</span>
-                      </Button>
+        <>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Campus Name</TableHead>
+                <TableHead>Code</TableHead>
+                <TableHead>Address</TableHead>
+                <TableHead>Status</TableHead>
+                {canManage ? <TableHead className="text-right">Actions</TableHead> : null}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(campusesQuery.data?.results ?? []).map((campus) => (
+                <TableRow key={campus.id}>
+                  <TableCell className="font-medium">
+                    <div className="flex items-center gap-2">
+                      <span>{campus.name}</span>
+                      {campus.is_default ? <Badge variant="info">Default</Badge> : null}
                     </div>
                   </TableCell>
-                ) : null}
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+                  <TableCell className="font-mono text-[12px]">{campus.code}</TableCell>
+                  <TableCell className="text-[var(--muted-foreground)]">
+                    {campus.address || "—"}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={campus.status === "ACTIVE" ? "success" : "outline"}>
+                      {campus.status}
+                    </Badge>
+                  </TableCell>
+                  {canManage ? (
+                    <TableCell className="text-right">
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openEdit(campus)}
+                        >
+                          <Edit3 className="size-3.5" aria-hidden="true" />
+                          <span>Edit</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={campus.is_default || deleteMutation.isPending}
+                          onClick={() => deleteMutation.mutate(campus.id)}
+                        >
+                          <Trash2 className="size-3.5" aria-hidden="true" />
+                          <span>Delete</span>
+                        </Button>
+                      </div>
+                    </TableCell>
+                  ) : null}
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {campusesQuery.data?.count !== undefined ? (
+            <ServerPagination
+              page={page}
+              pageSize={pageSize}
+              totalCount={campusesQuery.data.count}
+              onPageChange={setPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
+            />
+          ) : null}
+        </>
       )}
 
       <Dialog
@@ -268,6 +314,11 @@ export default function CampusesPage() {
               onChange={(e) => setAddress(e.target.value)}
             />
           </div>
+          {modalError ? (
+            <p role="alert" className="text-[12px] text-[var(--destructive)]">
+              {modalError}
+            </p>
+          ) : null}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>
               Cancel

@@ -5,6 +5,7 @@ import { Building2, Plus, Save } from "lucide-react";
 import { FormEvent, useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
+import { ServerPagination } from "@/components/shared/DataTable";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { Badge } from "@/components/ui/badge";
@@ -46,22 +47,28 @@ interface RelationshipRecord {
 export default function OrganizationProfilePage() {
   const { auth, can } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
+  const mfaSatisfied = !auth?.requires_mfa || auth?.mfa_verified;
   const canManage = can("organization.profile.manage");
   const queryClient = useQueryClient();
+
+  const [relPage, setRelPage] = useState(1);
+  const [relPageSize, setRelPageSize] = useState(25);
 
   const profileQuery = useQuery({
     queryKey: tenantId ? tenantQueryKey(tenantId, "profile") : ["idle", "profile"],
     queryFn: () => apiFetch<TenantProfileRecord>("/organization/profile/"),
-    enabled: Boolean(tenantId),
+    enabled: Boolean(tenantId && mfaSatisfied),
   });
 
   const relQuery = useQuery({
     queryKey: tenantId
-      ? tenantQueryKey(tenantId, "relationships")
+      ? tenantQueryKey(tenantId, "relationships", relPage, relPageSize)
       : ["idle", "relationships"],
     queryFn: () =>
-      apiFetch<PaginatedResponse<RelationshipRecord>>("/organization/relationships/"),
-    enabled: Boolean(tenantId && canManage),
+      apiFetch<PaginatedResponse<RelationshipRecord>>(
+        `/organization/relationships/?page=${relPage}&page_size=${relPageSize}`
+      ),
+    enabled: Boolean(tenantId && canManage && mfaSatisfied),
   });
 
   const [draft, setDraft] = useState<
@@ -100,6 +107,10 @@ export default function OrganizationProfilePage() {
   const [relName, setRelName] = useState("");
   const [relType, setRelType] = useState("AFFILIATED_COLLEGE");
   const [relNotes, setRelNotes] = useState("");
+  const [relModalError, setRelModalError] = useState<{
+    message: string;
+    requestId?: string;
+  } | null>(null);
 
   const updateMutation = useMutation({
     mutationFn: () =>
@@ -139,7 +150,9 @@ export default function OrganizationProfilePage() {
         },
       }),
     onSuccess: () => {
+      setRelModalError(null);
       setRelOpen(false);
+      setRelPage(1);
       setRelName("");
       setRelNotes("");
       void queryClient.invalidateQueries({
@@ -147,7 +160,7 @@ export default function OrganizationProfilePage() {
       });
     },
     onError: (err) => {
-      setError(
+      setRelModalError(
         err instanceof LabOpsClientError
           ? { message: err.message, requestId: err.requestId }
           : { message: "Unable to add relationship." }
@@ -347,7 +360,14 @@ export default function OrganizationProfilePage() {
                 tenants.
               </CardDescription>
             </div>
-            <Button type="button" size="sm" onClick={() => setRelOpen(true)}>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setRelModalError(null);
+                setRelOpen(true);
+              }}
+            >
               <Plus className="size-4" aria-hidden="true" />
               <span>Add Relationship</span>
             </Button>
@@ -355,40 +375,83 @@ export default function OrganizationProfilePage() {
           <CardContent>
             {relQuery.isLoading ? (
               <Skeleton className="h-24 w-full" />
-            ) : (relQuery.data?.results.length ?? 0) === 0 ? (
-              <EmptyState
-                title="No affiliated institutions linked"
-                description="Record affiliating universities, constituent institutes, or research consortium partnerships here."
+            ) : relQuery.error ? (
+              <ErrorState
+                message={
+                  relQuery.error instanceof LabOpsClientError
+                    ? relQuery.error.message
+                    : "Unable to load institutional relationships."
+                }
+                requestId={
+                  relQuery.error instanceof LabOpsClientError
+                    ? relQuery.error.requestId
+                    : undefined
+                }
+                onRetry={() => void relQuery.refetch()}
               />
+            ) : (relQuery.data?.results.length ?? 0) === 0 ? (
+              <div className="space-y-3">
+                <EmptyState
+                  title="No affiliated institutions linked"
+                  description="Record affiliating universities, constituent institutes, or research consortium partnerships here."
+                />
+                {relQuery.data?.count !== undefined &&
+                (relPage > 1 || relQuery.data.count > 0) ? (
+                  <ServerPagination
+                    page={relPage}
+                    pageSize={relPageSize}
+                    totalCount={relQuery.data.count}
+                    onPageChange={setRelPage}
+                    onPageSizeChange={(nextSize) => {
+                      setRelPageSize(nextSize);
+                      setRelPage(1);
+                    }}
+                  />
+                ) : null}
+              </div>
             ) : (
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Related Institution</TableHead>
-                    <TableHead>Type</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>Notes</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(relQuery.data?.results ?? []).map((rel) => (
-                    <TableRow key={rel.id}>
-                      <TableCell className="font-medium">
-                        {rel.related_institution_name}
-                      </TableCell>
-                      <TableCell className="font-mono text-[12px]">
-                        {rel.relationship_type}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="success">{rel.status}</Badge>
-                      </TableCell>
-                      <TableCell className="text-[var(--muted-foreground)]">
-                        {rel.notes || "—"}
-                      </TableCell>
+              <div className="space-y-3">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Related Institution</TableHead>
+                      <TableHead>Type</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Notes</TableHead>
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {(relQuery.data?.results ?? []).map((rel) => (
+                      <TableRow key={rel.id}>
+                        <TableCell className="font-medium">
+                          {rel.related_institution_name}
+                        </TableCell>
+                        <TableCell className="font-mono text-[12px]">
+                          {rel.relationship_type}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="success">{rel.status}</Badge>
+                        </TableCell>
+                        <TableCell className="text-[var(--muted-foreground)]">
+                          {rel.notes || "—"}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+                {relQuery.data?.count !== undefined ? (
+                  <ServerPagination
+                    page={relPage}
+                    pageSize={relPageSize}
+                    totalCount={relQuery.data.count}
+                    onPageChange={setRelPage}
+                    onPageSizeChange={(nextSize) => {
+                      setRelPageSize(nextSize);
+                      setRelPage(1);
+                    }}
+                  />
+                ) : null}
+              </div>
             )}
           </CardContent>
         </Card>
@@ -396,17 +459,27 @@ export default function OrganizationProfilePage() {
 
       <Dialog
         open={relOpen}
-        onClose={() => setRelOpen(false)}
+        onClose={() => {
+          setRelModalError(null);
+          setRelOpen(false);
+        }}
         title="Add Institutional Relationship"
         description="Creates metadata-only affiliation tracking without cross-tenant data access."
       >
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            setRelModalError(null);
             addRelMutation.mutate();
           }}
           className="space-y-4"
         >
+          {relModalError ? (
+            <ErrorState
+              message={relModalError.message}
+              requestId={relModalError.requestId}
+            />
+          ) : null}
           <div className="space-y-1.5">
             <label htmlFor="rel-name" className="block text-[13px] font-medium">
               Institution Name

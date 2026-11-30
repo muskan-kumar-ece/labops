@@ -5,6 +5,7 @@ import { Edit3, Network, Plus, Trash2 } from "lucide-react";
 import { FormEvent, useMemo, useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
+import { ServerPagination } from "@/components/shared/DataTable";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { Badge } from "@/components/ui/badge";
@@ -29,27 +30,39 @@ import { CampusRecord, DepartmentRecord, PaginatedResponse } from "@/lib/auth/ty
 export default function DepartmentsPage() {
   const { auth, can } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
+  const mfaSatisfied = !auth?.requires_mfa || auth?.mfa_verified;
   const canManage = can("organization.departments.manage");
   const queryClient = useQueryClient();
 
   const [filterCampusId, setFilterCampusId] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const campusesQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "campuses") : ["idle", "campuses"],
-    queryFn: () => apiFetch<PaginatedResponse<CampusRecord>>("/organization/campuses/"),
-    enabled: Boolean(tenantId),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "campuses", "dropdown")
+      : ["idle", "campuses"],
+    queryFn: () =>
+      apiFetch<PaginatedResponse<CampusRecord>>("/organization/campuses/?page_size=100"),
+    enabled: Boolean(tenantId && mfaSatisfied),
   });
 
   const departmentsQuery = useQuery({
     queryKey: tenantId
-      ? tenantQueryKey(tenantId, "departments", filterCampusId || "all")
+      ? tenantQueryKey(tenantId, "departments", filterCampusId || "all", page, pageSize)
       : ["idle", "departments"],
-    queryFn: () =>
-      apiFetch<PaginatedResponse<DepartmentRecord>>(
-        filterCampusId
-          ? `/organization/departments/?campus_id=${filterCampusId}`
-          : "/organization/departments/"
-      ),
-    enabled: Boolean(tenantId),
+    queryFn: () => {
+      const qs = new URLSearchParams({
+        page: String(page),
+        page_size: String(pageSize),
+      });
+      if (filterCampusId) {
+        qs.set("campus_id", filterCampusId);
+      }
+      return apiFetch<PaginatedResponse<DepartmentRecord>>(
+        `/organization/departments/?${qs.toString()}`
+      );
+    },
+    enabled: Boolean(tenantId && mfaSatisfied),
   });
 
   const campusById = useMemo(() => {
@@ -65,6 +78,7 @@ export default function DepartmentsPage() {
   const [campusId, setCampusId] = useState("");
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
+  const [modalError, setModalError] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(
     null
   );
@@ -74,6 +88,7 @@ export default function DepartmentsPage() {
     setCampusId(campusesQuery.data?.results[0]?.id ?? "");
     setName("");
     setCode("");
+    setModalError(null);
     setError(null);
     setModalOpen(true);
   }
@@ -83,6 +98,7 @@ export default function DepartmentsPage() {
     setCampusId(d.campus_id);
     setName(d.name);
     setCode(d.code);
+    setModalError(null);
     setError(null);
     setModalOpen(true);
   }
@@ -102,12 +118,18 @@ export default function DepartmentsPage() {
     },
     onSuccess: () => {
       setModalOpen(false);
+      setModalError(null);
       setError(null);
       void queryClient.invalidateQueries({
         queryKey: tenantQueryKey(tenantId, "departments"),
       });
     },
     onError: (err) => {
+      setModalError(
+        err instanceof LabOpsClientError
+          ? `${err.message} (request_id: ${err.requestId})`
+          : "Unable to save department."
+      );
       setError(
         err instanceof LabOpsClientError
           ? { message: err.message, requestId: err.requestId }
@@ -155,7 +177,10 @@ export default function DepartmentsPage() {
           <Select
             aria-label="Filter departments by campus"
             value={filterCampusId}
-            onChange={(e) => setFilterCampusId(e.target.value)}
+            onChange={(e) => {
+              setPage(1);
+              setFilterCampusId(e.target.value);
+            }}
             className="h-9 w-52 text-[13px]"
           >
             <option value="">All Visible Campuses</option>
@@ -201,67 +226,95 @@ export default function DepartmentsPage() {
           onRetry={() => void departmentsQuery.refetch()}
         />
       ) : (departmentsQuery.data?.results.length ?? 0) === 0 ? (
-        <EmptyState
-          title="No departments found"
-          description="Register a department under one of your active institutional campuses."
-          icon={<Network className="size-5" aria-hidden="true" />}
-        />
+        <div className="space-y-3">
+          <EmptyState
+            title="No departments found"
+            description="Register a department under one of your active institutional campuses."
+            icon={<Network className="size-5" aria-hidden="true" />}
+          />
+          {page > 1 && departmentsQuery.data?.count !== undefined ? (
+            <ServerPagination
+              page={page}
+              pageSize={pageSize}
+              totalCount={departmentsQuery.data.count}
+              onPageChange={setPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
+            />
+          ) : null}
+        </div>
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Department Name</TableHead>
-              <TableHead>Code</TableHead>
-              <TableHead>Campus</TableHead>
-              <TableHead>Status</TableHead>
-              {canManage ? <TableHead className="text-right">Actions</TableHead> : null}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(departmentsQuery.data?.results ?? []).map((dept) => {
-              const campus = campusById.get(dept.campus_id);
-              return (
-                <TableRow key={dept.id}>
-                  <TableCell className="font-medium">{dept.name}</TableCell>
-                  <TableCell className="font-mono text-[12px]">{dept.code}</TableCell>
-                  <TableCell className="text-[var(--muted-foreground)]">
-                    {campus ? `${campus.name} (${campus.code})` : dept.campus_id}
-                  </TableCell>
-                  <TableCell>
-                    <Badge variant={dept.status === "ACTIVE" ? "success" : "outline"}>
-                      {dept.status}
-                    </Badge>
-                  </TableCell>
-                  {canManage ? (
-                    <TableCell className="text-right">
-                      <div className="inline-flex items-center gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => openEdit(dept)}
-                        >
-                          <Edit3 className="size-3.5" aria-hidden="true" />
-                          <span>Edit</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={deleteMutation.isPending}
-                          onClick={() => deleteMutation.mutate(dept.id)}
-                        >
-                          <Trash2 className="size-3.5" aria-hidden="true" />
-                          <span>Delete</span>
-                        </Button>
-                      </div>
+        <>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Department Name</TableHead>
+                <TableHead>Code</TableHead>
+                <TableHead>Campus</TableHead>
+                <TableHead>Status</TableHead>
+                {canManage ? <TableHead className="text-right">Actions</TableHead> : null}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {(departmentsQuery.data?.results ?? []).map((dept) => {
+                const campus = campusById.get(dept.campus_id);
+                return (
+                  <TableRow key={dept.id}>
+                    <TableCell className="font-medium">{dept.name}</TableCell>
+                    <TableCell className="font-mono text-[12px]">{dept.code}</TableCell>
+                    <TableCell className="text-[var(--muted-foreground)]">
+                      {campus ? `${campus.name} (${campus.code})` : dept.campus_id}
                     </TableCell>
-                  ) : null}
-                </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
+                    <TableCell>
+                      <Badge variant={dept.status === "ACTIVE" ? "success" : "outline"}>
+                        {dept.status}
+                      </Badge>
+                    </TableCell>
+                    {canManage ? (
+                      <TableCell className="text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openEdit(dept)}
+                          >
+                            <Edit3 className="size-3.5" aria-hidden="true" />
+                            <span>Edit</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={deleteMutation.isPending}
+                            onClick={() => deleteMutation.mutate(dept.id)}
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                            <span>Delete</span>
+                          </Button>
+                        </div>
+                      </TableCell>
+                    ) : null}
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+          {departmentsQuery.data?.count !== undefined ? (
+            <ServerPagination
+              page={page}
+              pageSize={pageSize}
+              totalCount={departmentsQuery.data.count}
+              onPageChange={setPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
+            />
+          ) : null}
+        </>
       )}
 
       <Dialog
@@ -317,6 +370,12 @@ export default function DepartmentsPage() {
               className="font-mono uppercase"
             />
           </div>
+
+          {modalError ? (
+            <p role="alert" className="text-[12px] text-[var(--destructive)]">
+              {modalError}
+            </p>
+          ) : null}
 
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>

@@ -69,6 +69,8 @@ from apps.permissions.auth_services import (
 )
 from apps.permissions.evaluator import evaluate_membership_rbac
 from apps.permissions.serializers import (
+    AuthContextResponseSerializer,
+    AuthMeUpdateRequestSerializer,
     InvitationAcceptRequestSerializer,
     InvitationVerifyRequestSerializer,
     LoginRequestSerializer,
@@ -410,17 +412,58 @@ class LogoutAllView(APIView):
 
 
 class AuthMeView(APIView):
-    """Return active authenticated user, workspace, role & permission context."""
+    """Return or update active authenticated user & workspace context."""
 
     authentication_classes = [LabOpsCookieJWTAuthentication]
     permission_classes = [IsAuthenticated]
 
     @extend_schema(
-        responses={200: OpenApiResponse(description="Current auth context.")}
+        responses={
+            200: AuthContextResponseSerializer,
+            401: OpenApiResponse(description="Authentication required"),
+        }
     )
     def get(self, request: Request) -> Response:
         ctx = get_verified_request_context(request._request)
         assert ctx is not None and ctx.user is not None
+        payload = build_auth_context_payload(
+            user=ctx.user,
+            session=ctx.session,
+            membership=ctx.membership,
+            tenant_id=ctx.tenant_id,
+        )
+        return Response(payload, status=200)
+
+    @extend_schema(
+        request=AuthMeUpdateRequestSerializer,
+        responses={
+            200: AuthContextResponseSerializer,
+            400: OpenApiResponse(description="Invalid profile update fields"),
+            401: OpenApiResponse(description="Authentication required"),
+        },
+    )
+    def patch(self, request: Request) -> Response:
+        serializer = AuthMeUpdateRequestSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        ctx = get_verified_request_context(request._request)
+        assert ctx is not None and ctx.user is not None
+        updates: dict[str, Any] = {}
+        data = serializer.validated_data
+        if "full_name" in data:
+            clean_name = str(data["full_name"] or "").strip()
+            if not clean_name:
+                raise ValidationDomainError("full_name cannot be blank.")
+            updates["full_name"] = clean_name[:150]
+        if "phone" in data:
+            raw_phone = data["phone"]
+            updates["phone"] = (
+                str(raw_phone).strip()[:24] if raw_phone is not None else ""
+            )
+        if updates:
+            updates["updated_at"] = timezone.now()
+            User.objects.filter(id=ctx.user.id).update(**updates)
+            for k, v in updates.items():
+                setattr(ctx.user, k, v)
         payload = build_auth_context_payload(
             user=ctx.user,
             session=ctx.session,

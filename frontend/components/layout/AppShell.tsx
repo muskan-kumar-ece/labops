@@ -1,7 +1,10 @@
 "use client";
 
 import {
+  Bell,
   Building2,
+  CreditCard,
+  Download,
   FileSearch,
   KeyRound,
   LayoutDashboard,
@@ -16,6 +19,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ReactNode, useState } from "react";
 
+import { NotificationBell } from "@/components/layout/NotificationBell";
+import { SubscriptionBanner } from "@/components/layout/SubscriptionBanner";
 import { WorkspaceSwitcher } from "@/components/layout/WorkspaceSwitcher";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -79,6 +84,24 @@ export function AppShell({ children }: { children: ReactNode }) {
       visible: can("organization.audit.view"),
     },
     {
+      href: "/organization/exports",
+      label: "Data Exports",
+      icon: Download,
+      visible: can("organization.exports.manage"),
+    },
+    {
+      href: "/billing",
+      label: "Billing & Plan",
+      icon: CreditCard,
+      visible: canAny("billing.subscription.view", "billing.subscription.manage"),
+    },
+    {
+      href: "/notifications",
+      label: "Notifications",
+      icon: Bell,
+      visible: true,
+    },
+    {
       href: "/settings",
       label: "Security & Sessions",
       icon: KeyRound,
@@ -97,6 +120,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Link
             key={item.href}
             href={item.href}
+            aria-current={active ? "page" : undefined}
             onClick={onNavigate}
             className={cn(
               "flex h-9 items-center gap-2.5 rounded-[var(--radius-md)] px-3 text-[13px] font-medium transition-colors",
@@ -184,10 +208,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
+            <NotificationBell />
             {auth && auth.requires_mfa && !auth.mfa_verified ? (
               <Link
                 href={auth.user.mfa_enabled ? "/mfa" : "/mfa?enroll=1"}
-                className="inline-flex h-8 items-center rounded-[var(--radius-md)] bg-[var(--warning)] px-3 text-[12px] font-semibold text-white"
+                className="inline-flex h-8 items-center rounded-[var(--radius-md)] bg-[var(--warning-solid)] px-3 text-[12px] font-semibold text-white"
               >
                 {auth.user.mfa_enabled ? "Verify MFA Session" : "Complete MFA Setup"}
               </Link>
@@ -217,7 +242,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </p>
                 <p className="mt-0.5 text-[var(--muted-foreground)]">
                   Your administrative role requires TOTP authenticator verification before
-                  editing organization governance settings.
+                  accessing institutional governance or commercial pages.
                 </p>
               </div>
               <Link
@@ -227,8 +252,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                 {auth.user.mfa_enabled ? "Verify MFA Now" : "Enroll TOTP Now"}
               </Link>
             </div>
-          ) : null}
-          {children}
+          ) : (
+            <>
+              <SubscriptionBanner />
+              {children}
+            </>
+          )}
         </main>
       </div>
     </div>

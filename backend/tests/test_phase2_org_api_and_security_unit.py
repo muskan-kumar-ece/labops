@@ -387,6 +387,7 @@ def test_org_services_validation_and_lifecycle_offline() -> None:
         # 2. create/update/delete campus
         with (
             patch("apps.organizations.org_services.transaction.atomic", _noop_cm),
+            patch("apps.organizations.org_services.assert_entitlement_quota"),
             patch("apps.organizations.org_services.Campus.objects.filter") as m_cf,
             patch("apps.organizations.org_services.Campus.objects.create") as m_cc,
             patch("apps.organizations.org_services.AuditService.log_tenant_event"),
@@ -552,6 +553,8 @@ def test_org_services_validation_and_lifecycle_offline() -> None:
         # 5. create_invitation & revoke_invitation
         with (
             patch("apps.organizations.org_services.transaction.atomic", _noop_cm),
+            patch("apps.organizations.org_services.assert_entitlement_quota"),
+            patch("apps.organizations.org_services.OutboxService.publish"),
             patch("apps.organizations.org_services.Membership.objects.filter") as m_im,
             patch("apps.organizations.org_services.Invitation.objects.filter") as m_if,
             patch("apps.organizations.org_services.Invitation.objects.create") as m_ic,
@@ -734,6 +737,10 @@ def test_org_http_views_rbac_scope_idor_escalation_and_validation_offline() -> N
         patch("apps.organizations.auth.Tenant.objects.filter") as m_mw_t,
         patch("apps.organizations.auth.Membership.objects.filter") as m_mw_m,
         patch("apps.permissions.org_views.tenant_context", _noop_cm),
+        patch(
+            "apps.permissions.org_views.resolve_subscription_state",
+            return_value=None,
+        ),
         patch(
             "apps.permissions.evaluator.evaluate_membership_rbac",
             return_value=admin_rbac,
@@ -1099,6 +1106,10 @@ def test_org_tenant_owner_happy_paths_and_conflicts_offline() -> None:
         patch("apps.organizations.auth.Tenant.objects.filter") as m_t,
         patch("apps.organizations.auth.Membership.objects.filter") as m_m,
         patch("apps.permissions.org_views.tenant_context", _noop_cm),
+        patch(
+            "apps.permissions.org_views.resolve_subscription_state",
+            return_value=None,
+        ),
         patch(
             "apps.permissions.evaluator.evaluate_membership_rbac",
             return_value=owner_rbac,
@@ -1613,6 +1624,7 @@ def test_org_tenant_owner_happy_paths_and_conflicts_offline() -> None:
     with (
         patch("apps.organizations.org_services.active_tenant_id", return_value=tid),
         patch("apps.organizations.org_services.transaction.atomic", _noop_cm),
+        patch("apps.organizations.org_services.assert_entitlement_quota"),
     ):
         # org_services duplicate / reference conflict paths
         with patch("apps.organizations.org_services.Campus.objects.filter") as m_cf_dup:

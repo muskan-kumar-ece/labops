@@ -317,3 +317,89 @@ def test_phase2_migrations_sql_grants_snapshot_and_rls_unseed() -> None:
         "DROP POLICY IF EXISTS _tmp_migrator_unseed_mp ON membership_permissions;",
         "DROP POLICY IF EXISTS _tmp_migrator_unseed_rp ON role_permissions;",
     ]
+
+
+def test_phase3_migrations_sql_grammar_rls_and_privilege_hardening() -> None:
+    """Offline SQL/DDL check across Phase-3 + permissions/0006 migrations."""
+    loader = MigrationLoader(connection=None, load=False)
+    loader.load_disk()
+    loader.build_graph()
+    for app_label in (
+        "outbox",
+        "documents",
+        "subscriptions",
+        "billing",
+        "notifications",
+        "reports",
+        "permissions",
+    ):
+        leaves = loader.graph.leaf_nodes(app_label)
+        assert len(leaves) == 1, f"{app_label} leaf mismatch: {leaves}"
+
+    # Verify permissions/0006 grants & trigger
+    perm6_sql = _collect_sql(
+        "apps.permissions.migrations.0006_platform_user_permissions", reverse=False
+    )
+    perm6_rev = _collect_sql(
+        "apps.permissions.migrations.0006_platform_user_permissions", reverse=True
+    )
+    assert "GRANT SELECT ON permissions TO labops_platform_admin;" in perm6_sql
+    assert "REVOKE ALL ON platform_user_permissions FROM labops_app;" in perm6_sql
+    assert "prevent_non_platform_in_platform_user_rbac" in perm6_sql
+    assert "REVOKE SELECT ON permissions FROM labops_platform_admin;" in perm6_rev
+
+    # Verify billing/0002 PG policy split, REVOKE DELETE & invoice sequence
+    bill2_sql = _collect_sql(
+        "apps.billing.migrations.0002_billing_constraints_rls_and_triggers",
+        reverse=False,
+    )
+    assert "FOR SELECT, INSERT" not in bill2_sql
+    assert "AS PERMISSIVE FOR SELECT TO labops_app" in bill2_sql
+    assert "AS PERMISSIVE FOR INSERT TO labops_app" in bill2_sql
+    assert "AS PERMISSIVE FOR UPDATE TO labops_app" in bill2_sql
+    assert "REVOKE DELETE ON support_tickets FROM labops_app;" in bill2_sql
+    assert "CREATE SEQUENCE IF NOT EXISTS seq_billing_invoice_number" in bill2_sql
+    assert "GRANT USAGE, SELECT ON SEQUENCE seq_billing_invoice_number" in bill2_sql
+    assert "IF NEW.status NOT IN ('DRAFT', 'ISSUED', 'VOID')" in bill2_sql
+    assert "ELSIF OLD.status IN ('PAID', 'VOID')" in bill2_sql
+
+    # Verify outbox/0002 claim_outbox_batch() least privilege & consumer tenant match
+    outbox2_sql = _collect_sql(
+        "apps.outbox.migrations.0002_outbox_constraints_rls_and_claim_fn",
+        reverse=False,
+    )
+    assert (
+        "REVOKE ALL ON FUNCTION claim_outbox_batch(INTEGER) FROM PUBLIC;" in outbox2_sql
+    )
+    assert (
+        "REVOKE EXECUTE ON FUNCTION claim_outbox_batch(INTEGER) FROM labops_app;"
+        in outbox2_sql
+    )
+    assert (
+        "GRANT EXECUTE ON FUNCTION claim_outbox_batch(INTEGER) "
+        "TO labops_platform_admin;" in outbox2_sql
+    )
+    assert "DEAD_LETTER" in outbox2_sql
+    assert "guard_outbox_consumer_tenant_match" in outbox2_sql
+
+    # Verify Phase-3 FORCE RLS helpers across documents, subscriptions, notifications
+    for mod_path, expected in (
+        (
+            "apps.documents.migrations.0002_file_records_constraints_and_rls",
+            "FORCE ROW LEVEL SECURITY",
+        ),
+        (
+            "apps.subscriptions.migrations.0002_subscriptions_constraints_and_rls",
+            "REVOKE INSERT, UPDATE, DELETE ON subscriptions FROM labops_app;",
+        ),
+        (
+            "apps.notifications.migrations.0002_notifications_constraints_and_rls",
+            "FORCE ROW LEVEL SECURITY",
+        ),
+        (
+            "apps.reports.migrations.0002_reports_constraints_and_rls",
+            "FORCE ROW LEVEL SECURITY",
+        ),
+    ):
+        sql = _collect_sql(mod_path, reverse=False)
+        assert expected in sql

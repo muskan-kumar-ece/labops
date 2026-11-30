@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Model, Q, QuerySet
 from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
 from rest_framework.views import APIView
 
-from apps.accounts.models import UserStatus
+from apps.accounts.models import User, UserStatus
 from apps.core.exceptions import LabOpsAPIError, PermissionDeniedDomainError
 from apps.core.middleware import (
     VerifiedRequestTenantContext,
@@ -25,9 +27,12 @@ from apps.permissions.models import (
     MembershipPermission,
     MembershipRole,
     Permission,
+    PermissionNamespace,
     PermissionOverrideEffect,
+    PlatformUserPermission,
     Role,
 )
+from config.db_routers import platform_admin_db_context
 
 logger = logging.getLogger("labops.rbac")
 
@@ -346,6 +351,122 @@ class PlatformAdminMFARequired(BasePermission):
                 details={"mfa_enrollment_required": not bool(ctx.user.mfa_enabled)},
             )
         return True
+
+
+def seed_platform_user_permissions(
+    *,
+    user_id: uuid.UUID,
+    permission_codes: Iterable[str] | None = None,
+    granted_by_user_id: uuid.UUID | None = None,
+    reason: str = "Bootstrap platform admin operator",
+) -> list[PlatformUserPermission]:
+    """Assign explicit platform.* permissions (None seeds full canonical set)."""
+    qs = Permission.objects.filter(
+        is_platform_only=True,
+        module_namespace=PermissionNamespace.PLATFORM,
+    )
+    if permission_codes is not None:
+        requested = {
+            str(code).strip() for code in permission_codes if str(code).strip()
+        }
+        if not requested:
+            return []
+        perms = list(qs.filter(code__in=requested))
+        found_codes = {p.code for p in perms}
+        missing = sorted(requested - found_codes)
+        if missing:
+            raise PermissionDeniedDomainError(
+                f"Unknown or non-platform permissions: {', '.join(missing)}."
+            )
+    else:
+        perms = list(qs)
+        if not perms:
+            return []
+
+    created: list[PlatformUserPermission] = []
+    with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+        for perm in perms:
+            grant, _ = PlatformUserPermission.objects.get_or_create(
+                user_id=user_id,
+                permission=perm,
+                defaults={
+                    "granted_by_user_id": granted_by_user_id,
+                    "reason": reason[:500],
+                },
+            )
+            created.append(grant)
+    return created
+
+
+def evaluate_platform_rbac(user: Any) -> frozenset[str]:
+    """Fail-closed evaluation of explicit platform.* Control Plane grants (C06)."""
+    if user is None or getattr(user, "status", None) != UserStatus.ACTIVE:
+        return frozenset()
+    if not bool(getattr(user, "is_platform_admin", False)):
+        return frozenset()
+    uid = getattr(user, "id", None)
+    if uid is None:
+        return frozenset()
+    with platform_admin_db_context():
+        codes = PlatformUserPermission.objects.filter(
+            user_id=uid,
+            permission__is_platform_only=True,
+            permission__module_namespace=PermissionNamespace.PLATFORM,
+        ).values_list("permission__code", flat=True)
+        return frozenset(str(code) for code in codes)
+
+
+def assert_platform_permission(
+    *, actor_user_id: uuid.UUID, permission_code: str
+) -> None:
+    """Service-layer fail-closed enforcement of granular platform.* privileges."""
+    with platform_admin_db_context():
+        actor = User.objects.using("platform_admin").filter(id=actor_user_id).first()
+        if (
+            actor is None
+            or actor.status != UserStatus.ACTIVE
+            or not bool(actor.is_platform_admin)
+        ):
+            raise PermissionDeniedDomainError(
+                "Platform Control Plane privileges are required."
+            )
+        granted = evaluate_platform_rbac(actor)
+    if permission_code not in granted:
+        raise PermissionDeniedDomainError(
+            f"Missing required platform permission '{permission_code}'."
+        )
+
+
+def require_platform_permissions(
+    *,
+    read: tuple[str, ...] = (),
+    write: tuple[str, ...] = (),
+    resolver: Callable[[Request], tuple[str, ...]] | None = None,
+) -> type[BasePermission]:
+    """Return DRF permission class enforcing MFA + granular platform.* RBAC."""
+
+    class _DynamicPlatformRBACPermission(PlatformAdminMFARequired):
+        def has_permission(self, request: Request, view: APIView) -> bool:
+            if not super().has_permission(request, view):
+                return False
+            ctx = _get_verified_ctx(request)
+            assert ctx is not None and ctx.user is not None
+            granted = evaluate_platform_rbac(ctx.user)
+            request.labops_platform_permissions = granted  # type: ignore[attr-defined]
+            required = (
+                resolver(request)
+                if resolver is not None
+                else (read if request.method in {"GET", "HEAD", "OPTIONS"} else write)
+            )
+            if not required:
+                return bool(granted)
+            if any(code in granted for code in required):
+                return True
+            raise PermissionDeniedDomainError(
+                "You do not hold the required platform permission for this action."
+            )
+
+    return _DynamicPlatformRBACPermission
 
 
 def get_assignable_permissions(*, include_proposed: bool | None = None) -> Any:

@@ -554,6 +554,7 @@ def test_platform_control_plane_services_and_views_offline() -> None:
         patch("apps.platform_admin.services.platform_admin_db_context", _noop_cm),
         patch("apps.platform_admin.services.tenant_context", _noop_cm),
         patch("apps.platform_admin.services.transaction.atomic", _noop_cm),
+        patch("apps.platform_admin.services.assert_platform_permission"),
         patch("apps.platform_admin.services.Tenant.objects.filter") as m_tf,
         patch(
             "apps.platform_admin.services.Tenant.objects.create",
@@ -576,6 +577,8 @@ def test_platform_control_plane_services_and_views_offline() -> None:
         ),
         patch("apps.platform_admin.services.AuditService.log_platform_event"),
         patch("apps.platform_admin.services.AuditService.log_tenant_event"),
+        patch("apps.platform_admin.services.provision_subscription_for_tenant"),
+        patch("apps.platform_admin.services.OutboxService.publish"),
     ):
         m_tf.return_value.exists.return_value = False
         onb_res = onboard_tenant(
@@ -595,6 +598,9 @@ def test_platform_control_plane_services_and_views_offline() -> None:
     with (
         patch("apps.platform_admin.services.platform_admin_db_context", _noop_cm),
         patch("apps.platform_admin.services.transaction.atomic", _noop_cm),
+        patch("apps.platform_admin.services.transaction.on_commit"),
+        patch("apps.platform_admin.services.assert_platform_permission"),
+        patch("apps.platform_admin.services.invalidate_subscription_cache"),
         patch("apps.platform_admin.services.Tenant.objects.select_for_update") as m_ts,
         patch("apps.platform_admin.services.UserSession.objects.filter") as m_usf,
         patch("apps.platform_admin.services.AuditService.log_platform_event"),
@@ -632,6 +638,8 @@ def test_platform_control_plane_services_and_views_offline() -> None:
     with (
         patch("apps.platform_admin.services.platform_admin_db_context", _noop_cm),
         patch("apps.platform_admin.services.transaction.atomic", _noop_cm),
+        patch("apps.platform_admin.services.transaction.on_commit"),
+        patch("apps.platform_admin.services.assert_platform_permission"),
         patch("apps.platform_admin.services.User.objects.using") as m_u_using,
         patch("apps.platform_admin.services.UserSession.objects.filter") as m_usf2,
         patch("apps.platform_admin.services.AuditService.log_platform_event"),
@@ -684,6 +692,17 @@ def test_platform_control_plane_services_and_views_offline() -> None:
 
     with (
         patch("apps.organizations.auth.UserSession.objects.select_related") as m_mw_us,
+        patch(
+            "apps.permissions.evaluator.evaluate_platform_rbac",
+            return_value=frozenset(
+                {
+                    "platform.tenants.manage",
+                    "platform.subscriptions.manage",
+                    "platform.billing.verify",
+                    "platform.audit.view",
+                }
+            ),
+        ),
         patch("apps.platform_admin.views.platform_admin_db_context", _noop_cm),
         patch("apps.platform_admin.views.tenant_context", _noop_cm),
     ):
@@ -790,6 +809,7 @@ def test_platform_control_plane_services_and_views_offline() -> None:
         patch("apps.platform_admin.services.platform_admin_db_context", _noop_cm),
         patch("apps.platform_admin.services.tenant_context", _noop_cm),
         patch("apps.platform_admin.services.transaction.atomic", _noop_cm),
+        patch("apps.platform_admin.services.assert_platform_permission"),
         patch("apps.platform_admin.services.Tenant.objects.filter") as m_dup_t,
     ):
         m_dup_t.return_value.exists.return_value = True
@@ -812,6 +832,7 @@ def test_platform_control_plane_services_and_views_offline() -> None:
         patch("apps.platform_admin.services.platform_admin_db_context", _noop_cm),
         patch("apps.platform_admin.services.tenant_context", _noop_cm),
         patch("apps.platform_admin.services.transaction.atomic", _noop_cm),
+        patch("apps.platform_admin.services.assert_platform_permission"),
         patch("apps.platform_admin.services.Tenant.objects.filter") as m_tf_comp,
         patch(
             "apps.platform_admin.services.Tenant.objects.create",
@@ -841,6 +862,8 @@ def test_platform_control_plane_services_and_views_offline() -> None:
     with (
         patch("apps.platform_admin.services.platform_admin_db_context", _noop_cm),
         patch("apps.platform_admin.services.transaction.atomic", _noop_cm),
+        patch("apps.platform_admin.services.transaction.on_commit"),
+        patch("apps.platform_admin.services.assert_platform_permission"),
         patch("apps.platform_admin.services.User.objects.using") as m_miss_u,
     ):
         m_miss_u.return_value.select_for_update.return_value.filter.return_value = (

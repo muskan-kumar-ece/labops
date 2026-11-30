@@ -26,8 +26,10 @@
   --success: #15803d;
   --success-subtle: #dcfce7;
   --warning: #b45309;
+  --warning-solid: #b45309;
   --warning-subtle: #fef3c7;
   --destructive: #b91c1c;
+  --destructive-solid: #b91c1c;
   --destructive-subtle: #fee2e2;
   --info: #0369a1;
   --info-subtle: #e0f2fe;
@@ -66,8 +68,10 @@
   --success: #4ade80;
   --success-subtle: #052e16;
   --warning: #fbbf24;
+  --warning-solid: #b45309;
   --warning-subtle: #451a03;
   --destructive: #f87171;
+  --destructive-solid: #b91c1c;
   --destructive-subtle: #450a0a;
   --info: #38bdf8;
   --info-subtle: #082f49;

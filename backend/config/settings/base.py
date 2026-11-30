@@ -264,6 +264,43 @@ CELERY_TASK_QUEUES = {
     },
     "scheduled": {"exchange": "scheduled", "routing_key": "scheduled"},
 }
+CELERY_TASK_ROUTES = {
+    "outbox.*": {"queue": "outbox"},
+    "notifications.*": {"queue": "notifications"},
+    "documents.cleanup_stale_pending_uploads": {"queue": "scheduled"},
+    "documents.*": {"queue": "imports_exports"},
+    "reports.cleanup_expired_exports": {"queue": "scheduled"},
+    "reports.*": {"queue": "imports_exports"},
+    "subscriptions.*": {"queue": "scheduled"},
+    "billing.*": {"queue": "scheduled"},
+}
+CELERY_BEAT_SCHEDULE = {
+    "outbox-fallback-sweep": {
+        "task": "outbox.sweep_outbox_events",
+        "schedule": 10.0,
+        "options": {"queue": "outbox"},
+    },
+    "documents-stale-upload-cleanup": {
+        "task": "documents.cleanup_stale_pending_uploads",
+        "schedule": 86400.0,
+        "options": {"queue": "scheduled"},
+    },
+    "subscriptions-daily-sweep": {
+        "task": "subscriptions.run_daily_subscription_sweep",
+        "schedule": 86400.0,
+        "options": {"queue": "scheduled"},
+    },
+    "reports-expired-export-cleanup": {
+        "task": "reports.cleanup_expired_exports",
+        "schedule": 86400.0,
+        "options": {"queue": "scheduled"},
+    },
+    "billing-expired-idempotency-cleanup": {
+        "task": "billing.cleanup_expired_idempotency_records",
+        "schedule": 3600.0,
+        "options": {"queue": "scheduled"},
+    },
+}
 
 # Private S3-Compatible Storage (Cloudflare R2 / AWS S3 / local MinIO) & AV Flags
 _RAW_S3_REGION = (os.environ.get("S3_REGION") or "").strip()
@@ -340,6 +377,35 @@ SPECTACULAR_SETTINGS = {
             "apps.organizations.models.InstitutionRelationshipStatus.choices"
         ),
         "ScopeLevelEnum": "apps.organizations.models.ScopeLevel.choices",
+        "SubscriptionStatusEnum": (
+            "apps.subscriptions.models.SubscriptionStatus.choices"
+        ),
+        "RenewalStatusEnum": "apps.subscriptions.models.RenewalStatus.choices",
+        "BillingIntervalEnum": "apps.subscriptions.models.BillingInterval.choices",
+        "InvoiceStatusEnum": "apps.billing.models.InvoiceStatus.choices",
+        "PaymentMethodEnum": "apps.billing.models.PaymentMethod.choices",
+        "PaymentVerificationStatusEnum": (
+            "apps.billing.models.PaymentVerificationStatus.choices"
+        ),
+        "SupportTicketStatusEnum": "apps.billing.models.SupportTicketStatus.choices",
+        "SupportTicketPriorityEnum": (
+            "apps.billing.models.SupportTicketPriority.choices"
+        ),
+        "FileUploadStatusEnum": "apps.documents.models.FileUploadStatus.choices",
+        "FileScanStatusEnum": "apps.documents.models.FileScanStatus.choices",
+        "DocumentModuleEnum": "apps.documents.models.DocumentModule.choices",
+        "NotificationChannelEnum": (
+            "apps.notifications.models.NotificationChannel.choices"
+        ),
+        "NotificationCategoryEnum": (
+            "apps.notifications.models.NotificationCategory.choices"
+        ),
+        "NotificationDeliveryStatusEnum": (
+            "apps.notifications.models.NotificationDeliveryStatus.choices"
+        ),
+        "ExportTypeEnum": "apps.reports.models.ExportType.choices",
+        "ExportFormatEnum": "apps.reports.models.ExportFormat.choices",
+        "ExportJobStatusEnum": "apps.reports.models.ExportJobStatus.choices",
     },
 }
 

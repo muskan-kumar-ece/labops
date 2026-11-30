@@ -40,6 +40,7 @@ from apps.core.exceptions import (
     ValidationDomainError,
 )
 from apps.core.models import generate_uuid7
+from apps.core.quotas import assert_entitlement_quota, resolve_subscription_state
 from apps.core.tenancy import coerce_uuid, tenant_context
 from apps.organizations.models import (
     Invitation,
@@ -50,7 +51,10 @@ from apps.organizations.models import (
     Tenant,
     TenantStatus,
 )
-from apps.permissions.evaluator import evaluate_membership_rbac
+from apps.permissions.evaluator import (
+    evaluate_membership_rbac,
+    evaluate_platform_rbac,
+)
 from apps.permissions.models import MembershipPermission, MembershipRole, Role
 
 logger = logging.getLogger("labops.auth")
@@ -216,6 +220,22 @@ def build_auth_context_payload(
         roles = list(rbac.roles)
         permissions = sorted(rbac.permissions)
         requires_mfa = requires_mfa or rbac.requires_mfa
+    platform_permissions = (
+        sorted(evaluate_platform_rbac(user))
+        if bool(getattr(user, "is_platform_admin", False))
+        else []
+    )
+    subscription_payload: dict[str, Any] | None = None
+    if tenant_id is not None and membership is not None:
+        sub_state = resolve_subscription_state(tenant_id=tenant_id)
+        if sub_state is not None:
+            subscription_payload = {
+                "status": sub_state.status,
+                "is_write_restricted": sub_state.is_write_restricted,
+                "grace_period_days": sub_state.grace_period_days,
+                "expires_at": sub_state.expires_at,
+                "grace_ends_at": sub_state.grace_ends_at,
+            }
 
     return {
         "user": {
@@ -229,8 +249,10 @@ def build_auth_context_payload(
         },
         "active_tenant": active_tenant_payload,
         "membership": membership_payload,
+        "subscription": subscription_payload,
         "roles": roles,
         "permissions": permissions,
+        "platform_permissions": platform_permissions,
         "requires_mfa": requires_mfa,
         "mfa_verified": bool(session and session.mfa_verified_at is not None),
         "session_id": str(session.id) if session else None,
@@ -915,6 +937,14 @@ def accept_invitation_and_login(
             key=lambda r: _SCOPE_RANK.get(r.default_scope, 0),
         ).default_scope
 
+        is_bootstrap_owner_invite = inv.invited_by_membership_id is None
+        assert_entitlement_quota(
+            tenant_id=tenant_id,
+            entitlement_key="max_staff_users",
+            requested_delta=0,
+            lock_for_update=True,
+            allow_write_restricted=is_bootstrap_owner_invite,
+        )
         membership = Membership.objects.filter(
             tenant_id=tenant_id, user_id=user.id
         ).first()
@@ -970,6 +1000,15 @@ def accept_invitation_and_login(
         inv.status = InvitationStatus.ACCEPTED
         inv.accepted_at = now
         inv.save(update_fields=["status", "accepted_at"])
+
+        assert_entitlement_quota(
+            tenant_id=tenant_id,
+            entitlement_key="max_staff_users",
+            requested_delta=0,
+            lock_for_update=True,
+            verify_within_limit=True,
+            allow_write_restricted=is_bootstrap_owner_invite,
+        )
 
         AuditService.log_tenant_event(
             tenant_id=tenant_id,

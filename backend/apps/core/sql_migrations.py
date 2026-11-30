@@ -44,34 +44,78 @@ def composite_fk_runsql(
     )
 
 
+_VALID_RLS_ACTIONS = frozenset({"ALL", "SELECT", "INSERT", "UPDATE", "DELETE"})
+
+
+def _normalize_rls_actions(for_actions: str | tuple[str, ...] | list[str]) -> list[str]:
+    if isinstance(for_actions, str):
+        raw = [part.strip().upper() for part in for_actions.split(",") if part.strip()]
+    else:
+        raw = [str(part).strip().upper() for part in for_actions if str(part).strip()]
+    if not raw:
+        raise ValueError("tier3_rls_runsql() requires at least one SQL policy action.")
+    deduped: list[str] = []
+    for action in raw:
+        if action not in _VALID_RLS_ACTIONS:
+            raise ValueError(f"Unsupported RLS policy action '{action}'.")
+        if action not in deduped:
+            deduped.append(action)
+    if "ALL" in deduped and len(deduped) > 1:
+        return ["ALL"]
+    return deduped
+
+
+def _rls_action_clause(action: str) -> str:
+    if action in {"ALL", "UPDATE"}:
+        return "USING (true) WITH CHECK (true)"
+    if action == "INSERT":
+        return "WITH CHECK (true)"
+    return "USING (true)"
+
+
 def tier3_rls_runsql(
     table_name: str,
     *,
-    for_actions: str = "ALL",
+    for_actions: str | tuple[str, ...] | list[str] = "ALL",
     allow_migrator_select: bool = False,
 ) -> migrations.RunSQL:
     """Enable FORCE RLS + PERMISSIVE base + AS RESTRICTIVE tenant_isolation_policy."""
+    actions = _normalize_rls_actions(for_actions)
     forward_parts = [
         f"ALTER TABLE {table_name} ENABLE ROW LEVEL SECURITY;",
         f"ALTER TABLE {table_name} FORCE ROW LEVEL SECURITY;",
-        (
-            f"CREATE POLICY app_role_base_access ON {table_name} "
-            f"AS PERMISSIVE FOR {for_actions} TO labops_app "
-            f"USING (true)"
-            + (" WITH CHECK (true);" if for_actions in {"ALL", "INSERT"} else ";")
-        ),
-        (
-            f"CREATE POLICY tenant_isolation_policy ON {table_name} "
-            f"AS RESTRICTIVE FOR ALL TO labops_app "
-            "USING (tenant_id = NULLIF("
-            "current_setting('app.current_tenant_id', true), '')::uuid) "
-            "WITH CHECK (tenant_id = NULLIF("
-            "current_setting('app.current_tenant_id', true), '')::uuid);"
-        ),
     ]
+    policy_names: list[str] = []
+    if len(actions) == 1:
+        act = actions[0]
+        policy_names.append("app_role_base_access")
+        forward_parts.append(
+            f"CREATE POLICY app_role_base_access ON {table_name} "
+            f"AS PERMISSIVE FOR {act} TO labops_app {_rls_action_clause(act)};"
+        )
+    else:
+        for act in actions:
+            pname = f"app_role_base_{act.lower()}"
+            policy_names.append(pname)
+            forward_parts.append(
+                f"CREATE POLICY {pname} ON {table_name} "
+                f"AS PERMISSIVE FOR {act} TO labops_app {_rls_action_clause(act)};"
+            )
+
+    forward_parts.append(
+        f"CREATE POLICY tenant_isolation_policy ON {table_name} "
+        "AS RESTRICTIVE FOR ALL TO labops_app "
+        "USING (tenant_id = NULLIF("
+        "current_setting('app.current_tenant_id', true), '')::uuid) "
+        "WITH CHECK (tenant_id = NULLIF("
+        "current_setting('app.current_tenant_id', true), '')::uuid);"
+    )
     reverse_parts = [
         f"DROP POLICY IF EXISTS tenant_isolation_policy ON {table_name};",
-        f"DROP POLICY IF EXISTS app_role_base_access ON {table_name};",
+        *(
+            f"DROP POLICY IF EXISTS {pname} ON {table_name};"
+            for pname in reversed(policy_names)
+        ),
     ]
     if allow_migrator_select:
         forward_parts.append(

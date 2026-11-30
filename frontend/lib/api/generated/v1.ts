@@ -81,7 +81,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Revoke current server session and clear HttpOnly auth cookies. */
+        /** @description Revoke current server session (via access or refresh cookie) & clear cookies. */
         post: operations["api_v1_auth_logout_create"];
         delete?: never;
         options?: never;
@@ -113,14 +113,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Return active authenticated user, workspace, role & permission context. */
+        /** @description Return or update active authenticated user & workspace context. */
         get: operations["api_v1_auth_me_retrieve"];
         put?: never;
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /** @description Return or update active authenticated user & workspace context. */
+        patch: operations["api_v1_auth_me_partial_update"];
         trace?: never;
     };
     "/api/v1/auth/memberships/": {
@@ -276,6 +277,195 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/billing/invoices/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List tenant annual billing invoices & payment proofs (exempt from lockouts). */
+        get: operations["api_v1_billing_invoices_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/invoices/{invoice_id}/payments/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Submit manual NEFT/RTGS/IMPS/Cheque UTR settlement proof for verification. */
+        post: operations["api_v1_billing_invoices_payments_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/subscription/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description View active/expired subscription, all 3 bundled modules, & quota usage. */
+        get: operations["api_v1_billing_subscription_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/support-tickets/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or create tenant support tickets (open during subscription lockouts). */
+        get: operations["api_v1_billing_support_tickets_list"];
+        put?: never;
+        /** @description List or create tenant support tickets (open during subscription lockouts). */
+        post: operations["api_v1_billing_support_tickets_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{file_id}/confirm/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Confirm completed S3 PUT via server-side size, magic-byte, and AV checks. */
+        post: operations["api_v1_documents_confirm_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/{file_id}/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Return short-lived (60-300s) attachment download URL for clean documents. */
+        get: operations["api_v1_documents_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/documents/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Initiate two-step presigned S3 upload for authenticated workspace members. */
+        post: operations["api_v1_documents_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List current member's notifications with total unread_count. */
+        get: operations["api_v1_notifications_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/{notification_id}/read/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Mark one notification belonging to current member as read. */
+        post: operations["api_v1_notifications_read_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/preferences/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Get or update member notification preferences across 10 categories. */
+        get: operations["api_v1_notifications_preferences_retrieve"];
+        /** @description Get or update member notification preferences across 10 categories. */
+        put: operations["api_v1_notifications_preferences_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notifications/read-all/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Mark all unread notifications for current member as read. */
+        post: operations["api_v1_notifications_read_all_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organization/audit-logs/": {
         parameters: {
             query?: never;
@@ -365,6 +555,41 @@ export interface paths {
         head?: never;
         /** @description Retrieve, update, or delete an unused department. */
         patch: operations["api_v1_organization_departments_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/organization/exports/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List data_exports or queue an async CSV/PDF/ZIP archive (202 Accepted). */
+        get: operations["api_v1_organization_exports_list"];
+        put?: never;
+        /** @description List data_exports or queue an async CSV/PDF/ZIP archive (202 Accepted). */
+        post: operations["api_v1_organization_exports_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organization/exports/{export_id}/download/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue short-lived signed attachment download URL for completed exports. */
+        get: operations["api_v1_organization_exports_download_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/organization/invitations/": {
@@ -578,6 +803,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/platform/payments/{payment_id}/verify/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Verify or reject a tenant payment proof, activating subscription atomically. */
+        post: operations["api_v1_platform_payments_verify_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/plans/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or create commercial SubscriptionPlan catalog entries. */
+        get: operations["api_v1_platform_plans_list"];
+        put?: never;
+        /** @description List or create commercial SubscriptionPlan catalog entries. */
+        post: operations["api_v1_platform_plans_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/plans/{plan_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Update subscription tier metadata or default entitlement limits. */
+        get: operations["api_v1_platform_plans_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Update subscription tier metadata or default entitlement limits. */
+        patch: operations["api_v1_platform_plans_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/platform/support-tickets/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or triage cross-tenant support_tickets (GOV-015 gated). */
+        get: operations["api_v1_platform_support_tickets_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/support-tickets/{ticket_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or triage a specific support_tickets row (GOV-015 gated). */
+        get: operations["api_v1_platform_support_tickets_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or triage a specific support_tickets row (GOV-015 gated). */
+        patch: operations["api_v1_platform_support_tickets_partial_update"];
+        trace?: never;
+    };
     "/api/v1/platform/tenants/": {
         parameters: {
             query?: never;
@@ -612,6 +925,59 @@ export interface paths {
         head?: never;
         /** @description Inspect single tenant detail or transition tenant status safely. */
         patch: operations["api_v1_platform_tenants_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{tenant_id}/documents/{file_id}/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue short-lived download URLs strictly for tenant billing invoices/proofs. */
+        get: operations["api_v1_platform_tenants_documents_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{tenant_id}/invoices/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List tenant invoices or issue an immutable annual GST-configurable invoice. */
+        get: operations["api_v1_platform_tenants_invoices_list"];
+        put?: never;
+        /** @description List tenant invoices or issue an immutable annual GST-configurable invoice. */
+        post: operations["api_v1_platform_tenants_invoices_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/platform/tenants/{tenant_id}/subscription/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Inspect or modify tenant subscription plan, status & add-on entitlements. */
+        get: operations["api_v1_platform_tenants_subscription_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Inspect or modify tenant subscription plan, status & add-on entitlements. */
+        patch: operations["api_v1_platform_tenants_subscription_partial_update"];
         trace?: never;
     };
     "/api/v1/platform/users/{user_id}/reset-mfa/": {
@@ -675,6 +1041,111 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Active tenant membership scope summary inside /api/v1/auth/me/. */
+        AuthContextMembership: {
+            /** Format: uuid */
+            id: string;
+            scope_level: string;
+            /** Format: uuid */
+            primary_campus_id: string | null;
+            /** Format: uuid */
+            primary_department_id: string | null;
+            scoped_campus_ids: string[];
+            scoped_department_ids: string[];
+            permission_version: number;
+        };
+        /** @description Complete hydrated auth/workspace/RBAC/subscription context (/api/v1/auth/me/). */
+        AuthContextResponse: {
+            user: components["schemas"]["AuthContextUser"];
+            active_tenant: components["schemas"]["AuthContextTenant"] | null;
+            membership: components["schemas"]["AuthContextMembership"] | null;
+            subscription: components["schemas"]["AuthContextSubscription"] | null;
+            roles: string[];
+            permissions: string[];
+            platform_permissions: string[];
+            requires_mfa: boolean;
+            mfa_verified: boolean;
+            /** Format: uuid */
+            session_id: string | null;
+            workspaces: components["schemas"]["AuthContextWorkspace"][];
+        };
+        /** @description Active subscription status & lock banner state inside /api/v1/auth/me/. */
+        AuthContextSubscription: {
+            status: string;
+            is_write_restricted: boolean;
+            grace_period_days: number;
+            /** Format: date-time */
+            expires_at: string | null;
+            /** Format: date-time */
+            grace_ends_at: string | null;
+        };
+        /** @description Active tenant metadata inside /api/v1/auth/me/. */
+        AuthContextTenant: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            slug: string;
+            institution_type: string;
+            status: string;
+            timezone: string;
+        };
+        /** @description Authenticated user identity summary inside /api/v1/auth/me/. */
+        AuthContextUser: {
+            /** Format: uuid */
+            id: string;
+            /** Format: email */
+            email: string;
+            full_name: string;
+            phone: string;
+            is_platform_admin: boolean;
+            mfa_enabled: boolean;
+            status: string;
+        };
+        /** @description Switchable institutional membership entry inside /api/v1/auth/me/. */
+        AuthContextWorkspace: {
+            /** Format: uuid */
+            membership_id: string;
+            /** Format: uuid */
+            tenant_id: string;
+            tenant_name: string;
+            tenant_slug: string;
+            tenant_status: string;
+            membership_status: string;
+        };
+        /**
+         * @description * `ANNUAL` - Annual
+         * @enum {string}
+         */
+        BillingIntervalEnum: "ANNUAL";
+        /** @description GST-itemized institutional invoice serializer including payment proofs. */
+        BillingInvoice: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly subscription_id: string;
+            readonly invoice_number: string;
+            readonly sac_code: string;
+            readonly institution_gstin: string;
+            readonly tax_inclusive: boolean;
+            readonly gst_rate_bps: number;
+            readonly subtotal_paise: number;
+            readonly cgst_paise: number;
+            readonly sgst_paise: number;
+            readonly igst_paise: number;
+            readonly total_paise: number;
+            /** Format: date-time */
+            readonly issued_at: string | null;
+            /** Format: date */
+            readonly due_date: string;
+            readonly status: components["schemas"]["InvoiceStatusEnum"];
+            /** Format: uuid */
+            readonly pdf_file_id: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly payments: components["schemas"]["PaymentTransaction"][];
+        };
         /** @description Institutional campus read representation. */
         Campus: {
             /** Format: uuid */
@@ -699,6 +1170,52 @@ export interface components {
             is_default?: boolean;
             status?: components["schemas"]["OrgUnitStatusEnum"];
         };
+        /** @description Institutional data export job representation. */
+        DataExport: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            readonly export_type: components["schemas"]["ExportTypeEnum"];
+            readonly export_format: components["schemas"]["ExportFormatEnum"];
+            readonly filters_applied: unknown;
+            /** Format: uuid */
+            readonly requested_by_membership_id: string | null;
+            /** Format: uuid */
+            readonly file_record_id: string | null;
+            readonly status: components["schemas"]["ExportJobStatusEnum"];
+            /** Format: date-time */
+            readonly expires_at: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly completed_at: string | null;
+        };
+        /** @description Queue a new institutional export archive. */
+        DataExportCreateRequest: {
+            export_type: components["schemas"]["ExportTypeEnum"];
+            export_format?: (components["schemas"]["ExportFormatEnum"] | components["schemas"]["NullEnum"]) | null;
+            filters_applied?: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description Short-lived signed S3 download URL response for completed exports. */
+        DataExportDownload: {
+            /** Format: uuid */
+            export_id: string;
+            /** Format: uuid */
+            file_record_id: string;
+            original_filename: string;
+            /** Format: uri */
+            download_url: string;
+            expires_in: number;
+        };
+        /**
+         * @description * `VERIFIED` - Verified
+         *     * `REJECTED` - Rejected
+         * @enum {string}
+         */
+        DecisionEnum: "VERIFIED" | "REJECTED";
         /** @description Campus-bound department read representation. */
         Department: {
             /** Format: uuid */
@@ -727,11 +1244,105 @@ export interface components {
             head_membership_id?: string | null;
         };
         /**
+         * @description * `labops` - LabOps
+         *     * `researchops` - ResearchOps
+         *     * `industryops` - IndustryOps
+         *     * `billing` - Billing
+         *     * `reports` - Reports
+         * @enum {string}
+         */
+        DocumentModuleEnum: "labops" | "researchops" | "industryops" | "billing" | "reports";
+        /** @description Response payload returning short-lived signed download URL (60-300s). */
+        DownloadUrlResponse: {
+            /** Format: uuid */
+            file_record_id: string;
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+            /** Format: uri */
+            download_url: string;
+            expires_in: number;
+        };
+        /**
          * @description * `GRANT` - Grant
          *     * `DENY` - Deny
          * @enum {string}
          */
         EffectEnum: "GRANT" | "DENY";
+        /**
+         * @description * `max_campuses` - Max Campuses
+         *     * `max_laboratories` - Max Laboratories
+         *     * `max_assets` - Max Assets
+         *     * `max_staff_users` - Max Staff Users
+         *     * `max_student_profiles` - Max Student Profiles
+         *     * `max_research_projects` - Max Faculty Research Projects
+         *     * `max_student_projects` - Max Student Projects
+         *     * `max_innovation_projects` - Max Innovation Projects
+         *     * `max_companies` - Max Industry Companies
+         *     * `max_storage_bytes` - Max Storage Bytes
+         * @enum {string}
+         */
+        EntitlementKeyEnum: "max_campuses" | "max_laboratories" | "max_assets" | "max_staff_users" | "max_student_profiles" | "max_research_projects" | "max_student_projects" | "max_innovation_projects" | "max_companies" | "max_storage_bytes";
+        /**
+         * @description * `CSV` - CSV
+         *     * `PDF` - PDF
+         *     * `ZIP_JSON` - ZIP (JSON Archive)
+         * @enum {string}
+         */
+        ExportFormatEnum: "CSV" | "PDF" | "ZIP_JSON";
+        /**
+         * @description * `QUEUED` - Queued
+         *     * `PROCESSING` - Processing
+         *     * `COMPLETED` - Completed
+         *     * `FAILED` - Failed
+         *     * `EXPIRED` - Expired
+         * @enum {string}
+         */
+        ExportJobStatusEnum: "QUEUED" | "PROCESSING" | "COMPLETED" | "FAILED" | "EXPIRED";
+        /**
+         * @description * `ORG_STRUCTURE_CSV` - Organization Structure (CSV)
+         *     * `USERS_CSV` - Staff Directory (CSV)
+         *     * `AUDIT_LOGS_CSV` - Audit Trail (CSV)
+         *     * `BILLING_SUMMARY_PDF` - Billing & Subscription Summary (PDF)
+         *     * `FULL_TENANT_ARCHIVE` - Full Institutional Archive (DPDP)
+         * @enum {string}
+         */
+        ExportTypeEnum: "ORG_STRUCTURE_CSV" | "USERS_CSV" | "AUDIT_LOGS_CSV" | "BILLING_SUMMARY_PDF" | "FULL_TENANT_ARCHIVE";
+        /** @description Read-only representation of a persisted FileRecord metadata row. */
+        FileRecord: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            readonly module: components["schemas"]["DocumentModuleEnum"];
+            readonly original_filename: string;
+            readonly s3_key: string;
+            readonly mime_type: string;
+            readonly size_bytes: number;
+            readonly sha256_checksum: string;
+            readonly upload_status: components["schemas"]["FileUploadStatusEnum"];
+            readonly scan_status: components["schemas"]["FileScanStatusEnum"];
+            /** Format: uuid */
+            readonly uploaded_by_membership_id: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /**
+         * @description * `PENDING` - Pending Scan
+         *     * `CLEAN` - Clean
+         *     * `INFECTED` - Infected
+         *     * `SKIPPED` - Skipped (AV Disabled)
+         * @enum {string}
+         */
+        FileScanStatusEnum: "PENDING" | "CLEAN" | "INFECTED" | "SKIPPED";
+        /**
+         * @description * `PENDING_UPLOAD` - Pending Upload
+         *     * `AVAILABLE` - Available
+         *     * `QUARANTINED` - Quarantined
+         *     * `DELETED` - Deleted
+         * @enum {string}
+         */
+        FileUploadStatusEnum: "PENDING_UPLOAD" | "AVAILABLE" | "QUARANTINED" | "DELETED";
         /** @description OpenAPI schema serializer for health probe responses. */
         HealthStatus: {
             status: string;
@@ -843,6 +1454,14 @@ export interface components {
         InvitationVerifyRequestRequest: {
             token: string;
         };
+        /**
+         * @description * `DRAFT` - Draft
+         *     * `ISSUED` - Issued
+         *     * `PAID` - Paid
+         *     * `VOID` - Void
+         * @enum {string}
+         */
+        InvoiceStatusEnum: "DRAFT" | "ISSUED" | "PAID" | "VOID";
         /** @description Email/password authentication request. */
         LoginRequestRequest: {
             /** Format: email */
@@ -912,6 +1531,83 @@ export interface components {
          * @enum {string}
          */
         ModuleNamespaceEnum: "platform" | "organization" | "labops" | "researchops" | "industryops" | "billing" | "analytics";
+        /** @description In-app notification alert item. */
+        Notification: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly recipient_membership_id: string;
+            readonly event_type: string;
+            readonly channel: components["schemas"]["NotificationChannelEnum"];
+            readonly title: string;
+            readonly body: string;
+            readonly action_url: string;
+            readonly is_read: boolean;
+            /** Format: date-time */
+            readonly read_at: string | null;
+            readonly delivery_status: components["schemas"]["NotificationDeliveryStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /**
+         * @description * `SYSTEM_BILLING` - System & Billing Alerts
+         *     * `SECURITY` - Security & Account Alerts
+         *     * `ORGANIZATION` - Organization & Staff
+         *     * `MAINTENANCE` - Equipment Maintenance
+         *     * `CALIBRATION` - Calibration Alerts
+         *     * `INVENTORY` - Inventory & Low Stock
+         *     * `BOOKINGS` - Bookings & Approvals
+         *     * `RESEARCH_PROJECTS` - Research Projects
+         *     * `RESEARCH_MILESTONES` - Research Milestones
+         *     * `INDUSTRY_MOUS` - Industry & MoU Expiries
+         * @enum {string}
+         */
+        NotificationCategoryEnum: "SYSTEM_BILLING" | "SECURITY" | "ORGANIZATION" | "MAINTENANCE" | "CALIBRATION" | "INVENTORY" | "BOOKINGS" | "RESEARCH_PROJECTS" | "RESEARCH_MILESTONES" | "INDUSTRY_MOUS";
+        /**
+         * @description * `IN_APP` - In-App
+         *     * `EMAIL` - Email
+         *     * `BOTH` - In-App & Email
+         * @enum {string}
+         */
+        NotificationChannelEnum: "IN_APP" | "EMAIL" | "BOTH";
+        /**
+         * @description * `PENDING` - Pending
+         *     * `SENT` - Sent
+         *     * `FAILED` - Failed
+         *     * `SKIPPED` - Skipped
+         * @enum {string}
+         */
+        NotificationDeliveryStatusEnum: "PENDING" | "SENT" | "FAILED" | "SKIPPED";
+        /** @description Response payload for POST /api/v1/notifications/read-all/. */
+        NotificationMarkAllReadResponse: {
+            updated_count: number;
+        };
+        /** @description Per-category preference entry (with immutability hint). */
+        NotificationPreferenceItem: {
+            event_category: components["schemas"]["NotificationCategoryEnum"];
+            in_app_enabled: boolean;
+            email_enabled: boolean;
+            readonly is_mutable: boolean;
+            readonly label: string;
+        };
+        /** @description Per-category preference entry (with immutability hint). */
+        NotificationPreferenceItemRequest: {
+            event_category: components["schemas"]["NotificationCategoryEnum"];
+            in_app_enabled: boolean;
+            email_enabled: boolean;
+        };
+        /** @description Bulk update & response payload for /api/v1/notifications/preferences/. */
+        NotificationPreferencesUpdate: {
+            preferences: components["schemas"]["NotificationPreferenceItem"][];
+        };
+        /** @description Bulk update & response payload for /api/v1/notifications/preferences/. */
+        NotificationPreferencesUpdateRequest: {
+            preferences: components["schemas"]["NotificationPreferenceItemRequest"][];
+        };
+        /** @enum {unknown} */
+        NullEnum: null;
         /**
          * @description * `ACTIVE` - Active
          *     * `INACTIVE` - Inactive
@@ -924,6 +1620,21 @@ export interface components {
             effect: components["schemas"]["EffectEnum"];
             /** @default  */
             reason: string;
+        };
+        PaginatedBillingInvoiceList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["BillingInvoice"][];
         };
         PaginatedCampusList: {
             /** @example 123 */
@@ -939,6 +1650,21 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["Campus"][];
+        };
+        PaginatedDataExportList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["DataExport"][];
         };
         PaginatedDepartmentList: {
             /** @example 123 */
@@ -1000,6 +1726,16 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["MembershipSummary"][];
         };
+        /** @description Paginated notification inbox response payload including unread_count. */
+        PaginatedNotificationListResponse: {
+            count: number;
+            /** Format: uri */
+            next?: string | null;
+            /** Format: uri */
+            previous?: string | null;
+            unread_count: number;
+            results: components["schemas"]["Notification"][];
+        };
         PaginatedPermissionCatalogList: {
             /** @example 123 */
             count: number;
@@ -1060,6 +1796,36 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["RoleDetail"][];
         };
+        PaginatedSubscriptionPlanList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["SubscriptionPlan"][];
+        };
+        PaginatedSupportTicketList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["SupportTicket"][];
+        };
         PaginatedTenantAuditLogList: {
             /** @example 123 */
             count: number;
@@ -1085,6 +1851,11 @@ export interface components {
             /** Format: email */
             email: string;
         };
+        /** @description Self-profile update serializer (full_name & phone allowlist only). */
+        PatchedAuthMeUpdateRequestRequest: {
+            full_name?: string;
+            phone?: string | null;
+        };
         /** @description Create or update campus payload. */
         PatchedCampusWriteRequest: {
             name?: string;
@@ -1109,6 +1880,29 @@ export interface components {
             scoped_department_ids?: string[];
             role_ids?: string[];
         };
+        /** @description Control-plane support ticket triage payload. */
+        PatchedPlatformSupportTicketUpdateRequest: {
+            /** Format: uuid */
+            ticket_id?: string;
+            status?: components["schemas"]["SupportTicketStatusEnum"];
+            priority?: components["schemas"]["SupportTicketPriorityEnum"];
+            /** Format: uuid */
+            assigned_platform_user_id?: string | null;
+            reason?: string;
+        };
+        /** @description Control-plane subscription/quota override payload. */
+        PatchedPlatformTenantSubscriptionUpdateRequest: {
+            /** Format: uuid */
+            plan_id?: string | null;
+            status?: components["schemas"]["SubscriptionStatusEnum"];
+            /** Format: date-time */
+            expires_at?: string;
+            grace_period_days?: number;
+            renewal_status?: components["schemas"]["RenewalStatusEnum"];
+            custom_annual_price_paise?: number | null;
+            entitlements?: components["schemas"]["SubscriptionEntitlementPatchItemRequest"][];
+            reason?: string;
+        };
         /** @description Update tenant lifecycle status or core metadata with mandatory audit reason. */
         PatchedPlatformTenantUpdateRequest: {
             status?: components["schemas"]["TenantStatusEnum"];
@@ -1126,6 +1920,20 @@ export interface components {
             is_active?: boolean;
             permission_codes?: string[];
         };
+        /** @description Update subscription tier metadata or default limits with mandatory reason. */
+        PatchedSubscriptionPlanUpdateRequest: {
+            name?: string;
+            base_price_paise?: number;
+            is_custom_pricing?: boolean;
+            default_grace_period_days?: number;
+            default_limits?: {
+                [key: string]: number;
+            };
+            includes_all_modules?: boolean;
+            is_active?: boolean;
+            sort_order?: number;
+            reason?: string;
+        };
         /** @description Safe institutional profile representation. */
         PatchedTenantProfileRequest: {
             name?: string;
@@ -1138,6 +1946,69 @@ export interface components {
             state_code?: string;
             timezone?: string;
         };
+        /**
+         * @description * `BANK_TRANSFER_NEFT` - Bank Transfer (NEFT)
+         *     * `BANK_TRANSFER_RTGS` - Bank Transfer (RTGS)
+         *     * `BANK_TRANSFER_IMPS` - Bank Transfer (IMPS)
+         *     * `CHEQUE` - Cheque
+         *     * `DD` - Demand Draft
+         *     * `MANUAL_ADJUSTMENT` - Manual Adjustment
+         *     * `RAZORPAY` - Razorpay Gateway (Deferred P2)
+         * @enum {string}
+         */
+        PaymentMethodEnum: "BANK_TRANSFER_NEFT" | "BANK_TRANSFER_RTGS" | "BANK_TRANSFER_IMPS" | "CHEQUE" | "DD" | "MANUAL_ADJUSTMENT" | "RAZORPAY";
+        /**
+         * @description * `BANK_TRANSFER_NEFT` - Bank Transfer (NEFT)
+         *     * `BANK_TRANSFER_RTGS` - Bank Transfer (RTGS)
+         *     * `BANK_TRANSFER_IMPS` - Bank Transfer (IMPS)
+         *     * `CHEQUE` - Cheque
+         *     * `DD` - Demand Draft
+         * @enum {string}
+         */
+        PaymentProofSubmitPaymentMethodEnum: "BANK_TRANSFER_NEFT" | "BANK_TRANSFER_RTGS" | "BANK_TRANSFER_IMPS" | "CHEQUE" | "DD";
+        /** @description Tenant manual bank transfer / cheque submission payload (AC-SUB-02). */
+        PaymentProofSubmitRequest: {
+            payment_method: components["schemas"]["PaymentProofSubmitPaymentMethodEnum"];
+            amount_paise: number;
+            reference_number: string;
+            /** Format: date */
+            paid_on: string;
+            /** Format: uuid */
+            proof_file_id?: string | null;
+            /** @default  */
+            notes: string;
+        };
+        /** @description Read-only payment settlement proof representation. */
+        PaymentTransaction: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly invoice_id: string;
+            readonly payment_method: components["schemas"]["PaymentMethodEnum"];
+            readonly amount_paise: number;
+            readonly reference_number: string;
+            /** Format: date */
+            readonly paid_on: string;
+            readonly verification_status: components["schemas"]["PaymentVerificationStatusEnum"];
+            /** Format: uuid */
+            readonly verified_by_user_id: string | null;
+            /** Format: date-time */
+            readonly verified_at: string | null;
+            /** Format: uuid */
+            readonly proof_file_id: string | null;
+            readonly notes: string;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /**
+         * @description * `PENDING_VERIFICATION` - Pending Verification
+         *     * `VERIFIED` - Verified
+         *     * `REJECTED` - Rejected
+         * @enum {string}
+         */
+        PaymentVerificationStatusEnum: "PENDING_VERIFICATION" | "VERIFIED" | "REJECTED";
         /** @description Assignable tenant permission item. */
         PermissionCatalog: {
             /** Format: uuid */
@@ -1164,11 +2035,35 @@ export interface components {
             /** Format: date-time */
             readonly created_at: string;
         };
+        /** @description Platform Admin annual GST-configurable invoice generation payload. */
+        PlatformInvoiceCreateRequest: {
+            /** Format: uuid */
+            subscription_id: string;
+            subtotal_paise: number;
+            /** @default false */
+            tax_inclusive: boolean;
+            /** @default 0 */
+            gst_rate_bps: number;
+            /** @default  */
+            sac_code: string;
+            /** @default false */
+            is_interstate: boolean;
+            /** Format: date */
+            due_date: string;
+            reason: string;
+        };
         /** @description Mandatory reason for platform-audited user MFA reset. */
         PlatformMFAResetRequestRequest: {
             reason: string;
             /** Format: uuid */
             target_tenant_id?: string | null;
+        };
+        /** @description Platform Admin payment verification/rejection payload. */
+        PlatformPaymentVerifyRequest: {
+            decision: components["schemas"]["DecisionEnum"];
+            reason: string;
+            /** @default  */
+            notes: string;
         };
         /** @description Institutional tenant metadata record. */
         PlatformTenant: {
@@ -1218,6 +2113,10 @@ export interface components {
             default_campus_name: string;
             /** @default MAIN */
             default_campus_code: string;
+            /** Format: uuid */
+            plan_id?: string | null;
+            /** @default  */
+            plan_code: string;
         };
         /**
          * @description * `PENDING_ACTIVATION` - Pending Activation
@@ -1226,6 +2125,53 @@ export interface components {
          * @enum {string}
          */
         PlatformTenantCreateStatusEnum: "PENDING_ACTIVATION" | "PILOT" | "ACTIVE";
+        /** @description Auto-created Main Campus summary in tenant onboarding response. */
+        PlatformTenantDefaultCampus: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            code: string;
+        };
+        /** @description Response payload for GET /api/v1/platform/tenants/{tenant_id}/. */
+        PlatformTenantDetailResponse: {
+            tenant: components["schemas"]["PlatformTenant"];
+            metrics: components["schemas"]["PlatformTenantMetrics"];
+            members: components["schemas"]["PlatformTenantMemberSummary"][];
+        };
+        /** @description Minimal tenant member summary for control-plane MFA/account support. */
+        PlatformTenantMemberSummary: {
+            /** Format: uuid */
+            membership_id: string;
+            /** Format: uuid */
+            user_id: string;
+            /** Format: email */
+            email: string;
+            full_name: string;
+            mfa_enabled: boolean;
+            status: string;
+        };
+        /** @description Tenant usage count summary on control-plane tenant detail. */
+        PlatformTenantMetrics: {
+            campus_count: number;
+            member_count: number;
+        };
+        /** @description Response payload for POST /api/v1/platform/tenants/. */
+        PlatformTenantOnboardResponse: {
+            tenant: components["schemas"]["PlatformTenant"];
+            default_campus: components["schemas"]["PlatformTenantDefaultCampus"];
+            seeded_roles_count: number;
+            owner_invitation: components["schemas"]["PlatformTenantOwnerInvitation"];
+        };
+        /** @description Owner invitation metadata in tenant onboarding response. */
+        PlatformTenantOwnerInvitation: {
+            /** Format: uuid */
+            id: string;
+            /** Format: email */
+            email: string;
+            /** Format: date-time */
+            expires_at: string;
+            accept_path?: string;
+        };
         /**
          * @description * `AFFILIATING_UNIVERSITY` - Affiliating University
          *     * `AFFILIATED_COLLEGE` - Affiliated College
@@ -1234,6 +2180,14 @@ export interface components {
          * @enum {string}
          */
         RelationshipTypeEnum: "AFFILIATING_UNIVERSITY" | "AFFILIATED_COLLEGE" | "CONSTITUENT_INSTITUTE" | "RESEARCH_CONSORTIUM";
+        /**
+         * @description * `UPCOMING` - Upcoming
+         *     * `INVOICE_ISSUED` - Invoice Issued
+         *     * `RENEWED` - Renewed
+         *     * `NOT_RENEWING` - Not Renewing
+         * @enum {string}
+         */
+        RenewalStatusEnum: "UPCOMING" | "INVOICE_ISSUED" | "RENEWED" | "NOT_RENEWING";
         /** @description Create custom role request. */
         RoleCreateRequest: {
             name: string;
@@ -1268,6 +2222,136 @@ export interface components {
          * @enum {string}
          */
         ScopeLevelEnum: "TENANT" | "CAMPUS" | "DEPARTMENT" | "OWNED_ONLY";
+        /** @description Institutional subscription detail including plan summary. */
+        Subscription: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly plan_id: string;
+            readonly plan_code: string;
+            readonly plan_name: string;
+            readonly includes_all_modules: boolean;
+            readonly base_price_paise: number;
+            /** @default PENDING_ACTIVATION */
+            readonly status: components["schemas"]["SubscriptionStatusEnum"];
+            /** Format: date-time */
+            readonly starts_at: string;
+            /** Format: date-time */
+            readonly expires_at: string;
+            readonly grace_period_days: number;
+            readonly renewal_status: components["schemas"]["RenewalStatusEnum"];
+            readonly custom_annual_price_paise: number | null;
+            /** Format: uuid */
+            readonly activated_by_user_id: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Single add-on quota update payload (GOV-003). */
+        SubscriptionEntitlementPatchItemRequest: {
+            entitlement_key: components["schemas"]["EntitlementKeyEnum"];
+            limit_value: number;
+            /** @default false */
+            is_unlimited: boolean;
+        };
+        /** @description Entitlement cap + real-time usage breakdown. */
+        SubscriptionEntitlementUsage: {
+            /** Format: uuid */
+            id: string;
+            entitlement_key: components["schemas"]["EntitlementKeyEnum"];
+            limit_value: number;
+            is_unlimited: boolean;
+            current_usage: number;
+            remaining: number | null;
+        };
+        /** @description Read-only commercial subscription plan representation. */
+        SubscriptionPlan: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly code: string;
+            readonly name: string;
+            readonly billing_interval: components["schemas"]["BillingIntervalEnum"];
+            readonly base_price_paise: number;
+            readonly is_custom_pricing: boolean;
+            readonly default_grace_period_days: number;
+            readonly default_limits: unknown;
+            readonly includes_all_modules: boolean;
+            readonly is_active: boolean;
+            readonly sort_order: number;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create a commercial subscription tier (enforces 3-module all-in-one). */
+        SubscriptionPlanCreateRequest: {
+            code: string;
+            name: string;
+            /** @default 0 */
+            base_price_paise: number;
+            /** @default false */
+            is_custom_pricing: boolean;
+            default_grace_period_days?: number | null;
+            default_limits?: {
+                [key: string]: number;
+            };
+            /** @default true */
+            includes_all_modules: boolean;
+            /** @default true */
+            is_active: boolean;
+            /** @default 0 */
+            sort_order: number;
+            reason: string;
+        };
+        /**
+         * @description * `PENDING_ACTIVATION` - Pending Activation
+         *     * `PILOT` - Pilot
+         *     * `ACTIVE` - Active
+         *     * `GRACE_PERIOD` - Grace Period (Restricted)
+         *     * `EXPIRED_RESTRICTED` - Expired (Read-Only + Exports)
+         *     * `CANCELLED` - Cancelled
+         * @enum {string}
+         */
+        SubscriptionStatusEnum: "PENDING_ACTIVATION" | "PILOT" | "ACTIVE" | "GRACE_PERIOD" | "EXPIRED_RESTRICTED" | "CANCELLED";
+        /** @description Institutional support ticket representation. */
+        SupportTicket: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly submitted_by_membership_id: string;
+            readonly subject: string;
+            readonly description: string;
+            readonly priority: components["schemas"]["SupportTicketPriorityEnum"];
+            readonly status: components["schemas"]["SupportTicketStatusEnum"];
+            /** Format: uuid */
+            readonly assigned_platform_user_id: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /**
+         * @description * `LOW` - Low
+         *     * `NORMAL` - Normal
+         *     * `HIGH` - High
+         *     * `URGENT` - Urgent
+         * @enum {string}
+         */
+        SupportTicketPriorityEnum: "LOW" | "NORMAL" | "HIGH" | "URGENT";
+        /**
+         * @description * `OPEN` - Open
+         *     * `IN_PROGRESS` - In Progress
+         *     * `WAITING_TENANT` - Waiting on Tenant
+         *     * `RESOLVED` - Resolved
+         *     * `CLOSED` - Closed
+         * @enum {string}
+         */
+        SupportTicketStatusEnum: "OPEN" | "IN_PROGRESS" | "WAITING_TENANT" | "RESOLVED" | "CLOSED";
         /** @description Workspace switch target tenant UUID. */
         SwitchTenantRequestRequest: {
             /** Format: uuid */
@@ -1321,6 +2405,42 @@ export interface components {
          * @enum {string}
          */
         TenantStatusEnum: "PENDING_ACTIVATION" | "PILOT" | "ACTIVE" | "GRACE_PERIOD" | "EXPIRED_RESTRICTED" | "SUSPENDED" | "TERMINATED";
+        /** @description Envelope returned by GET /api/v1/billing/subscription/ & /platform/... */
+        TenantSubscriptionOverview: {
+            subscription: components["schemas"]["Subscription"];
+            entitlements: components["schemas"]["SubscriptionEntitlementUsage"][];
+            is_write_restricted: boolean;
+            all_modules_enabled: boolean;
+        };
+        /** @description Tenant support ticket submission payload (open under EXPIRED_RESTRICTED). */
+        TenantSupportTicketCreateRequest: {
+            subject: string;
+            description: string;
+            /** @default NORMAL */
+            priority: components["schemas"]["SupportTicketPriorityEnum"];
+        };
+        /** @description Input payload for POST /api/v1/documents/upload-url/ (API_SPECIFICATION §3.2). */
+        UploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+            module: components["schemas"]["DocumentModuleEnum"];
+            resource_type: string;
+            /** Format: uuid */
+            resource_id?: string | null;
+        };
+        /** @description Response payload returning FileRecord ID and presigned S3 upload target. */
+        UploadUrlResponse: {
+            /** Format: uuid */
+            file_record_id: string;
+            /** Format: uri */
+            upload_url: string;
+            headers: {
+                [key: string]: string;
+            };
+            expires_in: number;
+            s3_key: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -1465,8 +2585,55 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Current auth context. */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthContextResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_auth_me_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedAuthMeUpdateRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedAuthMeUpdateRequestRequest"];
+                "multipart/form-data": components["schemas"]["PatchedAuthMeUpdateRequestRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthContextResponse"];
+                };
+            };
+            /** @description Invalid profile update fields */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1668,7 +2835,7 @@ export interface operations {
             };
         };
     };
-    api_v1_organization_audit_logs_list: {
+    api_v1_billing_invoices_list: {
         parameters: {
             query?: {
                 /** @description A page number within the paginated result set. */
@@ -1687,8 +2854,424 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
+                    "application/json": components["schemas"]["PaginatedBillingInvoiceList"];
+                };
+            };
+        };
+    };
+    api_v1_billing_invoices_payments_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unique token preventing duplicate payment submissions. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentProofSubmitRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PaymentProofSubmitRequest"];
+                "multipart/form-data": components["schemas"]["PaymentProofSubmitRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentTransaction"];
+                };
+            };
+            /** @description Invalid payment proof payload or amount mismatch */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invoice not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invoice is not in ISSUED state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_billing_subscription_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSubscriptionOverview"];
+                };
+            };
+        };
+    };
+    api_v1_billing_support_tickets_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedSupportTicketList"];
+                };
+            };
+        };
+    };
+    api_v1_billing_support_tickets_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TenantSupportTicketCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["TenantSupportTicketCreateRequest"];
+                "multipart/form-data": components["schemas"]["TenantSupportTicketCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportTicket"];
+                };
+            };
+        };
+    };
+    api_v1_documents_confirm_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileRecord"];
+                };
+            };
+            /** @description Forbidden or subscription restricted */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Document not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Magic-byte content mismatch */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_documents_download_url_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadUrlResponse"];
+                };
+            };
+            /** @description Permission denied or document quarantined */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Document not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Document still pending verification */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_documents_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["UploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["UploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadUrlResponse"];
+                };
+            };
+            /** @description RBAC, Subscription, or Storage Quota */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description File too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unsupported or blocked extension/MIME */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_notifications_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Filter notifications by read status (true or false). */
+                is_read?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedNotificationListResponse"];
+                };
+            };
+        };
+    };
+    api_v1_notifications_read_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                notification_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Notification"];
+                };
+            };
+            /** @description Notification not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_notifications_preferences_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferencesUpdate"];
+                };
+            };
+        };
+    };
+    api_v1_notifications_preferences_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationPreferencesUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["NotificationPreferencesUpdateRequest"];
+                "multipart/form-data": components["schemas"]["NotificationPreferencesUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferencesUpdate"];
+                };
+            };
+        };
+    };
+    api_v1_notifications_read_all_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationMarkAllReadResponse"];
+                };
+            };
+        };
+    };
+    api_v1_organization_audit_logs_list: {
+        parameters: {
+            query?: {
+                action?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                resource_type?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
                     "application/json": components["schemas"]["PaginatedTenantAuditLogList"];
                 };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires TENANT scope & organization.audit.view */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -1923,6 +3506,97 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Department"];
                 };
+            };
+        };
+    };
+    api_v1_organization_exports_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedDataExportList"];
+                };
+            };
+        };
+    };
+    api_v1_organization_exports_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataExportCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["DataExportCreateRequest"];
+                "multipart/form-data": components["schemas"]["DataExportCreateRequest"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataExport"];
+                };
+            };
+        };
+    };
+    api_v1_organization_exports_download_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                export_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataExportDownload"];
+                };
+            };
+            /** @description Export job not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Export job not yet completed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Export download expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -2352,10 +4026,12 @@ export interface operations {
     api_v1_platform_audit_logs_list: {
         parameters: {
             query?: {
+                action?: string;
                 /** @description A page number within the paginated result set. */
                 page?: number;
                 /** @description Number of results to return per page. */
                 page_size?: number;
+                target_tenant_id?: string;
             };
             header?: never;
             path?: never;
@@ -2373,6 +4049,236 @@ export interface operations {
             };
         };
     };
+    api_v1_platform_payments_verify_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unique token preventing duplicate payment verification. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                payment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformPaymentVerifyRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PlatformPaymentVerifyRequest"];
+                "multipart/form-data": components["schemas"]["PlatformPaymentVerifyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentTransaction"];
+                };
+            };
+            /** @description Invalid payment verification payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Payment transaction not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid invoice or payment state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_platform_plans_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedSubscriptionPlanList"];
+                };
+            };
+        };
+    };
+    api_v1_platform_plans_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionPlanCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["SubscriptionPlanCreateRequest"];
+                "multipart/form-data": components["schemas"]["SubscriptionPlanCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionPlan"];
+                };
+            };
+        };
+    };
+    api_v1_platform_plans_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionPlan"];
+                };
+            };
+        };
+    };
+    api_v1_platform_plans_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                plan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedSubscriptionPlanUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedSubscriptionPlanUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedSubscriptionPlanUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionPlan"];
+                };
+            };
+        };
+    };
+    api_v1_platform_support_tickets_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                priority?: string;
+                status?: string;
+                tenant_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedSupportTicketList"];
+                };
+            };
+        };
+    };
+    api_v1_platform_support_tickets_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportTicket"];
+                };
+            };
+        };
+    };
+    api_v1_platform_support_tickets_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedPlatformSupportTicketUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedPlatformSupportTicketUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedPlatformSupportTicketUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportTicket"];
+                };
+            };
+        };
+    };
     api_v1_platform_tenants_list: {
         parameters: {
             query?: {
@@ -2380,6 +4286,8 @@ export interface operations {
                 page?: number;
                 /** @description Number of results to return per page. */
                 page_size?: number;
+                search?: string;
+                status?: string;
             };
             header?: never;
             path?: never;
@@ -2417,7 +4325,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PlatformTenant"];
+                    "application/json": components["schemas"]["PlatformTenantOnboardResponse"];
                 };
             };
         };
@@ -2438,7 +4346,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PlatformTenant"];
+                    "application/json": components["schemas"]["PlatformTenantDetailResponse"];
                 };
             };
         };
@@ -2466,6 +4374,163 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlatformTenant"];
+                };
+            };
+        };
+    };
+    api_v1_platform_tenants_documents_download_url_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Presigned URL TTL clamped between 60 and 300 seconds. */
+                expires_in?: number;
+            };
+            header?: never;
+            path: {
+                file_id: string;
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadUrlResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Restricted to tenant billing documents */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Tenant or document record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Document pending or unavailable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_platform_tenants_invoices_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedBillingInvoiceList"];
+                };
+            };
+        };
+    };
+    api_v1_platform_tenants_invoices_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unique token preventing duplicate invoice creation. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformInvoiceCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PlatformInvoiceCreateRequest"];
+                "multipart/form-data": components["schemas"]["PlatformInvoiceCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BillingInvoice"];
+                };
+            };
+        };
+    };
+    api_v1_platform_tenants_subscription_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSubscriptionOverview"];
+                };
+            };
+        };
+    };
+    api_v1_platform_tenants_subscription_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                tenant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedPlatformTenantSubscriptionUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedPlatformTenantSubscriptionUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedPlatformTenantSubscriptionUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantSubscriptionOverview"];
                 };
             };
         };

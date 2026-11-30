@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
@@ -13,6 +14,7 @@ from django.db.models.functions import Lower
 from django.utils import timezone
 
 from apps.core.models import UUID7Field
+from apps.core.platform_rbac import seed_platform_admin_permissions
 
 
 class UserStatus(models.TextChoices):
@@ -59,17 +61,26 @@ class UserManager(BaseUserManager["User"]):
         password: str,
         *,
         full_name: str,
+        platform_permissions: Iterable[str] | None = None,
+        granted_by_user_id: uuid.UUID | None = None,
         **extra_fields: Any,
     ) -> User:
-        """Create an internal LabOps Platform Super Admin user."""
+        """Create a LabOps Platform Control Plane user & seed platform.* grants."""
         extra_fields["is_platform_admin"] = True
         extra_fields.setdefault("status", UserStatus.ACTIVE)
-        return self.create_user(
+        user = self.create_user(
             email=email,
             password=password,
             full_name=full_name,
             **extra_fields,
         )
+        if not user._state.adding:
+            seed_platform_admin_permissions(
+                user_id=user.id,
+                permission_codes=platform_permissions,
+                granted_by_user_id=granted_by_user_id,
+            )
+        return user
 
 
 class User(AbstractBaseUser):

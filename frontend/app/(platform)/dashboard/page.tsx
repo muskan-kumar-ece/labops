@@ -84,13 +84,15 @@ export default function WorkspaceDashboardPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Active Campuses"
-          value={campusesQuery.data?.results.length ?? "—"}
+          value={campusesQuery.data?.count ?? campusesQuery.data?.results.length ?? "—"}
           helperText="Scoped institutional campuses"
           isLoading={campusesQuery.isLoading}
         />
         <StatCard
           label="Departments"
-          value={departmentsQuery.data?.results.length ?? "—"}
+          value={
+            departmentsQuery.data?.count ?? departmentsQuery.data?.results.length ?? "—"
+          }
           helperText="Within visible campuses"
           isLoading={departmentsQuery.isLoading}
         />

@@ -19,6 +19,7 @@ from apps.core.exceptions import (
     PermissionDeniedDomainError,
     ValidationDomainError,
 )
+from apps.core.quotas import assert_entitlement_quota
 from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerce_uuid
 from apps.organizations.models import (
     Campus,
@@ -704,6 +705,21 @@ def update_membership_access(
                 )
 
         if status_value is not None:
+            prev_counted = membership.status in {
+                MembershipStatus.ACTIVE,
+                MembershipStatus.INVITED,
+            } and bool(membership.counts_toward_seat_limit)
+            next_counted = status_value in {
+                MembershipStatus.ACTIVE,
+                MembershipStatus.INVITED,
+            } and bool(membership.counts_toward_seat_limit)
+            if not prev_counted and next_counted:
+                assert_entitlement_quota(
+                    tenant_id=coerce_uuid(tenant_id),
+                    entitlement_key="max_staff_users",
+                    requested_delta=1,
+                    lock_for_update=True,
+                )
             membership.status = status_value
         if scope_level is not None:
             membership.scope_level = scope_level

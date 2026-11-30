@@ -2,8 +2,10 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, KeyRound, Plus, Settings2 } from "lucide-react";
+import Link from "next/link";
 import { FormEvent, useState } from "react";
 
+import { ServerPagination } from "@/components/shared/DataTable";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { Badge } from "@/components/ui/badge";
@@ -39,26 +41,31 @@ interface TenantDetailPayload {
 
 export default function PlatformTenantsPage() {
   const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
+  const [modalError, setModalError] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(
     null
   );
   const [notice, setNotice] = useState<string | null>(null);
 
   const tenantsQuery = useQuery({
-    queryKey: ["platform", "tenants", statusFilter, search],
+    queryKey: ["platform", "tenants", statusFilter, search, page, pageSize],
     queryFn: () => {
-      const qs = new URLSearchParams();
+      const qs = new URLSearchParams({
+        page: String(page),
+        page_size: String(pageSize),
+      });
       if (statusFilter) {
         qs.set("status", statusFilter);
       }
       if (search.trim()) {
         qs.set("search", search.trim());
       }
-      const query = qs.toString();
       return apiFetch<PaginatedResponse<PlatformTenantRecord>>(
-        query ? `/platform/tenants/?${query}` : "/platform/tenants/"
+        `/platform/tenants/?${qs.toString()}`
       );
     },
   });
@@ -101,6 +108,7 @@ export default function PlatformTenantsPage() {
       }),
     onSuccess: (created) => {
       setOnboardOpen(false);
+      setModalError(null);
       setNotice(
         created.owner_invitation.accept_path
           ? `Provisioned ${created.tenant.name} (${created.tenant.slug}). Owner invite path: ${created.owner_invitation.accept_path}`
@@ -121,6 +129,11 @@ export default function PlatformTenantsPage() {
       void queryClient.invalidateQueries({ queryKey: ["platform", "tenants"] });
     },
     onError: (err) => {
+      setModalError(
+        err instanceof LabOpsClientError
+          ? `${err.message} (request_id: ${err.requestId})`
+          : "Unable to onboard institutional tenant."
+      );
       setError(
         err instanceof LabOpsClientError
           ? { message: err.message, requestId: err.requestId }
@@ -141,6 +154,7 @@ export default function PlatformTenantsPage() {
     },
     onSuccess: (updated) => {
       setStatusReason("");
+      setModalError(null);
       setNotice(`Tenant ${updated.name} transitioned to ${updated.status}.`);
       setError(null);
       void queryClient.invalidateQueries({ queryKey: ["platform", "tenants"] });
@@ -149,6 +163,11 @@ export default function PlatformTenantsPage() {
       });
     },
     onError: (err) => {
+      setModalError(
+        err instanceof LabOpsClientError
+          ? `${err.message} (request_id: ${err.requestId})`
+          : "Unable to update tenant lifecycle status."
+      );
       setError(
         err instanceof LabOpsClientError
           ? { message: err.message, requestId: err.requestId }
@@ -168,12 +187,18 @@ export default function PlatformTenantsPage() {
       }),
     onSuccess: () => {
       setMfaResetReason("");
+      setModalError(null);
       setNotice("Platform MFA reset completed and user sessions revoked.");
       void queryClient.invalidateQueries({
         queryKey: ["platform", "tenant-detail", selectedTenantId],
       });
     },
     onError: (err) => {
+      setModalError(
+        err instanceof LabOpsClientError
+          ? `${err.message} (request_id: ${err.requestId})`
+          : "Unable to reset MFA."
+      );
       setError(
         err instanceof LabOpsClientError
           ? { message: err.message, requestId: err.requestId }
@@ -202,6 +227,7 @@ export default function PlatformTenantsPage() {
         <Button
           type="button"
           onClick={() => {
+            setModalError(null);
             setError(null);
             setOnboardOpen(true);
           }}
@@ -230,13 +256,19 @@ export default function PlatformTenantsPage() {
           aria-label="Search institution tenants"
           placeholder="Search name, slug, or legal entity..."
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setPage(1);
+            setSearch(e.target.value);
+          }}
           className="w-full sm:w-72"
         />
         <Select
           aria-label="Filter by tenant status"
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
+          onChange={(e) => {
+            setPage(1);
+            setStatusFilter(e.target.value);
+          }}
           className="w-full sm:w-52"
         >
           <option value="">All Statuses</option>
@@ -268,70 +300,107 @@ export default function PlatformTenantsPage() {
           onRetry={() => void tenantsQuery.refetch()}
         />
       ) : (tenantsQuery.data?.results.length ?? 0) === 0 ? (
-        <EmptyState
-          title="No institutional tenants match filter"
-          description="Onboard a new college or university tenant cleanly from here."
-          icon={<Building2 className="size-5" aria-hidden="true" />}
-        />
+        <div className="space-y-3">
+          <EmptyState
+            title="No institutional tenants match filter"
+            description="Onboard a new college or university tenant cleanly from here."
+            icon={<Building2 className="size-5" aria-hidden="true" />}
+          />
+          {page > 1 && tenantsQuery.data?.count !== undefined ? (
+            <ServerPagination
+              page={page}
+              pageSize={pageSize}
+              totalCount={tenantsQuery.data.count}
+              onPageChange={setPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
+            />
+          ) : null}
+        </div>
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Institution</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Billing Email</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Governance</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(tenantsQuery.data?.results ?? []).map((t) => (
-              <TableRow key={t.id}>
-                <TableCell>
-                  <p className="font-medium">{t.name}</p>
-                  <p className="font-mono text-[11px] text-[var(--muted-foreground)]">
-                    {t.slug}
-                  </p>
-                </TableCell>
-                <TableCell className="font-mono text-[11px]">
-                  {t.institution_type}
-                </TableCell>
-                <TableCell className="text-[var(--muted-foreground)]">
-                  {t.billing_email}
-                </TableCell>
-                <TableCell>
-                  <Badge
-                    variant={
-                      t.status === "ACTIVE"
-                        ? "success"
-                        : t.status === "SUSPENDED" || t.status === "TERMINATED"
-                          ? "destructive"
-                          : "warning"
-                    }
-                  >
-                    {t.status}
-                  </Badge>
-                </TableCell>
-                <TableCell className="text-right">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setSelectedTenantId(t.id);
-                      setNextStatus(t.status);
-                      setStatusReason("");
-                      setError(null);
-                    }}
-                  >
-                    <Settings2 className="size-3.5" aria-hidden="true" />
-                    <span>Manage</span>
-                  </Button>
-                </TableCell>
+        <>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Institution</TableHead>
+                <TableHead>Type</TableHead>
+                <TableHead>Billing Email</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead className="text-right">Governance</TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {(tenantsQuery.data?.results ?? []).map((t) => (
+                <TableRow key={t.id}>
+                  <TableCell>
+                    <p className="font-medium">{t.name}</p>
+                    <p className="font-mono text-[11px] text-[var(--muted-foreground)]">
+                      {t.slug}
+                    </p>
+                  </TableCell>
+                  <TableCell className="font-mono text-[11px]">
+                    {t.institution_type}
+                  </TableCell>
+                  <TableCell className="text-[var(--muted-foreground)]">
+                    {t.billing_email}
+                  </TableCell>
+                  <TableCell>
+                    <Badge
+                      variant={
+                        t.status === "ACTIVE"
+                          ? "success"
+                          : t.status === "SUSPENDED" || t.status === "TERMINATED"
+                            ? "destructive"
+                            : "warning"
+                      }
+                    >
+                      {t.status}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <div className="flex justify-end gap-2">
+                      <Link
+                        href={`/platform/tenants/${t.id}`}
+                        className="inline-flex h-9 items-center rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[13px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+                      >
+                        Commercial &amp; Billing
+                      </Link>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setSelectedTenantId(t.id);
+                          setNextStatus(t.status);
+                          setStatusReason("");
+                          setModalError(null);
+                          setError(null);
+                        }}
+                      >
+                        <Settings2 className="size-3.5" aria-hidden="true" />
+                        <span>Manage</span>
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          {tenantsQuery.data?.count !== undefined ? (
+            <ServerPagination
+              page={page}
+              pageSize={pageSize}
+              totalCount={tenantsQuery.data.count}
+              onPageChange={setPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
+            />
+          ) : null}
+        </>
       )}
 
       {/* Onboard Dialog */}
@@ -471,6 +540,12 @@ export default function PlatformTenantsPage() {
             />
           </div>
 
+          {modalError ? (
+            <p role="alert" className="text-[12px] text-[var(--destructive)]">
+              {modalError}
+            </p>
+          ) : null}
+
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setOnboardOpen(false)}>
               Cancel
@@ -485,10 +560,18 @@ export default function PlatformTenantsPage() {
       {/* Tenant Governance Dialog */}
       <Dialog
         open={Boolean(selectedTenantId)}
-        onClose={() => setSelectedTenantId(null)}
+        onClose={() => {
+          setSelectedTenantId(null);
+          setModalError(null);
+        }}
         title={detailQuery.data?.tenant.name ?? "Manage Tenant"}
         className="max-w-2xl"
       >
+        {modalError ? (
+          <p role="alert" className="mb-3 text-[12px] text-[var(--destructive)]">
+            {modalError}
+          </p>
+        ) : null}
         {detailQuery.isLoading ? (
           <Skeleton className="h-40 w-full" />
         ) : detailQuery.data ? (

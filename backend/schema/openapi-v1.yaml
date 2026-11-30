@@ -35,7 +35,6 @@ paths:
               $ref: '#/components/schemas/InvitationAcceptRequestRequest'
         required: true
       security:
-      - labopsCookieAuth: []
       - {}
       responses:
         '200':
@@ -90,11 +89,12 @@ paths:
   /api/v1/auth/logout/:
     post:
       operationId: api_v1_auth_logout_create
-      description: Revoke current server session and clear HttpOnly auth cookies.
+      description: Revoke current server session (via access or refresh cookie) &
+        clear cookies.
       tags:
       - api
       security:
-      - labopsCookieAuth: []
+      - {}
       responses:
         '200':
           description: Session logged out.
@@ -112,15 +112,49 @@ paths:
   /api/v1/auth/me/:
     get:
       operationId: api_v1_auth_me_retrieve
-      description: Return active authenticated user, workspace, role & permission
-        context.
+      description: Return or update active authenticated user & workspace context.
       tags:
       - api
       security:
       - labopsCookieAuth: []
       responses:
         '200':
-          description: Current auth context.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthContextResponse'
+          description: ''
+        '401':
+          description: Authentication required
+    patch:
+      operationId: api_v1_auth_me_partial_update
+      description: Return or update active authenticated user & workspace context.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAuthMeUpdateRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedAuthMeUpdateRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedAuthMeUpdateRequestRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthContextResponse'
+          description: ''
+        '400':
+          description: Invalid profile update fields
+        '401':
+          description: Authentication required
   /api/v1/auth/memberships/:
     get:
       operationId: api_v1_auth_memberships_retrieve
@@ -150,7 +184,6 @@ paths:
             schema:
               $ref: '#/components/schemas/MFAEnrollRequestRequest'
       security:
-      - labopsCookieAuth: []
       - {}
       responses:
         '200':
@@ -174,7 +207,6 @@ paths:
             schema:
               $ref: '#/components/schemas/MFAVerifyRequestRequest'
       security:
-      - labopsCookieAuth: []
       - {}
       responses:
         '200':
@@ -291,10 +323,11 @@ paths:
       responses:
         '200':
           description: Updated active workspace context.
-  /api/v1/organization/audit-logs/:
+  /api/v1/billing/invoices/:
     get:
-      operationId: api_v1_organization_audit_logs_list
-      description: Inspect append-only institutional audit logs cleanly.
+      operationId: api_v1_billing_invoices_list
+      description: List tenant annual billing invoices & payment proofs (exempt from
+        lockouts).
       parameters:
       - name: page
         required: false
@@ -317,8 +350,363 @@ paths:
           content:
             application/json:
               schema:
+                $ref: '#/components/schemas/PaginatedBillingInvoiceList'
+          description: ''
+  /api/v1/billing/invoices/{invoice_id}/payments/:
+    post:
+      operationId: api_v1_billing_invoices_payments_create
+      description: Submit manual NEFT/RTGS/IMPS/Cheque UTR settlement proof for verification.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Unique token preventing duplicate payment submissions.
+        required: true
+      - in: path
+        name: invoice_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentProofSubmitRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PaymentProofSubmitRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PaymentProofSubmitRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentTransaction'
+          description: ''
+        '400':
+          description: Invalid payment proof payload or amount mismatch
+        '404':
+          description: Invoice not found
+        '409':
+          description: Invoice is not in ISSUED state
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/billing/subscription/:
+    get:
+      operationId: api_v1_billing_subscription_retrieve
+      description: View active/expired subscription, all 3 bundled modules, & quota
+        usage.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantSubscriptionOverview'
+          description: ''
+  /api/v1/billing/support-tickets/:
+    get:
+      operationId: api_v1_billing_support_tickets_list
+      description: List or create tenant support tickets (open during subscription
+        lockouts).
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSupportTicketList'
+          description: ''
+    post:
+      operationId: api_v1_billing_support_tickets_create
+      description: List or create tenant support tickets (open during subscription
+        lockouts).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TenantSupportTicketCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TenantSupportTicketCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TenantSupportTicketCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportTicket'
+          description: ''
+  /api/v1/documents/{file_id}/confirm/:
+    post:
+      operationId: api_v1_documents_confirm_create
+      description: Confirm completed S3 PUT via server-side size, magic-byte, and
+        AV checks.
+      parameters:
+      - in: path
+        name: file_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FileRecord'
+          description: ''
+        '403':
+          description: Forbidden or subscription restricted
+        '404':
+          description: Document not found
+        '415':
+          description: Magic-byte content mismatch
+  /api/v1/documents/{file_id}/download-url/:
+    get:
+      operationId: api_v1_documents_download_url_retrieve
+      description: Return short-lived (60-300s) attachment download URL for clean
+        documents.
+      parameters:
+      - in: path
+        name: file_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadUrlResponse'
+          description: ''
+        '403':
+          description: Permission denied or document quarantined
+        '404':
+          description: Document not found
+        '409':
+          description: Document still pending verification
+  /api/v1/documents/upload-url/:
+    post:
+      operationId: api_v1_documents_upload_url_create
+      description: Initiate two-step presigned S3 upload for authenticated workspace
+        members.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/UploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadUrlResponse'
+          description: ''
+        '403':
+          description: RBAC, Subscription, or Storage Quota
+        '413':
+          description: File too large
+        '415':
+          description: Unsupported or blocked extension/MIME
+        '429':
+          description: Rate limit exceeded
+  /api/v1/notifications/:
+    get:
+      operationId: api_v1_notifications_retrieve
+      description: List current member's notifications with total unread_count.
+      parameters:
+      - in: query
+        name: is_read
+        schema:
+          type: boolean
+        description: Filter notifications by read status (true or false).
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedNotificationListResponse'
+          description: ''
+  /api/v1/notifications/{notification_id}/read/:
+    post:
+      operationId: api_v1_notifications_read_create
+      description: Mark one notification belonging to current member as read.
+      parameters:
+      - in: path
+        name: notification_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notification'
+          description: ''
+        '404':
+          description: Notification not found
+  /api/v1/notifications/preferences/:
+    get:
+      operationId: api_v1_notifications_preferences_retrieve
+      description: Get or update member notification preferences across 10 categories.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreferencesUpdate'
+          description: ''
+    put:
+      operationId: api_v1_notifications_preferences_update
+      description: Get or update member notification preferences across 10 categories.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationPreferencesUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/NotificationPreferencesUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/NotificationPreferencesUpdateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreferencesUpdate'
+          description: ''
+  /api/v1/notifications/read-all/:
+    post:
+      operationId: api_v1_notifications_read_all_create
+      description: Mark all unread notifications for current member as read.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationMarkAllReadResponse'
+          description: ''
+  /api/v1/organization/audit-logs/:
+    get:
+      operationId: api_v1_organization_audit_logs_list
+      description: Inspect append-only institutional audit logs cleanly.
+      parameters:
+      - in: query
+        name: action
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: resource_type
+        schema:
+          type: string
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
                 $ref: '#/components/schemas/PaginatedTenantAuditLogList'
           description: ''
+        '401':
+          description: Authentication required
+        '403':
+          description: Requires TENANT scope & organization.audit.view
   /api/v1/organization/campuses/:
     get:
       operationId: api_v1_organization_campuses_list
@@ -568,6 +956,89 @@ paths:
       responses:
         '204':
           description: Department deleted.
+  /api/v1/organization/exports/:
+    get:
+      operationId: api_v1_organization_exports_list
+      description: List data_exports or queue an async CSV/PDF/ZIP archive (202 Accepted).
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedDataExportList'
+          description: ''
+    post:
+      operationId: api_v1_organization_exports_create
+      description: List data_exports or queue an async CSV/PDF/ZIP archive (202 Accepted).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DataExportCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DataExportCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DataExportCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataExport'
+          description: ''
+  /api/v1/organization/exports/{export_id}/download/:
+    get:
+      operationId: api_v1_organization_exports_download_retrieve
+      description: Issue short-lived signed attachment download URL for completed
+        exports.
+      parameters:
+      - in: path
+        name: export_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DataExportDownload'
+          description: ''
+        '404':
+          description: Export job not found
+        '409':
+          description: Export job not yet completed
+        '410':
+          description: Export download expired
   /api/v1/organization/invitations/:
     get:
       operationId: api_v1_organization_invitations_list
@@ -1034,6 +1505,91 @@ paths:
       operationId: api_v1_platform_audit_logs_list
       description: Inspect append-only platform control-plane audit logs.
       parameters:
+      - in: query
+        name: action
+        schema:
+          type: string
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: target_tenant_id
+        schema:
+          type: string
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPlatformAuditLogList'
+          description: ''
+  /api/v1/platform/payments/{payment_id}/verify/:
+    post:
+      operationId: api_v1_platform_payments_verify_create
+      description: Verify or reject a tenant payment proof, activating subscription
+        atomically.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Unique token preventing duplicate payment verification.
+        required: true
+      - in: path
+        name: payment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlatformPaymentVerifyRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PlatformPaymentVerifyRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PlatformPaymentVerifyRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentTransaction'
+          description: ''
+        '400':
+          description: Invalid payment verification payload
+        '404':
+          description: Payment transaction not found
+        '409':
+          description: Invalid invoice or payment state
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/platform/plans/:
+    get:
+      operationId: api_v1_platform_plans_list
+      description: List or create commercial SubscriptionPlan catalog entries.
+      parameters:
       - name: page
         required: false
         in: query
@@ -1055,7 +1611,181 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PaginatedPlatformAuditLogList'
+                $ref: '#/components/schemas/PaginatedSubscriptionPlanList'
+          description: ''
+    post:
+      operationId: api_v1_platform_plans_create
+      description: List or create commercial SubscriptionPlan catalog entries.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubscriptionPlanCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SubscriptionPlanCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SubscriptionPlanCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionPlan'
+          description: ''
+  /api/v1/platform/plans/{plan_id}/:
+    get:
+      operationId: api_v1_platform_plans_retrieve
+      description: Update subscription tier metadata or default entitlement limits.
+      parameters:
+      - in: path
+        name: plan_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionPlan'
+          description: ''
+    patch:
+      operationId: api_v1_platform_plans_partial_update
+      description: Update subscription tier metadata or default entitlement limits.
+      parameters:
+      - in: path
+        name: plan_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedSubscriptionPlanUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedSubscriptionPlanUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedSubscriptionPlanUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubscriptionPlan'
+          description: ''
+  /api/v1/platform/support-tickets/:
+    get:
+      operationId: api_v1_platform_support_tickets_list
+      description: List or triage cross-tenant support_tickets (GOV-015 gated).
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: priority
+        schema:
+          type: string
+      - in: query
+        name: status
+        schema:
+          type: string
+      - in: query
+        name: tenant_id
+        schema:
+          type: string
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSupportTicketList'
+          description: ''
+  /api/v1/platform/support-tickets/{ticket_id}/:
+    get:
+      operationId: api_v1_platform_support_tickets_retrieve
+      description: Retrieve or triage a specific support_tickets row (GOV-015 gated).
+      parameters:
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportTicket'
+          description: ''
+    patch:
+      operationId: api_v1_platform_support_tickets_partial_update
+      description: Retrieve or triage a specific support_tickets row (GOV-015 gated).
+      parameters:
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPlatformSupportTicketUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPlatformSupportTicketUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPlatformSupportTicketUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportTicket'
           description: ''
   /api/v1/platform/tenants/:
     get:
@@ -1074,6 +1804,14 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+      - in: query
+        name: status
+        schema:
+          type: string
       tags:
       - api
       security:
@@ -1109,7 +1847,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PlatformTenant'
+                $ref: '#/components/schemas/PlatformTenantOnboardResponse'
           description: ''
   /api/v1/platform/tenants/{tenant_id}/:
     get:
@@ -1131,7 +1869,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PlatformTenant'
+                $ref: '#/components/schemas/PlatformTenantDetailResponse'
           description: ''
     patch:
       operationId: api_v1_platform_tenants_partial_update
@@ -1164,6 +1902,176 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PlatformTenant'
+          description: ''
+  /api/v1/platform/tenants/{tenant_id}/documents/{file_id}/download-url/:
+    get:
+      operationId: api_v1_platform_tenants_documents_download_url_retrieve
+      description: Issue short-lived download URLs strictly for tenant billing invoices/proofs.
+      parameters:
+      - in: query
+        name: expires_in
+        schema:
+          type: integer
+        description: Presigned URL TTL clamped between 60 and 300 seconds.
+      - in: path
+        name: file_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: tenant_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DownloadUrlResponse'
+          description: ''
+        '401':
+          description: Authentication required
+        '403':
+          description: Restricted to tenant billing documents
+        '404':
+          description: Tenant or document record not found
+        '409':
+          description: Document pending or unavailable
+  /api/v1/platform/tenants/{tenant_id}/invoices/:
+    get:
+      operationId: api_v1_platform_tenants_invoices_list
+      description: List tenant invoices or issue an immutable annual GST-configurable
+        invoice.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: path
+        name: tenant_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedBillingInvoiceList'
+          description: ''
+    post:
+      operationId: api_v1_platform_tenants_invoices_create
+      description: List tenant invoices or issue an immutable annual GST-configurable
+        invoice.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Unique token preventing duplicate invoice creation.
+        required: true
+      - in: path
+        name: tenant_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlatformInvoiceCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PlatformInvoiceCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PlatformInvoiceCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BillingInvoice'
+          description: ''
+  /api/v1/platform/tenants/{tenant_id}/subscription/:
+    get:
+      operationId: api_v1_platform_tenants_subscription_retrieve
+      description: Inspect or modify tenant subscription plan, status & add-on entitlements.
+      parameters:
+      - in: path
+        name: tenant_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantSubscriptionOverview'
+          description: ''
+    patch:
+      operationId: api_v1_platform_tenants_subscription_partial_update
+      description: Inspect or modify tenant subscription plan, status & add-on entitlements.
+      parameters:
+      - in: path
+        name: tenant_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPlatformTenantSubscriptionUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPlatformTenantSubscriptionUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPlatformTenantSubscriptionUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantSubscriptionOverview'
           description: ''
   /api/v1/platform/users/{user_id}/reset-mfa/:
     post:
@@ -1230,6 +2138,297 @@ paths:
           description: ''
 components:
   schemas:
+    AuthContextMembership:
+      type: object
+      description: Active tenant membership scope summary inside /api/v1/auth/me/.
+      properties:
+        id:
+          type: string
+          format: uuid
+        scope_level:
+          type: string
+        primary_campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        primary_department_id:
+          type: string
+          format: uuid
+          nullable: true
+        scoped_campus_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        scoped_department_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        permission_version:
+          type: integer
+      required:
+      - id
+      - permission_version
+      - primary_campus_id
+      - primary_department_id
+      - scope_level
+      - scoped_campus_ids
+      - scoped_department_ids
+    AuthContextResponse:
+      type: object
+      description: Complete hydrated auth/workspace/RBAC/subscription context (/api/v1/auth/me/).
+      properties:
+        user:
+          $ref: '#/components/schemas/AuthContextUser'
+        active_tenant:
+          allOf:
+          - $ref: '#/components/schemas/AuthContextTenant'
+          nullable: true
+        membership:
+          allOf:
+          - $ref: '#/components/schemas/AuthContextMembership'
+          nullable: true
+        subscription:
+          allOf:
+          - $ref: '#/components/schemas/AuthContextSubscription'
+          nullable: true
+        roles:
+          type: array
+          items:
+            type: string
+        permissions:
+          type: array
+          items:
+            type: string
+        platform_permissions:
+          type: array
+          items:
+            type: string
+        requires_mfa:
+          type: boolean
+        mfa_verified:
+          type: boolean
+        session_id:
+          type: string
+          format: uuid
+          nullable: true
+        workspaces:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuthContextWorkspace'
+      required:
+      - active_tenant
+      - membership
+      - mfa_verified
+      - permissions
+      - platform_permissions
+      - requires_mfa
+      - roles
+      - session_id
+      - subscription
+      - user
+      - workspaces
+    AuthContextSubscription:
+      type: object
+      description: Active subscription status & lock banner state inside /api/v1/auth/me/.
+      properties:
+        status:
+          type: string
+        is_write_restricted:
+          type: boolean
+        grace_period_days:
+          type: integer
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        grace_ends_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - expires_at
+      - grace_ends_at
+      - grace_period_days
+      - is_write_restricted
+      - status
+    AuthContextTenant:
+      type: object
+      description: Active tenant metadata inside /api/v1/auth/me/.
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+        institution_type:
+          type: string
+        status:
+          type: string
+        timezone:
+          type: string
+      required:
+      - id
+      - institution_type
+      - name
+      - slug
+      - status
+      - timezone
+    AuthContextUser:
+      type: object
+      description: Authenticated user identity summary inside /api/v1/auth/me/.
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        full_name:
+          type: string
+        phone:
+          type: string
+        is_platform_admin:
+          type: boolean
+        mfa_enabled:
+          type: boolean
+        status:
+          type: string
+      required:
+      - email
+      - full_name
+      - id
+      - is_platform_admin
+      - mfa_enabled
+      - phone
+      - status
+    AuthContextWorkspace:
+      type: object
+      description: Switchable institutional membership entry inside /api/v1/auth/me/.
+      properties:
+        membership_id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        tenant_name:
+          type: string
+        tenant_slug:
+          type: string
+        tenant_status:
+          type: string
+        membership_status:
+          type: string
+      required:
+      - membership_id
+      - membership_status
+      - tenant_id
+      - tenant_name
+      - tenant_slug
+      - tenant_status
+    BillingIntervalEnum:
+      enum:
+      - ANNUAL
+      type: string
+      description: '* `ANNUAL` - Annual'
+    BillingInvoice:
+      type: object
+      description: GST-itemized institutional invoice serializer including payment
+        proofs.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        subscription_id:
+          type: string
+          format: uuid
+          readOnly: true
+        invoice_number:
+          type: string
+          readOnly: true
+        sac_code:
+          type: string
+          readOnly: true
+        institution_gstin:
+          type: string
+          readOnly: true
+        tax_inclusive:
+          type: boolean
+          readOnly: true
+        gst_rate_bps:
+          type: integer
+          readOnly: true
+        subtotal_paise:
+          type: integer
+          readOnly: true
+        cgst_paise:
+          type: integer
+          readOnly: true
+        sgst_paise:
+          type: integer
+          readOnly: true
+        igst_paise:
+          type: integer
+          readOnly: true
+        total_paise:
+          type: integer
+          readOnly: true
+        issued_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        due_date:
+          type: string
+          format: date
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/InvoiceStatusEnum'
+          readOnly: true
+        pdf_file_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        payments:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentTransaction'
+          readOnly: true
+      required:
+      - cgst_paise
+      - created_at
+      - due_date
+      - gst_rate_bps
+      - id
+      - igst_paise
+      - institution_gstin
+      - invoice_number
+      - issued_at
+      - payments
+      - pdf_file_id
+      - sac_code
+      - sgst_paise
+      - status
+      - subscription_id
+      - subtotal_paise
+      - tax_inclusive
+      - tenant_id
+      - total_paise
     Campus:
       type: object
       description: Institutional campus read representation.
@@ -1294,6 +2493,115 @@ components:
           type: boolean
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    DataExport:
+      type: object
+      description: Institutional data export job representation.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        export_type:
+          allOf:
+          - $ref: '#/components/schemas/ExportTypeEnum'
+          readOnly: true
+        export_format:
+          allOf:
+          - $ref: '#/components/schemas/ExportFormatEnum'
+          readOnly: true
+        filters_applied:
+          readOnly: true
+        requested_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        file_record_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ExportJobStatusEnum'
+          readOnly: true
+        expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+      required:
+      - completed_at
+      - created_at
+      - expires_at
+      - export_format
+      - export_type
+      - file_record_id
+      - filters_applied
+      - id
+      - requested_by_membership_id
+      - status
+      - tenant_id
+    DataExportCreateRequest:
+      type: object
+      description: Queue a new institutional export archive.
+      properties:
+        export_type:
+          $ref: '#/components/schemas/ExportTypeEnum'
+        export_format:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/ExportFormatEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        filters_applied:
+          type: object
+          additionalProperties: {}
+      required:
+      - export_type
+    DataExportDownload:
+      type: object
+      description: Short-lived signed S3 download URL response for completed exports.
+      properties:
+        export_id:
+          type: string
+          format: uuid
+        file_record_id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+        download_url:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+      required:
+      - download_url
+      - expires_in
+      - export_id
+      - file_record_id
+      - original_filename
+    DecisionEnum:
+      enum:
+      - VERIFIED
+      - REJECTED
+      type: string
+      description: |-
+        * `VERIFIED` - Verified
+        * `REJECTED` - Rejected
     Department:
       type: object
       description: Campus-bound department read representation.
@@ -1366,6 +2674,45 @@ components:
       - campus_id
       - code
       - name
+    DocumentModuleEnum:
+      enum:
+      - labops
+      - researchops
+      - industryops
+      - billing
+      - reports
+      type: string
+      description: |-
+        * `labops` - LabOps
+        * `researchops` - ResearchOps
+        * `industryops` - IndustryOps
+        * `billing` - Billing
+        * `reports` - Reports
+    DownloadUrlResponse:
+      type: object
+      description: Response payload returning short-lived signed download URL (60-300s).
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+        mime_type:
+          type: string
+        size_bytes:
+          type: integer
+        download_url:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+      required:
+      - download_url
+      - expires_in
+      - file_record_id
+      - mime_type
+      - original_filename
+      - size_bytes
     EffectEnum:
       enum:
       - GRANT
@@ -1374,6 +2721,153 @@ components:
       description: |-
         * `GRANT` - Grant
         * `DENY` - Deny
+    EntitlementKeyEnum:
+      enum:
+      - max_campuses
+      - max_laboratories
+      - max_assets
+      - max_staff_users
+      - max_student_profiles
+      - max_research_projects
+      - max_student_projects
+      - max_innovation_projects
+      - max_companies
+      - max_storage_bytes
+      type: string
+      description: |-
+        * `max_campuses` - Max Campuses
+        * `max_laboratories` - Max Laboratories
+        * `max_assets` - Max Assets
+        * `max_staff_users` - Max Staff Users
+        * `max_student_profiles` - Max Student Profiles
+        * `max_research_projects` - Max Faculty Research Projects
+        * `max_student_projects` - Max Student Projects
+        * `max_innovation_projects` - Max Innovation Projects
+        * `max_companies` - Max Industry Companies
+        * `max_storage_bytes` - Max Storage Bytes
+    ExportFormatEnum:
+      enum:
+      - CSV
+      - PDF
+      - ZIP_JSON
+      type: string
+      description: |-
+        * `CSV` - CSV
+        * `PDF` - PDF
+        * `ZIP_JSON` - ZIP (JSON Archive)
+    ExportJobStatusEnum:
+      enum:
+      - QUEUED
+      - PROCESSING
+      - COMPLETED
+      - FAILED
+      - EXPIRED
+      type: string
+      description: |-
+        * `QUEUED` - Queued
+        * `PROCESSING` - Processing
+        * `COMPLETED` - Completed
+        * `FAILED` - Failed
+        * `EXPIRED` - Expired
+    ExportTypeEnum:
+      enum:
+      - ORG_STRUCTURE_CSV
+      - USERS_CSV
+      - AUDIT_LOGS_CSV
+      - BILLING_SUMMARY_PDF
+      - FULL_TENANT_ARCHIVE
+      type: string
+      description: |-
+        * `ORG_STRUCTURE_CSV` - Organization Structure (CSV)
+        * `USERS_CSV` - Staff Directory (CSV)
+        * `AUDIT_LOGS_CSV` - Audit Trail (CSV)
+        * `BILLING_SUMMARY_PDF` - Billing & Subscription Summary (PDF)
+        * `FULL_TENANT_ARCHIVE` - Full Institutional Archive (DPDP)
+    FileRecord:
+      type: object
+      description: Read-only representation of a persisted FileRecord metadata row.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        module:
+          allOf:
+          - $ref: '#/components/schemas/DocumentModuleEnum'
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        s3_key:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+        size_bytes:
+          type: integer
+          readOnly: true
+        sha256_checksum:
+          type: string
+          readOnly: true
+        upload_status:
+          allOf:
+          - $ref: '#/components/schemas/FileUploadStatusEnum'
+          readOnly: true
+        scan_status:
+          allOf:
+          - $ref: '#/components/schemas/FileScanStatusEnum'
+          readOnly: true
+        uploaded_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - mime_type
+      - module
+      - original_filename
+      - s3_key
+      - scan_status
+      - sha256_checksum
+      - size_bytes
+      - tenant_id
+      - upload_status
+      - uploaded_by_membership_id
+    FileScanStatusEnum:
+      enum:
+      - PENDING
+      - CLEAN
+      - INFECTED
+      - SKIPPED
+      type: string
+      description: |-
+        * `PENDING` - Pending Scan
+        * `CLEAN` - Clean
+        * `INFECTED` - Infected
+        * `SKIPPED` - Skipped (AV Disabled)
+    FileUploadStatusEnum:
+      enum:
+      - PENDING_UPLOAD
+      - AVAILABLE
+      - QUARANTINED
+      - DELETED
+      type: string
+      description: |-
+        * `PENDING_UPLOAD` - Pending Upload
+        * `AVAILABLE` - Available
+        * `QUARANTINED` - Quarantined
+        * `DELETED` - Deleted
     HealthStatus:
       type: object
       description: OpenAPI schema serializer for health probe responses.
@@ -1638,6 +3132,18 @@ components:
           maxLength: 256
       required:
       - token
+    InvoiceStatusEnum:
+      enum:
+      - DRAFT
+      - ISSUED
+      - PAID
+      - VOID
+      type: string
+      description: |-
+        * `DRAFT` - Draft
+        * `ISSUED` - Issued
+        * `PAID` - Paid
+        * `VOID` - Void
     LoginRequestRequest:
       type: object
       description: Email/password authentication request.
@@ -1802,6 +3308,180 @@ components:
         * `industryops` - IndustryOps
         * `billing` - Billing
         * `analytics` - Analytics
+    Notification:
+      type: object
+      description: In-app notification alert item.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        recipient_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        event_type:
+          type: string
+          readOnly: true
+        channel:
+          allOf:
+          - $ref: '#/components/schemas/NotificationChannelEnum'
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        body:
+          type: string
+          readOnly: true
+        action_url:
+          type: string
+          readOnly: true
+        is_read:
+          type: boolean
+          readOnly: true
+        read_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        delivery_status:
+          allOf:
+          - $ref: '#/components/schemas/NotificationDeliveryStatusEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - action_url
+      - body
+      - channel
+      - created_at
+      - delivery_status
+      - event_type
+      - id
+      - is_read
+      - read_at
+      - recipient_membership_id
+      - tenant_id
+      - title
+    NotificationCategoryEnum:
+      enum:
+      - SYSTEM_BILLING
+      - SECURITY
+      - ORGANIZATION
+      - MAINTENANCE
+      - CALIBRATION
+      - INVENTORY
+      - BOOKINGS
+      - RESEARCH_PROJECTS
+      - RESEARCH_MILESTONES
+      - INDUSTRY_MOUS
+      type: string
+      description: |-
+        * `SYSTEM_BILLING` - System & Billing Alerts
+        * `SECURITY` - Security & Account Alerts
+        * `ORGANIZATION` - Organization & Staff
+        * `MAINTENANCE` - Equipment Maintenance
+        * `CALIBRATION` - Calibration Alerts
+        * `INVENTORY` - Inventory & Low Stock
+        * `BOOKINGS` - Bookings & Approvals
+        * `RESEARCH_PROJECTS` - Research Projects
+        * `RESEARCH_MILESTONES` - Research Milestones
+        * `INDUSTRY_MOUS` - Industry & MoU Expiries
+    NotificationChannelEnum:
+      enum:
+      - IN_APP
+      - EMAIL
+      - BOTH
+      type: string
+      description: |-
+        * `IN_APP` - In-App
+        * `EMAIL` - Email
+        * `BOTH` - In-App & Email
+    NotificationDeliveryStatusEnum:
+      enum:
+      - PENDING
+      - SENT
+      - FAILED
+      - SKIPPED
+      type: string
+      description: |-
+        * `PENDING` - Pending
+        * `SENT` - Sent
+        * `FAILED` - Failed
+        * `SKIPPED` - Skipped
+    NotificationMarkAllReadResponse:
+      type: object
+      description: Response payload for POST /api/v1/notifications/read-all/.
+      properties:
+        updated_count:
+          type: integer
+      required:
+      - updated_count
+    NotificationPreferenceItem:
+      type: object
+      description: Per-category preference entry (with immutability hint).
+      properties:
+        event_category:
+          $ref: '#/components/schemas/NotificationCategoryEnum'
+        in_app_enabled:
+          type: boolean
+        email_enabled:
+          type: boolean
+        is_mutable:
+          type: boolean
+          readOnly: true
+        label:
+          type: string
+          readOnly: true
+      required:
+      - email_enabled
+      - event_category
+      - in_app_enabled
+      - is_mutable
+      - label
+    NotificationPreferenceItemRequest:
+      type: object
+      description: Per-category preference entry (with immutability hint).
+      properties:
+        event_category:
+          $ref: '#/components/schemas/NotificationCategoryEnum'
+        in_app_enabled:
+          type: boolean
+        email_enabled:
+          type: boolean
+      required:
+      - email_enabled
+      - event_category
+      - in_app_enabled
+    NotificationPreferencesUpdate:
+      type: object
+      description: Bulk update & response payload for /api/v1/notifications/preferences/.
+      properties:
+        preferences:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotificationPreferenceItem'
+      required:
+      - preferences
+    NotificationPreferencesUpdateRequest:
+      type: object
+      description: Bulk update & response payload for /api/v1/notifications/preferences/.
+      properties:
+        preferences:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotificationPreferenceItemRequest'
+      required:
+      - preferences
+    NullEnum:
+      enum:
+      - null
     OrgUnitStatusEnum:
       enum:
       - ACTIVE
@@ -1827,6 +3507,29 @@ components:
       required:
       - effect
       - permission_code
+    PaginatedBillingInvoiceList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/BillingInvoice'
     PaginatedCampusList:
       type: object
       required:
@@ -1850,6 +3553,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Campus'
+    PaginatedDataExportList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/DataExport'
     PaginatedDepartmentList:
       type: object
       required:
@@ -1942,6 +3668,30 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MembershipSummary'
+    PaginatedNotificationListResponse:
+      type: object
+      description: Paginated notification inbox response payload including unread_count.
+      properties:
+        count:
+          type: integer
+        next:
+          type: string
+          format: uri
+          nullable: true
+        previous:
+          type: string
+          format: uri
+          nullable: true
+        unread_count:
+          type: integer
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notification'
+      required:
+      - count
+      - results
+      - unread_count
     PaginatedPermissionCatalogList:
       type: object
       required:
@@ -2034,6 +3784,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RoleDetail'
+    PaginatedSubscriptionPlanList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubscriptionPlan'
+    PaginatedSupportTicketList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupportTicket'
     PaginatedTenantAuditLogList:
       type: object
       required:
@@ -2083,6 +3879,18 @@ components:
           minLength: 1
       required:
       - email
+    PatchedAuthMeUpdateRequestRequest:
+      type: object
+      description: Self-profile update serializer (full_name & phone allowlist only).
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        phone:
+          type: string
+          nullable: true
+          maxLength: 24
     PatchedCampusWriteRequest:
       type: object
       description: Create or update campus payload.
@@ -2142,6 +3950,55 @@ components:
           items:
             type: string
             format: uuid
+    PatchedPlatformSupportTicketUpdateRequest:
+      type: object
+      description: Control-plane support ticket triage payload.
+      properties:
+        ticket_id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/SupportTicketStatusEnum'
+        priority:
+          $ref: '#/components/schemas/SupportTicketPriorityEnum'
+        assigned_platform_user_id:
+          type: string
+          format: uuid
+          nullable: true
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
+    PatchedPlatformTenantSubscriptionUpdateRequest:
+      type: object
+      description: Control-plane subscription/quota override payload.
+      properties:
+        plan_id:
+          type: string
+          format: uuid
+          nullable: true
+        status:
+          $ref: '#/components/schemas/SubscriptionStatusEnum'
+        expires_at:
+          type: string
+          format: date-time
+        grace_period_days:
+          type: integer
+          minimum: 0
+        renewal_status:
+          $ref: '#/components/schemas/RenewalStatusEnum'
+        custom_annual_price_paise:
+          type: integer
+          minimum: 0
+          nullable: true
+        entitlements:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubscriptionEntitlementPatchItemRequest'
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
     PatchedPlatformTenantUpdateRequest:
       type: object
       description: Update tenant lifecycle status or core metadata with mandatory
@@ -2184,6 +4041,38 @@ components:
           items:
             type: string
             minLength: 1
+    PatchedSubscriptionPlanUpdateRequest:
+      type: object
+      description: Update subscription tier metadata or default limits with mandatory
+        reason.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        base_price_paise:
+          type: integer
+          minimum: 0
+        is_custom_pricing:
+          type: boolean
+        default_grace_period_days:
+          type: integer
+          minimum: 0
+        default_limits:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 0
+        includes_all_modules:
+          type: boolean
+        is_active:
+          type: boolean
+        sort_order:
+          type: integer
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
     PatchedTenantProfileRequest:
       type: object
       description: Safe institutional profile representation.
@@ -2216,6 +4105,146 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+    PaymentMethodEnum:
+      enum:
+      - BANK_TRANSFER_NEFT
+      - BANK_TRANSFER_RTGS
+      - BANK_TRANSFER_IMPS
+      - CHEQUE
+      - DD
+      - MANUAL_ADJUSTMENT
+      - RAZORPAY
+      type: string
+      description: |-
+        * `BANK_TRANSFER_NEFT` - Bank Transfer (NEFT)
+        * `BANK_TRANSFER_RTGS` - Bank Transfer (RTGS)
+        * `BANK_TRANSFER_IMPS` - Bank Transfer (IMPS)
+        * `CHEQUE` - Cheque
+        * `DD` - Demand Draft
+        * `MANUAL_ADJUSTMENT` - Manual Adjustment
+        * `RAZORPAY` - Razorpay Gateway (Deferred P2)
+    PaymentProofSubmitPaymentMethodEnum:
+      enum:
+      - BANK_TRANSFER_NEFT
+      - BANK_TRANSFER_RTGS
+      - BANK_TRANSFER_IMPS
+      - CHEQUE
+      - DD
+      type: string
+      description: |-
+        * `BANK_TRANSFER_NEFT` - Bank Transfer (NEFT)
+        * `BANK_TRANSFER_RTGS` - Bank Transfer (RTGS)
+        * `BANK_TRANSFER_IMPS` - Bank Transfer (IMPS)
+        * `CHEQUE` - Cheque
+        * `DD` - Demand Draft
+    PaymentProofSubmitRequest:
+      type: object
+      description: Tenant manual bank transfer / cheque submission payload (AC-SUB-02).
+      properties:
+        payment_method:
+          $ref: '#/components/schemas/PaymentProofSubmitPaymentMethodEnum'
+        amount_paise:
+          type: integer
+          minimum: 1
+        reference_number:
+          type: string
+          minLength: 1
+          maxLength: 120
+        paid_on:
+          type: string
+          format: date
+        proof_file_id:
+          type: string
+          format: uuid
+          nullable: true
+        notes:
+          type: string
+          default: ''
+      required:
+      - amount_paise
+      - paid_on
+      - payment_method
+      - reference_number
+    PaymentTransaction:
+      type: object
+      description: Read-only payment settlement proof representation.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        invoice_id:
+          type: string
+          format: uuid
+          readOnly: true
+        payment_method:
+          allOf:
+          - $ref: '#/components/schemas/PaymentMethodEnum'
+          readOnly: true
+        amount_paise:
+          type: integer
+          readOnly: true
+        reference_number:
+          type: string
+          readOnly: true
+        paid_on:
+          type: string
+          format: date
+          readOnly: true
+        verification_status:
+          allOf:
+          - $ref: '#/components/schemas/PaymentVerificationStatusEnum'
+          readOnly: true
+        verified_by_user_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        verified_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        proof_file_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        notes:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - amount_paise
+      - created_at
+      - id
+      - invoice_id
+      - notes
+      - paid_on
+      - payment_method
+      - proof_file_id
+      - reference_number
+      - tenant_id
+      - verification_status
+      - verified_at
+      - verified_by_user_id
+    PaymentVerificationStatusEnum:
+      enum:
+      - PENDING_VERIFICATION
+      - VERIFIED
+      - REJECTED
+      type: string
+      description: |-
+        * `PENDING_VERIFICATION` - Pending Verification
+        * `VERIFIED` - Verified
+        * `REJECTED` - Rejected
     PermissionCatalog:
       type: object
       description: Assignable tenant permission item.
@@ -2293,6 +4322,42 @@ components:
       - reason
       - request_id
       - target_tenant_id
+    PlatformInvoiceCreateRequest:
+      type: object
+      description: Platform Admin annual GST-configurable invoice generation payload.
+      properties:
+        subscription_id:
+          type: string
+          format: uuid
+        subtotal_paise:
+          type: integer
+          minimum: 0
+        tax_inclusive:
+          type: boolean
+          default: false
+        gst_rate_bps:
+          type: integer
+          minimum: 0
+          default: 0
+        sac_code:
+          type: string
+          default: ''
+          maxLength: 16
+        is_interstate:
+          type: boolean
+          default: false
+        due_date:
+          type: string
+          format: date
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
+      required:
+      - due_date
+      - reason
+      - subscription_id
+      - subtotal_paise
     PlatformMFAResetRequestRequest:
       type: object
       description: Mandatory reason for platform-audited user MFA reset.
@@ -2306,6 +4371,22 @@ components:
           format: uuid
           nullable: true
       required:
+      - reason
+    PlatformPaymentVerifyRequest:
+      type: object
+      description: Platform Admin payment verification/rejection payload.
+      properties:
+        decision:
+          $ref: '#/components/schemas/DecisionEnum'
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
+        notes:
+          type: string
+          default: ''
+      required:
+      - decision
       - reason
     PlatformTenant:
       type: object
@@ -2441,6 +4522,14 @@ components:
           type: string
           default: MAIN
           maxLength: 32
+        plan_id:
+          type: string
+          format: uuid
+          nullable: true
+        plan_code:
+          type: string
+          default: ''
+          maxLength: 32
       required:
       - billing_email
       - institution_type
@@ -2460,6 +4549,110 @@ components:
         * `PENDING_ACTIVATION` - Pending Activation
         * `PILOT` - Pilot
         * `ACTIVE` - Active
+    PlatformTenantDefaultCampus:
+      type: object
+      description: Auto-created Main Campus summary in tenant onboarding response.
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        code:
+          type: string
+      required:
+      - code
+      - id
+      - name
+    PlatformTenantDetailResponse:
+      type: object
+      description: Response payload for GET /api/v1/platform/tenants/{tenant_id}/.
+      properties:
+        tenant:
+          $ref: '#/components/schemas/PlatformTenant'
+        metrics:
+          $ref: '#/components/schemas/PlatformTenantMetrics'
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/PlatformTenantMemberSummary'
+      required:
+      - members
+      - metrics
+      - tenant
+    PlatformTenantMemberSummary:
+      type: object
+      description: Minimal tenant member summary for control-plane MFA/account support.
+      properties:
+        membership_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        full_name:
+          type: string
+        mfa_enabled:
+          type: boolean
+        status:
+          type: string
+      required:
+      - email
+      - full_name
+      - membership_id
+      - mfa_enabled
+      - status
+      - user_id
+    PlatformTenantMetrics:
+      type: object
+      description: Tenant usage count summary on control-plane tenant detail.
+      properties:
+        campus_count:
+          type: integer
+        member_count:
+          type: integer
+      required:
+      - campus_count
+      - member_count
+    PlatformTenantOnboardResponse:
+      type: object
+      description: Response payload for POST /api/v1/platform/tenants/.
+      properties:
+        tenant:
+          $ref: '#/components/schemas/PlatformTenant'
+        default_campus:
+          $ref: '#/components/schemas/PlatformTenantDefaultCampus'
+        seeded_roles_count:
+          type: integer
+        owner_invitation:
+          $ref: '#/components/schemas/PlatformTenantOwnerInvitation'
+      required:
+      - default_campus
+      - owner_invitation
+      - seeded_roles_count
+      - tenant
+    PlatformTenantOwnerInvitation:
+      type: object
+      description: Owner invitation metadata in tenant onboarding response.
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        expires_at:
+          type: string
+          format: date-time
+        accept_path:
+          type: string
+      required:
+      - email
+      - expires_at
+      - id
     RelationshipTypeEnum:
       enum:
       - AFFILIATING_UNIVERSITY
@@ -2472,6 +4665,18 @@ components:
         * `AFFILIATED_COLLEGE` - Affiliated College
         * `CONSTITUENT_INSTITUTE` - Constituent Institute
         * `RESEARCH_CONSORTIUM` - Research Consortium
+    RenewalStatusEnum:
+      enum:
+      - UPCOMING
+      - INVOICE_ISSUED
+      - RENEWED
+      - NOT_RENEWING
+      type: string
+      description: |-
+        * `UPCOMING` - Upcoming
+        * `INVOICE_ISSUED` - Invoice Issued
+        * `RENEWED` - Renewed
+        * `NOT_RENEWING` - Not Renewing
     RoleCreateRequest:
       type: object
       description: Create custom role request.
@@ -2564,6 +4769,329 @@ components:
         * `CAMPUS` - Campus-Scoped
         * `DEPARTMENT` - Department-Scoped
         * `OWNED_ONLY` - Owned Records Only
+    Subscription:
+      type: object
+      description: Institutional subscription detail including plan summary.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        plan_id:
+          type: string
+          format: uuid
+          readOnly: true
+        plan_code:
+          type: string
+          readOnly: true
+        plan_name:
+          type: string
+          readOnly: true
+        includes_all_modules:
+          type: boolean
+          readOnly: true
+        base_price_paise:
+          type: integer
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/SubscriptionStatusEnum'
+          readOnly: true
+          default: PENDING_ACTIVATION
+        starts_at:
+          type: string
+          format: date-time
+          readOnly: true
+        expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+        grace_period_days:
+          type: integer
+          readOnly: true
+        renewal_status:
+          allOf:
+          - $ref: '#/components/schemas/RenewalStatusEnum'
+          readOnly: true
+        custom_annual_price_paise:
+          type: integer
+          readOnly: true
+          nullable: true
+        activated_by_user_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - activated_by_user_id
+      - base_price_paise
+      - created_at
+      - custom_annual_price_paise
+      - expires_at
+      - grace_period_days
+      - id
+      - includes_all_modules
+      - plan_code
+      - plan_id
+      - plan_name
+      - renewal_status
+      - starts_at
+      - status
+      - tenant_id
+      - updated_at
+    SubscriptionEntitlementPatchItemRequest:
+      type: object
+      description: Single add-on quota update payload (GOV-003).
+      properties:
+        entitlement_key:
+          $ref: '#/components/schemas/EntitlementKeyEnum'
+        limit_value:
+          type: integer
+          minimum: 0
+        is_unlimited:
+          type: boolean
+          default: false
+      required:
+      - entitlement_key
+      - limit_value
+    SubscriptionEntitlementUsage:
+      type: object
+      description: Entitlement cap + real-time usage breakdown.
+      properties:
+        id:
+          type: string
+          format: uuid
+        entitlement_key:
+          $ref: '#/components/schemas/EntitlementKeyEnum'
+        limit_value:
+          type: integer
+        is_unlimited:
+          type: boolean
+        current_usage:
+          type: integer
+        remaining:
+          type: integer
+          nullable: true
+      required:
+      - current_usage
+      - entitlement_key
+      - id
+      - is_unlimited
+      - limit_value
+      - remaining
+    SubscriptionPlan:
+      type: object
+      description: Read-only commercial subscription plan representation.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        code:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        billing_interval:
+          allOf:
+          - $ref: '#/components/schemas/BillingIntervalEnum'
+          readOnly: true
+        base_price_paise:
+          type: integer
+          readOnly: true
+        is_custom_pricing:
+          type: boolean
+          readOnly: true
+        default_grace_period_days:
+          type: integer
+          readOnly: true
+        default_limits:
+          readOnly: true
+        includes_all_modules:
+          type: boolean
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        sort_order:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - base_price_paise
+      - billing_interval
+      - code
+      - created_at
+      - default_grace_period_days
+      - default_limits
+      - id
+      - includes_all_modules
+      - is_active
+      - is_custom_pricing
+      - name
+      - sort_order
+      - updated_at
+    SubscriptionPlanCreateRequest:
+      type: object
+      description: Create a commercial subscription tier (enforces 3-module all-in-one).
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        base_price_paise:
+          type: integer
+          minimum: 0
+          default: 0
+        is_custom_pricing:
+          type: boolean
+          default: false
+        default_grace_period_days:
+          type: integer
+          minimum: 0
+          nullable: true
+        default_limits:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 0
+        includes_all_modules:
+          type: boolean
+          default: true
+        is_active:
+          type: boolean
+          default: true
+        sort_order:
+          type: integer
+          default: 0
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 500
+      required:
+      - code
+      - name
+      - reason
+    SubscriptionStatusEnum:
+      enum:
+      - PENDING_ACTIVATION
+      - PILOT
+      - ACTIVE
+      - GRACE_PERIOD
+      - EXPIRED_RESTRICTED
+      - CANCELLED
+      type: string
+      description: |-
+        * `PENDING_ACTIVATION` - Pending Activation
+        * `PILOT` - Pilot
+        * `ACTIVE` - Active
+        * `GRACE_PERIOD` - Grace Period (Restricted)
+        * `EXPIRED_RESTRICTED` - Expired (Read-Only + Exports)
+        * `CANCELLED` - Cancelled
+    SupportTicket:
+      type: object
+      description: Institutional support ticket representation.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        submitted_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        subject:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        priority:
+          allOf:
+          - $ref: '#/components/schemas/SupportTicketPriorityEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/SupportTicketStatusEnum'
+          readOnly: true
+        assigned_platform_user_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - assigned_platform_user_id
+      - created_at
+      - description
+      - id
+      - priority
+      - status
+      - subject
+      - submitted_by_membership_id
+      - tenant_id
+      - updated_at
+    SupportTicketPriorityEnum:
+      enum:
+      - LOW
+      - NORMAL
+      - HIGH
+      - URGENT
+      type: string
+      description: |-
+        * `LOW` - Low
+        * `NORMAL` - Normal
+        * `HIGH` - High
+        * `URGENT` - Urgent
+    SupportTicketStatusEnum:
+      enum:
+      - OPEN
+      - IN_PROGRESS
+      - WAITING_TENANT
+      - RESOLVED
+      - CLOSED
+      type: string
+      description: |-
+        * `OPEN` - Open
+        * `IN_PROGRESS` - In Progress
+        * `WAITING_TENANT` - Waiting on Tenant
+        * `RESOLVED` - Resolved
+        * `CLOSED` - Closed
     SwitchTenantRequestRequest:
       type: object
       description: Workspace switch target tenant UUID.
@@ -2698,6 +5226,101 @@ components:
         * `EXPIRED_RESTRICTED` - Expired (Restricted)
         * `SUSPENDED` - Suspended
         * `TERMINATED` - Terminated
+    TenantSubscriptionOverview:
+      type: object
+      description: Envelope returned by GET /api/v1/billing/subscription/ & /platform/...
+      properties:
+        subscription:
+          $ref: '#/components/schemas/Subscription'
+        entitlements:
+          type: array
+          items:
+            $ref: '#/components/schemas/SubscriptionEntitlementUsage'
+        is_write_restricted:
+          type: boolean
+        all_modules_enabled:
+          type: boolean
+      required:
+      - all_modules_enabled
+      - entitlements
+      - is_write_restricted
+      - subscription
+    TenantSupportTicketCreateRequest:
+      type: object
+      description: Tenant support ticket submission payload (open under EXPIRED_RESTRICTED).
+      properties:
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        priority:
+          allOf:
+          - $ref: '#/components/schemas/SupportTicketPriorityEnum'
+          default: NORMAL
+      required:
+      - description
+      - subject
+    UploadUrlRequestRequest:
+      type: object
+      description: Input payload for POST /api/v1/documents/upload-url/ (API_SPECIFICATION
+        §3.2).
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+        module:
+          $ref: '#/components/schemas/DocumentModuleEnum'
+        resource_type:
+          type: string
+          minLength: 1
+          maxLength: 48
+        resource_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - mime_type
+      - module
+      - original_filename
+      - resource_type
+      - size_bytes
+    UploadUrlResponse:
+      type: object
+      description: Response payload returning FileRecord ID and presigned S3 upload
+        target.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+        upload_url:
+          type: string
+          format: uri
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        expires_in:
+          type: integer
+        s3_key:
+          type: string
+      required:
+      - expires_in
+      - file_record_id
+      - headers
+      - s3_key
+      - upload_url
   securitySchemes:
     labopsCookieAuth:
       type: apiKey

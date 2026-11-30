@@ -20,6 +20,7 @@ from apps.core.exceptions import (
     ResourceNotFoundDomainError,
     ValidationDomainError,
 )
+from apps.core.quotas import assert_entitlement_quota
 from apps.core.tenancy import TenantContextMissingError, active_tenant_id
 from apps.organizations.models import (
     Campus,
@@ -34,6 +35,7 @@ from apps.organizations.models import (
     ScopeLevel,
     Tenant,
 )
+from apps.outbox.services import OutboxService
 from config.db_routers import platform_admin_db_context
 
 
@@ -178,6 +180,12 @@ def create_campus(
         raise ValidationDomainError("Campus code must be 1-32 characters.")
 
     with transaction.atomic():
+        assert_entitlement_quota(
+            tenant_id=tenant_id,
+            entitlement_key="max_campuses",
+            requested_delta=1,
+            lock_for_update=True,
+        )
         if (
             Campus.objects.filter(tenant_id=tenant_id, code=clean_code)
             .select_for_update()
@@ -308,6 +316,16 @@ def update_campus(
         if address is not None:
             campus.address = address.strip()
         if status_value is not None:
+            if (
+                campus.status != OrgUnitStatus.ACTIVE
+                and status_value == OrgUnitStatus.ACTIVE
+            ):
+                assert_entitlement_quota(
+                    tenant_id=tenant_id,
+                    entitlement_key="max_campuses",
+                    requested_delta=1,
+                    lock_for_update=True,
+                )
             campus.status = status_value
         campus.save()
 
@@ -716,6 +734,24 @@ def create_invitation(
     expires_at = now + timedelta(hours=max(1, expiry_hours))
 
     with transaction.atomic():
+        assert_entitlement_quota(
+            tenant_id=tenant_id,
+            entitlement_key="max_staff_users",
+            requested_delta=1,
+            lock_for_update=True,
+        )
+        now_locked = timezone.now()
+        if Invitation.objects.filter(
+            tenant_id=tenant_id,
+            email__iexact=clean_email,
+            status=InvitationStatus.PENDING,
+            expires_at__gt=now_locked,
+        ).exists():
+            raise LabOpsAPIError(
+                "An active pending invitation already exists for this email.",
+                code="DUPLICATE_RESOURCE",
+                status_code=409,
+            )
         invitation = Invitation.objects.create(
             tenant_id=tenant_id,
             email=clean_email,
@@ -738,6 +774,21 @@ def create_invitation(
             changes={"email": clean_email, "role_count": len(intended_role_ids)},
             ip_address=ip_address,
             user_agent=user_agent,
+        )
+        OutboxService.publish(
+            event_type="organization.invitation.sent",
+            aggregate_type="invitation",
+            aggregate_id=invitation.id,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            actor_membership_id=invited_by_membership_id,
+            data={
+                "invitation_id": str(invitation.id),
+                "recipient_email": clean_email,
+                "full_name": full_name.strip(),
+                "expires_at": expires_at.isoformat(),
+            },
+            idempotency_key=f"invite:{invitation.id}",
         )
         return invitation, raw_token
 

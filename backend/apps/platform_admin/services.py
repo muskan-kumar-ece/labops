@@ -33,7 +33,18 @@ from apps.organizations.models import (
     Tenant,
     TenantStatus,
 )
+from apps.outbox.services import OutboxService
+from apps.permissions.evaluator import assert_platform_permission
 from apps.permissions.role_services import seed_tenant_default_roles
+from apps.subscriptions.models import (
+    Subscription,
+    SubscriptionPlan,
+    SubscriptionStatus,
+)
+from apps.subscriptions.services import (
+    invalidate_subscription_cache,
+    provision_subscription_for_tenant,
+)
 from config.db_routers import platform_admin_db_context
 
 logger = logging.getLogger("labops.platform_admin")
@@ -103,6 +114,8 @@ def onboard_tenant(
     state_code: str = "",
     timezone_name: str = "Asia/Kolkata",
     initial_status: str = TenantStatus.PILOT,
+    plan_id: uuid.UUID | None = None,
+    plan_code: str | None = None,
     default_campus_name: str = "Main Campus",
     default_campus_code: str = "MAIN",
     ip_address: str | None = None,
@@ -149,7 +162,28 @@ def onboard_tenant(
             f"Unsupported IANA timezone identifier '{clean_tz}'."
         ) from exc
 
+    resolved_plan_id = plan_id
+    clean_plan_code = (plan_code or "").strip().upper() or None
+
     with platform_admin_db_context():
+        assert_platform_permission(
+            actor_user_id=actor_user_id,
+            permission_code="platform.tenants.manage",
+        )
+        if resolved_plan_id is not None:
+            plan_obj = SubscriptionPlan.objects.filter(id=resolved_plan_id).first()
+            if plan_obj is None:
+                raise ResourceNotFoundDomainError(
+                    "Requested subscription plan was not found."
+                )
+        elif clean_plan_code is not None:
+            plan_obj = SubscriptionPlan.objects.filter(code=clean_plan_code).first()
+            if plan_obj is None:
+                raise ResourceNotFoundDomainError(
+                    f"Requested subscription plan '{clean_plan_code}' was not found."
+                )
+            resolved_plan_id = plan_obj.id
+
         if Tenant.objects.filter(slug=clean_slug).exists():
             raise LabOpsAPIError(
                 f"A tenant with slug '{clean_slug}' already exists.",
@@ -192,7 +226,7 @@ def onboard_tenant(
         token_hash = hash_token(raw_token)
         expires_at = timezone.now() + timedelta(hours=max(1, expiry_hours))
 
-        with tenant_context(tenant.id):
+        with tenant_context(tenant.id), transaction.atomic():
             campus = Campus.objects.create(
                 tenant_id=tenant.id,
                 name=default_campus_name.strip() or "Main Campus",
@@ -229,6 +263,33 @@ def onboard_tenant(
                 ip_address=ip_address,
                 request_id=request_id or None,
             )
+            OutboxService.publish(
+                event_type="platform.tenant.onboarded",
+                aggregate_type="tenant",
+                aggregate_id=tenant.id,
+                tenant_id=tenant.id,
+                actor_user_id=actor_user_id,
+                data={
+                    "tenant_id": str(tenant.id),
+                    "slug": tenant.slug,
+                    "owner_email": clean_owner_email,
+                    "owner_invitation_id": str(invitation.id),
+                },
+                idempotency_key=f"onboard:{tenant.id}",
+            )
+        sub_initial_status = (
+            tenant.status
+            if tenant.status in SubscriptionStatus.values
+            else SubscriptionStatus.PENDING_ACTIVATION
+        )
+        provision_subscription_for_tenant(
+            tenant_id=tenant.id,
+            initial_status=sub_initial_status,
+            plan_id=resolved_plan_id,
+            plan_code=clean_plan_code,
+            allow_plan_bootstrap=(resolved_plan_id is None and clean_plan_code is None),
+            activated_by_user_id=actor_user_id,
+        )
     except Exception:
         logger.exception(
             "Tenant post-provision bootstrap failed; compensating tenant=%s", tenant.id
@@ -237,6 +298,9 @@ def onboard_tenant(
             with platform_admin_db_context():
                 Tenant.objects.filter(id=tenant.id).update(
                     status=TenantStatus.TERMINATED
+                )
+                Subscription.objects.filter(tenant_id=tenant.id).update(
+                    status=SubscriptionStatus.CANCELLED
                 )
                 AuditService.log_platform_event(
                     actor_user_id=actor_user_id,
@@ -279,6 +343,10 @@ def update_tenant_status(
 
     revoked_sessions = 0
     with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+        assert_platform_permission(
+            actor_user_id=actor_user_id,
+            permission_code="platform.tenants.manage",
+        )
         tenant = Tenant.objects.select_for_update().filter(id=tenant_id).first()
         if tenant is None:
             raise ResourceNotFoundDomainError("Tenant was not found.")
@@ -330,6 +398,12 @@ def update_tenant_status(
             ip_address=ip_address,
             request_id=request_id or None,
         )
+        if "status" in changes:
+            tid = tenant.id
+            transaction.on_commit(
+                lambda: invalidate_subscription_cache(tid),
+                using="platform_admin",
+            )
 
     if new_status in {TenantStatus.SUSPENDED, TenantStatus.TERMINATED}:
         revoked_sessions = UserSession.objects.filter(
@@ -367,6 +441,10 @@ def admin_reset_user_mfa(
         )
 
     with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+        assert_platform_permission(
+            actor_user_id=actor_user_id,
+            permission_code="platform.tenants.manage",
+        )
         if (
             target_tenant_id is not None
             and not Tenant.objects.filter(id=target_tenant_id).exists()

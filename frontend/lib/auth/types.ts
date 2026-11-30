@@ -55,12 +55,22 @@ export interface WorkspaceOption {
   membership_status: MembershipStatus;
 }
 
+export interface SubscriptionSummary {
+  status: string;
+  is_write_restricted: boolean;
+  grace_period_days: number;
+  expires_at: string | null;
+  grace_ends_at: string | null;
+}
+
 export interface AuthContextPayload {
   user: AuthUser;
   active_tenant: ActiveTenant | null;
   membership: ActiveMembership | null;
+  subscription?: SubscriptionSummary | null;
   roles: string[];
   permissions: string[];
+  platform_permissions?: string[];
   requires_mfa: boolean;
   mfa_verified: boolean;
   session_id: string | null;

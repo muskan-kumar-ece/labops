@@ -787,6 +787,16 @@ def test_auth_services_and_middleware_full_lifecycle_offline() -> None:
                 requires_mfa=False,
             ),
         ),
+        patch(
+            "apps.permissions.auth_services.resolve_subscription_state",
+            return_value=SimpleNamespace(
+                status="ACTIVE",
+                is_write_restricted=False,
+                grace_period_days=15,
+                expires_at="2027-01-01T00:00:00+00:00",
+                grace_ends_at="2027-01-16T00:00:00+00:00",
+            ),
+        ),
     ):
         m_tf2.return_value.first.return_value = tenant
         ctx_payload = build_auth_context_payload(
@@ -797,6 +807,7 @@ def test_auth_services_and_middleware_full_lifecycle_offline() -> None:
         )
         assert ctx_payload["active_tenant"]["slug"] == "iit-demo"
         assert ctx_payload["permissions"] == ["labops.assets.view"]
+        assert ctx_payload["subscription"]["status"] == "ACTIVE"
 
     # 7. accept_invitation_and_login existing user + rate limit + weak pw on new user
     with (
@@ -1261,6 +1272,7 @@ def test_auth_http_views_complete_flows_offline() -> None:
         patch("apps.permissions.auth_services.MembershipRole.objects.filter"),
         patch("apps.permissions.auth_services.MembershipRole.objects.bulk_create"),
         patch("apps.permissions.auth_services.AuditService.log_tenant_event"),
+        patch("apps.permissions.auth_services.assert_entitlement_quota"),
         patch(
             "apps.permissions.auth_services._create_session_for_user",
             return_value=verified_tokens_ns,

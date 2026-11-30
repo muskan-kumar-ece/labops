@@ -59,6 +59,15 @@ class SwitchTenantRequestSerializer(serializers.Serializer[dict[str, Any]]):
     tenant_id = serializers.UUIDField()
 
 
+class AuthMeUpdateRequestSerializer(serializers.Serializer[dict[str, Any]]):
+    """Self-profile update serializer (full_name & phone allowlist only)."""
+
+    full_name = serializers.CharField(required=False, min_length=1, max_length=150)
+    phone = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=24
+    )
+
+
 class InvitationVerifyRequestSerializer(serializers.Serializer[dict[str, Any]]):
     """Verify invitation token validity prior to acceptance form submission."""
 
@@ -379,3 +388,75 @@ class TenantAuditLogSerializer(serializers.ModelSerializer[AuditLog]):
             "created_at",
         ]
         read_only_fields = fields
+
+
+class AuthContextUserSerializer(serializers.Serializer[dict[str, Any]]):
+    """Authenticated user identity summary inside /api/v1/auth/me/."""
+
+    id = serializers.UUIDField()
+    email = serializers.EmailField()
+    full_name = serializers.CharField()
+    phone = serializers.CharField(allow_blank=True)
+    is_platform_admin = serializers.BooleanField()
+    mfa_enabled = serializers.BooleanField()
+    status = serializers.CharField()
+
+
+class AuthContextTenantSerializer(serializers.Serializer[dict[str, Any]]):
+    """Active tenant metadata inside /api/v1/auth/me/."""
+
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+    slug = serializers.CharField()
+    institution_type = serializers.CharField()
+    status = serializers.CharField()
+    timezone = serializers.CharField()
+
+
+class AuthContextMembershipSerializer(serializers.Serializer[dict[str, Any]]):
+    """Active tenant membership scope summary inside /api/v1/auth/me/."""
+
+    id = serializers.UUIDField()
+    scope_level = serializers.CharField()
+    primary_campus_id = serializers.UUIDField(allow_null=True)
+    primary_department_id = serializers.UUIDField(allow_null=True)
+    scoped_campus_ids = serializers.ListField(child=serializers.UUIDField())
+    scoped_department_ids = serializers.ListField(child=serializers.UUIDField())
+    permission_version = serializers.IntegerField()
+
+
+class AuthContextSubscriptionSerializer(serializers.Serializer[dict[str, Any]]):
+    """Active subscription status & lock banner state inside /api/v1/auth/me/."""
+
+    status = serializers.CharField()
+    is_write_restricted = serializers.BooleanField()
+    grace_period_days = serializers.IntegerField()
+    expires_at = serializers.DateTimeField(allow_null=True)
+    grace_ends_at = serializers.DateTimeField(allow_null=True)
+
+
+class AuthContextWorkspaceSerializer(serializers.Serializer[dict[str, Any]]):
+    """Switchable institutional membership entry inside /api/v1/auth/me/."""
+
+    membership_id = serializers.UUIDField()
+    tenant_id = serializers.UUIDField()
+    tenant_name = serializers.CharField()
+    tenant_slug = serializers.CharField()
+    tenant_status = serializers.CharField()
+    membership_status = serializers.CharField()
+
+
+class AuthContextResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """Complete hydrated auth/workspace/RBAC/subscription context (/api/v1/auth/me/)."""
+
+    user = AuthContextUserSerializer()
+    active_tenant = AuthContextTenantSerializer(allow_null=True)
+    membership = AuthContextMembershipSerializer(allow_null=True)
+    subscription = AuthContextSubscriptionSerializer(allow_null=True)
+    roles = serializers.ListField(child=serializers.CharField())
+    permissions = serializers.ListField(child=serializers.CharField())
+    platform_permissions = serializers.ListField(child=serializers.CharField())
+    requires_mfa = serializers.BooleanField()
+    mfa_verified = serializers.BooleanField()
+    session_id = serializers.UUIDField(allow_null=True)
+    workspaces = AuthContextWorkspaceSerializer(many=True)

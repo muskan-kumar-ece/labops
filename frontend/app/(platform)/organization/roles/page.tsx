@@ -29,14 +29,16 @@ import { PermissionCatalogItem, RoleRecord, ScopeLevel } from "@/lib/auth/types"
 export default function RolesAndPermissionsPage() {
   const { auth, can, canAny } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
+  const mfaSatisfied = !auth?.requires_mfa || auth?.mfa_verified;
   const canManageRoles = can("organization.roles.manage");
   const canViewRoles = canAny("organization.roles.manage", "organization.users.invite");
   const queryClient = useQueryClient();
 
   const rolesQuery = useQuery({
     queryKey: tenantId ? tenantQueryKey(tenantId, "roles") : ["idle", "roles"],
-    queryFn: () => apiFetch<{ results: RoleRecord[] }>("/organization/roles/"),
-    enabled: Boolean(tenantId && canViewRoles),
+    queryFn: () =>
+      apiFetch<{ results: RoleRecord[] }>("/organization/roles/?page_size=100"),
+    enabled: Boolean(tenantId && canViewRoles && mfaSatisfied),
   });
 
   const permissionsQuery = useQuery({
@@ -44,8 +46,10 @@ export default function RolesAndPermissionsPage() {
       ? tenantQueryKey(tenantId, "perm-catalog")
       : ["idle", "perm-catalog"],
     queryFn: () =>
-      apiFetch<{ results: PermissionCatalogItem[] }>("/organization/permissions/"),
-    enabled: Boolean(tenantId && canViewRoles),
+      apiFetch<{ results: PermissionCatalogItem[] }>(
+        "/organization/permissions/?page_size=100"
+      ),
+    enabled: Boolean(tenantId && canViewRoles && mfaSatisfied),
   });
 
   const groupedPermissions = useMemo(() => {
@@ -65,6 +69,7 @@ export default function RolesAndPermissionsPage() {
   const [description, setDescription] = useState("");
   const [defaultScope, setDefaultScope] = useState<ScopeLevel>("DEPARTMENT");
   const [selectedCodes, setSelectedCodes] = useState<string[]>([]);
+  const [modalError, setModalError] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(
     null
   );
@@ -76,6 +81,7 @@ export default function RolesAndPermissionsPage() {
     setDescription("");
     setDefaultScope("DEPARTMENT");
     setSelectedCodes([]);
+    setModalError(null);
     setError(null);
     setModalOpen(true);
   }
@@ -87,6 +93,7 @@ export default function RolesAndPermissionsPage() {
     setDescription(r.description);
     setDefaultScope(r.default_scope);
     setSelectedCodes(r.permission_codes);
+    setModalError(null);
     setError(null);
     setModalOpen(true);
   }
@@ -117,12 +124,18 @@ export default function RolesAndPermissionsPage() {
     },
     onSuccess: () => {
       setModalOpen(false);
+      setModalError(null);
       setError(null);
       void queryClient.invalidateQueries({
         queryKey: tenantQueryKey(tenantId, "roles"),
       });
     },
     onError: (err) => {
+      setModalError(
+        err instanceof LabOpsClientError
+          ? `${err.message} (request_id: ${err.requestId})`
+          : "Unable to save role."
+      );
       setError(
         err instanceof LabOpsClientError
           ? { message: err.message, requestId: err.requestId }
@@ -404,6 +417,12 @@ export default function RolesAndPermissionsPage() {
               ))}
             </div>
           </div>
+
+          {modalError ? (
+            <p role="alert" className="text-[12px] text-[var(--destructive)]">
+              {modalError}
+            </p>
+          ) : null}
 
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => setModalOpen(false)}>

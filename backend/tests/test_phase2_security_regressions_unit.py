@@ -483,6 +483,7 @@ def test_h06_invite_reinvite_login_csrf_and_logout_family_revocation() -> None:
         ) as m_i_sfu,
         patch("apps.permissions.auth_services.Role.objects.filter") as m_r_f,
         patch("apps.permissions.auth_services.Membership.objects.filter") as m_m_f,
+        patch("apps.permissions.auth_services.assert_entitlement_quota"),
         pytest.raises(TenantAccessDeniedError),
     ):
         existing_u = SimpleNamespace(
@@ -554,6 +555,7 @@ def test_h06_invite_reinvite_login_csrf_and_logout_family_revocation() -> None:
         patch("apps.permissions.auth_services.MembershipRole.objects.filter"),
         patch("apps.permissions.auth_services.MembershipRole.objects.bulk_create"),
         patch("apps.permissions.auth_services.AuditService.log_tenant_event"),
+        patch("apps.permissions.auth_services.assert_entitlement_quota"),
         patch(
             "apps.permissions.auth_services._create_session_for_user",
             return_value=MagicMock(),
@@ -845,6 +847,7 @@ def test_c04_h01_h03_rbac_campus_scope_and_platform_guards() -> None:
     with (
         patch("apps.platform_admin.services.platform_admin_db_context", _noop_cm),
         patch("apps.platform_admin.services.transaction.atomic", _noop_cm),
+        patch("apps.platform_admin.services.assert_platform_permission"),
         patch("apps.platform_admin.services.Tenant.objects.select_for_update") as m_ts,
         pytest.raises(LabOpsAPIError) as exc_term,
     ):
@@ -860,6 +863,7 @@ def test_c04_h01_h03_rbac_campus_scope_and_platform_guards() -> None:
     with (
         patch("apps.platform_admin.services.platform_admin_db_context", _noop_cm),
         patch("apps.platform_admin.services.transaction.atomic", _noop_cm),
+        patch("apps.platform_admin.services.assert_platform_permission"),
         patch("apps.platform_admin.services.Tenant.objects.filter") as m_tf_mfa,
         pytest.raises(ValidationDomainError),
     ):

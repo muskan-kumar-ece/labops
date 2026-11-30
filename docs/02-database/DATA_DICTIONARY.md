@@ -187,6 +187,25 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `granted_by_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` | Approving admin |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Timestamp |
 
+### 2.8 `platform_user_permissions` *(Phase-3 Security Addition — `C06`)*
+- **Domain / Module:** Platform & Identity (`permissions`)
+- **Purpose:** Explicit least-privilege `platform.*` capability grants for Platform Control Plane operators (`evaluate_platform_rbac()` fail-closed without row grants).
+- **Tenant Ownership & Tier:** Tier 1 — Platform-Global (`labops_platform_admin` DB role only; `labops_app` revoked).
+- **Sensitive-Data Classification:** `Confidential Internal Governance`
+- **Primary Key:** `id`
+- **Unique Constraints:** `uq_platform_user_permission` on `(user_id, permission_id)`
+- **Indexes:** `idx_platform_user_perm_user` on `(user_id)`
+- **Triggers:** `trg_platform_user_permissions_only` (`prevent_non_platform_in_platform_user_rbac()`) rejects non-`platform.*` permission grants.
+
+| Column Name | Data Type | Nullable | Default | FK / Key | Description |
+|---|---|---|---|---|---|
+| `id` | `UUID` | NOT NULL | `uuid7()` | PK | Grant ID |
+| `user_id` | `UUID` | NOT NULL | — | FK → `users(id)` (`CASCADE`) | Platform admin operator |
+| `permission_id` | `UUID` | NOT NULL | — | FK → `permissions(id)` (`CASCADE`) | Platform-only permission |
+| `granted_by_user_id` | `UUID` | NULL | `NULL` | FK → `users(id)` (`SET NULL`) | Approving platform admin |
+| `reason` | `TEXT` | NOT NULL | `''` | — | Mandatory grant audit justification |
+| `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
+
 ---
 
 ## 3. Domain 2: Institution Management (6 Tables)
@@ -1492,8 +1511,8 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Purpose:** Tenant's active or historical annual all-in-one subscription contract.
 - **Tenant Ownership & Tier:** Tier 2 — Tenant-Owned Governance (`FORCE RLS` tenant reads; control-plane writes).
 - **Sensitive-Data Classification:** `Financial / Tax`
-- **PK:** `id` | **Unique:** `(tenant_id, id)`, Partial unique `(tenant_id) WHERE status IN ('PENDING_ACTIVATION', 'PILOT', 'ACTIVE', 'GRACE_PERIOD')`
-- **Check:** `expires_at > starts_at`; `grace_period_days >= 0`; `status IN ('PENDING_ACTIVATION', 'PILOT', 'ACTIVE', 'GRACE_PERIOD', 'EXPIRED_RESTRICTED', 'CANCELLED', 'TERMINATED')`
+- **PK:** `id` | **Unique:** `uq_subscriptions_tenant_id` on `(tenant_id, id)`, Partial unique `uq_sub_active_per_tenant` on `(tenant_id) WHERE status IN ('PENDING_ACTIVATION', 'PILOT', 'ACTIVE', 'GRACE_PERIOD')`
+- **Check:** `expires_at > starts_at`; `grace_period_days >= 0`; `status IN ('PENDING_ACTIVATION', 'PILOT', 'ACTIVE', 'GRACE_PERIOD', 'EXPIRED_RESTRICTED', 'CANCELLED')`
 - **Index:** `(tenant_id, status)`; `(status, expires_at)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1532,12 +1551,12 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 7.4 `billing_invoices`
 - **Domain / Module:** Billing & Subscriptions (`billing`)
-- **Purpose:** Immutable annual invoices supporting configurable GST separation (`ADR-012`) and manual bank transfers.
-- **Tenant Ownership & Tier:** Tier 2 (`FORCE RLS` tenant reads; control-plane writes).
+- **Purpose:** Immutable annual invoices supporting configurable GST separation (`ADR-012`) and manual bank transfers (numbered via global PG sequence `seq_billing_invoice_number`).
+- **Tenant Ownership & Tier:** Tier 2 (`FORCE RLS` tenant reads; control-plane writes; `guard_billing_invoice_immutability()` PG trigger enforces forward-only state machine).
 - **Sensitive-Data Classification:** `Financial / Tax`
 - **PK:** `id` | **Unique:** `(tenant_id, id)`, `invoice_number` (global unique)
-- **Check:** `subtotal_paise >= 0`; `total_paise = subtotal_paise + cgst_paise + sgst_paise + igst_paise`; `status IN ('DRAFT', 'ISSUED', 'PAID', 'OVERDUE', 'VOID')`
-- **Index:** `(tenant_id, status, due_date)`; `(invoice_number)`
+- **Check:** `subtotal_paise >= 0`, `gst_rate_bps >= 0`, `cgst_paise >= 0`, `sgst_paise >= 0`, `igst_paise >= 0`; `total_paise = subtotal_paise + cgst_paise + sgst_paise + igst_paise`; `status IN ('DRAFT', 'ISSUED', 'PAID', 'VOID')`
+- **Index:** `idx_billing_inv_tenant_status` on `(tenant_id, status, created_at DESC)`; `uq_billing_invoices_number` on `(invoice_number)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
@@ -1546,7 +1565,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `subscription_id` | `UUID` | NOT NULL | — | Composite FK → `subscriptions(tenant_id, id)` | Covered subscription |
 | `invoice_number` | `VARCHAR(64)` | NOT NULL | — | Unique (global) | Sequential GST invoice number |
 | `sac_code` | `VARCHAR(16)` | NOT NULL | `''` | — | Indian SAC service code (`PENDING SPECIALIST REVIEW` — CA sign-off required per `GOV-007`) |
-| `institution_gstin` | `VARCHAR(15)` | NULL | `NULL` | — | Customer GSTIN snapshot |
+| `institution_gstin` | `VARCHAR(15)` | NOT NULL | `''` | — | Customer GSTIN snapshot |
 | `tax_inclusive` | `BOOLEAN` | NOT NULL | `false` | — | Tax-exclusive display approved by PO (`GOV-006`), CA verification pending |
 | `gst_rate_bps` | `INTEGER` | NOT NULL | `0` | Check (`>= 0`) | Basis points (`0` non-committed placeholder until CA confirms statutory rate per `GOV-007`) |
 | `subtotal_paise` | `BIGINT` | NOT NULL | — | Check | Taxable amount in paise |
@@ -1563,10 +1582,10 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 ### 7.5 `payment_transactions`
 - **Domain / Module:** Billing & Subscriptions (`billing`)
 - **Purpose:** Records bank transfer UTR references and Platform Admin payment verification (`Sec 14`).
-- **Tenant Ownership & Tier:** Tier 2 (`FORCE RLS` tenant reads; control-plane writes).
+- **Tenant Ownership & Tier:** Tier 2 (`FORCE RLS` tenant reads + `PENDING_VERIFICATION` inserts; control-plane settlement verification).
 - **Sensitive-Data Classification:** `Financial / Tax`
-- **PK:** `id` | **Check:** `amount_paise > 0`; `payment_method IN ('BANK_TRANSFER_NEFT', 'BANK_TRANSFER_RTGS', 'BANK_TRANSFER_IMPS', 'CHEQUE', 'GATEWAY_ONLINE')`; `verification_status IN ('PENDING_VERIFICATION', 'VERIFIED', 'REJECTED', 'REFUNDED')`
-- **Index:** `(tenant_id, invoice_id, verification_status)`
+- **PK:** `id` | **Check:** `amount_paise > 0`; `payment_method IN ('BANK_TRANSFER_NEFT', 'BANK_TRANSFER_RTGS', 'BANK_TRANSFER_IMPS', 'CHEQUE', 'DD', 'MANUAL_ADJUSTMENT', 'RAZORPAY')`; `verification_status IN ('PENDING_VERIFICATION', 'VERIFIED', 'REJECTED')`
+- **Index:** `idx_payment_tenant_status` on `(tenant_id, verification_status)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
@@ -1580,6 +1599,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `verification_status` | `VARCHAR(24)` | NOT NULL | `'PENDING_VERIFICATION'` | Check | Manual admin verification state |
 | `verified_by_user_id` | `UUID` | NULL | `NULL` | FK → `users(id)` | Platform Super Admin verifying transfer |
 | `verified_at` | `TIMESTAMPTZ` | NULL | `NULL` | — | Verification timestamp |
+| `proof_file_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` | Optional payment receipt attachment |
 | `notes` | `TEXT` | NOT NULL | `''` | — | Bank verification notes |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Submission timestamp |
 
@@ -1605,6 +1625,25 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `received_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Arrival timestamp |
 | `processed_at` | `TIMESTAMPTZ` | NULL | `NULL` | — | Completion timestamp |
 
+### 7.7 `api_idempotency_records` *(Phase-3 Addition — Security/Billing)*
+- **Domain / Module:** Billing & Control Plane (`billing`)
+- **Purpose:** Stores `24h` `Idempotency-Key` request SHA-256 hashes & cached responses for replay-safe invoice issuance and UTR submission/verification (cleaned via hourly Celery Beat task; serialized by `pg_advisory_xact_lock`).
+- **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS` when `tenant_id IS NOT NULL`; `labops_platform_admin` when `tenant_id IS NULL`).
+- **Sensitive-Data Classification:** `Internal Operational`
+- **PK:** `id` | **Unique:** `uq_idempotency_tenant_key` on `(tenant_id, endpoint, idempotency_key) WHERE tenant_id IS NOT NULL`; `uq_idempotency_platform_key` on `(endpoint, idempotency_key) WHERE tenant_id IS NULL`
+
+| Column Name | Type | Nullable | Default | FK / Key | Description |
+|---|---|---|---|---|---|
+| `id` | `UUID` | NOT NULL | `uuid7()` | PK | Idempotency row ID |
+| `tenant_id` | `UUID` | NULL | `NULL` | FK → `tenants(id)` | Owning tenant (`NULL` for platform ops) |
+| `endpoint` | `VARCHAR(160)` | NOT NULL | — | Unique w/ key | Endpoint identifier |
+| `idempotency_key` | `VARCHAR(160)` | NOT NULL | — | Unique w/ endpoint | Client-provided `Idempotency-Key` |
+| `request_hash` | `VARCHAR(64)` | NOT NULL | — | — | Canonical SHA-256 request payload digest |
+| `response_status` | `INTEGER` | NOT NULL | — | — | Cached HTTP status code |
+| `response_body` | `JSONB` | NOT NULL | `'{}'` | — | Cached JSON response body |
+| `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Record timestamp |
+| `expires_at` | `TIMESTAMPTZ` | NOT NULL | — | — | 24-hour TTL cutoff |
+
 ---
 
 ## 8. Domains 7–10: Shared Platform Services (9 Tables)
@@ -1613,8 +1652,9 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Domain / Module:** Notifications (`notifications`)
 - **Purpose:** In-app notification inbox and email delivery status tracking.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
-- **PK:** `id` | **Check:** `channel IN ('IN_APP', 'EMAIL')`; `delivery_status IN ('PENDING', 'SENT', 'FAILED')`
-- **Index:** `(tenant_id, recipient_membership_id, is_read, created_at DESC)` (plus partial `WHERE is_read = false`)
+- **PK:** `id` | **Check:** `channel IN ('IN_APP', 'EMAIL', 'BOTH')`; `delivery_status IN ('PENDING', 'SENT', 'FAILED', 'SKIPPED')`
+- **Unique:** `uq_notifications_dedup_key` on `(tenant_id, recipient_membership_id, dedup_key) WHERE dedup_key <> ''`
+- **Index:** `idx_notifications_unread` partial index on `(tenant_id, recipient_membership_id, created_at DESC) WHERE is_read = false`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
@@ -1629,14 +1669,14 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `is_read` | `BOOLEAN` | NOT NULL | `false` | — | Read status |
 | `read_at` | `TIMESTAMPTZ` | NULL | `NULL` | — | Read timestamp |
 | `delivery_status` | `VARCHAR(16)` | NOT NULL | `'SENT'` | Check | Email dispatch status |
-| `dedup_key` | `VARCHAR(160)` | NULL | `NULL` | Unique w/ tenant (`WHERE dedup_key IS NOT NULL`) | Prevents repeat sweep spam |
+| `dedup_key` | `VARCHAR(160)` | NOT NULL | `''` | Partial Unique w/ tenant + recipient (`WHERE dedup_key <> ''`) | Prevents repeat sweep spam |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 
 ### 8.2 `notification_preferences`
 - **Domain / Module:** Notifications (`notifications`)
 - **Purpose:** Per-membership email/in-app notification toggles by category.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
-- **PK:** `id` | **Unique:** `(tenant_id, membership_id, event_category)` | **Index:** `(tenant_id, membership_id)`
+- **PK:** `id` | **Unique:** `uq_notif_pref_member_cat` on `(tenant_id, membership_id, event_category)` | **Check:** `chk_notif_pref_category` on `event_category`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
@@ -1646,6 +1686,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `event_category` | `VARCHAR(48)` | NOT NULL | — | Unique w/ member | e.g., `MAINTENANCE`, `CALIBRATION`, `BOOKINGS`, `RESEARCH_MILESTONES`, `MOUS` |
 | `in_app_enabled` | `BOOLEAN` | NOT NULL | `true` | — | In-app toggle |
 | `email_enabled` | `BOOLEAN` | NOT NULL | `true` | — | Email toggle |
+| `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Update timestamp |
 
 ### 8.3 `audit_logs`
@@ -1716,7 +1757,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Purpose:** Tracks institutional CSV/PDF report exports and full DPDP/offboarding data archives.
 - **Tenant Ownership & Tier:** Tier 2 (`FORCE RLS` tenant access; control-plane archival access).
 - **Sensitive-Data Classification:** `Confidential Institutional`
-- **PK:** `id` | **Check:** `export_format IN ('CSV', 'PDF', 'ZIP_JSON')`; `status IN ('QUEUED', 'PROCESSING', 'READY', 'EXPIRED', 'FAILED')`
+- **PK:** `id` | **Check:** `export_format IN ('CSV', 'PDF', 'ZIP_JSON')`; `status IN ('QUEUED', 'PROCESSING', 'COMPLETED', 'FAILED', 'EXPIRED')`
 - **Index:** `(tenant_id, created_at DESC)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1736,10 +1777,10 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 ### 8.7 `support_tickets`
 - **Domain / Module:** Background Processing & Integrations / Support (`billing` / `platform_admin`)
 - **Purpose:** Institutional support requests and onboarding issues triaged by platform support.
-- **Tenant Ownership & Tier:** Tier 2 (`FORCE RLS` tenant reads/creates; control-plane triage).
+- **Tenant Ownership & Tier:** Tier 2 (`FORCE RLS` tenant reads/inserts/updates; `DELETE` revoked from `labops_app`; control-plane triage).
 - **Sensitive-Data Classification:** `Internal Operational`
-- **PK:** `id` | **Check:** `priority IN ('LOW', 'NORMAL', 'HIGH', 'URGENT')`; `status IN ('OPEN', 'IN_PROGRESS', 'WAITING_CUSTOMER', 'RESOLVED', 'CLOSED')`
-- **Index:** `(tenant_id, status, created_at DESC)`
+- **PK:** `id` | **Check:** `priority IN ('LOW', 'NORMAL', 'HIGH', 'URGENT')`; `status IN ('OPEN', 'IN_PROGRESS', 'WAITING_TENANT', 'RESOLVED', 'CLOSED')`
+- **Index:** `idx_support_ticket_tenant_stat` on `(tenant_id, status, created_at DESC)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
@@ -1757,11 +1798,11 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 ### 8.8 `outbox_events`
 - **Domain / Module:** Background Processing & Integrations (`outbox`)
 - **Purpose:** Transactional outbox persisting domain events atomically with PostgreSQL mutations (`ADR-010`).
-- **Tenant Ownership & Tier:** Tier 3 for tenant writes (`FORCE RLS`; claimed across tenants solely via `SECURITY DEFINER` `claim_outbox_batch()`).
+- **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`; claimed across tenants solely via `SECURITY DEFINER` `claim_outbox_batch()` executable only by `labops_platform_admin`).
 - **Sensitive-Data Classification:** `Internal Operational`
-- **PK:** `id` | **Unique:** `uq_outbox_idempotency` on `(event_type, idempotency_key)`
+- **PK:** `id` | **Unique:** `uq_outbox_events_tenant_id` on `(tenant_id, id)`; `uq_outbox_tenant_idempotency` on `(tenant_id, event_type, idempotency_key) WHERE tenant_id IS NOT NULL`; `uq_outbox_global_idempotency` on `(event_type, idempotency_key) WHERE tenant_id IS NULL`
 - **Check:** `processing_status IN ('PENDING', 'PROCESSING', 'PROCESSED', 'FAILED', 'DEAD_LETTER')`; `retry_count >= 0`
-- **Index:** Partial index `(next_retry_at, created_at) WHERE processing_status IN ('PENDING', 'FAILED')`; `(tenant_id, created_at DESC)`
+- **Index:** Partial index `idx_outbox_claimable` on `(next_retry_at, created_at) WHERE processing_status IN ('PENDING', 'FAILED', 'PROCESSING')`; `idx_outbox_tenant_created` on `(tenant_id, created_at DESC)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
@@ -1775,40 +1816,40 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `processing_status` | `VARCHAR(24)` | NOT NULL | `'PENDING'` | Check | Worker processing state |
 | `retry_count` | `INTEGER` | NOT NULL | `0` | Check | Retry attempt count |
 | `next_retry_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | Partial Index | Next eligible dispatch time |
-| `last_error` | `TEXT` | NULL | `NULL` | — | Sanitized error diagnostic |
+| `last_error` | `TEXT` | NOT NULL | `''` | — | Sanitized error diagnostic |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 | `processed_at` | `TIMESTAMPTZ` | NULL | `NULL` | — | Completion timestamp |
 
 ### 8.9 `outbox_processed_consumers`
 - **Domain / Module:** Background Processing & Integrations (`outbox`)
 - **Purpose:** Consumer-level idempotency ledger preventing duplicate notifications or analytics updates on at-least-once retries.
-- **Tenant Ownership & Tier:** Tier 1/System (keyed by event ID).
+- **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS` with trigger `guard_outbox_consumer_tenant_match()` enforcing `tenant_id` equals parent `outbox_events.tenant_id`).
 - **Sensitive-Data Classification:** `Internal Operational`
 - **PK:** `id` | **Unique:** `uq_outbox_consumer_event` on `(consumer_name, outbox_event_id)`
-- **Index:** `(outbox_event_id)`
+- **Index:** `idx_outbox_proc_event` on `(outbox_event_id)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
 | `id` | `UUID` | NOT NULL | `uuid7()` | PK | Receipt ID |
 | `outbox_event_id` | `UUID` | NOT NULL | — | FK → `outbox_events(id)` (`CASCADE`) | Consumed event |
-| `tenant_id` | `UUID` | NULL | `NULL` | — | Copied tenant ID for operational cleanup/diagnostics |
+| `tenant_id` | `UUID` | NULL | `NULL` | FK → `tenants(id)` (`CASCADE`; trigger-matched to parent event) | Copied tenant ID for Tier-3 RLS & isolation |
 | `consumer_name` | `VARCHAR(100)` | NOT NULL | — | Unique w/ event | Consumer handler identifier |
 | `processed_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Processing completion timestamp |
 
 ---
 
-## 9. Complete Table Count & Ownership Summary (81 Tables)
+## 9. Complete Table Count & Ownership Summary (81 Baseline Tables + 2 Security Additions)
 
 | Domain | Count | Tables |
 |---|---:|---|
-| **1. Platform & Identity** | 7 | `users`, `user_sessions`, `permissions`, `roles`, `role_permissions`, `membership_roles`, `membership_permissions` |
+| **1. Platform & Identity** | 8 | `users`, `user_sessions`, `permissions`, `roles`, `role_permissions`, `membership_roles`, `membership_permissions`, `platform_user_permissions` *(Phase-3 `C06`)* |
 | **2. Institution Management** | 6 | `tenants`, `campuses`, `departments`, `memberships`, `invitations`, `institution_relationships` |
 | **3. LabOps** | 25 | `laboratory_types`, `laboratories`, `asset_categories`, `assets`, `asset_documents`, `asset_assignments`, `asset_transfers`, `asset_status_history`, `maintenance_tickets`, `maintenance_assignments`, `maintenance_records`, `maintenance_attachments`, `calibration_providers`, `calibration_records`, `inventory_categories`, `consumables`, `inventory_locations`, `inventory_balances`, `stock_transactions`, `stock_adjustments`, `suppliers`, `purchase_records`, `bookings`, `booking_approvals`, `import_jobs` |
 | **4. ResearchOps** | 15 | `faculty_profiles`, `student_profiles`, `research_projects`, `research_project_members`, `project_guides`, `research_milestones`, `project_status_history`, `research_funding`, `funding_transactions`, `publications`, `publication_authors`, `patents`, `innovation_projects`, `prototype_records`, `project_documents` |
 | **5. IndustryOps** | 13 | `companies`, `company_contacts`, `company_interactions`, `mou_agreements`, `mou_status_history`, `internship_opportunities`, `internship_applications`, `student_internships`, `faculty_industry_visits`, `sponsored_projects`, `expert_sessions`, `collaboration_outcomes`, `industry_documents` |
-| **6. Billing & Subscriptions** | 6 | `subscription_plans`, `subscription_entitlements`, `subscriptions`, `billing_invoices`, `payment_transactions`, `webhook_events` |
+| **6. Billing & Subscriptions** | 7 | `subscription_plans`, `subscription_entitlements`, `subscriptions`, `billing_invoices`, `payment_transactions`, `webhook_events`, `api_idempotency_records` *(Phase-3 addition)* |
 | **7. Notifications** | 2 | `notifications`, `notification_preferences` |
 | **8. Analytics & Reports** | 1 | `data_exports` *(analytics read layer operates live over Domains 2–5 + Redis)* |
 | **9. Audit** | 2 | `audit_logs`, `platform_audit_logs` |
 | **10. Integrations, Files & Support** | 4 | `file_records`, `support_tickets`, `outbox_events`, `outbox_processed_consumers` |
-| **Total** | **81** | **All documented tables mapped 1:1 with `ER_DIAGRAM.md` and `DATABASE_CONSTRAINTS.md`** |
+| **Total** | **83** | **All 81 baseline tables + 2 Phase-3 security additions (`platform_user_permissions`, `api_idempotency_records`) synced with `ER_DIAGRAM.md` & PostgreSQL migrations (`30` domain tables implemented through Phase 3)** |

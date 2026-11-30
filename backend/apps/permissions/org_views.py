@@ -9,8 +9,9 @@ from typing import Any, cast
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
-from drf_spectacular.utils import OpenApiResponse, extend_schema
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework.generics import GenericAPIView
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.request import Request
 from rest_framework.response import Response
 
@@ -21,9 +22,11 @@ from apps.audit.services import AuditService
 from apps.core.exceptions import (
     PermissionDeniedDomainError,
     ResourceNotFoundDomainError,
+    SubscriptionExpiredError,
     ValidationDomainError,
 )
 from apps.core.middleware import get_verified_request_context
+from apps.core.quotas import resolve_subscription_state
 from apps.core.tenancy import coerce_uuid, tenant_context
 from apps.organizations.auth import LabOpsCookieJWTAuthentication
 from apps.organizations.models import (
@@ -185,6 +188,18 @@ class TenantBoundAPIView(GenericAPIView[Any]):
     """Bind PostgreSQL transaction-local tenant RLS GUC across entire DRF dispatch."""
 
     authentication_classes = [LabOpsCookieJWTAuthentication]
+
+    def check_permissions(self, request: Any) -> None:
+        super().check_permissions(request)
+        if request.method not in SAFE_METHODS:
+            ctx = get_verified_request_context(getattr(request, "_request", request))
+            if ctx is not None and ctx.tenant_id is not None:
+                state = resolve_subscription_state(tenant_id=ctx.tenant_id)
+                if state is not None and state.is_write_restricted:
+                    raise SubscriptionExpiredError(
+                        "Organization modifications are restricted while "
+                        "subscription is pending activation or expired."
+                    )
 
     def dispatch(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         ctx = get_verified_request_context(request)
@@ -1358,7 +1373,19 @@ class TenantAuditLogListView(TenantBoundAPIView):
     def get_permissions(self) -> list[Any]:
         return [require_tenant_permissions(read=("organization.audit.view",))()]
 
-    @extend_schema(responses={200: TenantAuditLogSerializer(many=True)})
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(name="action", type=str, required=False),
+            OpenApiParameter(name="resource_type", type=str, required=False),
+        ],
+        responses={
+            200: TenantAuditLogSerializer(many=True),
+            401: OpenApiResponse(description="Authentication required"),
+            403: OpenApiResponse(
+                description="Requires TENANT scope & organization.audit.view"
+            ),
+        },
+    )
     def get(self, request: Request) -> Response:
         tenant_id, _, _ = _ctx_ids(request)
         scope = _scope(request)
