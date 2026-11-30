@@ -27,6 +27,7 @@ from apps.permissions.models import (
     MembershipPermission,
     MembershipRole,
     PermissionOverrideEffect,
+    Role,
     RolePermission,
 )
 from celery import current_app as celery_app
@@ -308,12 +309,21 @@ def _resolve_billing_recipient_memberships(tenant_id: uuid.UUID) -> list[uuid.UU
     if not active_ids:
         return []
 
-    billing_role_ids = list(
-        RolePermission.objects.filter(
-            tenant_id=tenant_id,
-            role__is_active=True,
-            permission__code="billing.subscription.manage",
-        ).values_list("role_id", flat=True)
+    active_role_ids = list(
+        Role.objects.filter(tenant_id=tenant_id, is_active=True).values_list(
+            "id", flat=True
+        )
+    )
+    billing_role_ids = (
+        list(
+            RolePermission.objects.filter(
+                tenant_id=tenant_id,
+                role_id__in=active_role_ids,
+                permission__code="billing.subscription.manage",
+            ).values_list("role_id", flat=True)
+        )
+        if active_role_ids
+        else []
     )
     role_members = (
         set(

@@ -614,11 +614,13 @@ def test_notifications_reports_services_and_exporters_paths() -> None:
     rid = generate_uuid7()
     with (
         patch("apps.notifications.services.Membership.objects") as mock_mm,
+        patch("apps.notifications.services.Role.objects") as mock_ro,
         patch("apps.notifications.services.RolePermission.objects") as mock_rp,
         patch("apps.notifications.services.MembershipRole.objects") as mock_mr,
         patch("apps.notifications.services.MembershipPermission.objects") as mock_mp,
     ):
         mock_mm.filter.return_value.values_list.return_value = [mid]
+        mock_ro.filter.return_value.values_list.return_value = [rid]
         mock_rp.filter.return_value.values_list.return_value = [rid]
         mock_mr.filter.return_value.values_list.return_value = [mid]
         mock_mp.filter.side_effect = [

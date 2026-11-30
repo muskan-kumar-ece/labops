@@ -1175,3 +1175,83 @@ def test_ci_remediation_auth_context_subscription_and_outbox_claim_sql() -> None
     assert "#variable_conflict use_column" in outbox_mig
     assert "UPDATE outbox_events AS u" in outbox_mig
     assert "WHERE u.processing_status = 'PROCESSING'" in outbox_mig
+
+
+@pytest.mark.unit
+def test_ci_remediation_notifications_billing_recipients_orm_fields() -> None:
+    """Billing recipient resolver uses real ORM fields (no RolePermission.role)."""
+    from apps.notifications.services import _resolve_billing_recipient_memberships
+    from apps.organizations.models import Membership
+    from apps.permissions.models import (
+        MembershipPermission,
+        MembershipRole,
+        Role,
+        RolePermission,
+    )
+
+    tid = generate_uuid7()
+    mid_role = generate_uuid7()
+    mid_grant = generate_uuid7()
+    mid_denied = generate_uuid7()
+    rid = generate_uuid7()
+
+    def _compile_and_return(model_cls, return_rows):
+        real_filter = model_cls.objects.filter
+
+        def _checked_filter(*args, **kwargs):
+            qs = real_filter(*args, **kwargs)
+            _ = str(qs.query)  # Compiles SQL & validates all ORM lookups locally
+            mock_qs = MagicMock()
+            mock_qs.values_list.return_value = return_rows
+            return mock_qs
+
+        return _checked_filter
+
+    def _compile_and_return_seq(model_cls, rows_seq):
+        real_filter = model_cls.objects.filter
+        it = iter(rows_seq)
+
+        def _checked_filter(*args, **kwargs):
+            qs = real_filter(*args, **kwargs)
+            _ = str(qs.query)  # Compiles SQL & validates all ORM lookups locally
+            mock_qs = MagicMock()
+            mock_qs.values_list.return_value = next(it)
+            return mock_qs
+
+        return _checked_filter
+
+    with (
+        patch("apps.core.models.active_tenant_id", return_value=tid),
+        patch.object(
+            Membership.objects,
+            "filter",
+            side_effect=_compile_and_return(
+                Membership, [mid_role, mid_grant, mid_denied]
+            ),
+        ),
+        patch.object(
+            Role.objects,
+            "filter",
+            side_effect=_compile_and_return(Role, [rid]),
+        ),
+        patch.object(
+            RolePermission.objects,
+            "filter",
+            side_effect=_compile_and_return(RolePermission, [rid]),
+        ),
+        patch.object(
+            MembershipRole.objects,
+            "filter",
+            side_effect=_compile_and_return(MembershipRole, [mid_role, mid_denied]),
+        ),
+        patch.object(
+            MembershipPermission.objects,
+            "filter",
+            side_effect=_compile_and_return_seq(
+                MembershipPermission, [[mid_grant], [mid_denied]]
+            ),
+        ),
+    ):
+        resolved = _resolve_billing_recipient_memberships(tid)
+    assert set(resolved) == {mid_role, mid_grant}
+    assert mid_denied not in resolved
