@@ -15,7 +15,7 @@ LabOps is **one unified modular monolith** (`Django + DRF`, `Next.js App Router`
 ### Key Structural Adjustments from `Master PRD Sec 17`
 Based on `MODULE_DEPENDENCIES.md` and `INTEGRATION_ARCHITECTURE.md`:
 1. **Layering Precedence:** Shared Core (`Phase 1`–`Phase 3`) precedes operational modules (`Phase 4`–`Phase 6`).
-2. **`ResearchOps` Service Contract Sequencing:** Because `LabOps` (`bookings.research_project_id`, `stock_transactions.research_project_id`) and `IndustryOps` (`sponsored_projects`, `internship_applications`, `collaboration_outcomes`) depend cleanly on read/service interfaces in `researchops` (`Layer 2B`), **ResearchOps core schema & selector/service contracts** either finalize before `LabOps` booking/stock project-linking (`Phase 4` late) or execute in parallel between `Phase 4` and `Phase 5`, leaving `researchops` itself dependency-free of `labops` and `industryops`.
+2. **`ResearchOps` Service Contract Sequencing (`GOV-036` `APPROVED` `2026-12-01`):** Because `LabOps` (`bookings.research_project_id`, `stock_transactions.research_project_id`) and `IndustryOps` (`sponsored_projects`, `internship_applications`, `collaboration_outcomes`) depend cleanly on read/service interfaces in `researchops` (`Layer 2B`), minimal foundational `researchops.ResearchProject` schema/RLS and read-only selectors land in **Phase 4 startup (`M4.1`/`M4.2`)** solely for LabOps composite-FK referential integrity, leaving `researchops` dependency-free of `labops`/`industryops` and deferring all Phase-5 ResearchOps workflows/UI/dashboards cleanly.
 3. **Commercial Quota Guard Before Operational Modules:** Subscription & entitlement enforcement structures (`Phase 3`) precede operational module builds so quota checks (`max_laboratories`, `max_assets`, `max_research_projects`, `max_companies`, `max_storage_bytes`) and `EXPIRED_RESTRICTED` guards compile cleanly once rather than retrofitting later.
 
 ```mermaid
@@ -198,8 +198,8 @@ No engineering phase may ship unapproved defaults silently into production. Unre
 | **Testing work** | XOR member check constraint tests, self-verification block (`403`), milestone overdue Beat sweep (`freezegun`), funding immutability & balance math tests, student zero-seat-consumption test, Playwright project/milestone journeys. |
 | **Deliverables** | Complete ResearchOps module supporting faculty, student capstone, and TRL innovation workflows end-to-end. |
 | **Exit criteria** | All `AC-RES-01` through `AC-RES-06` pass; `researchops.services` interface ready for `IndustryOps` and `LabOps` linking. |
-| **Risks** | **`max_research_projects` quota rule ambiguity** on whether `STUDENT_PROJECT` shares the cap (`SUBSCRIPTION_BILLING_SPECIFICATION.md §3` `Unresolved`). |
-| **Approval dependencies** | **Product Owner Approval** on `STUDENT_PROJECT` counting inside `max_research_projects`; **Legal Review** on minor student notice representations (`DATA_PRIVACY.md`). |
+| **Risks** | Unresolved numeric tier limits (`GOV-003`, `GOV-004` — quota separation already approved: `FACULTY_RESEARCH` uses `max_research_projects`, `STUDENT_PROJECT` uses `max_student_projects`, `INNOVATION` uses separate configurable quota), pending final `INNOVATION` quota treatment, and `<18` minor-consent legal determinations (`GOV-024`). *(Minimal foundational `researchops.ResearchProject` for LabOps FK integrity lands in Phase 4 per `GOV-036`; Phase-5 ResearchOps implementation remains unstarted and unauthorized.)* |
+| **Approval dependencies** | Quota separation **`GOV-004` (`APPROVED` `2026-11-27`)** and minimal Phase-4 `ResearchProject` foundation **`GOV-036` (`APPROVED` `2026-12-01`)** are resolved; numeric tier limits (`GOV-003`/`GOV-004`) and final `INNOVATION` quota treatment remain **`PENDING`**, and **Legal Review (`GOV-024` `PENDING SPECIALIST REVIEW`)** remains open on minor student notice/consent representations (`DATA_PRIVACY.md`). Explicit Phase-5 kickoff authorization is required before implementation begins. |
 
 ---
 
@@ -310,7 +310,7 @@ No engineering phase may ship unapproved defaults silently into production. Unre
 
 ### High-Value Parallelizable Streams
 - **After `PHASE-0`:** Frontend Design System primitives & Auth route layouts can develop alongside `PHASE-1` DB RLS migrations using OpenAPI contract mocks (`MSW`).
-- **After `PHASE-3`:** `PHASE-4` (LabOps) and `PHASE-5` (ResearchOps) run cleanly in parallel (provided `researchops` models/migrations land early so `LabOps` optional `research_project_id` FKs resolve).
+- **After `PHASE-3`:** Minimal foundational `researchops.ResearchProject` schema/RLS/selectors land in `PHASE-4` (`M4.1`/`M4.2`) per `GOV-036` (`APPROVED` `2026-12-01`) solely for LabOps composite-FK referential integrity; full `PHASE-5` (ResearchOps workflows/UI/profiles) remains unstarted and separately authorized.
 - **Frontend vs Backend inside `PHASE-4`–`PHASE-8`:** OpenAPI schema generation (`drf-spectacular`) allows frontend TypeScript generation & TanStack Query hooks to advance concurrently with backend integration tests.
 - **External Non-Engineering Work (Parallel from `PHASE-0` onward):** Trademark/brand clearance, CA GST/SAC review, DPDP Privacy/Terms/DPA drafting, cloud vendor benchmarking, and pilot college outreach (`Master PRD Sec 17 Phase 0`: 15 stakeholder interviews, >=3 EOIs, >=2 pilot commitments) MUST start in parallel at `Phase 0` so legal/commercial gates never stall `Phase 10`.
 

@@ -87,10 +87,10 @@ To illustrate sequencing without sacrificing mandatory RLS, concurrency, securit
 - **Stories Assigned:**
   - **LabOps Close:** `US-LAB-06` (Consumables, Suppliers, Purchases, Atomic Ledger & Adjustments), `US-LAB-07` (`btree_gist` Lab/Asset Bookings & `FOLLOW_LAB_LOCK` service check)
   - **ResearchOps Start:** `US-RES-01` (Faculty & Zero-Seat Student Profiles), `US-RES-02` (Unified `FACULTY_RESEARCH` / `STUDENT_PROJECT` / `INNOVATION` Lifecycle), `US-RES-03` (Guides, XOR Team Members & Milestones)
-- **Dependencies:** Sprint 3; **`REQUIRES PRODUCT OWNER APPROVAL`** on `FOLLOW_LAB_LOCK` (`ADR-011`) and `STUDENT_PROJECT` share of `max_research_projects` (`SUBSCRIPTION_BILLING §3`).
+- **Dependencies:** Sprint 3 (`PHASE-3` shared core & quotas); `FOLLOW_LAB_LOCK` booking default w/ permitted per-resource `EXCLUSIVE_INDEPENDENT` override (`GOV-009` **`APPROVED` `2026-11-27`**); separated `FACULTY_RESEARCH` (`max_research_projects`), `STUDENT_PROJECT` (`max_student_projects`), and configurable `INNOVATION` quotas (`GOV-004` **`APPROVED` `2026-11-27`**; numeric limits & final `INNOVATION` treatment remain `PENDING`).
 - **Expected Deliverables:** Contention-safe bookings & inventory ledger, unified project workspace + guide allocation + milestone scheduler.
 - **Sprint Exit Criteria:** `AC-LAB-06`–`08`, `AC-RES-01`–`04` pass; 10-thread stock & parallel booking concurrency suites green; Playwright Journeys `#9`, `#11`, `#13`, `#14` pass.
-- **Risks & Blockers:** Deadlock risk in `FOLLOW_LAB_LOCK` room-vs-contained-asset lock ordering if unparameterized; unconfirmed `STUDENT_PROJECT` quota policy.
+- **Risks & Blockers:** Deadlock risk in `FOLLOW_LAB_LOCK` room-vs-contained-asset lock ordering (`GOV-009` `APPROVED`, mitigated via deterministic parent-first lock ordering); unresolved numeric tier quota limits (`GOV-003`, `GOV-004`) and final `INNOVATION` quota treatment.
 
 ---
 
@@ -130,7 +130,7 @@ To illustrate sequencing without sacrificing mandatory RLS, concurrency, securit
   - `US-OPS-02` (`k6`/`Locust` Load Suite, `pg_stat_statements` Review, Full 20-Path Playwright + `@axe-core` Regression)
   - `US-OPS-03` (Pre-Launch PostgreSQL WAL PITR + S3 Versioning Restore Drill & Skew Check)
   - `PILOT_ROLLOUT_PLAN` Onboarding + `PRODUCTION_READINESS_CHECKLIST` Final Sign-Off
-- **Dependencies:** Sprint 6 complete + **ALL remaining `UNRESOLVED` / `PROPOSED` approvals resolved** (Infra vendor, RPO/RTO, CA Tax/GST, Pricing/Grace, Legal DPA/Privacy/Terms, Final PO/Security Go/No-Go).
+- **Dependencies:** Sprint 6 complete + **ALL remaining `UNRESOLVED` / `PENDING SPECIALIST REVIEW` approvals resolved** (Infra vendor, RPO/RTO, CA Tax/GST, Pricing / Post-Grace policy, Legal DPA/Privacy/Terms, Final PO/Security Go/No-Go).
 - **Expected Deliverables:** Signed load benchmark, signed DR restore verification, completed `PRODUCTION_READINESS_CHECKLIST.md`, >=2 live institutional pilots, >=1 annual customer pipeline ready.
 - **Sprint Exit Criteria:** Zero `BLOCKER` checklist items open; Minimum Pilot Readiness Gates (`ACCEPTANCE_CRITERIA §8`) formally signed.
 - **Risks & Blockers:** External CA/legal/vendor delays blocking production cutover; dirty pilot Excel spreadsheets delaying >=80% import validation.
@@ -156,12 +156,12 @@ flowchart TB
 ```
 
 - **Minimum Viable Implementation Path:** All `42` pure `P0` stories + `P0` halves of `US-ANA-02`, `US-NTF-02`, and `US-SEC-02`. Zero `P1` (`PSC-01`–`PSC-09`, transfer stock tx, student CSV bulk import, 14 `P1` alerts, downgrade pre-check) or `P2` items are required before pilot launch.
-- **Tasks Explicitly Blocked Until Product Owner / Governance Decisions:**
-  1. Final role permission seeding (`API_SPEC §10` 5 `.view`/support permissions) → **Blocked pending `REQUIRES SECURITY APPROVAL`** (Sprint 2).
-  2. Default lab-vs-asset booking mode (`FOLLOW_LAB_LOCK` vs `EXCLUSIVE_INDEPENDENT`) → **Blocked pending `REQUIRES PRODUCT OWNER APPROVAL`** (Sprint 4 default config).
-  3. Whether `STUDENT_PROJECT` counts toward `max_research_projects` → **Blocked pending `REQUIRES PRODUCT OWNER APPROVAL`** (Sprint 4/5 quota logic).
-  4. Staging/Production India cloud vendor, email service, APM vendor, and RPO/RTO SLAs → **Blocked pending `REQUIRES INFRASTRUCTURE APPROVAL`** (Sprint 7 provisioning).
-  5. Paid billing launch values (`base_price_paise`, `limits`, `grace_period_days`, `tax_inclusive`, `gst_rate_bps`, `sac_code`) → **Blocked pending `REQUIRES PRODUCT OWNER APPROVAL` + CA Tax Review** (Sprint 7 live invoicing).
+- **Tasks Explicitly Blocked Until Governance / Specialist Decisions (Distinguishing Approved Decisions from Remaining Open Items):**
+  1. Final role permission seeding (`API_SPEC §10` 5 `.view`/support permissions, `GOV-015`) → **Blocked pending `REQUIRES SECURITY APPROVAL`** (Sprint 2).
+  2. ~~Default lab-vs-asset booking mode (`FOLLOW_LAB_LOCK` vs `EXCLUSIVE_INDEPENDENT`)~~ → **`APPROVED` (`GOV-009` `2026-11-27`)**: `FOLLOW_LAB_LOCK` is the approved default with `EXCLUSIVE_INDEPENDENT` retained as a permitted per-resource override *(no longer awaiting PO approval)*.
+  3. ~~Whether `STUDENT_PROJECT` counts toward `max_research_projects`~~ → **`APPROVED` (`GOV-004` `2026-11-27`)**: `FACULTY_RESEARCH` uses `max_research_projects`, `STUDENT_PROJECT` uses `max_student_projects`, and `INNOVATION` has a separate configurable quota; **numeric tier limits & final `INNOVATION` quota treatment remain `PENDING`** (Sprint 5/10 quota seeding).
+  4. Staging/Production India cloud vendor, email service, APM vendor, and RPO/RTO SLAs (`GOV-026`–`031`) → **Blocked pending `REQUIRES INFRASTRUCTURE APPROVAL`** (Sprint 7 provisioning).
+  5. Unresolved paid billing & post-grace launch parameters: annual tier `base_price_paise`, add-on rates, numeric `limits`, final **post-grace access/suspension policy** (`GOV-005` `15-day` restricted grace period is **`APPROVED` `2026-11-27`** and not awaiting approval), and CA tax verification (`gst_rate_bps`, `sac_code`, `tax_inclusive=false` [`GOV-006`], invoice retention [`GOV-008`]) → **Blocked pending Product Owner Commercial Lock + CA Tax Review** (Sprint 7 live invoicing).
   6. Commercial pilot/launch legal go-live (Privacy Policy, ToS, DPA, minor `<18` clause, breach SLA) → **Blocked pending `REQUIRES LEGAL REVIEW`** (Sprint 7 external onboarding).
   7. Any `P1` implementation of **`PSC-01`–`PSC-09`** → **Blocked pending `REQUIRES PRODUCT OWNER APPROVAL`** (Post-MVP).
 
