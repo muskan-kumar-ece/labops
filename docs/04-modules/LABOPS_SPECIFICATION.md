@@ -39,9 +39,9 @@ Actors map strictly to canonical roles: `institution_owner`, `institution_admin`
 | **3.5 Inventory** | Categories, consumables, locations, receipts, issues, returns, min thresholds, alerts | `P0` | `inventory_categories`, `consumables`, `inventory_locations`, `inventory_balances`, `stock_transactions` | Existing |
 | **3.5 Inventory** | Approval-gated stock adjustments & supplier purchase records | `P0` | `stock_adjustments`, `suppliers`, `purchase_records` | Existing |
 | **3.5 Inventory** | Inter-location stock transfers (`TRANSFER_OUT`/`TRANSFER_IN` pair) | `P1` | `stock_transactions` (`TRANSFER_IN`/`TRANSFER_OUT` exist) | Existing |
-| **3.6 Bookings** | Lab & asset booking requests, approvals, rejections, cancellations, conflict locks, project links | `P0` | `bookings`, `booking_approvals` | Existing (`FOLLOW_LAB_LOCK` **Proposed Default**) |
+| **3.6 Bookings** | Lab & asset booking requests, approvals, rejections, cancellations, conflict locks, project links | `P0` | `bookings`, `booking_approvals` | Existing (`FOLLOW_LAB_LOCK` **Default `APPROVED` (`GOV-009`)** w/ `EXCLUSIVE_INDEPENDENT` override) |
 | **3.7 Docs & Import** | CSV/Excel asset bulk import (`import_jobs`), CSV/PDF reports | `P0` | `import_jobs`, `data_exports`, `file_records` | Existing |
-| **3.8 Dashboard** | LabOps operational & utilization KPIs | `P0` | Aggregations over `assets`, `maintenance_*`, `calibration_*`, `inventory_*`, `bookings` | Existing |
+| **3.8 Dashboard** | Phase-4 basic operational dashboard summary (`§3.8` / `AC-LAB-10`); Phase-8 advanced analytics, trends, Recharts & Redis cache (`GOV-037`) | `P0` | Aggregations over `assets`, `maintenance_*`, `calibration_*`, `inventory_*`, `bookings` | Existing |
 
 ---
 
@@ -58,8 +58,8 @@ Actors map strictly to canonical roles: `institution_owner`, `institution_admin`
 
 ### 3.2 Equipment and Asset Management
 - **Asset Registration (`P0`):**
-  - Requires `labops.assets.create` and checks `max_assets` subscription quota.
-  - Captures `laboratory_id` (auto-deriving `campus_id` and `department_id`), `category_id`, unique `asset_code`, `name`, `manufacturer`, `model_number`, `serial_number`, `purchase_date`, `purchase_cost_paise` (`BIGINT` paise), `warranty_expiry`, `supplier_id`, `condition` (`EXCELLENT`..`DAMAGED`), `operational_status` (`ACTIVE` default), `is_bookable`, `booking_mode` (`FOLLOW_LAB_LOCK` **Proposed Default** or `EXCLUSIVE_INDEPENDENT`), and `specifications`.
+  - Requires `labops.assets.create` and checks `max_assets` subscription quota. Under `GOV-003` (`2026-12-01`), `max_assets` counts eligible assets and **excludes** `operational_status IN ('DECOMMISSIONED', 'DISPOSED')`, while preserving decommissioned/disposed records permanently (numeric tier caps remain `PENDING`).
+  - Captures `laboratory_id` (auto-deriving `campus_id` and `department_id`), `category_id`, unique `asset_code`, `name`, `manufacturer`, `model_number`, `serial_number`, `purchase_date`, `purchase_cost_paise` (`BIGINT` paise), `warranty_expiry`, `supplier_id`, `condition` (`EXCELLENT`..`DAMAGED`), `operational_status` (`ACTIVE` default), `is_bookable`, `booking_mode` (`FOLLOW_LAB_LOCK` **Default `APPROVED` (`GOV-009`)** or permitted `EXCLUSIVE_INDEPENDENT` override), and `specifications`.
   - Server generates an unguessable 128-bit+ `qr_identifier` automatically on creation (`SECURITY_SPECIFICATION.md`).
   - Inserts initial creation entry in `asset_status_history`.
 - **QR Code Generation & Authenticated Lookup (`P0`):**
@@ -112,13 +112,13 @@ stateDiagram-v2
 - **Atomic Stock Ledger (`P0`):**
   - `stock_transactions` is strictly append-only (`OPENING`, `RECEIPT`, `ISSUE`, `RETURN`, `ADJUSTMENT_IN`, `ADJUSTMENT_OUT`, `TRANSFER_IN`, `TRANSFER_OUT`).
   - Every movement locks the matching `(tenant_id, consumable_id, location_id)` row in `inventory_balances` via `SELECT ... FOR UPDATE`, ensures `(current_quantity + delta_quantity) >= 0`, updates `inventory_balances.current_quantity`, and inserts `stock_transactions` with exact `balance_after`.
-  - Issuing consumables (`ISSUE`) may optionally link `research_project_id` (`ADR-010`).
+  - Issuing consumables (`ISSUE`) may optionally link `research_project_id` (`ADR-010`, referencing the minimal foundational `researchops.ResearchProject` model in Phase 4 per `GOV-036`; ResearchOps workflows remain Phase 5).
   - Whenever total consumable balance across active locations drops to `<= minimum_threshold`, the service emits `labops.inventory.low_stock`.
 - **Stock Adjustments (`P0`):** Staff request variances in `stock_adjustments` (`PENDING`); only authorized managers (`labops.inventory.adjust` — `lab_manager`, `inventory_manager`, `department_head`, `institution_admin`, `institution_owner`) can approve (`APPROVED`), atomically posting to `stock_transactions` (`ADJUSTMENT_IN`/`ADJUSTMENT_OUT`).
 - **Inter-Location Stock Transfers (`P1`):** Moving stock between two `inventory_locations` executes paired `TRANSFER_OUT` and `TRANSFER_IN` transactions inside one atomic transaction.
 
 ### 3.6 Laboratory and Asset Booking (`P0`)
-- **Target Model (`ADR-011`):** Bookings target **either** a `LABORATORY` (`laboratory_id`) **or** an individual `ASSET` (`asset_id`), enforced by PostgreSQL `CHECK` constraint, with optional `research_project_id` (`ADR-010`).
+- **Target Model (`ADR-011`):** Bookings target **either** a `LABORATORY` (`laboratory_id`) **or** an individual `ASSET` (`asset_id`), enforced by PostgreSQL `CHECK` constraint, with optional `research_project_id` (`ADR-010`, referencing minimal foundational `researchops.ResearchProject` in Phase 4 per `GOV-036`; ResearchOps workflows remain Phase 5).
 - **Overlap Prevention:** PostgreSQL `btree_gist` `EXCLUDE` constraints guarantee two `APPROVED` / `CHECKED_IN` reservations for the same lab or asset can never overlap in `[starts_at, ends_at)`.
 - **Cross-Level `FOLLOW_LAB_LOCK` Behavior *(`GOV-009` `APPROVED` `2026-11-27` — Default Policy w/ Overrides)*:**
   - By default (`laboratories.lock_contained_assets = true` and `assets.booking_mode = 'FOLLOW_LAB_LOCK'`), approving an exclusive laboratory booking checks/blocks conflicting bookings on contained `FOLLOW_LAB_LOCK` assets, and approving an asset booking verifies its parent lab is not exclusively reserved during that window. Assets flagged `EXCLUSIVE_INDEPENDENT` bypass parent lab locks.
@@ -132,9 +132,13 @@ stateDiagram-v2
 - **CSV / Excel Asset Bulk Import (`P0`, `ADR-012`):** `import_jobs` tracks uploaded `.csv`/`.xlsx` template → Celery dry-run validation (checking lab codes, categories, duplicate `asset_code`, `max_assets` plan headroom) → user previews valid/invalid counts and optional error CSV → confirms commit → creates `assets` + initial `asset_status_history` + unique `qr_identifier`s atomically or per validated batch.
 - **Reports (`P0`):** CSV/PDF exports via `data_exports` for Asset Register, Maintenance Expenses & Resolution Times, Calibration Due/History, Stock Ledger & Low Stock, and Booking Utilization (CSV cells formula-sanitized against `=`, `+`, `-`, `@`).
 
-### 3.8 LabOps Dashboard Metrics (`P0`)
+### 3.8 LabOps Dashboard Metrics (`P0` — Basic Operational Dashboard in Phase 4 vs. Advanced Analytics in Phase 8 per `GOV-037`)
 
-All metrics filter automatically by `tenant_id` AND the caller's `ScopeResolver` (`campus_ids` / `department_ids` / `laboratory_ids`) plus optional UI date/campus/department filters. *(Terminology Note: This table lists the `11` LabOps **module-level dashboard card summaries**, including operational queue counters such as `Pending Booking Approvals`; the authoritative KPI formula reference across the platform resides in the `38`-metric dictionary at [ANALYTICS_REPORTING_SPECIFICATION.md §4.2](../08-analytics/ANALYTICS_REPORTING_SPECIFICATION.md#L61-L76) containing `12` LabOps dictionary metrics.)*
+All metrics filter automatically by `tenant_id` AND the caller's `ScopeResolver` (`campus_ids` / `department_ids` / `laboratory_ids`) plus optional UI date/campus/department filters.
+
+> **Dashboard Delivery Split (`GOV-037` `APPROVED` `2026-12-01`):**
+> - **Phase 4 (`AC-LAB-10` Basic Operational Dashboard):** Delivers `GET /api/v1/labops/dashboard/` and the `11` scoped operational summary card metrics defined verbatim in this section (`§3.8`) using live indexed PostgreSQL queries inside `tenant_context` + `ScopeResolver` (with daily bookable open-hours parameterized pending `GOV-013`).
+> - **Phase 8 (Advanced Analytics):** Retains historical trends (`/api/v1/analytics/trends/`), unified cross-module executive dashboard (`/api/v1/analytics/dashboard/`), advanced multi-period utilization analysis and rate KPIs across the **`38`-metric platform analytics dictionary** ([ANALYTICS_REPORTING_SPECIFICATION.md §4](../08-analytics/ANALYTICS_REPORTING_SPECIFICATION.md): `6` Unified + **`12` LabOps KPIs** in `§4.2` + `11` ResearchOps KPIs + `9` IndustryOps KPIs — where the `12` LabOps KPIs add `Avg Maintenance Resolution Time (Hrs)` and `Booking Cancellation Rate (%)` while omitting `§3.8`'s operational queue counter `Pending Booking Approvals`), advanced Recharts visualizations, Redis dashboard caching with outbox invalidation, and asynchronous scheduled/digest reporting. Do **not** pull Phase-8 analytics features into Phase 4.
 
 | Dashboard Metric | Exact Calculation Definition | Source Table(s) |
 |---|---|---|

@@ -37,7 +37,7 @@ Displays executive cross-module visibility inside one workspace (`P0`):
 
 - **Unified Analytics:** `GET /api/v1/analytics/dashboard/` and `GET /api/v1/analytics/trends/` (supports `?campus_id=&department_id=&date_from=&date_to=`).
 - **Module Dashboards:**
-  - `GET /api/v1/labops/dashboard/` (returns canonical §4.2 LabOps metrics plus module card summaries in `LABOPS_SPECIFICATION.md §3.8`, e.g., `Pending Booking Approvals`)
+  - `GET /api/v1/labops/dashboard/` (**Phased Delivery per `GOV-037` `APPROVED` `2026-12-01`:** **Phase 4** delivers the `11` basic scoped operational summary cards defined in `LABOPS_SPECIFICATION.md §3.8` for `AC-LAB-10` without historical trends, Recharts visualizations, or Redis caching; **Phase 8** delivers the full `12` LabOps analytics KPIs in `§4.2` — adding `Avg Maintenance Resolution Time (Hrs)` and `Booking Cancellation Rate (%)` within the `38`-metric platform dictionary (`6 + 12 + 11 + 9`) — plus trends, Recharts visualizations, and Redis analytics caching)
   - `GET /api/v1/researchops/dashboard/` (returns canonical §4.3 ResearchOps metrics plus split module card counts in `RESEARCHOPS_SPECIFICATION.md §4.9`)
   - `GET /api/v1/industryops/dashboard/` (returns canonical §4.4 IndustryOps metrics plus split module card counts in `INDUSTRYOPS_SPECIFICATION.md §5.8`)
 
@@ -48,7 +48,7 @@ Displays executive cross-module visibility inside one workspace (`P0`):
 > **Terminology Distinction (`Dashboard Cards` vs. `Module Metric Summaries` vs. `Metric Definitions`):**
 > - **Dashboard Cards (`UI_UX_SPECIFICATION.md §4`, §2 above):** Visual UI stat cards and operational queue counters displayed in screens (e.g., `11` LabOps cards, `13` ResearchOps cards, `11` IndustryOps cards, and `8` Unified dashboard widgets). Cards may split sub-dimensions (`Student` vs `Faculty` projects) or surface operational queues (`Pending Booking Approvals`) without changing underlying metric definitions.
 > - **Module-Level Metric Summaries (`LABOPS §3.8`, `RESEARCHOPS §4.9`, `INDUSTRYOPS §5.8`):** Module-context calculation lists backing each module screen's cards.
-> - **Analytics Metric Definitions (This Section — `38` Canonical Metrics):** The **authoritative single source of mathematical formula truth** (`6` Unified + `12` LabOps + `11` ResearchOps + `9` IndustryOps = `38` metrics) governing API computations, reporting exports, and automated KPI verification tests (`AC-LAB-10`, `AC-RES-07`, `AC-IND-06`).
+> - **Analytics Metric Definitions (This Section — `38` Canonical Metrics):** The **authoritative single source of mathematical formula truth** (`6` Unified + `12` LabOps + `11` ResearchOps + `9` IndustryOps = `38` metrics) governing API computations, reporting exports, and automated KPI verification tests (Phase 4 `AC-LAB-10` covers the `11` basic LabOps operational summary cards in `LABOPS_SPECIFICATION.md §3.8`; Phase 8 reconciles all `12` `§4.2` LabOps KPIs, `AC-RES-07` `11` ResearchOps KPIs, `AC-IND-06` `9` IndustryOps KPIs, and the `6` `§4.1` Unified metrics — noting `ACCEPTANCE_CRITERIA.md` currently lacks a standalone criterion ID for `§4.1` beyond `AC-XMOD-A`/`E`).
 
 *Note on Types: `Count` = integer cardinality; `Sum` = total currency (paise → formatted `₹`) or quantity; `Ratio / %` = numerator/denominator percentage; `Average` = mean duration.*
 
@@ -63,7 +63,9 @@ Displays executive cross-module visibility inside one workspace (`P0`):
 | **Research Projects Using Labs** | Research projects with >=1 approved/completed booking | `COUNT(DISTINCT b.research_project_id)` where `b.research_project_id IS NOT NULL AND b.status IN ('APPROVED','CHECKED_IN','COMPLETED')` | `bookings`, `research_projects` | `campus_id`, `department_id`, date window | Count | Cross-Module (`labops`) | `analytics.dashboard.view` | Counts booked usage only |
 | **Research Lab Utilization Hours** | Total reserved lab/asset hours linked to research | `SUM(EXTRACT(EPOCH FROM (LEAST(b.ends_at, pe) - GREATEST(b.starts_at, ps))) / 3600.0)` where `b.research_project_id IS NOT NULL AND b.status IN ('APPROVED','CHECKED_IN','COMPLETED')` | `bookings` | Date window `[ps, pe]`, `campus_id`, `department_id` | Sum | Cross-Module (`labops`) | `analytics.dashboard.view` | Planned reservation hours, not physical sensor telemetry |
 
-### 4.2 LabOps Metrics (12 Authoritative Metrics — Backing `LABOPS_SPECIFICATION.md §3.8` Dashboard Cards)
+### 4.2 LabOps Metrics (12 Authoritative Metrics — Full Phase-8 Analytics Reconciliation; Basic Summary in Phase 4 per `GOV-037`)
+
+> **Phase-4 vs. Phase-8 Split (`GOV-037`):** Phase 4 delivers `GET /api/v1/labops/dashboard/` covering the `11` basic operational summary cards in `LABOPS_SPECIFICATION.md §3.8` (`AC-LAB-10`). Full analytical reconciliation across all **`12` LabOps KPIs** below — within the **`38`-metric platform analytics dictionary** (`6` Unified + `12` LabOps + `11` ResearchOps + `9` IndustryOps, adding `Avg Maintenance Resolution Time (Hrs)` and `Booking Cancellation Rate (%)` while omitting `§3.8`'s operational queue counter `Pending Booking Approvals`) — plus time-series trends, Recharts charts, and Redis caching + outbox invalidation lands in **Phase 8**.
 
 | Metric Name | Business Meaning | Formula (Numerator / Denominator) | Source Tables | Filters / Window | Agg | Permission | Known Limitations |
 |---|---|---|---|---|---|---|---|

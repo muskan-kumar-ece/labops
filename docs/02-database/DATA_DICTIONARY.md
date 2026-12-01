@@ -422,7 +422,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 4.4 `assets`
 - **Domain / Module:** LabOps (`labops.assets`)
-- **Purpose:** Authoritative registry of physical laboratory equipment and capital assets (UI label: "Equipment & Assets").
+- **Purpose:** Authoritative registry of physical laboratory equipment and capital assets (UI label: "Equipment & Assets"). *Quota Counting (`GOV-003` sub-decision approved `2026-12-01`):* `max_assets` quota excludes `operational_status IN ('DECOMMISSIONED', 'DISPOSED')` while preserving all retired asset records without deletion.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational` / `Financial` (`purchase_cost_paise`)
 - **PK:** `id` | **Unique:** `(tenant_id, id)`, `(tenant_id, asset_code)`, `qr_identifier` (global unique)
 - **Check:** `purchase_cost_paise >= 0`; `operational_status IN ('ACTIVE', 'UNDER_MAINTENANCE', 'INACTIVE', 'DECOMMISSIONED', 'DISPOSED')`; `condition IN ('EXCELLENT', 'GOOD', 'FAIR', 'POOR', 'DAMAGED')`; `booking_mode IN ('FOLLOW_LAB_LOCK', 'EXCLUSIVE_INDEPENDENT')`
@@ -924,7 +924,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 5.3 `research_projects`
 - **Domain / Module:** ResearchOps (`researchops.projects`)
-- **Purpose:** Unified entity for faculty research, student projects, and innovation projects (`ADR-008`).
+- **Purpose:** Unified entity for faculty research, student projects, and innovation projects (`ADR-008`). *Phasing (`GOV-036` `APPROVED` `2026-12-01`):* Minimal foundational `researchops.ResearchProject` model, Tier-3 `FORCE RLS`, composite uniqueness `(tenant_id, id)`, and read-only selectors land in **Phase 4** solely to enforce `bookings.research_project_id` and `stock_transactions.research_project_id` composite FK integrity; ResearchOps workflows, UI, dashboards, and faculty/student project lifecycle remain deferred to **Phase 5**.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
 - **PK:** `id` | **Unique:** `(tenant_id, id)`, `(tenant_id, project_code)`
 - **Check:** `project_type IN ('FACULTY_RESEARCH', 'STUDENT_PROJECT', 'INNOVATION')`; `status IN ('DRAFT', 'PROPOSED', 'UNDER_REVIEW', 'APPROVED', 'IN_PROGRESS', 'ON_HOLD', 'COMPLETED', 'CANCELLED', 'REJECTED')`; `expected_end_date IS NULL OR start_date IS NULL OR expected_end_date >= start_date`

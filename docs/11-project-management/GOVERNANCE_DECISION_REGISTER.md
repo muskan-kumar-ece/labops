@@ -28,24 +28,24 @@
 
 ---
 
-## 2. Executive Summary Index (`GOV-001` – `GOV-035`)
+## 2. Executive Summary Index (`GOV-001` – `GOV-037`)
 
 ### Approval Status Summary
 
 | Governance Status | Count | Decision IDs | Notes |
 |---|---|---|---|
-| `APPROVED` | `12` | `GOV-001`, `GOV-002`, `GOV-004`, `GOV-005`, `GOV-009`, `GOV-010`, `GOV-011`, `GOV-014`, `GOV-032`, `GOV-033`, `GOV-034`, `GOV-035` | `4` core commercial framework/grace approvals + `8` product/architecture/engineering decisions resolved under Product Owner authorization (`2026-11-27`). Open sub-decisions (prices, add-on rates, numeric quotas, `INNOVATION` quota rule, post-grace policy) remain explicitly **`PENDING`**. |
-| `PENDING` *(Partial Approval / Provisional Targets)* | `8` | `GOV-003`, `GOV-013`, `GOV-026`, `GOV-027`, `GOV-028`, `GOV-029`, `GOV-030`, `GOV-031` | Engineering patterns/capabilities adopted under PO blanket authorization (`2026-11-27`), while commercial limits (`GOV-003`), vendor procurements/DPAs (`GOV-026`–`GOV-029`), and unmeasured latency/open-hours/DR/retention commitments (`GOV-013`, `GOV-030`, `GOV-031`) remain **`PROPOSED — VALIDATION REQUIRED`** / unresolved until empirical Phase 9/10 evidence or procurement sign-off. |
+| `APPROVED` | `14` | `GOV-001`, `GOV-002`, `GOV-004`, `GOV-005`, `GOV-009`, `GOV-010`, `GOV-011`, `GOV-014`, `GOV-032`, `GOV-033`, `GOV-034`, `GOV-035`, `GOV-036`, `GOV-037` | `4` core commercial framework/grace approvals + `10` product/architecture/engineering decisions resolved under Product Owner authorization (`2026-11-27` & `2026-12-01`). Open sub-decisions (prices, add-on rates, numeric quotas, `INNOVATION` quota rule, post-grace policy) remain explicitly **`PENDING`**. *(Additionally, `GOV-003`'s non-retired `max_assets` counting rule sub-decision (`operational_status NOT IN ('DECOMMISSIONED', 'DISPOSED')`) was approved `2026-12-01` while `GOV-003` overall stays `PENDING` for numeric caps/pricing.)* |
+| `PENDING` *(Partial Approval / Provisional Targets)* | `8` | `GOV-003`, `GOV-013`, `GOV-026`, `GOV-027`, `GOV-028`, `GOV-029`, `GOV-030`, `GOV-031` | Engineering patterns/capabilities adopted under PO authorization (`2026-11-27`; `GOV-003` non-retired `max_assets` counting rule approved `2026-12-01`), while numeric quota limits (`GOV-003`), vendor procurements/DPAs (`GOV-026`–`GOV-029`), and unmeasured latency/open-hours/DR/retention commitments (`GOV-013`, `GOV-030`, `GOV-031`) remain **`PROPOSED — VALIDATION REQUIRED`** / unresolved until empirical Phase 9/10 evidence or procurement sign-off. |
 | `PENDING SPECIALIST REVIEW` | `15` | `GOV-006` *(PO `tax_exclusive` approved; CA pending)*, `GOV-007`, `GOV-008`, `GOV-012`, `GOV-015`–`GOV-025` | Blocked on Chartered Accountant (GST/SAC/tax retention), Indian Legal Counsel (trademark, DPDP Privacy/Terms/DPA/minors/subprocessors/breach SLA), or Security Owner (RBAC keys, JWT TTLs, rate limits, ClamAV, breach SLA). |
 | `REJECTED` | `0` | — | — |
 | `DEFERRED` | `0` | — | *(Schema extensions `PSC-01`–`PSC-09` cleanly deferred to post-MVP `P1`/`P2` via `GOV-010` `APPROVED` decision.)* |
-| **Total** | **`35`** | **`GOV-001` – `GOV-035`** | `PHASE-0` unblocked (`GOV-014`, `GOV-032`–`GOV-035` resolved); `PHASE-10` commercial/legal/tax gates isolated cleanly. |
+| **Total** | **`37`** | **`GOV-001` – `GOV-037`** | `PHASE-0`–`PHASE-3` closed (`PASS`); `PHASE-4` governance prerequisites (`GOV-036`, `GOV-037`, `GOV-003` `max_assets` rule) finalized (`NOT STARTED / NOT AUTHORIZED`); `PHASE-10` commercial/legal/tax gates isolated cleanly. |
 
 | ID | Category | Decision Title | Spec Baseline | Approval Authority | Status |
 |---|---|---|---|---|---|
 | `GOV-001` | Commercial | Hybrid annual subscription pricing *(model approved; prices/add-on rates/quotas/tax pending)* | PO Approved *(Model Only)* | Product Owner | `APPROVED` |
 | `GOV-002` | Commercial | Four subscription tiers: `Starter`, `Growth`, `Professional`, `Enterprise` *(prices/quotas pending)* | PO Approved *(Tier Structure)* | Product Owner | `APPROVED` |
-| `GOV-003` | Commercial | Subscription quotas, counting rules & independent resource add-ons *(add-on capability approved; numbers/rules pending)* | Partial PO Approval *(Limits Pending)* | Product Owner | `PENDING` |
+| `GOV-003` | Commercial | Subscription quotas, counting rules & independent resource add-ons *(add-on capability & `max_assets` non-retired counting rule approved; numeric limits/rates pending)* | Partial PO Approval *(Counting Rule Approved `2026-12-01`; Limits Pending)* | Product Owner | `PENDING` |
 | `GOV-004` | Commercial | Separate project quotas (`max_research_projects`, `max_student_projects`, configurable innovation quota) *(limits/treatment pending)* | PO Approved *(Separation Rule)* | Product Owner | `APPROVED` |
 | `GOV-005` | Commercial | `15-day` restricted-access subscription grace period *(post-grace access/suspension policy pending)* | PO Approved *(Grace Rules)* | Product Owner | `APPROVED` |
 | `GOV-006` | Commercial / Tax | Tax-exclusive subscription pricing *(PO approved display model; CA GST review outstanding)* | Partial PO Approval *(CA Review Outstanding)* | Product Owner + CA | `PENDING SPECIALIST REVIEW` |
@@ -78,6 +78,8 @@
 | `GOV-033` | Engineering | Frontend data-fetching library (`TanStack Query` w/ tenant-namespaced keys & no unsafe optimistic writes) | PO / Tech Lead Approved *(2026-11-27)* | Tech Lead | `APPROVED` |
 | `GOV-034` | Engineering | Static linting, typing, DAG boundary, security scans (`ruff`, `mypy`, `import-linter`, `eslint`, `bandit`, `gitleaks`) & `k6` load testing | PO / Tech Lead Approved *(2026-11-27)* | Tech Lead | `APPROVED` |
 | `GOV-035` | Engineering | Python `UUIDv7` PKs, `prevent_immutable_mutation()`, optimistic `version` locks & PgBouncer transaction defaults | PO / Tech Lead Approved *(2026-11-27)* | Tech Lead | `APPROVED` |
+| `GOV-036` | Engineering / Arch | Minimal foundational `researchops.ResearchProject` model & RLS in Phase 4 solely for LabOps FK integrity *(ResearchOps workflows/UI deferred to Phase 5)* | PO Approved *(2026-12-01)* | Product Owner | `APPROVED` |
+| `GOV-037` | Product / Arch | Split LabOps dashboard scope: Phase-4 basic operational dashboard (`AC-LAB-10` per `LABOPS §3.8`) vs Phase-8 advanced analytics & caching | PO Approved *(2026-12-01)* | Product Owner | `APPROVED` |
 
 ---
 
@@ -141,29 +143,30 @@
   - **Capacity Upgrade Model:**
     1. Tier-only upgrades requiring full plan elevation for any single resource bottleneck.
     2. **Independent resource add-ons (Approved by PO):** Institutions can purchase additional individual resource capacity without upgrading their entire subscription tier.
-  - **Open Quota Keys & Counting Rules (Preserved Pending):**
-    1. Numerical quotas across tiers (`max_staff_users`, `max_campuses`, `max_laboratories`, `max_assets`, `max_research_projects`, `max_student_projects` per `GOV-004`, `max_companies`, `max_storage_bytes`).
-    2. `max_companies` quota limits and counting rules.
-    3. `max_assets` counting rules (`DECOMMISSIONED` and `DISPOSED` assets are excluded from the proposed active asset count so retired asset history does not penalize active subscription headroom vs. counting all non-deleted rows).
-    4. Optional `max_student_profiles` guardrail (proposed `Configurable / Unlimited in MVP`; note locked architectural invariant under `ADR-003` that student profiles consume zero staff seats).
-    5. Additional resource pricing (unit prices/rates for independent capacity add-ons).
-- **Recommended option:** Implement Product Owner-approved independent resource add-on capability cleanly via dynamic `subscription_entitlements`, while preserving documented illustrative defaults and the proposed exclusion of `DECOMMISSIONED`/`DISPOSED` assets until numerical quotas and counting rules are finalized.
+  - **Open Quota Keys & Counting Rules:**
+    1. Numerical quotas across tiers (`max_staff_users`, `max_campuses`, `max_laboratories`, `max_assets`, `max_research_projects`, `max_student_projects` per `GOV-004`, `max_companies`, `max_storage_bytes`) *(Preserved `PENDING`)*.
+    2. `max_companies` quota limits and counting rules *(Preserved `PENDING`)*.
+    3. `max_assets` counting rule (**Approved `2026-12-01`:** exclude assets with `operational_status IN ('DECOMMISSIONED', 'DISPOSED')`, count all other eligible assets per lifecycle spec, and preserve retired records permanently without historical deletion; numeric `max_assets` limits remain **`PENDING`**).
+    4. Optional `max_student_profiles` guardrail (proposed `Configurable / Unlimited in MVP` — `PENDING`; note locked architectural invariant under `ADR-003` that student profiles consume zero staff seats).
+    5. Additional resource pricing (unit prices/rates for independent capacity add-ons — `PENDING`).
+- **Recommended option:** Implement Product Owner-approved independent resource add-on capability and `max_assets` non-retired asset counting (`operational_status NOT IN ('DECOMMISSIONED', 'DISPOSED')`) cleanly via dynamic `subscription_entitlements`, while preserving historical retired asset records and keeping numerical capacity limits unresolved until finalized.
 - **Selected decision:** **`PARTIAL APPROVAL` *(Overall Decision Remains `PENDING`)*:**
-  - **Approved Capacity Rule:** Institutions can purchase additional individual resource capacity without upgrading their entire subscription tier.
+  - **Approved Capacity Rule (`2026-11-27`):** Institutions can purchase additional individual resource capacity without upgrading their entire subscription tier.
+  - **Approved `max_assets` Counting Rule (`2026-12-01`):** `max_assets` quota **excludes** assets whose `operational_status IN ('DECOMMISSIONED', 'DISPOSED')`. All other eligible assets (`ACTIVE`, `UNDER_MAINTENANCE`, `INACTIVE` — i.e., all non-retired assets) count toward `max_assets` according to the canonical asset lifecycle specification ([LABOPS_SPECIFICATION.md §3.2](../04-modules/LABOPS_SPECIFICATION.md)). Decommissioned and disposed asset records **must remain preserved** (zero historical deletion). Quota counting must be implemented consistently across usage calculations, advisory-locked quota reservations, bulk import validation (`import_jobs`), lifecycle transitions (including tests for lifecycle transitions and quota recalculation), and enforcement.
+  - **Explicit Exclusions:** Numeric `max_assets` tier limits (e.g., `250` / `1,000` / `5,000`), add-on unit prices, `max_companies` counting rules, and optional `max_student_profiles` caps remain **not approved** and must not be invented or hardcoded.
   - **Preserved Unresolved / `PENDING` Items (Do Not Mark Fully Resolved):**
     - Numerical quotas remain **`PENDING` / unresolved**.
     - `max_companies` limits/counting rules remain **`PENDING` / unresolved**.
-    - `max_assets` counting rules remain **`PENDING` / unresolved** *(note: `DECOMMISSIONED` and `DISPOSED` assets are excluded from the **proposed** active asset count)*.
     - Optional `max_student_profiles` guardrail remains **`PENDING` / unresolved**.
     - Additional resource pricing remains **`PENDING` / unresolved**.
     - *Established Architectural Invariant (`ADR-003`):* Student profiles (`student_profiles`) require no MVP login and consume zero staff seats (`max_staff_users`).
-- **Rationale:** Independent resource add-ons let institutions scale constrained resources (e.g., storage, laboratories, assets, staff seats, or projects) flexibly alongside hybrid annual pricing (`GOV-001`), while keeping numeric caps, asset/company counting filters, and add-on rates open prevents premature pilot restrictions.
+- **Rationale:** Independent resource add-ons let institutions scale constrained resources flexibly alongside hybrid annual pricing (`GOV-001`), while counting only non-retired assets (`operational_status NOT IN ('DECOMMISSIONED', 'DISPOSED')`) ensures long-term equipment audit history (`ADR-011`) does not consume subscription headroom. Keeping numeric caps and add-on rates open prevents premature pilot restrictions.
 - **Approval authority:** Product Owner
-- **Documents affected:** [SUBSCRIPTION_BILLING_SPECIFICATION.md](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md), [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) (`subscription_entitlements`, `billing_invoices`), [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR-003`, `ADR-012`), [ACCEPTANCE_CRITERIA.md](../09-quality/ACCEPTANCE_CRITERIA.md)
-- **Implementation dependencies:** `PHASE-3` entitlement engine (`SubscriptionGuard` reads dynamic per-tenant `subscription_entitlements` limits supporting independent per-resource add-on capacity increases and invoice add-on line items without tier change); `PHASE-10` commercial plan seeding, add-on unit rate catalog, and finalized quota/counting validation (`PRC-01-03`, `PRC-16-01`, `US-BIL-02`, `US-LAB-08`) remain **blocked** while numeric/counting sub-decisions remain `PENDING`.
-- **Status:** `PENDING`
-- **Approval date:** *Pending full resolution (add-on capability approval date not specified in Product Owner directive; recorded 2026-11-27)*
-- **Notes:** **Explicitly NOT fully resolved (`Status: PENDING`).** Only independent resource add-on capability is approved; numerical quotas, `max_companies`, `max_assets` counting rules (`DECOMMISSIONED`/`DISPOSED` exclusion remains proposed), optional `max_student_profiles` guardrail, and additional resource pricing remain unresolved. Previously listed numbers (`25/75/200`, `250/1,000/5,000`, etc.) and `PERFORMANCE_REQUIREMENTS.md §3` capacity estimates are **not** approved quotas. `ADR-003` (`student_profiles` consume zero staff seats) remains `Accepted`.
+- **Documents affected:** [SUBSCRIPTION_BILLING_SPECIFICATION.md](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md), [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) (`subscription_entitlements`, `billing_invoices`, `assets`), [LABOPS_SPECIFICATION.md](../04-modules/LABOPS_SPECIFICATION.md), [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR-003`, `ADR-011`, `ADR-012`), [ACCEPTANCE_CRITERIA.md](../09-quality/ACCEPTANCE_CRITERIA.md), [PHASE_4_READINESS_ASSESSMENT.md](./PHASE_4_READINESS_ASSESSMENT.md)
+- **Implementation dependencies:** `PHASE-3` entitlement engine (`SubscriptionGuard` reads dynamic per-tenant `subscription_entitlements` limits supporting independent per-resource add-on capacity increases and invoice add-on line items without tier change); `PHASE-4` wires non-retired `max_assets` counting (`operational_status NOT IN ('DECOMMISSIONED', 'DISPOSED')`) via Layer-0 `apps/core/quotas.py` and tests lifecycle recalculation; `PHASE-10` commercial plan seeding, add-on unit rate catalog, and finalized numeric quota validation (`PRC-01-03`, `PRC-16-01`, `US-BIL-02`, `US-LAB-08`) remain **blocked** while numeric limits and pricing sub-decisions remain `PENDING`.
+- **Status:** `PENDING` *(Overall; add-on capability `APPROVED` `2026-11-27`; `max_assets` non-retired counting rule sub-decision **`APPROVED` `2026-12-01`**)*
+- **Approval date:** `2026-12-01` *(`max_assets` non-retired counting rule approved; overall `GOV-003` remains `PENDING` until numerical limits & pricing are resolved)*
+- **Notes:** **Overall `GOV-003` remains `Status: PENDING`.** Only independent resource add-on capability and the non-retired `max_assets` counting rule (`operational_status NOT IN ('DECOMMISSIONED', 'DISPOSED')`, historical records preserved) are approved; numerical quotas, `max_companies`, optional `max_student_profiles` guardrail, and additional resource pricing remain unresolved. Previously listed illustrative numbers (`25/75/200`, `250/1,000/5,000`, etc.) and `PERFORMANCE_REQUIREMENTS.md §3` capacity estimates are **not** approved quotas. `ADR-003` (`student_profiles` consume zero staff seats) remains `Accepted`.
 
 ---
 
@@ -627,7 +630,7 @@
 
 ---
 
-## 7. Section 5 — Infrastructure & Engineering Decisions (`GOV-026` – `GOV-035`)
+## 7. Section 5 — Infrastructure, Engineering & Phase-4 Architecture Decisions (`GOV-026` – `GOV-037`)
 
 ### `GOV-026` — Cloud / PaaS Provider *(Architecture Approved; Vendor Procurement Pending)*
 - **Decision ID:** `GOV-026`
@@ -837,11 +840,48 @@
 
 ---
 
-## 8. Governance Resolution Summary (`2026-11-27`)
+### `GOV-036` — Minimal Foundational `researchops.ResearchProject` Model in Phase-4 *(Approved)*
+- **Decision ID:** `GOV-036`
+- **Decision title:** Create minimal foundational `researchops.ResearchProject` model during Phase 4 solely for LabOps referential integrity
+- **Status:** `APPROVED`
+- **Approval date:** `2026-12-01`
+- **Decision statement:** During `PHASE-4` (`LabOps MVP`), create a minimal foundational `researchops.ResearchProject` model inside `apps/researchops` solely to satisfy PostgreSQL composite foreign-key referential integrity (`(tenant_id, id)`) for `bookings.research_project_id` and `stock_transactions.research_project_id` (`DATA_DICTIONARY.md §4.19, §4.23`; `ADR-010`). Scope covers only the minimal model and required database columns, tenant-scoped identity (`tenant_id`, `(tenant_id, id)` unique constraint, `(tenant_id, project_code)` uniqueness, department/campus hierarchy linkage), Tier-3 `FORCE ROW LEVEL SECURITY` and reversible migration support under `labops_migrator`, and minimal read-only selector/validation interfaces required by `apps/labops` (preserving `.importlinter` acyclic `Layer 2A -> Layer 2B` boundaries).
+- **Rationale:** `IMPLEMENTATION_ROADMAP.md` (`L172`) left open whether `research_projects` composite FKs land at Phase-4 startup or wait for Phase 5/7. Establishing the minimal `ResearchProject` table and read-only selector contract at Phase-4 start delivers end-to-end PostgreSQL composite-FK integrity from day one without retrofitting migrations later or conflating Phase-5 feature scope.
+- **Implementation implications:**
+  - `PHASE-4` (`M4.1`/`M4.2`) adds minimal `researchops.ResearchProject` migration with Tier-3 `FORCE RLS`, composite uniqueness `(tenant_id, id)`, and read-only selector function in `apps/researchops/selectors.py` (or `services.py` thin lookup) so `bookings` and `stock_transactions` enforce `(tenant_id, research_project_id)` composite FKs cleanly in PostgreSQL 16.
+  - `.importlinter` remains strictly `apps.labops -> apps.researchops` (unidirectional; `apps.researchops` never imports `apps.labops` or `apps.industryops`).
+- **Explicit exclusions:**
+  - **No** ResearchOps workflows (proposals, review, approvals, milestone automation, funding ledgers, publication/patent verification).
+  - **No** ResearchOps UI routes (`/researchops/*`), forms, or research dashboards.
+  - **No** faculty profile (`faculty_profiles`), student profile (`student_profiles`), guide (`project_guides`), or research team (`research_project_members`) lifecycle implementation.
+  - **No** broader ResearchOps functionality (`PHASE-5` remains a later, separately authorized phase).
+- **Related documents:** [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md), [MODULE_DEPENDENCIES.md](../01-architecture/MODULE_DEPENDENCIES.md), [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) (`§4.19`, `§4.23`, `§5.3`), [ARCHITECTURE_DECISIONS.md](../00-project-foundation/ARCHITECTURE_DECISIONS.md) (`ADR-010`), [PHASE_4_READINESS_ASSESSMENT.md](./PHASE_4_READINESS_ASSESSMENT.md)
 
-### A. Final Classification Tally (`35 / 35` Tracked Decisions)
-1. **`APPROVED` (`12`):** `GOV-001`, `GOV-002`, `GOV-004`, `GOV-005`, `GOV-009`, `GOV-010`, `GOV-011`, `GOV-014`, `GOV-032`, `GOV-033`, `GOV-034`, `GOV-035` *(where `GOV-001`, `002`, `004`, `005` preserve explicit unresolved numeric/innovation/post-grace sub-decisions as `PENDING`)*.
-2. **`PENDING` — Partial Approval / Provisional Targets (`8`):** `GOV-003` *(add-on capability approved; limits/counting/pricing pending)*, `GOV-013`, `GOV-026`, `GOV-027`, `GOV-028`, `GOV-029`, `GOV-030`, `GOV-031` *(engineering architectures/test budgets approved; commercial vendors, numeric quotas, and SLA guarantees strictly labeled `PROPOSED — VALIDATION REQUIRED`)*.
+---
+
+### `GOV-037` — Split LabOps Dashboard Delivery Across Phase-4 Basic Operational Summary & Phase-8 Advanced Analytics *(Approved)*
+- **Decision ID:** `GOV-037`
+- **Decision title:** Split dashboard delivery between Phase-4 Basic Operational Dashboard (`AC-LAB-10`) and Phase-8 Advanced Analytics
+- **Status:** `APPROVED`
+- **Approval date:** `2026-12-01`
+- **Decision statement:** Split LabOps dashboard delivery cleanly across two phases:
+  1. **Phase 4 (`LabOps MVP` — Basic Operational Dashboard):** Deliver the basic scoped LabOps operational summary endpoint (`GET /api/v1/labops/dashboard/`) and operational summary cards resolving **`AC-LAB-10`** using [LABOPS_SPECIFICATION.md §3.8](../04-modules/LABOPS_SPECIFICATION.md#L135-L155) as the authoritative metric baseline (`Total Assets`, `Active Assets`, `Assets Under Maintenance`, `Maintenance Requests (Open / Pending)`, `Overdue Calibration`, `Upcoming Calibration (Next 30 Days)`, `Low-Stock Inventory`, `Current / Active Bookings`, `Pending Booking Approvals`, `Asset Utilization (%)`, `Maintenance Expenditure (Period)`).
+  2. **Phase 8 (`Analytics and Reporting` — Advanced Analytics):** Retains historical time-series trends (`/api/v1/analytics/trends/`), unified cross-module analytics (`/api/v1/analytics/dashboard/`), advanced multi-dimensional utilization analysis and rate metrics across the **`38`-metric platform analytics dictionary** ([ANALYTICS_REPORTING_SPECIFICATION.md §4.1–§4.4](../08-analytics/ANALYTICS_REPORTING_SPECIFICATION.md): `6` Unified + **`12` LabOps KPIs** + `11` ResearchOps KPIs + `9` IndustryOps KPIs = `38` platform metrics, where `§4.2`'s `12` LabOps KPIs add `Avg Maintenance Resolution Time (Hrs)` and `Booking Cancellation Rate (%)` beyond the `11` Phase-4 operational cards in `§3.8` while omitting the operational queue card `Pending Booking Approvals`), advanced interactive Recharts visualizations, and Redis-backed analytics caching with outbox invalidation (`ANALYTICS_REPORTING_SPECIFICATION.md §6`) in `PHASE-8`.
+- **Rationale:** Eliminates ambiguity between `IMPLEMENTATION_ROADMAP.md` (which placed full dashboards/Recharts/Redis analytics in `PHASE-8`) and `ACCEPTANCE_CRITERIA.md` `AC-LAB-10` / `LABOPS_SPECIFICATION.md §3.8` without pulling heavy Phase-8 analytics architecture prematurely into `PHASE-4`.
+- **Implementation implications:**
+  - Phase 4 (`M4.7`) implements scoped operational summary cards/endpoint over live indexed PostgreSQL queries inside `tenant_context` + `ScopeResolver`, using `LABOPS_SPECIFICATION.md §3.8` definitions and configurable daily open-hours (`GOV-013`, kept parameterized while `GOV-013` remains `PENDING`).
+  - Phase 8 upgrades analytics with unified multi-module aggregations, time-series trends, Redis caching (`labops:v1:t:{tid}:analytics:*`) with outbox invalidation, full Recharts dashboards, and CSV/XLSX/PDF report packages.
+- **Explicit exclusions:**
+  - **Do NOT** move Phase-8 historical trends, cross-module unified dashboard, `38`-metric analytics engine, advanced visualizations, Redis analytics cache invalidation, or digest reporting into Phase 4.
+- **Related documents:** [LABOPS_SPECIFICATION.md](../04-modules/LABOPS_SPECIFICATION.md) (`§2`, `§3.8`), [ACCEPTANCE_CRITERIA.md](../09-quality/ACCEPTANCE_CRITERIA.md) (`AC-LAB-10`), [ANALYTICS_REPORTING_SPECIFICATION.md](../08-analytics/ANALYTICS_REPORTING_SPECIFICATION.md) (`§2`, `§3`, `§4.2`), [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md), [PHASE_4_READINESS_ASSESSMENT.md](./PHASE_4_READINESS_ASSESSMENT.md)
+
+---
+
+## 8. Governance Resolution Summary (`2026-11-27` / `2026-12-01`)
+
+### A. Final Classification Tally (`37 / 37` Tracked Decisions)
+1. **`APPROVED` (`14`):** `GOV-001`, `GOV-002`, `GOV-004`, `GOV-005`, `GOV-009`, `GOV-010`, `GOV-011`, `GOV-014`, `GOV-032`, `GOV-033`, `GOV-034`, `GOV-035`, **`GOV-036` (`2026-12-01`)**, **`GOV-037` (`2026-12-01`)** *(where `GOV-001`, `002`, `004`, `005` preserve explicit unresolved numeric/innovation/post-grace sub-decisions as `PENDING`; additionally, `GOV-003`'s non-retired `max_assets` counting rule (`operational_status NOT IN ('DECOMMISSIONED', 'DISPOSED')`) is **`APPROVED` (`2026-12-01`)** while `GOV-003` overall stays `PENDING`)*.
+2. **`PENDING` — Partial Approval / Provisional Targets (`8`):** `GOV-003` *(add-on capability + `max_assets` counting rule excluding `DECOMMISSIONED`/`DISPOSED` approved; numeric limits/`max_companies`/student-profile guardrail/pricing pending)*, `GOV-013`, `GOV-026`, `GOV-027`, `GOV-028`, `GOV-029`, `GOV-030`, `GOV-031` *(engineering architectures/test budgets approved; commercial vendors, numeric quotas, and SLA guarantees strictly labeled `PROPOSED — VALIDATION REQUIRED`)*.
 3. **`PENDING SPECIALIST REVIEW` (`15`):** `GOV-006` *(PO `tax_exclusive` approved; CA pending)*, `GOV-007` *(CA)*, `GOV-008` *(CA + Legal)*, `GOV-012` *(Legal + PO trademark)*, `GOV-015`–`GOV-019` *(Security Owner)*, `GOV-020`–`GOV-024` *(Legal)*, `GOV-025` *(Legal + Security)*.
 
 ### B. Conflicts Identified & Recorded Resolutions (`2026-11-27`)
@@ -853,5 +893,5 @@
 
 ### C. Phase Authorization Boundary (`PHASE-0`–`PHASE-3` Formally Closed / `PHASE-4` Next Planned Phase — `NOT STARTED / NOT AUTHORIZED`)
 - **`PHASE-3` Formal Technical Closure (`PASS` — `2026-12-01`):** Verified complete at CI-verified HEAD `471a8d87c1f033aae9a28746e07694a7d7929652` (release evidence commit `143cd8bfd3640f0fcc0a5fb210c21635bcb742e0`) via GitHub Actions Run [`46480466827`](https://github.com/muskan-kumar-ece/labops/actions/runs/46480466827) (`PostgreSQL 16.16`, `30` tables, `23` `FORCE RLS` policies, Stage 7a populated rollback/re-apply, Stage 8 `168 passed, 6 deselected` @ `91%` overall coverage + `49` Phase-3 tests @ `89.79%`, `Redis 7`, `Vitest 28/28`, `Next build` `23` routes, `Playwright 24 passed + 2 initially flaky passed on retry` + Axe, `Gitleaks 16 commits / 0 leaks`) and formally closed in [PHASE_3_FORMAL_CLOSURE_REPORT.md](./PHASE_3_FORMAL_CLOSURE_REPORT.md).
-- **Next Planned Phase (`PHASE-4` — `LabOps MVP`):** Identified cleanly on the dependency roadmap as the next engineering phase after Phase-3 closure, **NOT started and NOT authorized** pending explicit Product Owner authorization; Phases `5`–`10` and production deployment remain unauthorized and un-started.
+- **Next Planned Phase (`PHASE-4` — `LabOps MVP` — `PLANNED — NOT STARTED — IMPLEMENTATION NOT AUTHORIZED`):** Product Owner governance prerequisites (`GOV-036` minimal `researchops.ResearchProject` foundation, `GOV-037` Phase-4 basic operational dashboard vs Phase-8 advanced analytics, and `GOV-003` `max_assets` non-retired counting rule `operational_status NOT IN ('DECOMMISSIONED', 'DISPOSED')`) are **`APPROVED` (`2026-12-01`)** cleanly unblocking technical planning in [PHASE_4_READINESS_ASSESSMENT.md](./PHASE_4_READINESS_ASSESSMENT.md); Phase-4 code implementation remains **NOT started and NOT authorized** until explicit kickoff authorization, and Phases `5`–`10` + production deployment remain unauthorized.
 - **Strictly Preserved Open Specialist & Production Gates:** External specialist approvals (`GOV-006`–`008` CA/Legal, `GOV-012` trademark, `GOV-015`–`019` Security Owner, `GOV-020`–`025` Legal/DPDP) and vendor/numeric commercial locks (`GOV-003`, `GOV-013`, `GOV-026`–`031`) remain completely open with zero auto-approvals; full production readiness is **not** established or claimed.
