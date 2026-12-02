@@ -27,10 +27,13 @@ from apps.core.middleware import bind_verified_request_context
 from apps.core.models import generate_uuid7
 from apps.core.quotas import (
     clear_entitlement_usage_counters,
+    entitlement_usage_counters_scope,
     get_commercial_quota_provider,
     get_entitlement_usage_counter,
     quota_fail_closed_scope,
     register_commercial_quota_provider,
+    restore_entitlement_usage_counters,
+    snapshot_entitlement_usage_counters,
 )
 from apps.core.tenancy import _CURRENT_TENANT_ID, TenantContextMissingError
 from apps.documents.models import DocumentModule, FileRecord, FileUploadStatus
@@ -189,6 +192,7 @@ def test_quota_registration_counters_and_fail_closed_behavior() -> None:
     """Verify startup counter registration, quota filtering, and fail-closed guards."""
     tid = generate_uuid7()
     prev_provider = get_commercial_quota_provider()
+    prev_counters = snapshot_entitlement_usage_counters()
     clear_entitlement_usage_counters()
 
     try:
@@ -329,9 +333,8 @@ def test_quota_registration_counters_and_fail_closed_behavior() -> None:
                 lock_for_update=True,
             )
     finally:
-        clear_entitlement_usage_counters()
+        restore_entitlement_usage_counters(prev_counters)
         register_commercial_quota_provider(prev_provider)
-        LabOpsConfig("apps.labops", __import__("apps.labops")).ready()
 
 
 def test_concurrency_helpers_and_protected_patch_serializer_guards() -> None:
@@ -2019,3 +2022,129 @@ def test_custodian_assignment_notification_copy_and_outbox_routing() -> None:
         "/billing",
         "inv_issued:id-42",
     )
+
+
+def test_quota_registry_clear_simulating_prior_m41_leak() -> None:
+    """Deliberately clear registries to prove autouse conftest restores after exit."""
+    tid = generate_uuid7()
+    clear_entitlement_usage_counters()
+    register_commercial_quota_provider(None)
+    with _tenant_ctx(tid), pytest.raises(ServiceUnavailableDomainError) as exc_info:
+        assert_labops_quota(
+            tenant_id=tid,
+            entitlement_key=LABORATORY_QUOTA_KEY,
+        )
+    assert exc_info.value.status_code == 503
+
+
+def test_quota_registry_isolation_prevents_503_after_prior_clear() -> None:
+    """Regression: ACTIVE lab creation must never 503 after earlier counter clears."""
+    assert (
+        get_entitlement_usage_counter(LABORATORY_QUOTA_KEY)
+        is count_billable_laboratories
+    )
+    assert get_entitlement_usage_counter(ASSET_QUOTA_KEY) is count_non_retired_assets
+    assert isinstance(get_commercial_quota_provider(), DatabaseCommercialQuotaProvider)
+
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    campus_id = generate_uuid7()
+    dept_id = generate_uuid7()
+    lab_type_id = generate_uuid7()
+
+    # Fail-closed 503 behavior remains intact when cleared, and scope restores cleanly
+    with entitlement_usage_counters_scope(clear=False):
+        assert (
+            get_entitlement_usage_counter(LABORATORY_QUOTA_KEY)
+            is count_billable_laboratories
+        )
+    with entitlement_usage_counters_scope(clear=True):
+        with _tenant_ctx(tid), pytest.raises(ServiceUnavailableDomainError) as exc_info:
+            assert_labops_quota(
+                tenant_id=tid,
+                entitlement_key=LABORATORY_QUOTA_KEY,
+            )
+        assert exc_info.value.status_code == 503
+
+    assert (
+        get_entitlement_usage_counter(LABORATORY_QUOTA_KEY)
+        is count_billable_laboratories
+    )
+
+    # Active lab creation executes real assert_labops_quota counter lookup
+    fake_lab = Laboratory(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=campus_id,
+        department_id=dept_id,
+        laboratory_type_id=lab_type_id,
+        code="MECH-01",
+        name="Thermodynamics Lab",
+        status=LaboratoryStatus.ACTIVE,
+    )
+    ent_qs = MagicMock()
+    ent_qs.filter.return_value.first.return_value = SimpleNamespace(
+        limit_value=10, is_unlimited=False
+    )
+    sub_obj = SimpleNamespace(id=generate_uuid7(), status=SubscriptionStatus.ACTIVE)
+
+    with (
+        _tenant_ctx(tid),
+        patch("apps.labops.services.laboratories.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.laboratories.Campus.objects") as mock_cm,
+        patch("apps.labops.services.laboratories.Department.objects") as mock_dm,
+        patch("apps.labops.services.laboratories.LaboratoryType.objects") as mock_ltm,
+        patch("apps.labops.models.Laboratory.objects") as mock_labm,
+        patch("apps.labops.services.laboratories.AuditService.log_tenant_event"),
+        patch("apps.labops.services.laboratories.OutboxService.publish"),
+        patch("apps.subscriptions.services._acquire_quota_lock"),
+        patch(
+            "apps.subscriptions.services._compute_live_subscription_state",
+            return_value=(
+                SimpleNamespace(
+                    status=SubscriptionStatus.ACTIVE,
+                    is_write_restricted=False,
+                ),
+                None,
+            ),
+        ),
+        patch(
+            "apps.subscriptions.services._load_effective_subscription",
+            return_value=sub_obj,
+        ),
+        patch(
+            "apps.subscriptions.services.SubscriptionEntitlement.objects.for_tenant",
+            return_value=ent_qs,
+        ),
+    ):
+        mock_cm.filter.return_value.only.return_value.first.return_value = (
+            SimpleNamespace(id=campus_id, status=OrgUnitStatus.ACTIVE)
+        )
+        mock_dm.filter.return_value.only.return_value.first.return_value = (
+            SimpleNamespace(id=dept_id, status=OrgUnitStatus.ACTIVE)
+        )
+        lt_first = (
+            mock_ltm.for_tenant.return_value.filter.return_value.only.return_value.first
+        )
+        lt_first.return_value = SimpleNamespace(id=lab_type_id, is_active=True)
+        lab_ft = mock_labm.for_tenant.return_value
+        lab_ft.filter.return_value.count.return_value = 1
+        lab_exists = lab_ft.select_for_update.return_value.filter.return_value.exists
+        lab_exists.return_value = False
+        mock_labm.create.return_value = fake_lab
+
+        created = create_laboratory(
+            tenant_id=tid,
+            campus_id=campus_id,
+            department_id=dept_id,
+            laboratory_type_id=lab_type_id,
+            code="MECH-01",
+            name="Thermodynamics Lab",
+            status_value=LaboratoryStatus.ACTIVE,
+            scope=_scope(ScopeLevel.TENANT, member_id=mid),
+            actor_user_id=uid,
+            actor_membership_id=mid,
+        )
+        assert created is fake_lab
+        mock_labm.for_tenant.return_value.filter.return_value.count.assert_called_once()

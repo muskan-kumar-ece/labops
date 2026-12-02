@@ -15,7 +15,7 @@ non-retired `max_assets` per `GOV-003`) without violating `.importlinter`.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -131,6 +131,31 @@ def unregister_entitlement_usage_counter(entitlement_key: str) -> None:
 def clear_entitlement_usage_counters() -> None:
     """Clear all registered Layer-2 entitlement usage counters (primarily for tests)."""
     _usage_counters.clear()
+
+
+def snapshot_entitlement_usage_counters() -> dict[str, EntitlementUsageCounter]:
+    """Return a shallow copy of registered usage counters for isolated restoration."""
+    return dict(_usage_counters)
+
+
+def restore_entitlement_usage_counters(
+    snapshot: Mapping[str, EntitlementUsageCounter],
+) -> None:
+    """Restore registered usage counters from an earlier snapshot."""
+    _usage_counters.clear()
+    _usage_counters.update(snapshot)
+
+
+@contextmanager
+def entitlement_usage_counters_scope(*, clear: bool = False) -> Iterator[None]:
+    """Isolate temporary usage-counter mutations and restore baseline on exit."""
+    snapshot = snapshot_entitlement_usage_counters()
+    if clear:
+        clear_entitlement_usage_counters()
+    try:
+        yield
+    finally:
+        restore_entitlement_usage_counters(snapshot)
 
 
 def get_entitlement_usage_counter(
