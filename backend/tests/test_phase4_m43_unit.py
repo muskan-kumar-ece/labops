@@ -139,13 +139,14 @@ from apps.labops.views import (
     LaboratoryTypeListCreateView,
     SupplierSelectorListView,
 )
-from apps.notifications.models import NotificationCategory
+from apps.notifications.models import Notification, NotificationCategory
 from apps.notifications.services import (
     _format_event_copy,
     categorize_event_type,
     handle_outbox_event_for_notifications,
 )
 from apps.organizations.models import MembershipStatus, OrgUnitStatus, ScopeLevel
+from apps.outbox.registry import outbox_registry
 from apps.permissions.evaluator import EvaluatedRBAC, ScopeResolver
 from apps.subscriptions.models import EntitlementKey, SubscriptionStatus
 from apps.subscriptions.services import (
@@ -2148,3 +2149,84 @@ def test_quota_registry_isolation_prevents_503_after_prior_clear() -> None:
         )
         assert created is fake_lab
         mock_labm.for_tenant.return_value.filter.return_value.count.assert_called_once()
+
+
+def test_booking_impact_outbox_consumer_persists_expected_notification() -> None:
+    """Verify booking impact outbox dispatch stores event_type & deep link."""
+    handlers = outbox_registry.get_handlers("labops.booking.impact_flagged")
+    assert any(
+        h.consumer_name == "notifications_v1"
+        and h.handler is handle_outbox_event_for_notifications
+        for h in handlers
+    )
+
+    tid = generate_uuid7()
+    asset_id = generate_uuid7()
+    requester_mid = generate_uuid7()
+    expected_url = f"/labops/assets/{asset_id}"
+
+    impact_ev = SimpleNamespace(
+        tenant_id=tid,
+        event_type="labops.booking.impact_flagged",
+        idempotency_key=f"labops-booking-impact:asset:{asset_id}:1",
+        payload={
+            "data": {
+                "resource_type": "asset",
+                "resource_id": str(asset_id),
+                "resource_code": "PHY-AST-01",
+                "resource_name": "FTIR Spectrometer",
+                "impact_reason": "TRANSFERRED",
+                "detail_reason": "Transferred to PHY-RACE-1: Moved",
+                "recipient_membership_ids": [str(requester_mid)],
+                "action_url": expected_url,
+            }
+        },
+    )
+    transfer_ev = SimpleNamespace(
+        tenant_id=tid,
+        event_type="labops.asset.transferred",
+        idempotency_key=f"labops-asset-transfer:{generate_uuid7()}",
+        payload={
+            "data": {
+                "asset_id": str(asset_id),
+                "asset_code": "PHY-AST-01",
+                "name": "FTIR Spectrometer",
+            }
+        },
+    )
+
+    with (
+        patch("apps.notifications.services.transaction.atomic", _noop_tx),
+        patch("apps.notifications.services.transaction.on_commit"),
+        patch("apps.notifications.services.Membership.objects") as mock_mm,
+        patch("apps.notifications.services.NotificationPreference.objects") as mock_pm,
+        patch("apps.notifications.services.Notification.objects") as mock_nm,
+    ):
+        mock_mm.filter.return_value.values_list.return_value = [requester_mid]
+        mock_pm.filter.return_value.first.return_value = None
+        mock_nm.create.side_effect = lambda **kw: Notification(
+            id=generate_uuid7(), **kw
+        )
+
+        # Direct asset transfer telemetry event carries no target_membership_id
+        handle_outbox_event_for_notifications(transfer_ev)  # type: ignore[arg-type]
+        mock_nm.create.assert_not_called()
+
+        # Impacted booking event persists Notification with BOOKINGS category mapping
+        handle_outbox_event_for_notifications(impact_ev)  # type: ignore[arg-type]
+        mock_pm.filter.assert_called_once_with(
+            tenant_id=tid,
+            membership_id=requester_mid,
+            event_category=NotificationCategory.BOOKINGS,
+        )
+        mock_nm.create.assert_called_once()
+        create_kw = mock_nm.create.call_args.kwargs
+        assert create_kw["tenant_id"] == tid
+        assert create_kw["recipient_membership_id"] == requester_mid
+        assert create_kw["event_type"] == "labops.booking.impact_flagged"
+        assert create_kw["action_url"] == expected_url
+        assert "category" not in create_kw
+        assert (
+            categorize_event_type(create_kw["event_type"])
+            == NotificationCategory.BOOKINGS
+        )

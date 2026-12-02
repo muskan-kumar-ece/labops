@@ -47,6 +47,7 @@ from apps.labops.selectors import list_laboratories
 from apps.labops.services.assets import register_asset
 from apps.labops.services.laboratories import create_laboratory
 from apps.notifications.models import Notification, NotificationCategory
+from apps.notifications.services import categorize_event_type
 from apps.organizations.auth import ACCESS_COOKIE_NAME
 from apps.organizations.models import (
     Campus,
@@ -785,13 +786,19 @@ class TestPhase4M43PostgresIntegration(TransactionTestCase):
             )
         dispatch_outbox_batch(limit=50)
         with tenant_context(tenant_a.id):
-            assert (
+            impact_notif = (
                 Notification.objects.for_tenant(tenant_a.id)
                 .filter(
                     recipient_membership_id=m_owner_a.id,
-                    category=NotificationCategory.BOOKINGS,
+                    event_type="labops.booking.impact_flagged",
                 )
-                .exists()
+                .first()
+            )
+            assert impact_notif is not None
+            assert impact_notif.action_url == f"/labops/assets/{ast_1_id}"
+            assert (
+                categorize_event_type(impact_notif.event_type)
+                == NotificationCategory.BOOKINGS
             )
 
         # Lab outage lock flags lab booking WITHOUT cancelling it
