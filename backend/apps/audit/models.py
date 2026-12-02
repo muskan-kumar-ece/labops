@@ -15,6 +15,7 @@ from apps.core.models import (
     TenantScopedManager,
     TenantScopedQuerySet,
     UUID7Field,
+    extract_save_flags,
 )
 from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerce_uuid
 from config.db_routers import is_platform_admin_db_context
@@ -24,6 +25,26 @@ class AppendOnlyViolationError(PermissionError):
     """Raised when application code tries to update or delete audit rows."""
 
 
+def _prepare_append_only_bulk_create(
+    model_cls: type[models.Model],
+    objs: Iterable[Any],
+    kwargs: dict[str, Any],
+    *,
+    sanitize_audit: bool = False,
+) -> list[Any]:
+    if kwargs.get("update_conflicts"):
+        raise AppendOnlyViolationError(
+            f"{model_cls.__name__} is append-only; bulk upsert "
+            "(update_conflicts) is prohibited."
+        )
+    items = list(objs)
+    if sanitize_audit:
+        for obj in items:
+            if isinstance(obj, AuditLog):
+                obj.changes = sanitize_audit_payload(obj.changes)
+    return items
+
+
 class AppendOnlyTenantQuerySet(TenantScopedQuerySet):
     """Append-only QuerySet prohibiting bulk updates and deletes."""
 
@@ -31,7 +52,28 @@ class AppendOnlyTenantQuerySet(TenantScopedQuerySet):
         validated = coerce_uuid(tenant_id)
         return self.filter(tenant_id=validated)
 
+    def bulk_create(
+        self,
+        objs: Iterable[Any],
+        *args: Any,
+        **kwargs: Any,
+    ) -> list[Any]:
+        items = _prepare_append_only_bulk_create(
+            self.model, objs, kwargs, sanitize_audit=True
+        )
+        return super().bulk_create(items, *args, **kwargs)
+
     def update(self, **kwargs: Any) -> int:
+        raise AppendOnlyViolationError(
+            f"{self.model.__name__} is append-only; bulk UPDATE is prohibited."
+        )
+
+    def bulk_update(
+        self,
+        objs: Iterable[Any],
+        fields: Iterable[str],
+        batch_size: int | None = None,
+    ) -> int:
         raise AppendOnlyViolationError(
             f"{self.model.__name__} is append-only; bulk UPDATE is prohibited."
         )
@@ -76,13 +118,22 @@ class AppendOnlyTenantManager(TenantScopedManager):
         *args: Any,
         **kwargs: Any,
     ) -> list[Any]:
-        items = list(objs)
-        for obj in items:
-            if isinstance(obj, AuditLog):
-                obj.changes = sanitize_audit_payload(obj.changes)
+        items = _prepare_append_only_bulk_create(
+            self.model, objs, kwargs, sanitize_audit=True
+        )
         return super().bulk_create(items, *args, **kwargs)
 
     def update(self, **kwargs: Any) -> int:
+        raise AppendOnlyViolationError(
+            f"{self.model.__name__} is append-only; bulk UPDATE is prohibited."
+        )
+
+    def bulk_update(
+        self,
+        objs: Iterable[Any],
+        fields: Iterable[str],
+        batch_size: int | None = None,
+    ) -> int:
         raise AppendOnlyViolationError(
             f"{self.model.__name__} is append-only; bulk UPDATE is prohibited."
         )
@@ -96,7 +147,32 @@ class AppendOnlyTenantManager(TenantScopedManager):
 class AppendOnlyPlatformQuerySet(models.QuerySet["PlatformAuditLog"]):
     """Append-only control-plane QuerySet prohibiting bulk mutations."""
 
+    def bulk_create(
+        self,
+        objs: Iterable[PlatformAuditLog],
+        *args: Any,
+        **kwargs: Any,
+    ) -> list[PlatformAuditLog]:
+        if not is_platform_admin_db_context():
+            raise PermissionError(
+                "PlatformAuditLog writes require platform_admin_db_context()."
+            )
+        items = _prepare_append_only_bulk_create(self.model, objs, kwargs)
+        for obj in items:
+            obj.metadata = sanitize_audit_payload(obj.metadata)
+        return super().bulk_create(items, *args, **kwargs)
+
     def update(self, **kwargs: Any) -> int:
+        raise AppendOnlyViolationError(
+            "PlatformAuditLog is append-only; bulk UPDATE is prohibited."
+        )
+
+    def bulk_update(
+        self,
+        objs: Iterable[PlatformAuditLog],
+        fields: Iterable[str],
+        batch_size: int | None = None,
+    ) -> int:
         raise AppendOnlyViolationError(
             "PlatformAuditLog is append-only; bulk UPDATE is prohibited."
         )
@@ -127,12 +203,22 @@ class AppendOnlyPlatformManager(models.Manager["PlatformAuditLog"]):
             raise PermissionError(
                 "PlatformAuditLog writes require platform_admin_db_context()."
             )
-        items = list(objs)
+        items = _prepare_append_only_bulk_create(self.model, objs, kwargs)
         for obj in items:
             obj.metadata = sanitize_audit_payload(obj.metadata)
         return super().bulk_create(items, *args, **kwargs)
 
     def update(self, **kwargs: Any) -> int:
+        raise AppendOnlyViolationError(
+            "PlatformAuditLog is append-only; bulk UPDATE is prohibited."
+        )
+
+    def bulk_update(
+        self,
+        objs: Iterable[PlatformAuditLog],
+        fields: Iterable[str],
+        batch_size: int | None = None,
+    ) -> int:
         raise AppendOnlyViolationError(
             "PlatformAuditLog is append-only; bulk UPDATE is prohibited."
         )
@@ -193,7 +279,8 @@ class AuditLog(TenantCreatedModel):
         return f"{self.action} ({self.resource_type})"
 
     def save(self, *args: Any, **kwargs: Any) -> None:
-        if not self._state.adding:
+        force_update, _ = extract_save_flags(args, kwargs)
+        if not self._state.adding or force_update:
             raise AppendOnlyViolationError(
                 "audit_logs is append-only; UPDATE is prohibited."
             )
@@ -251,7 +338,8 @@ class PlatformAuditLog(models.Model):
         return f"platform:{self.action}"
 
     def save(self, *args: Any, **kwargs: Any) -> None:
-        if not self._state.adding:
+        force_update, _ = extract_save_flags(args, kwargs)
+        if not self._state.adding or force_update:
             raise AppendOnlyViolationError(
                 "platform_audit_logs is append-only; UPDATE is prohibited."
             )

@@ -28,12 +28,87 @@ class UUID7Field(models.UUIDField):  # type: ignore[type-arg]
         super().__init__(*args, **kwargs)
 
 
+def extract_save_flags(
+    args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> tuple[bool, set[str] | None]:
+    """Extract force_update and update_fields from positional or keyword save args."""
+    force_update = bool(kwargs.get("force_update", False)) or (
+        len(args) >= 2 and bool(args[1])
+    )
+    raw_fields = kwargs.get("update_fields")
+    if raw_fields is None and len(args) >= 4:
+        raw_fields = args[3]
+    fields = set(raw_fields) if raw_fields is not None else None
+    return force_update, fields
+
+
+def _bind_tenant_for_bulk_create(
+    model_cls: type[models.Model],
+    objs: Iterable[Any],
+    kwargs: dict[str, Any],
+) -> list[Any]:
+    """Validate active tenant_context(), bind tenant_id, & block tenant upsert."""
+    bound = active_tenant_id()
+    if bound is None:
+        raise TenantContextMissingError(
+            f"{model_cls.__name__}.objects.bulk_create() requires "
+            "active tenant_context()."
+        )
+    if kwargs.get("update_conflicts"):
+        update_fields = kwargs.get("update_fields") or ()
+        if "tenant_id" in update_fields:
+            raise TenantContextMissingError(
+                f"bulk_create({model_cls.__name__}) cannot reassign tenant_id."
+            )
+    items = list(objs)
+    for obj in items:
+        raw_tid = getattr(obj, "tenant_id", None)
+        if raw_tid is None:
+            obj.tenant_id = bound
+        elif coerce_uuid(raw_tid) != bound:
+            raise TenantContextMissingError(
+                f"bulk_create {model_cls.__name__}.tenant_id conflicts "
+                "with active tenant_context()."
+            )
+    return items
+
+
 class TenantScopedQuerySet(models.QuerySet[Any]):
     """QuerySet bound strictly to a verified tenant_id."""
 
     def for_tenant(self, tenant_id: uuid.UUID | str) -> TenantScopedQuerySet:
         validated = coerce_uuid(tenant_id)
         return self.filter(tenant_id=validated)
+
+    def bulk_create(
+        self,
+        objs: Iterable[Any],
+        *args: Any,
+        **kwargs: Any,
+    ) -> list[Any]:
+        """Validate/bind tenant_id even when called via QuerySet chains."""
+        items = _bind_tenant_for_bulk_create(self.model, objs, kwargs)
+        return list(super().bulk_create(items, *args, **kwargs))
+
+    def update(self, **kwargs: Any) -> int:
+        if "tenant_id" in kwargs:
+            raise TenantContextMissingError(
+                f"Updating {self.model.__name__}.tenant_id is prohibited."
+            )
+        return super().update(**kwargs)
+
+    def bulk_update(
+        self,
+        objs: Iterable[Any],
+        fields: Iterable[str],
+        batch_size: int | None = None,
+    ) -> int:
+        field_list = list(fields)
+        if "tenant_id" in field_list:
+            raise TenantContextMissingError(
+                f"Bulk updating {self.model.__name__}.tenant_id is prohibited."
+            )
+        return super().bulk_update(objs, field_list, batch_size=batch_size)
 
 
 class TenantScopedManager(models.Manager[Any]):
@@ -70,22 +145,7 @@ class TenantScopedManager(models.Manager[Any]):
         **kwargs: Any,
     ) -> list[Any]:
         """Validate/bind tenant_id on every object prior to bulk INSERT."""
-        bound = active_tenant_id()
-        if bound is None:
-            raise TenantContextMissingError(
-                f"{self.model.__name__}.objects.bulk_create() requires "
-                "active tenant_context()."
-            )
-        items = list(objs)
-        for obj in items:
-            raw_tid = getattr(obj, "tenant_id", None)
-            if raw_tid is None:
-                obj.tenant_id = bound
-            elif coerce_uuid(raw_tid) != bound:
-                raise TenantContextMissingError(
-                    f"bulk_create {self.model.__name__}.tenant_id conflicts "
-                    "with active tenant_context()."
-                )
+        items = _bind_tenant_for_bulk_create(self.model, objs, kwargs)
         return list(super().bulk_create(items, *args, **kwargs))
 
     def unscoped_for_admin(self) -> TenantScopedQuerySet:
@@ -102,15 +162,15 @@ class TenantScopedManager(models.Manager[Any]):
         return TenantScopedQuerySet(self.model, using="platform_admin")
 
 
-class TenantCreatedModel(models.Model):
-    """Abstract base for append/create-only Tier 3 tables lacking updated_at."""
+class TenantBaseModel(models.Model):
+    """Abstract base for Tier 3 tenant-owned tables binding tenant_context()."""
+
+    requires_platform_admin_db = False
+    allow_platform_admin_read = False
 
     id = UUID7Field(primary_key=True)
     tenant_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField(
         db_index=True, editable=False
-    )
-    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
-        auto_now_add=True
     )
 
     objects = TenantScopedManager()
@@ -140,6 +200,17 @@ class TenantCreatedModel(models.Model):
                 f"{self.__class__.__name__}.tenant_id conflicts with active "
                 "tenant_context()."
             )
+
+
+class TenantCreatedModel(TenantBaseModel):
+    """Abstract base for append/create-only Tier 3 tables lacking updated_at."""
+
+    created_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    class Meta:
+        abstract = True
 
 
 class TenantScopedModel(TenantCreatedModel):
