@@ -26,6 +26,7 @@ from apps.core.quotas import (
     CommercialQuotaProvider,
     SubscriptionAccessState,
     register_commercial_quota_provider,
+    resolve_entitlement_usage,
 )
 from apps.core.tenancy import active_tenant_id, tenant_context
 from apps.documents.services import get_tenant_storage_usage_bytes
@@ -150,6 +151,11 @@ def compute_entitlement_usage(
             return int(active_members + active_invites)
         if entitlement_key == EntitlementKey.MAX_STORAGE_BYTES:
             return get_tenant_storage_usage_bytes(tenant_id=tenant_id)
+        registered_usage = resolve_entitlement_usage(
+            tenant_id=tenant_id, entitlement_key=entitlement_key
+        )
+        if registered_usage is not None:
+            return registered_usage
         return 0
 
 

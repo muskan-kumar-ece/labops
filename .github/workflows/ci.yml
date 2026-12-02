@@ -107,11 +107,11 @@ jobs:
           python manage.py migrate permissions 0004 --noinput
           PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF has_any_column_privilege('labops_platform_admin', 'users', 'UPDATE') THEN RAISE EXCEPTION 'Baseline phase-1 accounts/0002 unexpectedly has UPDATE on users'; END IF; IF (SELECT COUNT(*) FROM permissions) <> 0 THEN RAISE EXCEPTION 'Baseline phase-1 permissions table unexpectedly populated'; END IF; END \$\$;"
 
-          # 2. Apply Phase-2 + Phase-3 migrations & verify grants, 30 domain tables & 23 FORCE RLS policies
+          # 2. Apply Phase-2 + Phase-3 + Phase-4 M4.1 migrations & verify grants, 31 domain tables & 24 FORCE RLS policies
           python manage.py migrate --noinput
-          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_rls_count INT; v_dom_count INT; BEGIN IF NOT has_column_privilege('labops_platform_admin', 'users', 'mfa_enabled', 'UPDATE') OR has_column_privilege('labops_platform_admin', 'users', 'password_hash', 'UPDATE') THEN RAISE EXCEPTION 'REGRESSION accounts/0003: unexpected column UPDATE privileges on users'; END IF; IF (SELECT COUNT(*) FROM permissions) < 52 THEN RAISE EXCEPTION 'REGRESSION permissions/0005: seeded permissions missing'; END IF; SELECT COUNT(*) INTO v_rls_count FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname IN ('tenants','campuses','departments','memberships','invitations','institution_relationships','roles','role_permissions','membership_roles','membership_permissions','audit_logs','outbox_events','outbox_processed_consumers','file_records','subscriptions','subscription_entitlements','billing_invoices','payment_transactions','support_tickets','api_idempotency_records','notifications','notification_preferences','data_exports') AND c.relrowsecurity AND c.relforcerowsecurity; IF v_rls_count <> 23 THEN RAISE EXCEPTION 'REGRESSION FORCE RLS count mismatch: expected 23, got %', v_rls_count; END IF; SELECT COUNT(*) INTO v_dom_count FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('users','user_sessions','audit_logs','platform_audit_logs','tenants','campuses','departments','memberships','invitations','institution_relationships','permissions','roles','role_permissions','membership_roles','membership_permissions','platform_user_permissions','outbox_events','outbox_processed_consumers','file_records','subscription_plans','subscriptions','subscription_entitlements','billing_invoices','payment_transactions','webhook_events','support_tickets','api_idempotency_records','notifications','notification_preferences','data_exports'); IF v_dom_count <> 30 THEN RAISE EXCEPTION 'REGRESSION domain table count mismatch: expected 30, got %', v_dom_count; END IF; IF has_table_privilege('labops_app', 'platform_user_permissions', 'SELECT') OR has_table_privilege('labops_app', 'webhook_events', 'SELECT') OR has_table_privilege('labops_app', 'subscription_plans', 'INSERT') OR has_table_privilege('labops_app', 'subscriptions', 'INSERT') OR has_table_privilege('labops_app', 'subscription_entitlements', 'UPDATE') OR has_table_privilege('labops_app', 'billing_invoices', 'INSERT') OR has_table_privilege('labops_app', 'billing_invoices', 'UPDATE') OR has_table_privilege('labops_app', 'payment_transactions', 'UPDATE') OR has_table_privilege('labops_app', 'support_tickets', 'DELETE') OR has_table_privilege('labops_app', 'api_idempotency_records', 'DELETE') OR has_table_privilege('labops_app', 'outbox_events', 'DELETE') OR has_table_privilege('labops_app', 'outbox_processed_consumers', 'DELETE') THEN RAISE EXCEPTION 'REGRESSION Tier-1/Tier-2/Immutable privilege leak on labops_app'; END IF; IF has_function_privilege('labops_app', 'claim_outbox_batch(integer)', 'EXECUTE') OR NOT has_function_privilege('labops_platform_admin', 'claim_outbox_batch(integer)', 'EXECUTE') THEN RAISE EXCEPTION 'REGRESSION outbox/0002: claim_outbox_batch() EXECUTE privilege mismatch'; END IF; IF NOT has_sequence_privilege('labops_platform_admin', 'seq_billing_invoice_number', 'USAGE') THEN RAISE EXCEPTION 'REGRESSION billing/0002: seq_billing_invoice_number USAGE missing'; END IF; END \$\$;"
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_rls_count INT; v_dom_count INT; BEGIN IF NOT has_column_privilege('labops_platform_admin', 'users', 'mfa_enabled', 'UPDATE') OR has_column_privilege('labops_platform_admin', 'users', 'password_hash', 'UPDATE') THEN RAISE EXCEPTION 'REGRESSION accounts/0003: unexpected column UPDATE privileges on users'; END IF; IF (SELECT COUNT(*) FROM permissions) < 52 THEN RAISE EXCEPTION 'REGRESSION permissions/0005: seeded permissions missing'; END IF; SELECT COUNT(*) INTO v_rls_count FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname IN ('tenants','campuses','departments','memberships','invitations','institution_relationships','roles','role_permissions','membership_roles','membership_permissions','audit_logs','outbox_events','outbox_processed_consumers','file_records','subscriptions','subscription_entitlements','billing_invoices','payment_transactions','support_tickets','api_idempotency_records','notifications','notification_preferences','data_exports','research_projects') AND c.relrowsecurity AND c.relforcerowsecurity; IF v_rls_count <> 24 THEN RAISE EXCEPTION 'REGRESSION FORCE RLS count mismatch: expected 24, got %', v_rls_count; END IF; SELECT COUNT(*) INTO v_dom_count FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('users','user_sessions','audit_logs','platform_audit_logs','tenants','campuses','departments','memberships','invitations','institution_relationships','permissions','roles','role_permissions','membership_roles','membership_permissions','platform_user_permissions','outbox_events','outbox_processed_consumers','file_records','subscription_plans','subscriptions','subscription_entitlements','billing_invoices','payment_transactions','webhook_events','support_tickets','api_idempotency_records','notifications','notification_preferences','data_exports','research_projects'); IF v_dom_count <> 31 THEN RAISE EXCEPTION 'REGRESSION domain table count mismatch: expected 31, got %', v_dom_count; END IF; IF has_table_privilege('labops_app', 'platform_user_permissions', 'SELECT') OR has_table_privilege('labops_app', 'webhook_events', 'SELECT') OR has_table_privilege('labops_app', 'subscription_plans', 'INSERT') OR has_table_privilege('labops_app', 'subscriptions', 'INSERT') OR has_table_privilege('labops_app', 'subscription_entitlements', 'UPDATE') OR has_table_privilege('labops_app', 'billing_invoices', 'INSERT') OR has_table_privilege('labops_app', 'billing_invoices', 'UPDATE') OR has_table_privilege('labops_app', 'payment_transactions', 'UPDATE') OR has_table_privilege('labops_app', 'support_tickets', 'DELETE') OR has_table_privilege('labops_app', 'api_idempotency_records', 'DELETE') OR has_table_privilege('labops_app', 'outbox_events', 'DELETE') OR has_table_privilege('labops_app', 'outbox_processed_consumers', 'DELETE') THEN RAISE EXCEPTION 'REGRESSION Tier-1/Tier-2/Immutable privilege leak on labops_app'; END IF; IF has_function_privilege('labops_app', 'claim_outbox_batch(integer)', 'EXECUTE') OR NOT has_function_privilege('labops_platform_admin', 'claim_outbox_batch(integer)', 'EXECUTE') THEN RAISE EXCEPTION 'REGRESSION outbox/0002: claim_outbox_batch() EXECUTE privilege mismatch'; END IF; IF NOT has_sequence_privilege('labops_platform_admin', 'seq_billing_invoice_number', 'USAGE') THEN RAISE EXCEPTION 'REGRESSION billing/0002: seq_billing_invoice_number USAGE missing'; END IF; END \$\$;"
 
-          # 3. Populate representative Phase-1/2/3 tenant, RBAC & commercial records via legitimate roles
+          # 3. Populate representative Phase-1/2/3/M4.1 tenant, RBAC & commercial records via legitimate roles
           #    (never weakening FORCE RLS policies for labops_app or labops_migrator)
           LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
           from datetime import date, timedelta
@@ -128,7 +128,6 @@ jobs:
               PaymentTransaction,
               SupportTicket,
           )
-          from apps.core.tenancy import tenant_context
           from apps.notifications.models import (
               Notification,
               NotificationCategory,
@@ -137,6 +136,7 @@ jobs:
           )
           from apps.organizations.models import (
               Campus,
+              Department,
               InstitutionType,
               Membership,
               Tenant,
@@ -152,6 +152,11 @@ jobs:
               RolePermission,
           )
           from apps.reports.models import DataExport, ExportFormat, ExportType
+          from apps.researchops.models import (
+              ResearchProject,
+              ResearchProjectStatus,
+              ResearchProjectType,
+          )
           from apps.subscriptions.models import SubscriptionStatus
           from apps.subscriptions.services import provision_subscription_for_tenant
           from config.db_routers import platform_admin_db_context
@@ -191,8 +196,22 @@ jobs:
               c = Campus.objects.create(
                   tenant_id=t.id, name="CI Main", code="MAIN", is_default=True
               )
+              d = Department.objects.create(
+                  tenant_id=t.id, campus_id=c.id, name="CI Research Dept", code="CRD"
+              )
               m = Membership.objects.create(
                   tenant_id=t.id, user=u, primary_campus_id=c.id
+              )
+              ResearchProject.objects.create(
+                  tenant_id=t.id,
+                  campus_id=c.id,
+                  department_id=d.id,
+                  project_code="CI-RES-001",
+                  title="CI Rollback Foundational Project",
+                  project_type=ResearchProjectType.FACULTY_RESEARCH,
+                  principal_investigator_id=m.id,
+                  created_by_membership_id=m.id,
+                  status=ResearchProjectStatus.APPROVED,
               )
               r = Role.objects.create(tenant_id=t.id, slug="ci_role", name="CI Role")
               p = Permission.objects.filter(is_platform_only=False).first()
@@ -265,7 +284,8 @@ jobs:
               )
           PY
 
-          # 4. Rollback Phase-3 + Phase-2 migrations on populated DB & verify zero leaked temp policies
+          # 4. Rollback Phase-4 M4.1 + Phase-3 + Phase-2 migrations on populated DB & verify zero leaked temp policies
+          python manage.py migrate researchops zero --noinput
           python manage.py migrate reports zero --noinput
           python manage.py migrate notifications zero --noinput
           python manage.py migrate billing zero --noinput
@@ -274,11 +294,12 @@ jobs:
           python manage.py migrate outbox zero --noinput
           python manage.py migrate permissions 0004 --noinput
           python manage.py migrate accounts 0002 --noinput
-          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_tmp INT; BEGIN IF to_regclass('public.billing_invoices') IS NOT NULL OR to_regclass('public.outbox_events') IS NOT NULL OR to_regclass('public.data_exports') IS NOT NULL OR to_regclass('public.platform_user_permissions') IS NOT NULL THEN RAISE EXCEPTION 'REGRESSION Phase-3/permissions0006 rollback: tables still present'; END IF; IF (SELECT COUNT(*) FROM permissions) <> 0 THEN RAISE EXCEPTION 'REGRESSION permissions/0005: unseed failed on populated DB'; END IF; SELECT COUNT(*) INTO v_tmp FROM pg_policies WHERE schemaname = 'public' AND policyname LIKE '_tmp_migrator_%'; IF v_tmp <> 0 THEN RAISE EXCEPTION 'REGRESSION permissions/0005: temporary migrator policies leaked'; END IF; IF has_any_column_privilege('labops_platform_admin', 'users', 'UPDATE') OR has_table_privilege('labops_platform_admin', 'permissions', 'SELECT') THEN RAISE EXCEPTION 'REGRESSION rollback: labops_platform_admin retains leaked privileges'; END IF; END \$\$;"
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_tmp INT; BEGIN IF to_regclass('public.research_projects') IS NOT NULL OR to_regclass('public.billing_invoices') IS NOT NULL OR to_regclass('public.outbox_events') IS NOT NULL OR to_regclass('public.data_exports') IS NOT NULL OR to_regclass('public.platform_user_permissions') IS NOT NULL THEN RAISE EXCEPTION 'REGRESSION M4.1/Phase-3/permissions0006 rollback: tables still present'; END IF; IF (SELECT COUNT(*) FROM permissions) <> 0 THEN RAISE EXCEPTION 'REGRESSION permissions/0005: unseed failed on populated DB'; END IF; SELECT COUNT(*) INTO v_tmp FROM pg_policies WHERE schemaname = 'public' AND policyname LIKE '_tmp_migrator_%'; IF v_tmp <> 0 THEN RAISE EXCEPTION 'REGRESSION permissions/0005: temporary migrator policies leaked'; END IF; IF has_any_column_privilege('labops_platform_admin', 'users', 'UPDATE') OR has_table_privilege('labops_platform_admin', 'permissions', 'SELECT') THEN RAISE EXCEPTION 'REGRESSION rollback: labops_platform_admin retains leaked privileges'; END IF; END \$\$;"
 
-          # 5. Re-apply Phase-2/3, verify full rollback-to-zero ordering, then restore clean DBs
+          # 5. Re-apply Phase-2/3/M4.1, verify full rollback-to-zero ordering, then restore clean DBs
           python manage.py migrate --noinput
-          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF (SELECT COUNT(*) FROM permissions) < 52 THEN RAISE EXCEPTION 'REGRESSION permissions/0005: re-apply count mismatch'; END IF; IF NOT has_column_privilege('labops_platform_admin', 'users', 'mfa_enabled', 'UPDATE') THEN RAISE EXCEPTION 'REGRESSION accounts/0003: re-apply grant missing'; END IF; IF to_regclass('public.billing_invoices') IS NULL OR to_regclass('public.file_records') IS NULL THEN RAISE EXCEPTION 'REGRESSION Phase-3 re-apply: tables missing'; END IF; END \$\$;"
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_ci -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF (SELECT COUNT(*) FROM permissions) < 52 THEN RAISE EXCEPTION 'REGRESSION permissions/0005: re-apply count mismatch'; END IF; IF NOT has_column_privilege('labops_platform_admin', 'users', 'mfa_enabled', 'UPDATE') THEN RAISE EXCEPTION 'REGRESSION accounts/0003: re-apply grant missing'; END IF; IF to_regclass('public.research_projects') IS NULL OR to_regclass('public.billing_invoices') IS NULL OR to_regclass('public.file_records') IS NULL THEN RAISE EXCEPTION 'REGRESSION M4.1/Phase-3 re-apply: tables missing'; END IF; END \$\$;"
+          python manage.py migrate researchops zero --noinput
           python manage.py migrate reports zero --noinput
           python manage.py migrate notifications zero --noinput
           python manage.py migrate billing zero --noinput
@@ -310,6 +331,7 @@ jobs:
           python -c "import os, django; os.environ['DJANGO_SETTINGS_MODULE']='config.settings.test'; from django.conf import settings; assert settings.DATABASES['default']['TEST']['NAME'] == settings.DATABASES['platform_admin']['TEST']['NAME'] == 'test_labops_ci'; assert settings.DATABASES['default']['USER'] == 'labops_app'; assert settings.DATABASES['platform_admin']['USER'] == 'labops_platform_admin'"
           pytest --reuse-db -m "not cloud_live" --cov=apps --cov-report=term-missing
           pytest --reuse-db tests/test_phase3_*.py -m "not cloud_live" --cov=apps/outbox --cov=apps/integrations --cov=apps/documents --cov=apps/subscriptions --cov=apps/billing --cov=apps/notifications --cov=apps/reports --cov-fail-under=85 --cov-report=term-missing
+          pytest --reuse-db tests/test_phase4_*.py -m "not cloud_live" --cov=apps/researchops --cov-fail-under=85 --cov-report=term-missing
 
   frontend-checks:
     name: Frontend Format, Lint, Typecheck, Vitest & Next Build

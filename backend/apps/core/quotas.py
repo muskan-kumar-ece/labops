@@ -4,6 +4,12 @@
 and `apps.documents` (Layer 0) in `.importlinter`. Layer-0 services call into
 this registry without importing `apps.subscriptions`, and `SubscriptionsConfig.ready()`
 registers the PostgreSQL-locked implementation at Django startup.
+
+Similarly, Layer-2 operational modules (`apps.labops`, `apps.researchops`,
+`apps.industryops`) sit above `apps.subscriptions` (Layer 1) and register their
+tenant-scoped usage-counter callbacks here at startup (`M4.1` quota registry) so
+`apps.subscriptions` computes live counts (such as `max_laboratories` and
+non-retired `max_assets` per `GOV-003`) without violating `.importlinter`.
 """
 
 from __future__ import annotations
@@ -11,6 +17,8 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from typing import Protocol
+
+from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerce_uuid
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +55,23 @@ class CommercialQuotaProvider(Protocol):
         ...
 
 
+class EntitlementUsageCounter(Protocol):
+    """Port implemented by Layer-2 modules returning current tenant resource count."""
+
+    def __call__(self, *, tenant_id: uuid.UUID) -> int:
+        """Compute non-negative usage inside matching active tenant_context()."""
+        ...
+
+
 _active_provider: CommercialQuotaProvider | None = None
+_usage_counters: dict[str, EntitlementUsageCounter] = {}
+
+
+def _normalize_entitlement_key(entitlement_key: str) -> str:
+    clean_key = (entitlement_key or "").strip()
+    if not clean_key:
+        raise ValueError("Entitlement key cannot be blank.")
+    return clean_key
 
 
 def register_commercial_quota_provider(
@@ -61,6 +85,66 @@ def register_commercial_quota_provider(
 def get_commercial_quota_provider() -> CommercialQuotaProvider | None:
     """Return currently registered provider if available."""
     return _active_provider
+
+
+def register_entitlement_usage_counter(
+    entitlement_key: str,
+    counter: EntitlementUsageCounter | None,
+) -> None:
+    """Register or remove a Layer-2 quota usage counter cleanly at startup."""
+    clean_key = _normalize_entitlement_key(entitlement_key)
+    if counter is None:
+        _usage_counters.pop(clean_key, None)
+        return
+    if not callable(counter):
+        raise TypeError(f"Usage counter for '{clean_key}' must be callable or None.")
+    _usage_counters[clean_key] = counter
+
+
+def unregister_entitlement_usage_counter(entitlement_key: str) -> None:
+    """Unregister an entitlement usage counter if present."""
+    _usage_counters.pop(_normalize_entitlement_key(entitlement_key), None)
+
+
+def clear_entitlement_usage_counters() -> None:
+    """Clear all registered Layer-2 entitlement usage counters (primarily for tests)."""
+    _usage_counters.clear()
+
+
+def get_entitlement_usage_counter(
+    entitlement_key: str,
+) -> EntitlementUsageCounter | None:
+    """Return the registered usage counter for `entitlement_key`, if any."""
+    clean_key = _normalize_entitlement_key(entitlement_key)
+    return _usage_counters.get(clean_key)
+
+
+def list_registered_entitlement_usage_keys() -> tuple[str, ...]:
+    """Return sorted entitlement keys currently backed by Layer-0 usage counters."""
+    return tuple(sorted(_usage_counters.keys()))
+
+
+def resolve_entitlement_usage(
+    *, tenant_id: uuid.UUID, entitlement_key: str
+) -> int | None:
+    """Invoke registered counter inside matching active tenant_context(), or None."""
+    clean_key = _normalize_entitlement_key(entitlement_key)
+    counter = _usage_counters.get(clean_key)
+    if counter is None:
+        return None
+    validated_tenant = coerce_uuid(tenant_id)
+    bound = active_tenant_id()
+    if bound is None or bound != validated_tenant:
+        raise TenantContextMissingError(
+            f"Entitlement usage resolution for '{clean_key}' requires matching "
+            "active tenant_context()."
+        )
+    usage = int(counter(tenant_id=validated_tenant))
+    if usage < 0:
+        raise ValueError(
+            f"Usage counter for '{clean_key}' returned negative count {usage}."
+        )
+    return usage
 
 
 def assert_entitlement_quota(
