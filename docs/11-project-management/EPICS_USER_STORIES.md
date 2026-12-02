@@ -216,10 +216,10 @@
 - **Epic ID:** `EP-LAB`
 - **Name:** LabOps — Laboratory Operations Management
 - **Business Objective:** Digitize institutional laboratories, equipment registries, QR workflows, maintenance, calibration, atomic consumable stock, suppliers/purchases, non-overlapping bookings, and spreadsheet bulk onboarding.
-- **Scope:** All 25 LabOps tables, `/api/v1/labops/*`, `/q/[qrIdentifier]` mobile workflow, `P0` capabilities (`US-LAB-01`–`09`), plus `P1`/`P2` (`US-LAB-10` covering `PSC-01`, `PSC-02`, stock transfer types).
+- **Scope:** All 25 LabOps tables, `/api/v1/labops/*`, `/q/[qrIdentifier]` mobile workflow, Phase-4 basic operational LabOps dashboard (`GET /api/v1/labops/dashboard/`, `11` cards per `LABOPS_SPECIFICATION.md §3.8` / `GOV-037`), `P0` capabilities (`US-LAB-01`–`09`), plus `P1`/`P2` (`US-LAB-10` covering `PSC-01`, `PSC-02`, stock transfer types). *(Minimal foundational `researchops.ResearchProject` model/RLS/read selector lands in Phase 4 per `GOV-036` solely for composite FKs.)*
 - **Dependencies:** `EP-PLT`, `EP-AUT`, `EP-TNT`, `EP-BIL`, `EP-NTF`.
 - **Priority:** `P0` (`P1`/`P2` flagged cleanly)
-- **Acceptance Conditions:** `AC-LAB-01` through `AC-LAB-09` pass in real PostgreSQL CI; `FOLLOW_LAB_LOCK` stays parameterized until approved.
+- **Acceptance Conditions:** `AC-LAB-01` through `AC-LAB-10` (Phase-4 basic dashboard scope per `GOV-037`) pass in real PostgreSQL CI; `FOLLOW_LAB_LOCK` is the **`APPROVED` (`GOV-009`)** default w/ permitted per-resource `EXCLUSIVE_INDEPENDENT` override.
 
 #### `US-LAB-01` — Laboratory & Category Management (`P0`)
 - **Story ID:** `US-LAB-01` | **Epic ID:** `EP-LAB` | **Priority:** `P0`
@@ -237,7 +237,7 @@
 - **Story ID:** `US-LAB-02` | **Epic ID:** `EP-LAB` | **Priority:** `P0`
 - **User Role:** `lab_manager`, `lab_technician`, `faculty_member`
 - **User Story:** As a `lab_manager`, I want each asset to receive a server-generated unguessable QR identifier returning authorized equipment details on mobile scan, so that staff identify physical assets fast without exposing public records.
-- **Functional Requirements:** `POST /api/v1/labops/assets/` enforces `max_assets` (counting active/non-retired per proposed `SUBSCRIPTION_BILLING_SPECIFICATION §3`), derives `campus_id`/`department_id` from `laboratory_id`, stores `purchase_cost_paise` (`BIGINT`), generates 128-bit+ `qr_identifier`, writes initial `asset_status_history`. `GET /api/v1/labops/assets/{id}/qr/` renders PNG/SVG QR label; `GET /api/v1/labops/assets/qr/{qr_identifier}/` & Next.js `/q/[qrIdentifier]` resolve strictly behind auth + RLS + `labops.assets.view`.
+- **Functional Requirements:** `POST /api/v1/labops/assets/` enforces `max_assets` (`GOV-003` sub-decision **`APPROVED` `2026-12-01`**: non-retired count excluding `operational_status IN ('DECOMMISSIONED', 'DISPOSED')` while preserving retired records permanently; numeric tier limits remain `PENDING`), derives `campus_id`/`department_id` from `laboratory_id`, stores `purchase_cost_paise` (`BIGINT`), generates 128-bit+ `qr_identifier`, writes initial `asset_status_history`. `GET /api/v1/labops/assets/{id}/qr/` renders PNG/SVG QR label; `GET /api/v1/labops/assets/qr/{qr_identifier}/` & Next.js `/q/[qrIdentifier]` resolve strictly behind auth + RLS + `labops.assets.view`.
 - **Acceptance Criteria:** **Given** an active asset with `qr_identifier` **When** an authorized tenant user scans `/q/{qr_identifier}` on mobile (`390x844`) **Then** asset metadata, maintenance action, and authorized tabs load via authenticated session.
 - **Negative / Security Scenarios:** Unauthenticated scan of `/q/{qr_identifier}` redirects cleanly to `/login?next=/q/{qr_identifier}` with zero asset details leaked; cross-tenant QR scan returns `404 RESOURCE_NOT_FOUND`.
 - **Dependencies:** API: `/api/v1/labops/assets/`, `/{id}/qr/`, `/qr/{qr_identifier}/`, `/{id}/documents/`; DB: `assets`, `asset_status_history`, `asset_documents`; FE: `/labops/assets/`, `/labops/scan/`, `/q/[qrIdentifier]`.
@@ -258,7 +258,7 @@
 - **Definition of Completion:** `AC-LAB-03` & `ADR-011` delete guard pass.
 
 #### `US-LAB-04` — Corrective Maintenance Workflow & Repair Expenses (`P0`)
-- **Story ID:** `US-LAB-04` | **Epic ID:** `EP-LAB` | **Priority:** `P0` *(Proposed `labops.maintenance.view` permission **`REQUIRES SECURITY APPROVAL`**)*
+- **Story ID:** `US-LAB-04` | **Epic ID:** `EP-LAB` | **Priority:** `P0` *(`GOV-015` proposed `labops.maintenance.view` **`REQUIRES SECURITY APPROVAL`**; runtime `GET` falls back to `labops.assets.view` / `labops.maintenance.*` behind `LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS=False`)*
 - **User Role:** `faculty_member`, `lab_manager`, `lab_technician`
 - **User Story:** As a `lab_manager`, I want staff to report equipment faults, assign technicians, record repair worklogs and expenses in paise, and close verified repairs, so that downtime and repair spend stay accountable.
 - **Functional Requirements:** State machine `OPEN → IN_REVIEW | ASSIGNED | CANCELLED`, `ASSIGNED → IN_PROGRESS | WAITING_PARTS | CANCELLED`, `IN_PROGRESS ↔ WAITING_PARTS → RESOLVED`, `RESOLVED → CLOSED | IN_PROGRESS` (`MNT-YYYY-NNNN`). Max 1 current `maintenance_assignments` (`uq_maint_current_tech`). Closing requires `>= 1` `maintenance_records` (unless cancelled). Emits `labops.maintenance.reported`, `.assigned`, `.closed`.
@@ -270,7 +270,7 @@
 - **Definition of Completion:** `AC-LAB-04` passes.
 
 #### `US-LAB-05` — Equipment Calibration Records & Beat Alerts (`P0`)
-- **Story ID:** `US-LAB-05` | **Epic ID:** `EP-LAB` | **Priority:** `P0` *(Proposed `labops.calibration.view` permission **`REQUIRES SECURITY APPROVAL`**)*
+- **Story ID:** `US-LAB-05` | **Epic ID:** `EP-LAB` | **Priority:** `P0` *(`GOV-015` proposed `labops.calibration.view` **`REQUIRES SECURITY APPROVAL`**; runtime `GET` falls back to `labops.assets.view` / `labops.calibration.manage` behind `LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS=False`)*
 - **User Role:** `lab_manager`, `lab_technician`
 - **User Story:** As a `lab_manager`, I want to maintain calibration providers, append immutable calibration records with PDF certificates, and receive automated due/overdue reminders, so that lab precision instruments stay tracked operationally without losing historical certificates.
 - **Functional Requirements:** CRUD on `calibration_providers`; append-only `calibration_records` (`SELECT ... FOR UPDATE` flips prior `is_latest` cleanly via `uq_calib_latest`), optional `file_record_id` certificate PDF, daily Celery Beat checks (`30d`, `7d` `due_soon`, and `overdue`) with `dedup_key` anti-spam alerts. Preserves non-certification disclaimer.
@@ -294,7 +294,7 @@
 - **Definition of Completion:** `AC-LAB-06`, `AC-LAB-07`, and `TESTING_STRATEGY §6` concurrency suite pass.
 
 #### `US-LAB-07` — Resource & Laboratory Bookings with PostgreSQL Overlap Exclusion (`P0`)
-- **Story ID:** `US-LAB-07` | **Epic ID:** `EP-LAB` | **Priority:** `P0` *(Proposed `FOLLOW_LAB_LOCK` default **`REQUIRES PRODUCT OWNER APPROVAL`**; Proposed `labops.bookings.view` **`REQUIRES SECURITY APPROVAL`**)*
+- **Story ID:** `US-LAB-07` | **Epic ID:** `EP-LAB` | **Priority:** `P0` *(`FOLLOW_LAB_LOCK` default **`APPROVED`** per `GOV-009` `2026-11-27` w/ `EXCLUSIVE_INDEPENDENT` override; `GOV-015` proposed `labops.bookings.view` **`REQUIRES SECURITY APPROVAL`** — runtime `GET` falls back to `labops.laboratories.view` / `labops.assets.view` / `labops.bookings.*`)*
 - **User Role:** `faculty_member`, `lab_manager`, `department_head`
 - **User Story:** As a `faculty_member` or `lab_manager`, I want to request and approve exclusive laboratory room or equipment bookings with DB-level overlap prevention, so that two approved sessions never double-book the same lab or asset.
 - **Functional Requirements:** Mutually exclusive target `CHECK` (`LABORATORY` XOR `ASSET`), `TSTZRANGE` `[starts_at, ends_at)`, `PENDING` overlap permitted, `APPROVED`/`CHECKED_IN` protected by PostgreSQL `btree_gist` `EXCLUDE USING gist` mapping `ExclusionViolation` to `409 BOOKING_CONFLICT`, optional `research_project_id` link, parameterized `FOLLOW_LAB_LOCK` vs `EXCLUSIVE_INDEPENDENT` service lock check, `booking_approvals` audit, check-in/complete/cancel transitions.
@@ -354,10 +354,10 @@
 - **Definition of Completion:** `AC-RES-01` passes (`ADR-003`, `ADR-008`).
 
 #### `US-RES-02` — Unified Research, Student & Innovation Projects (`ADR-008`) (`P0`)
-- **Story ID:** `US-RES-02` | **Epic ID:** `EP-RES` | **Priority:** `P0` *(Unresolved whether `STUDENT_PROJECT` shares `max_research_projects` **`REQUIRES PRODUCT OWNER APPROVAL`**)*
+- **Story ID:** `US-RES-02` | **Epic ID:** `EP-RES` | **Priority:** `P0` *(Quota separation **`APPROVED` `GOV-004` `2026-11-27`**: `FACULTY_RESEARCH` → `max_research_projects`, `STUDENT_PROJECT` → `max_student_projects`, `INNOVATION` → configurable quota; numeric caps & final `INNOVATION` treatment remain **`PENDING`**)*
 - **User Role:** `faculty_member`, `department_head`, `research_coordinator`
 - **User Story:** As a `faculty_member` or `research_coordinator`, I want a unified project lifecycle supporting `FACULTY_RESEARCH`, `STUDENT_PROJECT`, and `INNOVATION` (with TRL 1–9 metadata), so that every academic project shares approvals, milestones, teams, and lab integrations cleanly.
-- **Functional Requirements:** State flow (`DRAFT → PROPOSED | IN_PROGRESS → UNDER_REVIEW | APPROVED | REJECTED → ON_HOLD | COMPLETED | CANCELLED`) logging immutable `project_status_history`; checks `max_research_projects` quota on non-draft transition; 1:1 `innovation_projects` (`trl_level` `1–9`, `incubation_stage`).
+- **Functional Requirements:** State flow (`DRAFT → PROPOSED | IN_PROGRESS → UNDER_REVIEW | APPROVED | REJECTED → ON_HOLD | COMPLETED | CANCELLED`) logging immutable `project_status_history`; checks `GOV-004` project-type-specific quotas (`max_research_projects`, `max_student_projects`, configurable `max_innovation_projects`) on non-draft transition; 1:1 `innovation_projects` (`trl_level` `1–9`, `incubation_stage`).
 - **Acceptance Criteria:** **Given** a department within quota **When** creating an `INNOVATION` project with TRL metadata and transitioning `PROPOSED → APPROVED → IN_PROGRESS` **Then** `research_projects`, `innovation_projects`, `project_status_history`, and outbox `researchops.project.created`/`.status_changed` persist cleanly.
 - **Negative / Security Scenarios:** Invalid status skip (`DRAFT → COMPLETED`) returns `409 INVALID_STATE_TRANSITION`; `trl_level` outside `1..9` fails `400`; `UPDATE`/`DELETE` on `project_status_history` blocked by PostgreSQL trigger.
 - **Dependencies:** API: `/api/v1/researchops/projects/*`; DB: `research_projects`, `innovation_projects`, `project_status_history`, `project_documents`; FE: `/researchops/projects/*`.
@@ -579,10 +579,10 @@
 - **Scope:** Plan configuration (`includes_all_modules = true`), annual invoice & manual UTR settlement (`P0`), runtime quota & expiry guards (`P0`), Beat renewal/grace/expiry transitions (`P0`), downgrade pre-check & `PSC-09` (`P1`), Razorpay gateway (`P2`).
 - **Dependencies:** `EP-PLT`, `EP-AUT`, `EP-NTF`.
 - **Priority:** `P0` (`P1`/`P2` separated)
-- **Acceptance Conditions:** `AC-SUB-01` through `AC-SUB-03` pass; unconfirmed prices/quotas/GST/`15d` grace remain DB-driven (`REQUIRES PRODUCT OWNER APPROVAL` + CA Legal/Tax review).
+- **Acceptance Conditions:** `AC-SUB-01` through `AC-SUB-03` pass; `15-day` restricted grace (`GOV-005`) and PO `tax_exclusive` choice (`GOV-006`) are **`APPROVED`**, while unconfirmed prices, numeric quotas, post-grace policy (`GOV-005`), and CA tax rate/SAC/retention (`GOV-006`–`008`) remain DB-driven (`PENDING` / CA Tax & Legal review).
 
 #### `US-BIL-01` — Configurable All-in-One Plans & Manual GST Invoice/UTR Settlement (`P0`)
-- **Story ID:** `US-BIL-01` | **Epic ID:** `EP-BIL` | **Priority:** `P0` *(Prices, GST exclusivity/rate/SAC **`UNRESOLVED` — `REQUIRES PRODUCT OWNER APPROVAL` & CA Tax Review**)*
+- **Story ID:** `US-BIL-01` | **Epic ID:** `EP-BIL` | **Priority:** `P0` *(PO `tax_exclusive` choice `APPROVED` `GOV-006`; prices, numeric quotas, GST rate/SAC **`PENDING` / CA Tax Review**)*
 - **User Role:** `platform_super_admin`, `institution_owner`, `auditor`
 - **User Story:** As a `platform_super_admin`, I want to configure annual plans containing all three modules, issue GST invoices, and verify manual bank-transfer UTR payments so institutions activate cleanly without premature online gateway complexity.
 - **Functional Requirements:** Enforce `CHECK (includes_all_modules = true)` on `subscription_plans` (`ADR-012`), configurable `base_price_paise` + `tax_inclusive` + `gst_rate_bps` + `cgst/sgst/igst` + `sac_code` (`total = subtotal + taxes` PG `CHECK`), immutable once `ISSUED`/`PAID`. Institution submits UTR (`POST /billing/invoices/{id}/payments/`); `platform_super_admin` verifies (`POST /platform/payments/{id}/verify/`, `Idempotency-Key`, MFA) transitioning invoice `PAID` + subscription `ACTIVE` (12 months) + `platform_audit_logs` + outbox receipt.
@@ -594,10 +594,10 @@
 - **Definition of Completion:** `AC-SUB-01` & `AC-SUB-02` pass; commercial numbers stay config-driven.
 
 #### `US-BIL-02` — Runtime Quota Guards, Configurable Grace & Non-Destructive Expiry (`P0`)
-- **Story ID:** `US-BIL-02` | **Epic ID:** `EP-BIL` | **Priority:** `P0` *(Default `15-day` grace & numeric quotas **`PROPOSED` — `REQUIRES PRODUCT OWNER APPROVAL`**)*
+- **Story ID:** `US-BIL-02` | **Epic ID:** `EP-BIL` | **Priority:** `P0` *(`15-day` restricted-access grace **`APPROVED`** per `GOV-005` `2026-11-27`; numeric quotas & post-grace access/suspension policy remain **`PENDING`**)*
 - **User Role:** `institution_owner`, `institution_admin`, System (`SubscriptionGuard` & Beat)
-- **User Story:** As an `institution_owner`, I want server-enforced resource quotas, a configurable grace window before write restrictions, and preserved read & export access after expiry, so that administrative transfer delays never destroy our institutional records.
-- **Functional Requirements:** `@transaction.atomic` quota enforcement (`max_campuses`, `max_staff_users`, `max_laboratories`, `max_assets`, `max_research_projects`, `max_companies`, `max_storage_bytes` → `403 QUOTA_EXCEEDED`). Daily Beat transitions `ACTIVE → GRACE_PERIOD` (full R/W + warning banners + reminders `45d/15d/7d`) → `EXPIRED_RESTRICTED` (`403 SUBSCRIPTION_EXPIRED` on operational writes while keeping `/auth/*`, `/billing/*`, `/organization/exports/*`, and historical reads open; zero data deletion, `ADR-012`). Renewal immediately clears Redis `sub:state` cache.
+- **User Story:** As an `institution_owner`, I want server-enforced resource quotas, the `15-day` restricted grace window preventing new operational writes while keeping login, read access, billing renewal, and data exports open, so that administrative transfer delays never destroy our institutional records.
+- **Functional Requirements:** `@transaction.atomic` quota enforcement (`max_campuses`, `max_staff_users`, `max_laboratories`, non-retired `max_assets` [`GOV-003`], separated `max_research_projects`/`max_student_projects`/configurable `INNOVATION` [`GOV-004`], `max_companies`, `max_storage_bytes` → `403 QUOTA_EXCEEDED`). Daily Beat transitions `ACTIVE → GRACE_PERIOD` (`15-day` restricted read-only mode blocking new bookings/projects/operational writes via `403 SUBSCRIPTION_EXPIRED`, with warning banners & reminders `45d/15d/7d` while login, admin renewal & exports stay open per `GOV-005`) → `EXPIRED_RESTRICTED` (same write guard while `/auth/*`, `/billing/*`, `/organization/exports/*`, and reads remain open; post-grace suspension policy remains `PENDING`; zero data deletion, `ADR-012`). Renewal immediately clears Redis `sub:state` cache.
 - **Acceptance Criteria:** **Given** a subscription passing `expires_at + grace_period_days` **When** tenant enters `EXPIRED_RESTRICTED` **Then** operational `POST/PATCH/DELETE` return `403 SUBSCRIPTION_EXPIRED`, historical reads & `data_exports` succeed, zero rows delete, and payment verification restores `ACTIVE` (`AC-SUB-03`).
 - **Negative / Security Scenarios:** Attempting API write via `curl` during `EXPIRED_RESTRICTED` returns `403 SUBSCRIPTION_EXPIRED` (never frontend-only lock); suspended tenant blocks workspace writes (`403 TENANT_SUSPENDED`).
 - **Dependencies:** API: `SubscriptionGuard` across all modules; DB: `subscriptions`, `subscription_entitlements`, `data_exports`; FE: Global grace/expired banners & `/billing/`, `/organization/exports/`.
@@ -624,7 +624,7 @@
 - **Epic ID:** `EP-ANA`
 - **Name:** Institutional Analytics & Reporting
 - **Business Objective:** Deliver real-time permission-scoped executive visibility across all 3 modules and 38 canonical metrics plus sanitized downloadable reports.
-- **Scope:** Unified institutional dashboard (`6` metrics + cross-module cards), LabOps (`12` metrics), ResearchOps (`11` metrics), IndustryOps (`9` metrics), Recharts visualizations, Redis caching + outbox invalidation, 4 standard CSV/XLSX/PDF exports (`P0`), recurring digests & read replicas (`P2`).
+- **Scope:** Phase-8 unified institutional dashboard (`6` Unified metrics + cross-module cards), advanced LabOps (`12` KPIs extending Phase-4 `11` basic operational cards per `GOV-037`), ResearchOps (`11` metrics), IndustryOps (`9` metrics), Recharts visualizations, Redis caching + outbox invalidation, 4 standard CSV/XLSX/PDF exports (`P0`), recurring digests & read replicas (`P2`).
 - **Dependencies:** `EP-LAB`, `EP-RES`, `EP-IND`, `EP-XMD`, `EP-NTF`.
 - **Priority:** `P0` (`P2` digests/replicas deferred)
 - **Acceptance Conditions:** All 38 canonical metrics in `ANALYTICS_REPORTING_SPECIFICATION §4` reconcile accurately under `ScopeResolver` limits; exports sanitize formula prefixes; CI query budget assertions pass.
@@ -633,13 +633,13 @@
 - **Story ID:** `US-ANA-01` | **Epic ID:** `EP-ANA` | **Priority:** `P0`
 - **User Role:** `institution_owner`, `university_admin`, `campus_admin`, `department_head`, `lab_manager`, `research_coordinator`, `industry_relations_officer`, `auditor`
 - **User Story:** As an institutional leader or scoped manager, I want unified and module-level dashboards displaying accurate KPIs and trend charts filtered strictly to my campus/department scope, so that decision-making uses live operational data.
-- **Functional Requirements:** `GET /api/v1/analytics/dashboard/`, `/analytics/trends/`, `/labops/dashboard/`, `/researchops/dashboard/`, `/industryops/dashboard/` implementing all 38 metrics (`6 + 12 + 11 + 9`), single-pass PG queries inside `tenant_context`, `ScopeResolver` filtering, Redis caching (`60–300s` TTL at `labops:v1:t:{tid}:analytics:...`) invalidated via outbox version counter, dynamic-imported `Recharts` components with zero-data & populated states.
+- **Functional Requirements:** `GET /api/v1/analytics/dashboard/`, `/analytics/trends/`, `/labops/dashboard/`, `/researchops/dashboard/`, `/industryops/dashboard/` implementing all `38` Phase-8 metrics (`6 + 12 + 11 + 9`, extending Phase-4 `EP-LAB`'s `11` basic operational LabOps cards per `GOV-037`; daily open-hours default parameterized pending `GOV-013`), single-pass PG queries inside `tenant_context`, `ScopeResolver` filtering, Redis caching (`60–300s` TTL at `labops:v1:t:{tid}:analytics:...`) invalidated via outbox version counter, dynamic-imported `Recharts` components with zero-data & populated states.
 - **Acceptance Criteria:** **Given** seeded assets, tickets, projects, companies, MoUs, bookings, and outcomes **When** querying unified and module dashboards as Tenant Owner vs Dept A HOD **Then** all 38 metric values match formulas (`ANALYTICS_REPORTING_SPECIFICATION §4`), Dept A HOD sees Dept A totals only, and `billing.subscription.view` hides billing widgets from non-privileged roles.
 - **Negative / Security Scenarios:** Redis cache from Dept A never leaks to Dept B or Tenant B; unindexed queries failing `<= 15` N+1 query assertion fail CI.
 - **Dependencies:** API: `/api/v1/analytics/*`, `/labops/dashboard/`, `/researchops/dashboard/`, `/industryops/dashboard/`; DB: Read-only across all domain indexes; FE: `/dashboard/`, `/labops/`, `/researchops/`, `/industryops/`.
-- **Testing Requirements:** Formula reconciliation tests for all 38 metrics, `django-assert-num-queries` N+1 CI check, `AC-LAB-10`, `AC-RES-07`, `AC-IND-06`.
+- **Testing Requirements:** Formula reconciliation tests for all `38` metrics (`§4.1` [no standalone `AC-*` beyond `AC-XMOD-A`/`E`], `12` LabOps KPIs extending Phase-4 `AC-LAB-10`, `AC-RES-07`, `AC-IND-06`), `django-assert-num-queries` N+1 CI check.
 - **Dependencies (Story):** `US-XMD-01`–`05`, `US-NTF-01`.
-- **Definition of Completion:** `AC-LAB-10`, `AC-RES-07`, `AC-IND-06`, and `ANALYTICS_REPORTING_SPECIFICATION §4` verified.
+- **Definition of Completion:** `AC-LAB-10` (extended `12` Phase-8 LabOps KPIs), `AC-RES-07`, `AC-IND-06`, and `ANALYTICS_REPORTING_SPECIFICATION §4.1–§4.4` verified.
 
 #### `US-ANA-02` — Permission-Scoped CSV, XLSX & PDF Standard Reports (`P0`) & Recurring Digests (`P2`)
 - **Story ID:** `US-ANA-02` | **Epic ID:** `EP-ANA` | **Priority:** `P0` (4 standard exports) / `P2` (Wave 5 recurring emailed digests & read replicas)
@@ -782,7 +782,7 @@
 | `EP-PLT` | `US-PLT-01`–`05` | `5` | `5` | `0` | `MULTI_TENANCY`, `SECURITY`, `API_SPEC §3`, `AC-PLT-01,04,05` |
 | `EP-AUT` | `US-AUT-01`–`05` | `5` | `4` | `1` (`US-AUT-05` `P2`) | `AUTH_AUTHZ`, `API_SPEC §2`, `AC-PLT-02,03,05,07` |
 | `EP-TNT` | `US-TNT-01`–`02` | `2` | `2` | `0` | `MULTI_TENANCY`, `DATABASE_CONSTRAINTS`, `AC-PLT-06` |
-| `EP-LAB` | `US-LAB-01`–`09` | `9` | `8` | `1` (`US-LAB-09` `P1`/`P2`) | `LABOPS_SPEC`, `API_SPEC §4`, `AC-LAB-01`–`09` |
+| `EP-LAB` | `US-LAB-01`–`09` | `9` | `8` | `1` (`US-LAB-09` `P1`/`P2`) | `LABOPS_SPEC`, `API_SPEC §4`, `AC-LAB-01`–`10` *(Phase-4 basic dashboard per `GOV-037`)* |
 | `EP-RES` | `US-RES-01`–`06` | `6` | `5` | `1` (`US-RES-06` `P1`/`P2`) | `RESEARCHOPS_SPEC`, `API_SPEC §5`, `AC-RES-01`–`06` |
 | `EP-IND` | `US-IND-01`–`06` | `6` | `5` | `1` (`US-IND-06` `P1`/`P2`) | `INDUSTRYOPS_SPEC`, `API_SPEC §6`, `AC-IND-01`–`05` |
 | `EP-XMD` | `US-XMD-01`–`05` | `5` | `5` | `0` | `BUSINESS_LOGIC §4`, `INTEGRATION_ARCH`, `AC-XMOD-A`–`E` |

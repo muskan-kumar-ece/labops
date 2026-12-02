@@ -399,7 +399,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `capacity` | `INTEGER` | NOT NULL | `0` | Check | Student/workstation capacity |
 | `incharge_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` | Designated Lab In-charge |
 | `is_bookable` | `BOOLEAN` | NOT NULL | `true` | — | Whether lab can be reserved via Bookings |
-| `lock_contained_assets` | `BOOLEAN` | NOT NULL | `true` | — | Controls `FOLLOW_LAB_LOCK` default (`ADR-011` Proposed Default) |
+| `lock_contained_assets` | `BOOLEAN` | NOT NULL | `true` | — | Controls `FOLLOW_LAB_LOCK` default (`GOV-009` `APPROVED` `2026-11-27`, `ADR-011`) |
 | `status` | `VARCHAR(24)` | NOT NULL | `'ACTIVE'` | Check | Operational status |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Update timestamp |
@@ -449,7 +449,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `operational_status` | `VARCHAR(24)` | NOT NULL | `'ACTIVE'` | Check | Lifecycle status (`ADR-011`) |
 | `qr_identifier` | `VARCHAR(64)` | NOT NULL | — | Unique (global) | Unguessable opaque token encoded in QR label |
 | `is_bookable` | `BOOLEAN` | NOT NULL | `true` | — | Allows individual asset booking |
-| `booking_mode` | `VARCHAR(24)` | NOT NULL | `'FOLLOW_LAB_LOCK'` | Check | Proposed default (`ADR-011`) |
+| `booking_mode` | `VARCHAR(24)` | NOT NULL | `'FOLLOW_LAB_LOCK'` | Check | Approved default (`GOV-009` `2026-11-27`, `ADR-011`; `EXCLUSIVE_INDEPENDENT` permitted override) |
 | `specifications` | `TEXT` | NOT NULL | `''` | — | Technical notes / specs |
 | `created_by_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` | Creator |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |

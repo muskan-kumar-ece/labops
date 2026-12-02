@@ -75,14 +75,14 @@ Every `4xx` and `5xx` API response (generated via DRF views, custom middleware, 
 | **CSRF Validation Failed** | `403` | `CSRF_VALIDATION_FAILED` | Refresh CSRF & retry once | Re-fetch CSRF cookie / reload session and retry |
 | **Permission Denied (RBAC)** | `403` | `PERMISSION_DENIED` | No | Show access denied state; never expose hidden resource metadata |
 | **Tenant Scope / Inactive** | `403` | `TENANT_ACCESS_DENIED` / `TENANT_SUSPENDED` | No | Clear workspace cache or redirect to `/select-workspace` |
-| **Subscription Expired (Post-Grace)** | `403` | `SUBSCRIPTION_EXPIRED` | No (billing action) | Show read-only mode banner + direct link to `/billing` and `/organization/exports` |
+| **Subscription Grace / Expired (Restricted)** | `403` | `SUBSCRIPTION_EXPIRED` | No (billing action) | Blocks operational writes during `15-day` restricted `GRACE_PERIOD` (`GOV-005`) and `EXPIRED_RESTRICTED`; show read-only banner + direct link to `/billing` and `/organization/exports` |
 | **Plan Quota Exceeded** | `403` | `QUOTA_EXCEEDED` | No (admin upgrade) | Display `details.entitlement_key`, `limit`, and `current_usage` with upgrade guidance |
 | **Resource Not Found / Cross-Tenant IDOR** | `404` | `RESOURCE_NOT_FOUND` | No | Display standard 404 empty/not-found screen (`404` masks cross-tenant UUIDs identically) |
 | **Invitation Gone / Expired** | `410` | `INVITATION_EXPIRED` | No | Instruct user to request a fresh invitation from their Institution Admin |
 | **Unsupported Media / Magic Byte Fail** | `415` | `UNSUPPORTED_FILE_TYPE` | No | Inform user of allowed file formats (`.pdf`, `.png`, `.jpg`, `.xlsx`, `.csv`) |
 | **File Too Large** | `413` | `FILE_TOO_LARGE` | No | Show max MB limit from `details.max_size_bytes` |
 | **Duplicate Natural Key** | `409` | `DUPLICATE_RESOURCE` | No | Highlight conflicting unique field (e.g., `asset_code`, `project_code`, `reference_number`) |
-| **Booking Overlap Conflict** | `409` | `BOOKING_CONFLICT` | Choose new slot | Triggered by PostgreSQL `EXCLUDE USING gist` or proposed `FOLLOW_LAB_LOCK` check; prompt user to pick another slot |
+| **Booking Overlap Conflict** | `409` | `BOOKING_CONFLICT` | Choose new slot | Triggered by PostgreSQL `EXCLUDE USING gist` or approved `FOLLOW_LAB_LOCK` default (`GOV-009`, w/ `EXCLUSIVE_INDEPENDENT` override); prompt user to pick another slot |
 | **Asset History Protects Delete** | `409` | `ASSET_HAS_OPERATIONAL_HISTORY` | No | Guide user to **Decommission** or **Dispose** instead of delete |
 | **Inventory Stock Conflict** | `409` | `INSUFFICIENT_STOCK` / `CONCURRENT_MODIFICATION` | Refresh & retry | Refresh current `inventory_balances` and retry with valid quantity |
 | **Rate Limit Exceeded** | `429` | `RATE_LIMIT_EXCEEDED` | **Yes** (after `Retry-After`) | Respect `Retry-After` header; disable duplicate form clicks |

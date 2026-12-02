@@ -39,7 +39,7 @@
 - **CSRF:** Unsafe methods (`POST`, `PUT`, `PATCH`, `DELETE`) require valid `X-CSRFToken` matching `csrftoken` cookie + valid `Origin`.
 - **Tenant Resolution:** Derived exclusively from server-signed `tid` claim inside `labops_access` (and bound via `SET LOCAL app.current_tenant_id`). Client headers (`X-Tenant-ID`) or `?tenant_id=` overrides are ignored completely.
 - **Cross-Tenant 404 Non-Disclosure:** Accessing another tenant's UUID or `qr_identifier` always returns `404 RESOURCE_NOT_FOUND`.
-- **Subscription Guard:** Any operational write when tenant is `EXPIRED_RESTRICTED` returns `403 SUBSCRIPTION_EXPIRED`; `/auth/*`, `/billing/*`, and `/organization/exports/*` remain accessible.
+- **Subscription Guard:** Any operational write when tenant is in the approved `15-day` restricted `GRACE_PERIOD` (`GOV-005` `APPROVED` `2026-11-27`) or `EXPIRED_RESTRICTED` returns `403 SUBSCRIPTION_EXPIRED`; `/auth/*`, `/billing/*` renewal/proofs, and `/organization/exports/*` remain accessible *(post-grace access/suspension policy remains `PENDING` under `GOV-005`)*.
 - **Idempotency (`Idempotency-Key` header):** Mandatory/supported on `POST` mutations with side effects (`payment_transactions`, `billing_invoices`, `stock_transactions`, `/labops/stock-adjustments/{id}/decide/`, `sponsored_projects`, `import_jobs`). Key TTL = 24 hours scoped to `(tenant_id, endpoint, idempotency_key)`.
 - **File Uploads (`documents`):** Two-step presigned S3 workflow (`upload-url` → direct S3 `PUT` → `confirm`) so large binaries never transit Gunicorn workers.
 
@@ -91,13 +91,13 @@
 | `GET / PATCH /api/v1/organization/profile/` | Read/update current tenant legal profile, `gstin`, `billing_email`, `timezone` (`TENANT`) | `organization.profile.manage` (`V` for read, `M` for `PATCH`) | `200`: Tenant fields; `PATCH` audited in `audit_logs` |
 | `GET / POST / PATCH /api/v1/organization/campuses/` | List/create/update `campuses` (enforces `max_campuses` on `POST`; blocks deactivating sole active campus) | `organization.campuses.manage` (`V` read, `M` write) | `POST`: `{ "name", "code", "address" }` → `201`; Errors: `403 QUOTA_EXCEEDED`, `409 DUPLICATE_RESOURCE` |
 | `GET / POST / PATCH /api/v1/organization/departments/` | List/create/update `departments` (`CAMPUS`/`DEPARTMENT` scoped; composite FK to `campus_id`) | `organization.departments.manage` (`V` read, `M` write) | `POST`: `{ "campus_id", "name", "code", "head_membership_id"? }` → `201`; `409` duplicate code |
-| `GET / POST / DELETE /api/v1/organization/invitations/` | List pending invites, invite staff (`max_staff_users` locked check), or revoke invite | `organization.users.invite` *(Proposed: `organization.users.view`)* | `POST`: `{ "email", "full_name", "intended_role_ids", "primary_campus_id", "primary_department_id" }` → `201`; `403 QUOTA_EXCEEDED` |
-| `GET / PATCH /api/v1/organization/memberships/` & `/{id}/` | List staff memberships, update roles/scope/status (`ACTIVE`/`SUSPENDED`/`REVOKED`; protects sole owner; bumps `permission_version`) | `organization.users.invite` *(Proposed: `organization.users.view`)* | `PATCH`: `{ "status"?, "scope_level"?, "scoped_campus_ids"?, "scoped_department_ids"?, "role_ids"? }` → `200`; `409` last owner |
+| `GET / POST / DELETE /api/v1/organization/invitations/` | List pending invites, invite staff (`max_staff_users` locked check), or revoke invite | `organization.users.invite` *(`organization.users.view` staged behind `LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS=False` per `GOV-015`)* | `POST`: `{ "email", "full_name", "intended_role_ids", "primary_campus_id", "primary_department_id" }` → `201`; `403 QUOTA_EXCEEDED` |
+| `GET / PATCH /api/v1/organization/memberships/` & `/{id}/` | List staff memberships, update roles/scope/status (`ACTIVE`/`SUSPENDED`/`REVOKED`; protects sole owner; bumps `permission_version`) | `organization.users.invite` / `organization.roles.manage` *(`organization.users.view` staged behind `LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS=False` per `GOV-015`)* | `PATCH`: `{ "status"?, "scope_level"?, "scoped_campus_ids"?, "scoped_department_ids"?, "role_ids"? }` → `200`; `409` last owner |
 | `GET / POST / PATCH / DELETE /api/v1/organization/roles/` | List predefined/custom roles, create/edit custom roles & `role_permissions` (blocks deleting `is_system_role=true` or active roles; blocks `platform.*`) | `organization.roles.manage` | `POST`/`PATCH`: `{ "name", "slug", "default_scope", "permission_codes": [...] }` → `201`/`200`; `403`, `409` |
 | `PUT /api/v1/organization/memberships/{id}/overrides/` | Set per-membership `GRANT` / `DENY` `membership_permissions` overrides | `organization.roles.manage` | `{ "overrides": [{ "permission_code", "effect": "GRANT"\|"DENY", "reason" }] }` → `200`; bumps `permission_version` |
 | `GET / POST /api/v1/organization/relationships/` | List/manage metadata-only `institution_relationships` (`ADR-007`; zero cross-tenant access) | `organization.profile.manage` | `POST`: `{ "related_institution_name", "relationship_type", "effective_from"?, "notes"? }` → `201` |
 | `GET /api/v1/organization/audit-logs/` | Query immutable tenant `audit_logs` (`?action=&resource_type=&page=&page_size=`) | `organization.audit.view` | `200`: Paginated audit events |
-| `GET / POST /api/v1/organization/exports/` & `/{id}/download/` | Queue/list `data_exports` (`CSV`/`PDF`/`ZIP_JSON`); **explicitly allowed when `EXPIRED_RESTRICTED`** | `organization.exports.manage` (`V` read) | `POST`: `{ "export_type", "export_format", "filters_applied"? }` → `202 Accepted` (`data_exports` job) |
+| `GET / POST /api/v1/organization/exports/` & `/{id}/download/` | Queue/list `data_exports` (`CSV`/`PDF`/`ZIP_JSON`); **explicitly allowed during `GRACE_PERIOD` (`GOV-005`) and `EXPIRED_RESTRICTED`** | `organization.exports.manage` (`V` read) | `POST`: `{ "export_type", "export_format", "filters_applied"? }` → `202 Accepted` (`data_exports` job) |
 | `GET /api/v1/billing/subscription/` | View active subscription, all 3 modules enabled, `subscription_entitlements` + live usage counts | `billing.subscription.view` | `200`: `{ "subscription": {...}, "entitlements": [...], "usage": {...} }` |
 | `GET /api/v1/billing/invoices/` & `POST /api/v1/billing/invoices/{id}/payments/` | View `billing_invoices` and submit bank UTR proof (`PENDING_VERIFICATION`) | `billing.subscription.view` / `.manage` | `POST` + `Idempotency-Key`: `{ "payment_method", "amount_paise", "reference_number", "paid_on", "proof_file_id"? }` → `201` (`400` on amount/payload validation error; `409` on non-`ISSUED` invoice, unconfirmed file, or duplicate pending proof; `422` on idempotency mismatch) |
 | `GET / POST /api/v1/billing/support-tickets/` | List tenant support tickets or submit new support escalation (open during `EXPIRED_RESTRICTED`) | Authenticated active workspace member (billing/profile admins see tenant-wide tickets; members see own) | `POST`: `{ "subject", "description", "priority"? }` → `201` SupportTicket |
@@ -108,7 +108,7 @@
 
 ## 4. LabOps APIs (`/api/v1/labops/`)
 
-All endpoints require authenticated session + tenant RLS + `SubscriptionGuard` (writes blocked on `EXPIRED_RESTRICTED`) + `ScopeResolver` (`campus_ids` / `department_ids` / `laboratory_id`).
+All endpoints require authenticated session + tenant RLS + `SubscriptionGuard` (writes blocked during `GRACE_PERIOD` per `GOV-005` & `EXPIRED_RESTRICTED`) + `ScopeResolver` (`campus_ids` / `department_ids` / `laboratory_id`).
 
 ### 4.1 Laboratories (`P0`)
 
@@ -125,28 +125,28 @@ All endpoints require authenticated session + tenant RLS + `SubscriptionGuard` (
 |---|---|---|---|---|
 | `GET /api/v1/labops/asset-categories/` & `POST /.../` | List/create hierarchical `asset_categories` | `labops.assets.view` / `.create` | `{ "name", "code", "parent_id"?, "requires_calibration" }` | `200`/`201`; checks `parent_id <> id` |
 | `GET /api/v1/labops/assets/` | List scoped `assets` (`?campus_id=&department_id=&laboratory_id=&category_id=&operational_status=&search=`) | `labops.assets.view` | Paginated list | `200`: Paginated assets with `qr_identifier` & current lab summary |
-| `POST /api/v1/labops/assets/` | Register asset (`max_assets` quota lock; server creates 128-bit+ `qr_identifier` + `asset_status_history`) | `labops.assets.create` | `{ "laboratory_id", "category_id", "asset_code", "name", "manufacturer"?, "model_number"?, "serial_number"?, "purchase_date"?, "purchase_cost_paise"?, "warranty_expiry"?, "supplier_id"?, "condition", "is_bookable", "booking_mode"?, "specifications"? }` | `201`: Created asset (`campus_id`/`department_id` auto-derived). Errors: `403 QUOTA_EXCEEDED`, `409 DUPLICATE_RESOURCE` |
+| `POST /api/v1/labops/assets/` | Register asset (`max_assets` non-retired quota lock excluding `DECOMMISSIONED`/`DISPOSED` per `GOV-003` `2026-12-01`; server creates 128-bit+ `qr_identifier` + `asset_status_history`) | `labops.assets.create` | `{ "laboratory_id", "category_id", "asset_code", "name", "manufacturer"?, "model_number"?, "serial_number"?, "purchase_date"?, "purchase_cost_paise"?, "warranty_expiry"?, "supplier_id"?, "condition", "is_bookable", "booking_mode"?, "specifications"? }` | `201`: Created asset (`campus_id`/`department_id` auto-derived). Errors: `403 QUOTA_EXCEEDED`, `409 DUPLICATE_RESOURCE` |
 | `GET / PATCH / DELETE /api/v1/labops/assets/{id}/` | View, update metadata, or delete history-free draft mistake (`409` if any history exists!) | `.view` / `.update` / `.delete` | `DELETE` strictly validates 0 tickets/calibrations/bookings/transfers/assignments | `200` / `204`; `409 ASSET_HAS_OPERATIONAL_HISTORY`, `404` |
 | `GET /api/v1/labops/assets/qr/{qr_identifier}/` & `GET /api/v1/labops/assets/{id}/qr/` | Authenticated QR lookup (`qr_identifier`) OR download printable QR PNG/SVG image (`{id}/qr/`) | `labops.assets.view` | Path: `qr_identifier` or `id` | `200`: Asset summary, calibration status, quick action flags (`can_report_maintenance`); `404` on unknown or cross-tenant QR |
 | `GET / POST /api/v1/labops/assets/{id}/assignments/` | View custodian history or assign new custodian (`asset_assignments`; closes prior active assignment atomically) | `.view` / `.update` | `POST`: `{ "assignee_membership_id", "notes"? }` | `201`: New active custodian |
 | `POST /api/v1/labops/assets/{id}/transfer/` | Transfer asset to another `laboratory_id` (requires permission across source & target; writes `asset_transfers`) | `labops.assets.update` | `{ "to_laboratory_id", "reason" }` (`from <> to`) | `200`: Updated asset + transfer record; emits `labops.asset.transferred` |
-| `POST /api/v1/labops/assets/{id}/status/` | Transition `operational_status` (`ACTIVE`, `UNDER_MAINTENANCE`, `INACTIVE`, `DECOMMISSIONED`, `DISPOSED`) | `labops.assets.decommission` (or `.update` for `UNDER_MAINTENANCE`/`INACTIVE`) | `{ "to_status", "to_condition"?, "reason" }` | `200`: Appends `asset_status_history`, flags impacted bookings if outage, emits `labops.asset.status_changed`; `409 INVALID_STATE_TRANSITION` |
+| `POST /api/v1/labops/assets/{id}/status/` | Transition `operational_status` (`ACTIVE`, `UNDER_MAINTENANCE`, `INACTIVE`, `DECOMMISSIONED`, `DISPOSED`; preserves retired records & recalculates `max_assets` headroom per `GOV-003`) | `labops.assets.decommission` (or `.update` for `UNDER_MAINTENANCE`/`INACTIVE`) | `{ "to_status", "to_condition"?, "reason" }` | `200`: Appends `asset_status_history`, flags impacted bookings if outage, emits `labops.asset.status_changed`; `403 QUOTA_EXCEEDED` on reactivation over cap; `409 INVALID_STATE_TRANSITION` |
 | `GET /api/v1/labops/assets/{id}/history/` & `POST /.../documents/` | Combined asset timeline (`status_history`, `transfers`, `assignments`, `maintenance`, `calibration`) & attach `file_records` | `labops.assets.view` / `.update` | `POST`: `{ "file_record_id", "document_type", "title" }` | `200` / `201` |
-| `POST /api/v1/labops/assets/imports/`, `GET /.../imports/{id}/`, `POST /.../imports/{id}/confirm/` | CSV/Excel bulk asset import workflow (`import_jobs` dry-run validation → preview → atomic/batch confirm) | `labops.assets.import` | `POST`: `{ "source_file_id" }` + `Idempotency-Key` | `202` queued validation / `200` preview & final counts (`imported_rows`, `failed_rows`, `error_report_file_id`) |
+| `POST /api/v1/labops/assets/imports/`, `GET /.../imports/{id}/`, `POST /.../imports/{id}/confirm/` | CSV/Excel bulk asset import workflow (`import_jobs` dry-run validation & commit checking non-retired `max_assets` quota per `GOV-003` → preview → atomic/batch confirm) | `labops.assets.import` | `POST`: `{ "source_file_id" }` + `Idempotency-Key` | `202` queued validation / `200` preview & final counts (`imported_rows`, `failed_rows`, `error_report_file_id`); `403 QUOTA_EXCEEDED` |
 
 ### 4.3 Maintenance, Calibration, Inventory & Suppliers (`P0`)
 
 | Method & URL | Purpose | Required Permission | Key Request / Rules | Response & Errors |
 |---|---|---|---|---|
-| `GET / POST /api/v1/labops/maintenance/` | List scoped tickets (`?status=&priority=&asset_id=`) or report new fault (`OPEN`) | `labops.maintenance.create` *(Proposed: `.view`)* | `POST`: `{ "asset_id", "title", "description", "priority", "attachment_file_ids"? }` | `201`: Auto `MNT-YYYY-NNNN` + `outbox` `labops.maintenance.reported` |
-| `GET / PATCH /api/v1/labops/maintenance/{id}/` | Inspect ticket + worklogs or update status (`IN_PROGRESS`, `WAITING_PARTS`, `RESOLVED`, `CANCELLED`) | `.assign` / `.close` / Tech `OWNED_ONLY` | `PATCH`: `{ "status", "mark_asset_under_maintenance"? }` | `200`; `409 INVALID_STATE_TRANSITION` |
+| `GET / POST /api/v1/labops/maintenance/` | List scoped tickets (`?status=&priority=&asset_id=`) or report new fault (`OPEN`) | `GET`: `labops.assets.view` or `labops.maintenance.{create,assign,close}` (`labops.maintenance.view` staged behind `LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS=False` per `GOV-015`); `POST`: `labops.maintenance.create` | `POST`: `{ "asset_id", "title", "description", "priority", "attachment_file_ids"? }` | `201`: Auto `MNT-YYYY-NNNN` + `outbox` `labops.maintenance.reported` |
+| `GET / PATCH /api/v1/labops/maintenance/{id}/` | Inspect ticket + worklogs or update status (`IN_PROGRESS`, `WAITING_PARTS`, `RESOLVED`, `CANCELLED`) | `GET`: `labops.assets.view` or `labops.maintenance.*` (`GOV-015` `.view` staged); `PATCH`: `.assign` / `.close` / Tech `OWNED_ONLY` | `PATCH`: `{ "status", "mark_asset_under_maintenance"? }` | `200`; `409 INVALID_STATE_TRANSITION` |
 | `POST /api/v1/labops/maintenance/{id}/assign/` | Assign `technician_membership_id` (`maintenance_assignments`, flips `is_current`) | `labops.maintenance.assign` | `{ "technician_membership_id", "notes"? }` | `200`: Status → `ASSIGNED` + outbox notification |
 | `POST /api/v1/labops/maintenance/{id}/records/` | Log repair work (`maintenance_records`, `repair_cost_paise`, `downtime_minutes`, attachments) | `labops.maintenance.assign` or assigned `lab_technician` | `{ "work_summary", "parts_replaced"?, "repair_cost_paise", "external_vendor_name"?, "downtime_minutes", "attachment_file_ids"? }` | `201`: Immutable repair record |
 | `POST /api/v1/labops/maintenance/{id}/close/` | Verify repair and transition `RESOLVED → CLOSED` (requires `>=1` repair record; optional restore asset `ACTIVE`) | `labops.maintenance.close` | `{ "restore_asset_active": true, "closing_notes"? }` | `200`: Closed + asset restored + outbox event; `400` if no repair record |
-| `GET / POST /api/v1/labops/calibration-providers/` | List/register `calibration_providers` | `labops.calibration.manage` *(Proposed: `.view`)* | `{ "name", "accreditation_reference"?, "contact_name"?, "contact_email"?, "contact_phone"? }` | `200`/`201` |
-| `GET / POST /api/v1/labops/calibration/` & `GET /.../calibration/alerts/` | List/record immutable `calibration_records` (auto-updates `is_latest` w/ row lock) and query due/overdue assets (`?days=30`) | `labops.calibration.manage` *(Proposed: `.view`)* | `POST`: `{ "asset_id", "provider_id"?, "calibrated_at", "next_due_date"?, "result", "certificate_number"?, "certificate_file_id"?, "cost_paise"? }` | `201`; `400` if `next_due_date < calibrated_at` |
+| `GET / POST /api/v1/labops/calibration-providers/` | List/register `calibration_providers` | `GET`: `labops.assets.view` or `labops.calibration.manage` (`labops.calibration.view` staged behind `LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS=False` per `GOV-015`); `POST`: `labops.calibration.manage` | `{ "name", "accreditation_reference"?, "contact_name"?, "contact_email"?, "contact_phone"? }` | `200`/`201` |
+| `GET / POST /api/v1/labops/calibration/` & `GET /.../calibration/alerts/` | List/record immutable `calibration_records` (auto-updates `is_latest` w/ row lock) and query due/overdue assets (`?days=30`) | `GET`: `labops.assets.view` or `labops.calibration.manage` (`labops.calibration.view` staged per `GOV-015`); `POST`: `labops.calibration.manage` | `POST`: `{ "asset_id", "provider_id"?, "calibrated_at", "next_due_date"?, "result", "certificate_number"?, "certificate_file_id"?, "cost_paise"? }` | `201`; `400` if `next_due_date < calibrated_at` |
 | `GET / POST /api/v1/labops/inventory-categories/`, `inventory-locations/`, `consumables/` | Manage inventory taxonomy, physical stores (`inventory_locations`), and consumables (`minimum_threshold`) | `labops.inventory.view` / `labops.inventory.transact` | `consumables`: `{ "category_id", "sku", "name", "unit_of_measure", "minimum_threshold" }` | `200`/`201`; returns aggregate `current_quantity` + `is_low_stock` |
-| `GET / POST /api/v1/labops/stock-transactions/` | View immutable ledger (`?consumable_id=&location_id=&research_project_id=`) or post `OPENING`/`RECEIPT`/`ISSUE`/`RETURN` (optional `TRANSFER_IN`/`OUT` `P1`) | `labops.inventory.view` / `.transact` | `POST` + `Idempotency-Key`: `{ "consumable_id", "location_id", "transaction_type", "quantity", "research_project_id"?, "purchase_record_id"?, "reference_note"? }` | `201`: Locks `inventory_balances` `FOR UPDATE`, updates balance atomically, writes `balance_after`. Errors: `409 INSUFFICIENT_STOCK` |
+| `GET / POST /api/v1/labops/stock-transactions/` | View immutable ledger (`?consumable_id=&location_id=&research_project_id=`) or post `OPENING`/`RECEIPT`/`ISSUE`/`RETURN` (optional `TRANSFER_IN`/`OUT` `P1`) | `labops.inventory.view` / `.transact` | `POST` + `Idempotency-Key`: `{ "consumable_id", "location_id", "transaction_type", "delta_quantity", "research_project_id"?, "purchase_record_id"?, "reference_note"? }` | `201`: Locks `inventory_balances` `FOR UPDATE`, updates balance atomically, writes `balance_after`. Errors: `409 INSUFFICIENT_STOCK` |
 | `GET / POST /api/v1/labops/stock-adjustments/` & `POST /.../stock-adjustments/{id}/decide/` | Request variance adjustment (`PENDING`) and approve/reject (`APPROVED` posts ledger entry atomically) | `.transact` (request) / `labops.inventory.adjust` (decide) | `decide` + `Idempotency-Key`: `{ "decision": "APPROVED"\|"REJECTED" }` | `201`/`200`; `409 INSUFFICIENT_STOCK` or already decided |
 | `GET / POST / PATCH /api/v1/labops/suppliers/` & `GET / POST /api/v1/labops/purchase-records/` | Manage vendors and procurement history (`total_cost_paise`, `invoice_file_id`) | `labops.inventory.view` / `labops.suppliers.manage` | Standard vendor & PO fields | `200`/`201` |
 
@@ -154,19 +154,19 @@ All endpoints require authenticated session + tenant RLS + `SubscriptionGuard` (
 
 | Method & URL | Purpose | Required Permission | Request / Validation | Response / Concurrency / Errors |
 |---|---|---|---|---|
-| `GET /api/v1/labops/bookings/` | List calendar/table bookings (`?resource_type=&laboratory_id=&asset_id=&research_project_id=&status=&from=&to=`) | `labops.bookings.request` *(Proposed: `.view`)* | `from`/`to` UTC range | `200`: Paginated bookings + `impact_flagged` indicator |
+| `GET /api/v1/labops/bookings/` | List calendar/table bookings (`?resource_type=&laboratory_id=&asset_id=&research_project_id=&status=&from=&to=`) | `labops.laboratories.view`, `labops.assets.view`, or `labops.bookings.{request,approve}` (`labops.bookings.view` staged behind `LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS=False` per `GOV-015`) | `from`/`to` UTC range | `200`: Paginated bookings + `impact_flagged` indicator |
 | `POST /api/v1/labops/bookings/` | Request exclusive `LABORATORY` or `ASSET` slot (`PENDING`) | `labops.bookings.request` | `{ "resource_type": "LABORATORY"\|"ASSET", "laboratory_id"?, "asset_id"?, "research_project_id"?, "starts_at", "ends_at", "purpose" }` | `201` (`PENDING`): Validates `resource_type` exclusivity, active bookable target, `ends_at > starts_at`; emits `labops.booking.requested`. Errors: `400 VALIDATION_ERROR` |
-| `POST /api/v1/labops/bookings/{id}/approve/` | Approve `PENDING` booking (`APPROVED` + `booking_approvals` row) | `labops.bookings.approve` | `{ "remarks"? }` | `200`: Locks target & checks proposed `FOLLOW_LAB_LOCK` default (`ADR-011` **Proposed**) + PostgreSQL `EXCLUDE USING gist`. Errors: `409 BOOKING_CONFLICT`, `409 INVALID_STATE_TRANSITION` |
+| `POST /api/v1/labops/bookings/{id}/approve/` | Approve `PENDING` booking (`APPROVED` + `booking_approvals` row) | `labops.bookings.approve` | `{ "remarks"? }` | `200`: Locks target & checks approved `FOLLOW_LAB_LOCK` default (`GOV-009`, w/ `EXCLUSIVE_INDEPENDENT` override) + PostgreSQL `EXCLUDE USING gist`. Errors: `409 BOOKING_CONFLICT`, `409 INVALID_STATE_TRANSITION` |
 | `POST /api/v1/labops/bookings/{id}/reject/` | Reject `PENDING` booking (`REJECTED` + `booking_approvals`) | `labops.bookings.approve` | `{ "remarks" }` | `200`: Emits `labops.booking.rejected` |
 | `POST /api/v1/labops/bookings/{id}/cancel/` | Cancel `PENDING`/`APPROVED` booking before start | Requester (`OWNED_ONLY`) or `labops.bookings.approve` | `{ "remarks"? }` | `200`: Frees exclusion range immediately + emits `labops.booking.cancelled` |
 | `POST /api/v1/labops/bookings/{id}/check-in/` & `/complete/` | Transition `APPROVED → CHECKED_IN → COMPLETED` | `labops.bookings.approve` or requester | `{}` | `200` |
-| `GET /api/v1/labops/dashboard/` | LabOps module dashboard (`12` canonical metrics per `ANALYTICS_REPORTING_SPECIFICATION.md §4.2` + `11` module card summaries incl. pending booking approvals per `LABOPS_SPECIFICATION.md §3.8`) | `analytics.dashboard.view` | Query: `?campus_id=&department_id=&date_from=&date_to=` | `200`: Scoped KPI JSON |
+| `GET /api/v1/labops/dashboard/` | LabOps module dashboard (**Phase 4 / `AC-LAB-10` per `GOV-037`:** `11` basic scoped operational summary cards per `LABOPS_SPECIFICATION.md §3.8`; **Phase 8:** full `12` KPIs per `ANALYTICS_REPORTING_SPECIFICATION.md §4.2`, trends & Redis cache) | `analytics.dashboard.view` | Query: `?campus_id=&department_id=&date_from=&date_to=` | `200`: Scoped KPI JSON |
 
 ---
 
 ## 5. ResearchOps APIs (`/api/v1/researchops/`)
 
-All endpoints enforce authenticated tenant RLS, `SubscriptionGuard` (writes blocked on `EXPIRED_RESTRICTED`), `ScopeResolver`, and canonical RBAC permissions (`researchops.*`). Student profiles never expose login credentials and are accessible only to authorized internal roles (`researchops.students.manage` / `researchops.projects.view`).
+All endpoints enforce authenticated tenant RLS, `SubscriptionGuard` (writes blocked during `GRACE_PERIOD` per `GOV-005` & `EXPIRED_RESTRICTED`), `ScopeResolver`, and canonical RBAC permissions (`researchops.*`). Student profiles never expose login credentials and are accessible only to authorized internal roles (`researchops.students.manage` / `researchops.projects.view`).
 
 ### 5.1 Profiles, Projects, Teams & Milestones (`P0`)
 
@@ -321,7 +321,7 @@ Internal institutional officers manage all company, MoU, internship, visit, spon
 }
 ```
 
-### 8.6 Booking Conflict (`409 Conflict` — `EXCLUDE USING gist` / Proposed `FOLLOW_LAB_LOCK`)
+### 8.6 Booking Conflict (`409 Conflict` — `EXCLUDE USING gist` / `FOLLOW_LAB_LOCK` per `GOV-009`)
 ```json
 {
   "error": {
@@ -340,16 +340,16 @@ Internal institutional officers manage all company, MoU, internship, visit, spon
 }
 ```
 
-### 8.7 Expired Subscription Restriction (`403 Forbidden`)
+### 8.7 Restricted Grace / Expired Subscription Restriction (`403 Forbidden`)
 ```json
 {
   "error": {
     "code": "SUBSCRIPTION_EXPIRED",
-    "message": "Your institution's subscription grace period has ended. Operational writes are paused; read access, billing renewal, and data exports remain available.",
+    "message": "Your institution's subscription is in restricted grace or expired mode. Operational writes are paused; read access, billing renewal, and data exports remain available.",
     "status": 403,
     "request_id": "req_01937186445570008000112233445566",
     "timestamp": "2026-11-27T16:53:00Z",
-    "details": { "tenant_status": "EXPIRED_RESTRICTED", "billing_url": "/billing", "export_url": "/organization/exports" },
+    "details": { "tenant_status": "GRACE_PERIOD | EXPIRED_RESTRICTED", "billing_url": "/billing", "export_url": "/organization/exports" },
     "field_errors": {}
   }
 }
@@ -403,7 +403,7 @@ None of the `P0` endpoints above depend on unapproved schema changes. The follow
 
 ## 10. Proposed Permission Register (Read-Granularity & Control-Plane Additions)
 
-Per Section 12.2 consistency rules, canonical permissions from [AUTHENTICATION_AUTHORIZATION.md](../03-security/AUTHENTICATION_AUTHORIZATION.md) are used above without silent modifications. The following finer-grained permissions are **Proposed** for formal RBAC review before Phase 1 seeding:
+Per Section 12.2 consistency rules, the `52` canonical permissions from [AUTHENTICATION_AUTHORIZATION.md](../03-security/AUTHENTICATION_AUTHORIZATION.md) are used above without silent modifications. The following finer-grained permissions remain **Proposed** (`GOV-015`: **`PENDING SPECIALIST REVIEW`** by Security Owner; gated behind `LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS=False` across Phases 2–4 while runtime `GET` endpoints fall back to existing canonical view/manage keys):
 
 | Proposed Permission Name | Owning Module | Business Reason | Roles Affected | Risk If Not Added |
 |---|---|---|---|---|

@@ -188,6 +188,7 @@ No engineering phase may ship unapproved defaults silently into production. Unre
 | Field | Specification |
 |---|---|
 | **Phase ID** | `PHASE-5` |
+| **Execution Status** | **`PLANNED — NOT STARTED — IMPLEMENTATION NOT AUTHORIZED`** *(Minimal `researchops.ResearchProject` foundation lands in `PHASE-4` per `GOV-036`; Phase-5 ResearchOps workflows/UI/tables await explicit Product Owner authorization)* |
 | **Objective** | Deliver complete P0 Research & Innovation Management: faculty profiles, non-login student profiles (`ADR-003`), unified 3-type research projects (`ADR-008`), guides, milestones, funding ledger, publications, patents, and innovation/prototypes. |
 | **Scope** | All 15 ResearchOps tables (`RESEARCHOPS_SPECIFICATION.md` `P0`), `/api/v1/researchops/*` endpoints, ResearchOps UI routes, Beat milestone overdue transition/alerts. *(Defers student CSV bulk import and `PSC-03`, `PSC-04`, `PSC-05`, `grant_applications` to `P1`/`P2`.)* |
 | **Dependencies** | `PHASE-3` (parallelizable with `PHASE-4` once `Phase 3` passes; must expose `researchops.services` / `selectors` for `Phase 6` & `Phase 7`). |
@@ -208,6 +209,7 @@ No engineering phase may ship unapproved defaults silently into production. Unre
 | Field | Specification |
 |---|---|
 | **Phase ID** | `PHASE-6` |
+| **Execution Status** | **`PLANNED — NOT STARTED — IMPLEMENTATION NOT AUTHORIZED`** *(Awaits `PHASE-5` completion & explicit Product Owner authorization)* |
 | **Objective** | Deliver complete P0 Industry Collaboration Management: companies, business contacts, interactions, MoU lifecycle + expiry alerts, officer-managed internships, industrial visits, expert sessions, sponsored collaborations, and outcomes. |
 | **Scope** | All 13 IndustryOps tables (`INDUSTRYOPS_SPECIFICATION.md` `P0`), `/api/v1/industryops/*` endpoints, IndustryOps UI routes, Beat MoU expiry & internship deadline sweeps. *(Defers `PSC-06`, `PSC-07`, `PSC-08`, and future external partner portal to `P1`/`P2`.)* |
 | **Dependencies** | `PHASE-3`, `PHASE-5` (needs `student_profiles` for internships and `researchops.services` for sponsored projects & outcomes). |

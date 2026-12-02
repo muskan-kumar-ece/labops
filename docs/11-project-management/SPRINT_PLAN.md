@@ -16,7 +16,7 @@ To illustrate sequencing without sacrificing mandatory RLS, concurrency, securit
 - **Hypothetical Small Team Composition (`Master PRD Sec 23` aligned, 4 FTEs assumed for model):**
   1. **Engineer A — Senior Backend / Database Architect:** PostgreSQL 16 DDL, `FORCE RLS`, composite FKs, `btree_gist` locks, stock ledger, billing/outbox, `labops_app` role enforcement.
   2. **Engineer B — Backend / API & Celery Engineer:** DRF ViewSets, serializers, RBAC `ScopeResolver`, `drf-spectacular` OpenAPI, Celery/Beat workers, S3 presign, CSV/XLSX parser, analytics queries.
-  3. **Engineer C — Senior Frontend Engineer (`Next.js` / `TypeScript`):** App Router `(auth)`/`(platform)`/`(platform-admin)`, `server-fetch.ts` + CSRF/refresh `client.ts`, Design System primitives, TanStack Query (`PROPOSED`), module UIs, Recharts, PWA shell.
+  3. **Engineer C — Senior Frontend Engineer (`Next.js` / `TypeScript`):** App Router `(auth)`/`(platform)`/`(platform-admin)`, `server-fetch.ts` + CSRF/refresh `client.ts`, Design System primitives, TanStack Query (`APPROVED` `GOV-033`), module UIs, Recharts, PWA shell.
   4. **Engineer D — QA / Security & DevOps/SRE Engineer *(may split fractional duties)*:** Real-PG CI gates, RBAC/RLS test suites, Playwright E2E, `k6`/`Locust` load benchmarks, OWASP verification, staging/prod cloud IaC, backup restore drills.
 - **Assumed Team Capacity (Planning Assumption):** ~`40–50` story points / 2-week sprint across all 4 contributors once Sprint 1 setup stabilizes (`1 point ≈ ~0.5 ideal focused engineer-day` incl. unit/integration tests + code review).
 - **Important Schedule Realism Check vs. Master PRD `12-Week` (`6`-Sprint) Target:**

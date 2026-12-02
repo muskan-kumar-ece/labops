@@ -4,11 +4,11 @@
 **Primary Architecture Contracts:** [SYSTEM_ARCHITECTURE.md](../01-architecture/SYSTEM_ARCHITECTURE.md) | [MODULE_DEPENDENCIES.md](../01-architecture/MODULE_DEPENDENCIES.md) | [MULTI_TENANCY_SPECIFICATION.md](../01-architecture/MULTI_TENANCY_SPECIFICATION.md) | [INTEGRATION_ARCHITECTURE.md](../01-architecture/INTEGRATION_ARCHITECTURE.md) | [FRONTEND_ARCHITECTURE.md](../07-frontend/FRONTEND_ARCHITECTURE.md)  
 **Companion Standards:** [CODING_STANDARDS.md](./CODING_STANDARDS.md) | [TESTING_STRATEGY.md](../09-quality/TESTING_STRATEGY.md)
 
-> **Documentation-Only Restriction:** Proposed directory layouts below serve as architectural blueprints for engineering execution once authorized. Do **not** scaffold actual application directories or code until Wave 7 is approved.
+> **Execution Scope Boundary:** Phases `0–3` (`backend/apps/{core,accounts,organizations,permissions,subscriptions,billing,documents,audit,outbox,notifications,reports,integrations,platform_admin}`, `frontend/`, `schema/`, `infra/postgres/init/`, and `.github/workflows/ci.yml`) are implemented and formally closed (`471a8d8`). Phase `4` (`apps/labops`, minimal foundational `researchops.ResearchProject` per `GOV-036`) and Phases `5–10` remain **`NOT STARTED / NOT AUTHORIZED`** until explicit Product Owner kickoff authorization. Do **not** implement Phase-4+ application modules ahead of authorization.
 
 ---
 
-## 1. Proposed Repository Organization (`PROPOSED` Blueprint)
+## 1. Repository Organization (`Phases 0–3` Active Layout + `Phases 4–10` Planned Targets)
 
 Monorepo layout keeping documentation, Django modular monolith, Next.js App Router frontend, E2E/load test suites, and infrastructure definitions cleanly separated:
 
@@ -43,7 +43,7 @@ procamp/
     lib/                        # api/{generated/, client.ts, server-fetch.ts}, auth/, permissions/, formatting/, validation/
     tests/                      # Vitest + React Testing Library + MSW unit/component tests
     e2e/                        # Playwright cross-browser + mobile + @axe-core accessibility suite
-  infra/                        # Future container/IaC specs (uncreated in Wave 7; vendor UNRESOLVED)
+  infra/                        # PG init/CI helpers active (`infra/postgres/init/`); production IaC/cloud vendor PENDING (`GOV-026`)
   scripts/                      # Developer bootstrap & OpenAPI-to-TS codegen helpers
 ```
 
@@ -82,7 +82,7 @@ procamp/
 
 ### 3.2 Client API Fetching, Caching & Form Boundaries
 - **Typed API Layer:** Regenerate `lib/api/generated/` automatically from Django's `openapi-v1.yaml` via CI sync checks. Use `client.ts` (`credentials: 'include'`) injecting `X-CSRFToken` on unsafe HTTP methods and coordinating silent single-flight `POST /api/v1/auth/refresh/` on `401 TOKEN_EXPIRED`.
-- **Server State (`TanStack Query` — `PROPOSED` Choice):** Namespace every query key with `active_tenant.id` (`['t', tenantId, ...]`). On tenant switch, invoke `queryClient.clear()` + `router.refresh()`. **Prohibit optimistic updates** on bookings, stock transactions, billing, quotas, or state transitions.
+- **Server State (`TanStack Query` — `APPROVED` `GOV-033` `2026-11-27`):** Namespace every query key with `active_tenant.id` (`['t', tenantId, ...]`). On tenant switch, invoke `queryClient.clear()` + `router.refresh()`. **Prohibit optimistic updates** on bookings, stock transactions, billing, quotas, or state transitions.
 - **Forms & Validation:** Build all operational forms with `react-hook-form` + `zod`, displaying server `field_errors` and structured banner errors (`QUOTA_EXCEEDED`, `BOOKING_CONFLICT`, `SUBSCRIPTION_EXPIRED`) cleanly alongside `request_id` on unexpected `500` errors.
 - **UX-Only Permission Hiding:** Use `<PermissionGate>` / `can()` solely to avoid dead controls; never trust frontend gating for security. Always wrap heavy charts (`Recharts`), QR scanners (`html5-qrcode`/`zxing`), and Excel previewers with `next/dynamic` (`ssr: false` where browser media APIs require).
 - **Mandatory UI States:** Every page and panel must handle loading (`Skeleton`), empty (`EmptyState`: setup vs zero-filters vs permission-restricted), error (`ErrorState`), `GRACE_PERIOD` warnings, and `EXPIRED_RESTRICTED` read-only banners (`DESIGN_SYSTEM.md`).

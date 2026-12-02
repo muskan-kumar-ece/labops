@@ -40,7 +40,7 @@ All cross-module relationships use explicit PostgreSQL composite foreign keys (`
 | `bookings` (`labops`) | `research_projects` (`researchops`) | `research_project_id UUID NULL` | Associates lab room or asset reservations with an active research project |
 | `stock_transactions` (`labops`) | `research_projects` (`researchops`) | `research_project_id UUID NULL` | Attributes consumable usage to a research project for cost/utilization tracking |
 | `collaboration_outcomes` (`industryops`) | `research_projects`, `publications`, `patents` (`researchops`) | `research_project_id UUID NULL`, `publication_id UUID NULL`, `patent_id UUID NULL` | Connects tangible research outputs back to company partnerships and MoUs |
-| `asset_documents`, `maintenance_attachments`, `research_documents`, `industry_documents`, `calibration_records` | `file_records` (`documents`) | `file_record_id UUID NOT NULL` | Unified private S3 storage metadata & quota enforcement |
+| `asset_documents`, `maintenance_attachments`, `project_documents`, `industry_documents`, `calibration_records` | `file_records` (`documents`) | `file_record_id UUID NOT NULL` | Unified private S3 storage metadata & quota enforcement |
 
 ---
 
@@ -75,11 +75,11 @@ If a booking is approved or a sponsored project is created and PostgreSQL rolls 
 | `aggregate_type` | `VARCHAR(80)` | Not Null | Root entity type (e.g., `research_project`, `booking`) |
 | `aggregate_id` | `UUID` | Not Null | Root entity UUID |
 | `payload` | `JSONB` | Not Null | Schema-versioned payload envelope |
-| `idempotency_key` | `VARCHAR(160)` | Not Null; `UNIQUE (event_type, idempotency_key)` | Producer deduplication key |
+| `idempotency_key` | `VARCHAR(160)` | Not Null; partial unique indexes per tenant `(tenant_id, event_type, idempotency_key)` & platform-global (`WHERE tenant_id IS NULL`) | Producer deduplication key |
 | `processing_status` | `VARCHAR(24)` | Not Null (`PENDING`, `PROCESSING`, `PROCESSED`, `FAILED`, `DEAD_LETTER`) | Delivery state |
 | `retry_count` | `INTEGER` | Not Null, default `0` | Attempt counter |
 | `next_retry_at` | `TIMESTAMPTZ` | Not Null, default `now()` | Exponential backoff gate |
-| `last_error` | `TEXT` | Nullable | Sanitized error diagnostic |
+| `last_error` | `TEXT` | Not Null, default `''` | Sanitized error diagnostic |
 | `created_at` | `TIMESTAMPTZ` | Not Null, default `now()` | Event emission timestamp |
 | `processed_at` | `TIMESTAMPTZ` | Nullable | Final completion timestamp |
 
@@ -221,7 +221,7 @@ All future external providers sit behind clean adapters inside `apps/integration
 ## 16. End-to-End Example Event Flows (Sync vs. Async)
 
 ### Flow 1 — Research Project Creation
-- **Synchronous (`transaction.atomic`):** Validate caller permission (`researchops.projects.create`), department/campus FK, `max_research_projects` quota, and guide/member memberships → insert `research_projects`, initial `project_status_history`, `research_project_members`, `project_guides` → insert `outbox_events` (`researchops.project.created`).
+- **Synchronous (`transaction.atomic`):** Validate caller permission (`researchops.projects.create`), department/campus FK, `GOV-004` project-type quota (`max_research_projects` / `max_student_projects` / configurable `max_innovation_projects`), and guide/member memberships → insert `research_projects`, initial `project_status_history`, `research_project_members`, `project_guides` → insert `outbox_events` (`researchops.project.created`).
 - **Asynchronous (`Outbox -> Celery`):** Notify assigned Faculty Guide and HOD (`notifications`), record secondary activity feed, invalidate `analytics` research KPI cache.
 
 ### Flow 2 — Industry-Sponsored Project Creation
@@ -265,7 +265,7 @@ sequenceDiagram
 
 ### Flow 5 — Subscription Expiration
 - **Scheduled Sweep (Celery Beat → Daily Billing Job):**
-  1. Queries subscriptions where `status = 'ACTIVE'` and `expires_at < now()` → transitions **synchronously** to `GRACE_PERIOD`, emits `billing.subscription.grace_entered` into `outbox_events`.
-  2. Queries subscriptions where `status = 'GRACE_PERIOD'` and `expires_at + make_interval(days => grace_period_days) < now()` → transitions **synchronously** inside control-plane transaction to `EXPIRED_RESTRICTED` (updating `tenants.status = 'EXPIRED_RESTRICTED'`), emits `billing.subscription.expired`.
-- **Synchronous Request Effect:** Subsequent `POST`/`PUT`/`PATCH`/`DELETE` operational requests from that tenant hit `SubscriptionGuard` and receive `403 SUBSCRIPTION_EXPIRED`, while read routes, `/billing/`, and `/data-exports/` remain accessible and **zero data is deleted**.
+  1. Queries subscriptions where `status = 'ACTIVE'` and `expires_at < now()` → transitions **synchronously** to `GRACE_PERIOD` (`15-day` restricted-access grace per `GOV-005` `APPROVED` `2026-11-27`), emits `billing.subscription.grace_entered` into `outbox_events`.
+  2. Queries subscriptions where `status = 'GRACE_PERIOD'` and `expires_at + make_interval(days => grace_period_days) < now()` → transitions **synchronously** inside control-plane transaction to `EXPIRED_RESTRICTED` (updating `tenants.status = 'EXPIRED_RESTRICTED'`; post-grace policy remains `PENDING` under `GOV-005`), emits `billing.subscription.expired`.
+- **Synchronous Request Effect:** Upon entering **either** `GRACE_PERIOD` or `EXPIRED_RESTRICTED`, subsequent operational `POST`/`PUT`/`PATCH`/`DELETE` requests from that tenant hit `SubscriptionGuard` and receive `403 SUBSCRIPTION_EXPIRED`, while read routes, `/billing/`, `/api/v1/organization/exports/`, and `/auth/*` remain accessible and **zero data is deleted**.
 - **Asynchronous (`Outbox -> Celery`):** Sends renewal/expiry alert emails to Institution Owner, Billing Contact, and Platform Admin, and invalidates cached subscription status key `labops:v1:t:{tenant_id}:sub:state`.

@@ -128,7 +128,7 @@ sequenceDiagram
     M->>M: 3. Extract server-signed tenant_id & membership_id
     M->>DB: BEGIN TRANSACTION + verify active membership & tenant status
     M->>DB: SELECT set_config('app.current_tenant_id', tenant_id, true)
-    M->>P: 4. Check Subscription State (ACTIVE/GRACE vs EXPIRED read-only)
+    M->>P: 4. Check Subscription State (ACTIVE/PILOT vs GRACE_PERIOD/EXPIRED_RESTRICTED read-only)
     M->>P: 5. Check RBAC Permission (<module>.<resource>.<action>) & Scope
     P->>S: 6. Execute Domain Service Logic (auto-inject tenant_id)
     S->>DB: Query/Write Tenant Tables (RLS Enforced) + Insert outbox_events
@@ -331,7 +331,7 @@ flowchart LR
 - **All-in-One Entitlement Model:** Every plan enables `LabOps`, `ResearchOps`, and `IndustryOps` unconditionally. `subscription_entitlements` governs resource limits (`max_campuses`, `max_labs`, `max_assets`, `max_staff_users`, `max_research_projects`, `max_companies`, `max_storage_bytes`) — all configurable per plan or custom university contract.
 - **Pricing & Tax Configurability (`ADR-012`):** Published pricing tiers (`₹19,999` / `₹39,999` / `₹69,999` / `Custom` in PRD) remain configurable commercial baselines rather than hardcoded prices; `billing_invoices` stores `base_price_paise`, `tax_inclusive` flag, and GST fields (`gst_rate_bps`, `cgst_paise`, `sgst_paise`, `igst_paise`, `sac_code`, `institution_gstin`) separately pending accounting review.
 - **Manual Bank Transfer Flow (MVP):** Tenant requests plan -> Platform Admin generates invoice -> Institution pays via NEFT/RTGS/IMPS -> Platform Admin records & verifies `payment_transactions` via audited Platform Control Plane -> `Subscription` activates for 12 months.
-- **Grace & Non-Destructive Expiry:** Configurable grace period (default proposed: `15 days`) preserves full access with renewal alerts; post-grace transitions tenant to `EXPIRED_RESTRICTED` (server-enforced read-only on operational writes, while billing settlement and full data exports remain open). Data is **never** automatically deleted on subscription expiration.
+- **Grace & Non-Destructive Expiry (`GOV-005` `APPROVED` `2026-11-27`):** The approved `15-day` restricted-access `GRACE_PERIOD` keeps authentication, read-only queries over existing records, admin billing renewal, and data exports open while blocking new operational writes (bookings, projects, operational transactions) with `403 SUBSCRIPTION_EXPIRED`; the post-grace access/suspension policy remains **`PENDING`**, with non-destructive `EXPIRED_RESTRICTED` preserving historical reads, billing settlement, and full data exports. Data is **never** automatically deleted on subscription expiration.
 
 ---
 

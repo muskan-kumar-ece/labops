@@ -151,7 +151,7 @@ All metrics filter automatically by `tenant_id` AND the caller's `ScopeResolver`
 | **Low-Stock Inventory** | `COUNT(DISTINCT c.id)` of active consumables where `COALESCE(SUM(ib.current_quantity), 0) <= c.minimum_threshold` *(within scoped campus/lab locations)* | `consumables`, `inventory_balances` |
 | **Current / Active Bookings** | `COUNT(*)` where `status IN ('APPROVED', 'CHECKED_IN') AND starts_at <= now() AND ends_at >= now()` (plus upcoming today count) | `bookings` |
 | **Pending Booking Approvals** | `COUNT(*)` where `status = 'PENDING' AND ends_at > now()` | `bookings` |
-| **Asset Utilization (%)** | `SUM(EXTRACT(EPOCH FROM (LEAST(ends_at, period_end) - GREATEST(starts_at, period_start)))) / (bookable_hours_in_period * COUNT(bookable assets)) * 100` for `status IN ('APPROVED', 'CHECKED_IN', 'COMPLETED')` | `bookings`, `assets` |
+| **Asset Utilization (%)** | `SUM(EXTRACT(EPOCH FROM (LEAST(ends_at, period_end) - GREATEST(starts_at, period_start)))) / (bookable_hours_in_period * COUNT(bookable non-retired assets) * 3600) * 100` for `resource_type = 'ASSET'` and `status IN ('APPROVED', 'CHECKED_IN', 'COMPLETED')` *(daily open-hours parameter kept configurable pending `GOV-013`)* | `bookings`, `assets` |
 | **Maintenance Expenditure (Period)** | `COALESCE(SUM(repair_cost_paise), 0)` across `maintenance_records` within selected `performed_at` date range *(displayed in ₹ formatted from paise)* | `maintenance_records` |
 
 ---

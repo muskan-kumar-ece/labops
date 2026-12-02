@@ -3,14 +3,14 @@
 **Document Status:** Active (Wave 7 — Implementation Readiness & Project Management)  
 **Companion Guidelines:** [DEVELOPMENT_GUIDELINES.md](./DEVELOPMENT_GUIDELINES.md) | [API_SPECIFICATION.md](../05-api/API_SPECIFICATION.md) | [API_ERROR_HANDLING.md](../05-api/API_ERROR_HANDLING.md) | [API_VERSIONING.md](../05-api/API_VERSIONING.md) | [DATABASE_DESIGN.md](../02-database/DATABASE_DESIGN.md) | [DATABASE_CONSTRAINTS.md](../02-database/DATABASE_CONSTRAINTS.md)
 
-> **Tooling Status Notice:** Specific formatter, linter, typechecker, and codegen tools noted below (`ruff`, `mypy`/`pyright`, `eslint`, `prettier`, `pytest`, `Vitest`, `Playwright`, `gitleaks`, `import-linter`, `openapi-typescript`) are **`PROPOSED`** engineering defaults pending Wave 7 repository lock. Architectural and security conventions (`HttpOnly`, RLS, paise money, error envelopes) reflect **`ACCEPTED`** platform standards.
+> **Tooling Status Notice:** Specific formatter, linter, typechecker, and codegen tools noted below (`ruff`, `mypy`, `eslint`, `prettier`, `pytest`, `Vitest`, `Playwright`, `gitleaks`, `import-linter`, `openapi-typescript`, `TanStack Query`, `UUIDv7`) reflect **`APPROVED`** engineering baselines (`GOV-032`–`GOV-035`, `2026-11-27`) alongside accepted architectural and security standards (`HttpOnly`, RLS, paise money, error envelopes).
 
 ---
 
 ## 1. Python / Django Standards (`Backend`)
 
-- **Formatting & Linting (`PROPOSED` Tooling):** `ruff format` (88-char line width, Python 3.12+ target) + `ruff check` + `import-linter` enforcing `MODULE_DEPENDENCIES.md` acyclic DAG.
-- **Type Hints (`PROPOSED` `mypy` / `pyright`):** Full PEP 484 type annotations required on all `services.py`, `selectors.py`, utilities, and custom DRF permission classes (`disallow_untyped_defs` recommended on core/service modules).
+- **Formatting & Linting (`APPROVED` `GOV-034`):** `ruff format` (88-char line width, Python 3.12+ target) + `ruff check` + `import-linter` enforcing `MODULE_DEPENDENCIES.md` acyclic DAG.
+- **Type Hints (`APPROVED` `mypy` — `GOV-034`):** Full PEP 484 type annotations required on all `services.py`, `selectors.py`, utilities, and custom DRF permission classes (`disallow_untyped_defs` recommended on core/service modules).
 - **Naming Conventions:** `PascalCase` classes/enums, `snake_case` functions/methods/variables/fields, `UPPER_SNAKE_CASE` constants & domain error codes, descriptive verb-noun service names (`assign_technician`, `record_stock_transaction`).
 - **Django Model Conventions:**
   - Inherit `TenantScopedModel` for Tier 3 entities (`id = UUID7Field(primary_key=True)`, `tenant_id = models.UUIDField(db_index=True)`).
@@ -26,7 +26,7 @@
 - **Exceptions, Logging & Transactions:**
   - Raise domain exceptions caught by the unified DRF handler (`API_ERROR_HANDLING.md`). Include `request_id` via structured JSON logging; redact `password*`, `token*`, `cookie`, `secret*`, and `mfa_*` automatically.
   - Never suppress bare `Exception` silently around DB writes or outbox publishing.
-- **Testing Conventions (`PROPOSED` `pytest`):** Co-locate domain tests (`test_models.py`, `test_services.py`, `test_api.py`, `test_rls.py`, `test_concurrency.py`); assert query counts (`django-assert-num-queries`) on collection/dashboard endpoints.
+- **Testing Conventions (`APPROVED` `pytest` — `GOV-032`):** Co-locate domain tests (`test_models.py`, `test_services.py`, `test_api.py`, `test_rls.py`, `test_concurrency.py`); assert query counts (`django-assert-num-queries`) on collection/dashboard endpoints.
 
 ---
 
@@ -38,7 +38,7 @@
   - Default to **React Server Components** inside `app/` pages/layouts for initial session auth (`server-fetch.ts`) and static layout shells.
   - Add `'use client'` strictly at leaf interactive components (tables, drawers, forms, charts, QR camera scanner); never pass secret tokens or sensitive raw cookies into Client Component props.
 - **Hooks & State Management:**
-  - Isolate server data fetching inside domain hook modules (`features/<module>/hooks.ts`) wrapping `TanStack Query` (`PROPOSED`) with tenant-scoped query keys (`['t', tenantId, ...]`).
+  - Isolate server data fetching inside domain hook modules (`features/<module>/hooks.ts`) wrapping `TanStack Query` (`APPROVED` `GOV-033`) with tenant-scoped query keys (`['t', tenantId, ...]`).
   - No global Redux store; separate Auth Context, Query Cache, `useSearchParams` filters, and `react-hook-form` + `zod` form schemas (`FRONTEND_ARCHITECTURE.md §5`).
 - **API Client & Forms:** All client requests route through `lib/api/client.ts` (never call raw `fetch` with untyped responses across feature folders). Validate every form schema with `zod` and map server `field_errors` directly to form inputs.
 - **Error Handling & Accessibility:** Use Tailwind CSS + `Design System` CSS variables (`--primary`, `--destructive`, etc. — no arbitrary hardcoded hex colors); target WCAG 2.2 AA (`aria-sort`, keyboard focus traps inside Drawers/Dialogs, >= 44×44px mobile touch targets, `prefers-reduced-motion`).
@@ -49,7 +49,7 @@
 
 - **Identifiers & Naming:** Strict `snake_case` plural table names (`maintenance_tickets`, `mou_agreements`) and singular column names (`operational_status`, `qr_identifier`).
 - **Primary Keys & Tenant Columns:**
-  - Every table PK: `id UUID PRIMARY KEY` (`pk_<table_name>`), defaulting to Python-generated **UUIDv7** (`PROPOSED`). Never expose `BIGSERIAL` / sequential integers.
+  - Every table PK: `id UUID PRIMARY KEY` (`pk_<table_name>`), defaulting to Python-generated **UUIDv7** (`APPROVED` `GOV-035`). Never expose `BIGSERIAL` / sequential integers.
   - Every Tier 3 table includes `tenant_id UUID NOT NULL` with composite `UNIQUE (tenant_id, id)` when referenced by child tables (`uq_<table_name>_tenant_id_id`).
 - **Standard Constraint & Index Prefixes (`DATABASE_CONSTRAINTS.md`):**
   - Primary keys: `pk_<table>`
@@ -83,9 +83,9 @@
 
 ---
 
-## 6. Git & Workflow Conventions (`PROPOSED` Engineering Rules)
+## 6. Git & Workflow Conventions (`APPROVED` `GOV-032`/`034` Engineering Rules)
 
 - **Branch Naming:** `<type>/<story-id>-<short-kebab-summary>` (e.g., `feat/US-LAB-07-booking-exclusion`, `fix/US-AUT-02-refresh-race`, `docs/wave7-index`). Allowed types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `hotfix`.
-- **Commit Messages (`Conventional Commits` `PROPOSED`):** `<type>(<scope>): <imperative summary> [US-XXX-NN]` (e.g., `feat(labops): add btree_gist overlap constraint [US-LAB-07]`).
+- **Commit Messages (`Conventional Commits`):** `<type>(<scope>): <imperative summary> [US-XXX-NN]` (e.g., `feat(labops): add btree_gist overlap constraint [US-LAB-07]`).
 - **Pull Requests:** Must reference Story ID (`US-*`), acceptance criteria (`AC-*`), migration safety check (`expand-only` verification if DB changed), and test evidence summary. Force-pushes to `main` forbidden; squash-or-clean merge only after green CI & required reviews.
 - **Release Tagging:** Semantic annotated Git tags (`vMAJOR.MINOR.PATCH` / `vMAJOR.MINOR.PATCH-rc.N` per `RELEASE_MANAGEMENT.md`) cut strictly from green `main` / release stabilization commits.

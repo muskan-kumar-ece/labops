@@ -169,7 +169,7 @@ Automated browser suite (desktop `1280×800` + mobile `390×844`):
 | 11. E2E Playwright Suite | Critical 20 journeys on PRs to `main` / staging merge | **Blocking on Release/Main** |
 | 12–13. Artifacts & Deployment | Versioned container/image artifact + manual approval for Production | **Blocking** |
 
-*(Proposed initial code-coverage targets — unapproved baseline: `>= 85%` on core tenancy/billing/booking/inventory backend services, `100%` of endpoints covered by RBAC & RLS isolation tests.)*
+*(Approved Coverage Gate (`GOV-014` **`APPROVED`** `2026-11-27`): `>= 85%` line/branch coverage across core backend service modules [`core`, `accounts`, `organizations`, `permissions`, `subscriptions`, `billing`, `documents`, `outbox`, `labops`, `researchops`, `industryops`] and `100%` of API endpoints covered by RBAC & PostgreSQL RLS isolation tests.)*
 
 ---
 

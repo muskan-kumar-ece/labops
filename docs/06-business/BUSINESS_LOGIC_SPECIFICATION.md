@@ -22,7 +22,7 @@ This specification defines the authoritative, cross-platform business rules, act
 - **Actor:** `platform_super_admin` (Create, Suspend, Terminate); System Beat Job (Grace/Expiry transitions).
 - **Preconditions:** Authenticated `platform_super_admin` session with verified TOTP MFA.
 - **Input:** `name`, `slug`, `institution_type`, `legal_name`, `billing_email`, `timezone` (`Asia/Kolkata`), `plan_id`.
-- **Business Rules:** One Tenant = one independently governed institution or centrally governed multi-campus university; affiliated colleges are separate tenants (`ADR-007`). All three modules (`LabOps`, `ResearchOps`, `IndustryOps`) activate unconditionally on `ACTIVE`/`PILOT`/`GRACE_PERIOD`.
+- **Business Rules:** One Tenant = one independently governed institution or centrally governed multi-campus university; affiliated colleges are separate tenants (`ADR-007`). All three modules (`LabOps`, `ResearchOps`, `IndustryOps`) activate unconditionally on `ACTIVE`/`PILOT` (and remain visible read-only during `GRACE_PERIOD` / `EXPIRED_RESTRICTED` per `GOV-005`).
 - **Validation:** Unique `slug`; valid `institution_type`; valid active `subscription_plans` ID.
 - **Database Transaction Requirements:** Executes via `labops_platform_admin` inside `@transaction.atomic()`, creating `tenants`, default `"Main Campus"`, seeded `roles` + `role_permissions`, initial `subscriptions`, and `platform_audit_logs`.
 - **Result:** Provisioned isolated tenant workspace ready for owner onboarding.
@@ -46,7 +46,7 @@ This specification defines the authoritative, cross-platform business rules, act
 
 ### 2.3 User Invitations (`P0`)
 - **Actor:** `institution_owner`, `institution_admin`, `university_admin`, `campus_admin` (`organization.users.invite`).
-- **Preconditions:** Tenant status in `PILOT`, `ACTIVE`, or `GRACE_PERIOD`; active staff seats `< max_staff_users` (`ADR-003`).
+- **Preconditions:** Tenant status in `PILOT` or `ACTIVE` *(new staff invitations/writes are blocked during `GRACE_PERIOD` and `EXPIRED_RESTRICTED` per `GOV-005` `APPROVED` `2026-11-27`)*; active staff seats `< max_staff_users` (`ADR-003`).
 - **Input:** `email`, `full_name`, `intended_role_ids`, `primary_campus_id`, `primary_department_id`, `scope_level`.
 - **Business Rules:** No open public signup. Cannot invite `Student` portal role in MVP. `campus_admin` can invite only within assigned `campus_ids`. Token expires in 72h; stored strictly as SHA-256 hash.
 - **Validation:** No duplicate active `memberships` or `PENDING` invitation for `LOWER(email)` in tenant; `intended_role_ids` belong to tenant; quota check passes.
@@ -85,7 +85,7 @@ This specification defines the authoritative, cross-platform business rules, act
 
 ### 2.6 Campus and Department Rules (`P0`)
 - **Actor:** `institution_owner`, `institution_admin`, `university_admin`, `campus_admin`, `department_head`.
-- **Preconditions:** Active/grace tenant; creating campus checks `max_campuses` entitlement.
+- **Preconditions:** Active/pilot tenant *(new campus/department writes are blocked during `GRACE_PERIOD` and `EXPIRED_RESTRICTED` per `GOV-005`)*; creating campus checks `max_campuses` entitlement.
 - **Input:** Campus (`name`, `code`, `address`); Department (`campus_id`, `name`, `code`, `head_membership_id`).
 - **Business Rules:** Strict hierarchy `Tenant → Campus → Department → Laboratory → Asset` (`ADR-006`). One department belongs to one campus (`campus_id NOT NULL`). Default campus cannot be deleted or deactivated if it is the sole active campus. `head_membership_id` must be an active membership in the tenant.
 - **Validation:** Unique `(tenant_id, code)` on campuses; unique `(tenant_id, campus_id, code)` on departments; composite FK guarantees campus belongs to tenant.
@@ -111,7 +111,7 @@ This specification defines the authoritative, cross-platform business rules, act
 
 ### 2.8 Asset Lifecycle (`P0`)
 - **Actor:** `lab_manager`, `department_head`, `institution_admin`, `institution_owner` (Create, Edit, Transfer, Assign, Decommission/Dispose); all scoped staff (View via QR/List).
-- **Preconditions:** Active `laboratories` & `asset_categories`; `max_assets` quota headroom on active registration/import.
+- **Preconditions:** Active `laboratories` & `asset_categories`; non-retired `max_assets` quota headroom on registration, bulk import, or reactivation from retired states (`operational_status NOT IN ('DECOMMISSIONED', 'DISPOSED')` per `GOV-003` sub-decision `APPROVED` `2026-12-01`; retired asset records remain preserved permanently, while numeric tier caps stay `PENDING`).
 - **Input:** `laboratory_id`, `category_id`, `asset_code`, `name`, purchase/warranty fields, `operational_status`, `booking_mode`.
 - **Business Rules:** Server auto-derives `campus_id` & `department_id` from `laboratory_id` and generates 128-bit+ `qr_identifier`. Operational history preserved forever; hard delete (`labops.assets.delete`) blocked (`409 Conflict`) once any ticket, calibration, booking, transfer, or assignment exists (`ADR-011`). Moving to `UNDER_MAINTENANCE` / `INACTIVE` / `DECOMMISSIONED` / `DISPOSED` blocks new booking approvals and flags impacted upcoming bookings.
 - **Validation:** Unique `(tenant_id, asset_code)`; `purchase_cost_paise >= 0`; valid status transition.
@@ -165,7 +165,7 @@ This specification defines the authoritative, cross-platform business rules, act
 - **Actor:** `faculty_member`, `lab_technician`, `lab_manager`, `research_coordinator`, `department_head` (`labops.bookings.request` creates/cancels own); `lab_manager` / `department_head` (`labops.bookings.approve` approves/rejects).
 - **Preconditions:** Target `laboratory` (`is_bookable = true`, `status = 'ACTIVE'`) OR `asset` (`is_bookable = true`, `operational_status = 'ACTIVE'`).
 - **Input:** `resource_type` (`LABORATORY` | `ASSET`), `laboratory_id` or `asset_id`, optional `research_project_id`, `starts_at`, `ends_at`, `purpose`.
-- **Business Rules:** Mutually exclusive resource target (`CHECK` constraint). `PENDING` requests may overlap; approving transitions to `APPROVED` under PostgreSQL `btree_gist` `EXCLUDE` overlap protection (`ADR-011`) + proposed `FOLLOW_LAB_LOCK` cross-level check (marked **Proposed Default**).
+- **Business Rules:** Mutually exclusive resource target (`CHECK` constraint). `PENDING` requests may overlap; approving transitions to `APPROVED` under PostgreSQL `btree_gist` `EXCLUDE` overlap protection (`ADR-011`) + approved `FOLLOW_LAB_LOCK` cross-level default (`GOV-009` `APPROVED` `2026-11-27`, with permitted per-lab/per-asset `EXCLUSIVE_INDEPENDENT` override support).
 - **Validation:** `ends_at > starts_at`; `starts_at` not in past; optional `research_project_id` active in tenant.
 - **Database Transaction Requirements:** Approval locks parent lab row (`FOR UPDATE`) + checks `FOLLOW_LAB_LOCK` + updates `bookings.status = 'APPROVED'` (catching PostgreSQL `ExclusionViolation`) + inserts `booking_approvals` + writes `outbox_events`.
 - **Result:** Guaranteed conflict-free slot reservation.
@@ -252,7 +252,7 @@ stateDiagram-v2
 
 ### 2.18 Document Lifecycle (`P0`)
 - **Actor:** Any authenticated member holding parent module create/update permission (`labops.*`, `researchops.*`, `industryops.*`); viewers require parent read permission.
-- **Preconditions:** Active/grace tenant; `SUM(file_records.size_bytes) + new_size <= max_storage_bytes`.
+- **Preconditions:** Active/pilot tenant for operational document uploads *(`GRACE_PERIOD` and `EXPIRED_RESTRICTED` restrict operational writes per `GOV-005` while permitting billing payment-proof uploads)*; `SUM(file_records.size_bytes) + new_size <= max_storage_bytes`.
 - **Input:** `original_filename`, `mime_type`, `size_bytes`, `module`, parent entity ID.
 - **Business Rules:** Private S3 key `tenants/{tid}/{module}/{resource}/{id}_{name}`. Allowed extensions/MIME/magic bytes validated; SVG blocked. `file_records` stays `PENDING_UPLOAD` until uploaded and confirmed, then `AVAILABLE` (or `QUARANTINED` if AV flags malware). Download always issues short-lived signed URL (60–300s) with `Content-Disposition: attachment`.
 - **Validation:** Size caps; MIME allowlist; storage quota headroom; parent entity ownership in tenant.

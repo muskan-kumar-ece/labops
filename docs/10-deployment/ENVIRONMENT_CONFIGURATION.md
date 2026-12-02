@@ -37,7 +37,7 @@
 | `AUTH_ACCESS_TOKEN_TTL_MINUTES` | Access JWT lifetime (**Proposed default `15`, subject to security review**) | Required | All | No | `15` | Integer `5..60` |
 | `AUTH_REFRESH_TOKEN_TTL_DAYS` | Rotating refresh lifetime (**Proposed default `7`, subject to security review**) | Required | All | No | `7` | Integer `1..30` |
 | `MFA_ENCRYPTION_KEY` | Symmetric Fernet/KMS envelope key encrypting `users.mfa_secret_encrypted` | Required | All | **Yes** | `<base64-32-byte-key>` | Must be valid 32-byte key; rotate via key-versioned re-encryption script |
-| `DEFAULT_GRACE_PERIOD_DAYS` | Default subscription grace days (**Proposed default `15`, unfinalized**) | Required | All | No | `15` | Non-negative integer |
+| `DEFAULT_GRACE_PERIOD_DAYS` | Default subscription restricted-access grace period in days (**`GOV-005` `APPROVED` `15` days**; post-grace policy & prod infra deployment parameters remain `PENDING`) | Required | All | No | `15` | Non-negative integer |
 
 ### 1.3 Database & Pooling Variables
 
