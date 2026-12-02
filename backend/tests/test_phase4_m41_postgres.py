@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import pytest
@@ -294,7 +295,10 @@ class TestPhase4M41PostgresIntegration(TransactionTestCase):
         provision_subscription_for_tenant(
             tenant_id=tenant_a.id,
             initial_status=SubscriptionStatus.ACTIVE,
-            custom_limits={EntitlementKey.MAX_ASSETS: 2},
+            limits_override={
+                EntitlementKey.MAX_ASSETS: 2,
+                EntitlementKey.MAX_RESEARCH_PROJECTS: 3,
+            },
         )
         register_entitlement_usage_counter(
             EntitlementKey.MAX_ASSETS,
@@ -319,3 +323,40 @@ class TestPhase4M41PostgresIntegration(TransactionTestCase):
                 verify_within_limit=True,
                 lock_for_update=True,
             )
+
+        # Registered counter + PG advisory xact lock serialize concurrent quota races
+        register_entitlement_usage_counter(
+            EntitlementKey.MAX_RESEARCH_PROJECTS,
+            lambda *, tenant_id: ResearchProject.objects.for_tenant(tenant_id).count(),
+        )
+
+        def _race_project(idx: int) -> str:
+            try:
+                with tenant_context(tenant_a.id):
+                    assert_entitlement_quota(
+                        tenant_id=tenant_a.id,
+                        entitlement_key=EntitlementKey.MAX_RESEARCH_PROJECTS,
+                        requested_delta=1,
+                        lock_for_update=True,
+                    )
+                    ResearchProject.objects.create(
+                        tenant_id=tenant_a.id,
+                        campus_id=campus_a1.id,
+                        department_id=dept_a.id,
+                        project_code=f"RES-RACE-{idx}",
+                        title=f"Concurrent Quota Project {idx}",
+                        project_type=ResearchProjectType.FACULTY_RESEARCH,
+                        created_by_membership_id=member_a.id,
+                    )
+                return "OK"
+            except QuotaExceededError:
+                return "QUOTA"
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_race_project, 1)
+            f2 = pool.submit(_race_project, 2)
+            assert sorted([f1.result(), f2.result()]) == ["OK", "QUOTA"]
+        with tenant_context(tenant_a.id):
+            assert ResearchProject.objects.for_tenant(tenant_a.id).count() == 3
