@@ -19,12 +19,15 @@ from apps.core.exceptions import (
     LabOpsAPIError,
     QuotaExceededError,
     ResourceNotFoundDomainError,
+    ServiceUnavailableDomainError,
     SubscriptionExpiredError,
     ValidationDomainError,
 )
 from apps.core.quotas import (
     CommercialQuotaProvider,
     SubscriptionAccessState,
+    get_entitlement_usage_counter,
+    is_quota_fail_closed_active,
     register_commercial_quota_provider,
     resolve_entitlement_usage,
 )
@@ -359,11 +362,31 @@ class DatabaseCommercialQuotaProvider(CommercialQuotaProvider):
                 "resource creation is restricted."
             )
 
-        if requested_delta == 0 and not verify_within_limit:
+        fail_closed = is_quota_fail_closed_active()
+        if requested_delta == 0 and not verify_within_limit and not fail_closed:
             return
+
+        builtin_usage_keys = {
+            EntitlementKey.MAX_CAMPUSES,
+            EntitlementKey.MAX_STAFF_USERS,
+            EntitlementKey.MAX_STORAGE_BYTES,
+        }
+        if (
+            fail_closed
+            and entitlement_key not in builtin_usage_keys
+            and get_entitlement_usage_counter(entitlement_key) is None
+        ):
+            raise ServiceUnavailableDomainError(
+                f"Usage counter for entitlement '{entitlement_key}' is not registered."
+            )
 
         sub = _load_effective_subscription(tenant_id=tenant_id)
         if sub is None:
+            if fail_closed:
+                raise SubscriptionExpiredError(
+                    "Institutional commercial subscription is not provisioned; "
+                    "operational resource creation is blocked."
+                )
             # Bare fixture tenants without a provisioned Subscription pass unless
             # explicitly EXPIRED_RESTRICTED above.
             return
@@ -373,7 +396,23 @@ class DatabaseCommercialQuotaProvider(CommercialQuotaProvider):
             .filter(subscription_id=sub.id, entitlement_key=entitlement_key)
             .first()
         )
-        if entitlement is None or entitlement.is_unlimited:
+        if entitlement is None:
+            if fail_closed:
+                current_usage = compute_entitlement_usage(
+                    tenant_id=tenant_id, entitlement_key=entitlement_key
+                )
+                raise QuotaExceededError(
+                    f"Entitlement '{entitlement_key}' is not configured on your "
+                    "institutional subscription.",
+                    details={
+                        "entitlement_key": entitlement_key,
+                        "limit_value": 0,
+                        "current_usage": current_usage,
+                        "requested_delta": requested_delta,
+                    },
+                )
+            return
+        if entitlement.is_unlimited:
             return
 
         current_usage = compute_entitlement_usage(

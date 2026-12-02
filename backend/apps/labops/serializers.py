@@ -1,0 +1,614 @@
+"""DRF serializers for LabOps M4.3 laboratory, asset, QR & document APIs."""
+
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+import segno
+from rest_framework import serializers
+
+from apps.labops.enums import (
+    AssetBookingMode,
+    AssetCondition,
+    AssetDocumentType,
+    AssetOperationalStatus,
+    LaboratoryStatus,
+)
+from apps.labops.models import (
+    Asset,
+    AssetAssignment,
+    AssetCategory,
+    AssetStatusHistory,
+    AssetTransfer,
+    Laboratory,
+    LaboratoryType,
+    Supplier,
+)
+from apps.labops.selectors import compute_effective_asset_bookable
+
+_PROTECTED_ASSET_PATCH_FIELDS: frozenset[str] = frozenset(
+    {
+        "operational_status",
+        "laboratory_id",
+        "campus_id",
+        "department_id",
+        "qr_identifier",
+        "created_by_membership_id",
+        "tenant_id",
+        "id",
+    }
+)
+
+_PROTECTED_LAB_PATCH_FIELDS: frozenset[str] = frozenset(
+    {
+        "campus_id",
+        "department_id",
+        "tenant_id",
+        "id",
+    }
+)
+
+
+def _reject_protected_fields(
+    initial_data: Any, *, forbidden: frozenset[str], message_prefix: str
+) -> None:
+    if not isinstance(initial_data, dict):
+        return
+    present = sorted(k for k in initial_data if k in forbidden)
+    if present:
+        raise serializers.ValidationError(
+            {
+                key: f"{message_prefix}: field '{key}' cannot be modified directly."
+                for key in present
+            }
+        )
+
+
+def render_qr_svg(qr_identifier: str) -> str:
+    """Render inline monochrome QR SVG locally without network requests."""
+    if not qr_identifier:
+        return ""
+    qr = segno.make(qr_identifier, error="m")
+    return str(qr.svg_inline(scale=4, border=2, dark="#0f172a"))
+
+
+class LaboratoryTypeSerializer(serializers.ModelSerializer[LaboratoryType]):
+    """Read serializer for shared institutional laboratory types."""
+
+    class Meta:
+        model = LaboratoryType
+        fields = ("id", "code", "name", "description", "is_active")
+        read_only_fields = fields
+
+
+class LaboratoryTypeWriteSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create/update serializer for TENANT-scoped laboratory types."""
+
+    code = serializers.CharField(max_length=32)
+    name = serializers.CharField(max_length=100)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    is_active = serializers.BooleanField(required=False, default=True)
+
+
+class AssetCategorySerializer(serializers.ModelSerializer[AssetCategory]):
+    """Read serializer for hierarchical asset categories."""
+
+    class Meta:
+        model = AssetCategory
+        fields = (
+            "id",
+            "parent_id",
+            "code",
+            "name",
+            "requires_calibration",
+            "is_active",
+        )
+        read_only_fields = fields
+
+
+class AssetCategoryWriteSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create/update serializer for TENANT-scoped asset categories."""
+
+    parent_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    code = serializers.CharField(max_length=40)
+    name = serializers.CharField(max_length=120)
+    requires_calibration = serializers.BooleanField(required=False, default=False)
+    is_active = serializers.BooleanField(required=False, default=True)
+
+
+class LaboratorySerializer(serializers.ModelSerializer[Laboratory]):
+    """Read serializer for scoped physical laboratories with display labels."""
+
+    laboratory_type_name = serializers.SerializerMethodField()
+    campus_name = serializers.SerializerMethodField()
+    department_name = serializers.SerializerMethodField()
+    active_asset_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Laboratory
+        fields = (
+            "id",
+            "campus_id",
+            "department_id",
+            "laboratory_type_id",
+            "laboratory_type_name",
+            "campus_name",
+            "department_name",
+            "code",
+            "name",
+            "room_number",
+            "capacity",
+            "incharge_membership_id",
+            "is_bookable",
+            "lock_contained_assets",
+            "status",
+            "active_asset_count",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+    def get_laboratory_type_name(self, obj: Laboratory) -> str:
+        mapping: dict[uuid.UUID, str] = self.context.get("lab_types_by_id", {})
+        return mapping.get(obj.laboratory_type_id, "")
+
+    def get_campus_name(self, obj: Laboratory) -> str:
+        mapping: dict[uuid.UUID, str] = self.context.get("campuses_by_id", {})
+        return mapping.get(obj.campus_id, "")
+
+    def get_department_name(self, obj: Laboratory) -> str:
+        mapping: dict[uuid.UUID, str] = self.context.get("departments_by_id", {})
+        return mapping.get(obj.department_id, "")
+
+    def get_active_asset_count(self, obj: Laboratory) -> int:
+        counts: dict[uuid.UUID, int] = self.context.get("asset_counts_by_lab", {})
+        return int(counts.get(obj.id, 0))
+
+
+class LaboratoryCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input serializer for POST /api/v1/labops/laboratories/."""
+
+    campus_id = serializers.UUIDField()
+    department_id = serializers.UUIDField()
+    laboratory_type_id = serializers.UUIDField()
+    code = serializers.CharField(max_length=40)
+    name = serializers.CharField(max_length=160)
+    room_number = serializers.CharField(max_length=60, required=False, allow_blank=True)
+    capacity = serializers.IntegerField(min_value=0, required=False, default=0)
+    incharge_membership_id = serializers.UUIDField(required=False, allow_null=True)
+    is_bookable = serializers.BooleanField(required=False, default=True)
+    lock_contained_assets = serializers.BooleanField(required=False, default=True)
+    status = serializers.ChoiceField(
+        choices=LaboratoryStatus.choices,
+        required=False,
+        default=LaboratoryStatus.ACTIVE,
+    )
+
+
+class LaboratoryUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Optimistic-locked partial update serializer for laboratories."""
+
+    expected_updated_at = serializers.DateTimeField(required=True)
+    laboratory_type_id = serializers.UUIDField(required=False)
+    code = serializers.CharField(max_length=40, required=False)
+    name = serializers.CharField(max_length=160, required=False)
+    room_number = serializers.CharField(max_length=60, required=False, allow_blank=True)
+    capacity = serializers.IntegerField(min_value=0, required=False)
+    incharge_membership_id = serializers.UUIDField(required=False, allow_null=True)
+    is_bookable = serializers.BooleanField(required=False)
+    lock_contained_assets = serializers.BooleanField(required=False)
+    status = serializers.ChoiceField(choices=LaboratoryStatus.choices, required=False)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_protected_fields(
+            self.initial_data,
+            forbidden=_PROTECTED_LAB_PATCH_FIELDS,
+            message_prefix="Restricted laboratory mutation",
+        )
+        return attrs
+
+
+class AssetAssignmentSerializer(serializers.ModelSerializer[AssetAssignment]):
+    """Read serializer for custodian assignment log rows."""
+
+    class Meta:
+        model = AssetAssignment
+        fields = (
+            "id",
+            "asset_id",
+            "assignee_membership_id",
+            "assigned_by_membership_id",
+            "assigned_at",
+            "unassigned_at",
+            "notes",
+        )
+        read_only_fields = fields
+
+
+class AssetSerializer(serializers.ModelSerializer[Asset]):
+    """Read serializer for scoped laboratory equipment assets."""
+
+    laboratory_code = serializers.SerializerMethodField()
+    laboratory_name = serializers.SerializerMethodField()
+    category_name = serializers.SerializerMethodField()
+    supplier_name = serializers.SerializerMethodField()
+    effective_is_bookable = serializers.SerializerMethodField()
+    active_assignment = serializers.SerializerMethodField()
+    qr_svg = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Asset
+        fields = (
+            "id",
+            "campus_id",
+            "department_id",
+            "laboratory_id",
+            "laboratory_code",
+            "laboratory_name",
+            "category_id",
+            "category_name",
+            "supplier_id",
+            "supplier_name",
+            "asset_code",
+            "name",
+            "manufacturer",
+            "model_number",
+            "serial_number",
+            "purchase_date",
+            "purchase_cost_paise",
+            "warranty_expiry",
+            "condition",
+            "operational_status",
+            "qr_identifier",
+            "qr_svg",
+            "is_bookable",
+            "booking_mode",
+            "effective_is_bookable",
+            "specifications",
+            "created_by_membership_id",
+            "active_assignment",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = fields
+
+    def _get_lab(self, obj: Asset) -> Laboratory | None:
+        labs_by_id: dict[uuid.UUID, Laboratory] = self.context.get("labs_by_id", {})
+        return labs_by_id.get(obj.laboratory_id)
+
+    def get_laboratory_code(self, obj: Asset) -> str:
+        lab = self._get_lab(obj)
+        return lab.code if lab else ""
+
+    def get_laboratory_name(self, obj: Asset) -> str:
+        lab = self._get_lab(obj)
+        return lab.name if lab else ""
+
+    def get_category_name(self, obj: Asset) -> str:
+        cats_by_id: dict[uuid.UUID, str] = self.context.get("categories_by_id", {})
+        return cats_by_id.get(obj.category_id, "")
+
+    def get_supplier_name(self, obj: Asset) -> str:
+        if obj.supplier_id is None:
+            return ""
+        suppliers_by_id: dict[uuid.UUID, str] = self.context.get("suppliers_by_id", {})
+        return suppliers_by_id.get(obj.supplier_id, "")
+
+    def get_effective_is_bookable(self, obj: Asset) -> bool:
+        return compute_effective_asset_bookable(
+            asset=obj, laboratory=self._get_lab(obj)
+        )
+
+    def get_active_assignment(self, obj: Asset) -> dict[str, Any] | None:
+        assignments_by_asset: dict[uuid.UUID, AssetAssignment] = self.context.get(
+            "active_assignments_by_asset", {}
+        )
+        row = assignments_by_asset.get(obj.id)
+        if row is None:
+            return None
+        return dict(AssetAssignmentSerializer(row).data)
+
+    def get_qr_svg(self, obj: Asset) -> str:
+        if not bool(self.context.get("include_qr_svg", False)):
+            return ""
+        return render_qr_svg(obj.qr_identifier)
+
+
+class AssetCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input serializer for POST /api/v1/labops/assets/."""
+
+    laboratory_id = serializers.UUIDField()
+    category_id = serializers.UUIDField()
+    supplier_id = serializers.UUIDField(required=False, allow_null=True)
+    asset_code = serializers.CharField(max_length=64)
+    name = serializers.CharField(max_length=200)
+    manufacturer = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    model_number = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    serial_number = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    purchase_date = serializers.DateField(required=False, allow_null=True)
+    purchase_cost_paise = serializers.IntegerField(
+        min_value=0, required=False, allow_null=True
+    )
+    warranty_expiry = serializers.DateField(required=False, allow_null=True)
+    condition = serializers.ChoiceField(
+        choices=AssetCondition.choices,
+        required=False,
+        default=AssetCondition.GOOD,
+    )
+    is_bookable = serializers.BooleanField(required=False, default=True)
+    booking_mode = serializers.ChoiceField(
+        choices=AssetBookingMode.choices,
+        required=False,
+        default=AssetBookingMode.FOLLOW_LAB_LOCK,
+    )
+    specifications = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_protected_fields(
+            self.initial_data,
+            forbidden=frozenset(
+                {"operational_status", "qr_identifier", "campus_id", "department_id"}
+            ),
+            message_prefix="Restricted asset creation field",
+        )
+        return attrs
+
+
+class AssetUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Optimistic-locked metadata update serializer rejecting lifecycle/QR edits."""
+
+    expected_updated_at = serializers.DateTimeField(required=True)
+    category_id = serializers.UUIDField(required=False)
+    supplier_id = serializers.UUIDField(required=False, allow_null=True)
+    asset_code = serializers.CharField(max_length=64, required=False)
+    name = serializers.CharField(max_length=200, required=False)
+    manufacturer = serializers.CharField(
+        max_length=120, required=False, allow_blank=True
+    )
+    model_number = serializers.CharField(
+        max_length=120, required=False, allow_blank=True
+    )
+    serial_number = serializers.CharField(
+        max_length=120, required=False, allow_blank=True
+    )
+    purchase_date = serializers.DateField(required=False, allow_null=True)
+    purchase_cost_paise = serializers.IntegerField(
+        min_value=0, required=False, allow_null=True
+    )
+    warranty_expiry = serializers.DateField(required=False, allow_null=True)
+    condition = serializers.ChoiceField(choices=AssetCondition.choices, required=False)
+    is_bookable = serializers.BooleanField(required=False)
+    booking_mode = serializers.ChoiceField(
+        choices=AssetBookingMode.choices, required=False
+    )
+    specifications = serializers.CharField(required=False, allow_blank=True)
+    reason = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_protected_fields(
+            self.initial_data,
+            forbidden=_PROTECTED_ASSET_PATCH_FIELDS,
+            message_prefix="Protected asset field",
+        )
+        return attrs
+
+
+class AssetTransitionStatusSerializer(serializers.Serializer[dict[str, Any]]):
+    """Operational lifecycle transition payload for non-retired asset states."""
+
+    expected_updated_at = serializers.DateTimeField(required=True)
+    to_status = serializers.ChoiceField(choices=AssetOperationalStatus.choices)
+    to_condition = serializers.ChoiceField(
+        choices=AssetCondition.choices, required=False, allow_null=True
+    )
+    reason = serializers.CharField(max_length=500)
+
+
+class AssetDecommissionSerializer(serializers.Serializer[dict[str, Any]]):
+    """Retirement payload for DECOMMISSIONED or permanent DISPOSED transition."""
+
+    expected_updated_at = serializers.DateTimeField(required=True)
+    target_status = serializers.ChoiceField(
+        choices=AssetOperationalStatus.choices,
+        default=AssetOperationalStatus.DECOMMISSIONED,
+    )
+    reason = serializers.CharField(max_length=500)
+
+
+class AssetReactivateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Reactivation payload returning DECOMMISSIONED asset into active quota pool."""
+
+    expected_updated_at = serializers.DateTimeField(required=True)
+    target_status = serializers.ChoiceField(
+        choices=AssetOperationalStatus.choices,
+        required=False,
+        default=AssetOperationalStatus.ACTIVE,
+    )
+    reason = serializers.CharField(max_length=500)
+
+
+class AssetTransferRequestSerializer(serializers.Serializer[dict[str, Any]]):
+    """Single-step atomic transfer payload across authorized laboratories."""
+
+    expected_updated_at = serializers.DateTimeField(required=True)
+    to_laboratory_id = serializers.UUIDField()
+    reason = serializers.CharField(max_length=500)
+
+
+class AssetAssignSerializer(serializers.Serializer[dict[str, Any]]):
+    """Custodian assignment payload."""
+
+    expected_updated_at = serializers.DateTimeField(required=True)
+    assignee_membership_id = serializers.UUIDField()
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AssetUnassignSerializer(serializers.Serializer[dict[str, Any]]):
+    """Custodian unassignment payload."""
+
+    expected_updated_at = serializers.DateTimeField(required=True)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class AssetRegenerateQrSerializer(serializers.Serializer[dict[str, Any]]):
+    """QR identifier rotation request payload."""
+
+    expected_updated_at = serializers.DateTimeField(required=True)
+    reason = serializers.CharField(max_length=500)
+
+
+class AssetTransferSerializer(serializers.ModelSerializer[AssetTransfer]):
+    """Read serializer for immutable AssetTransfer ledger entries."""
+
+    class Meta:
+        model = AssetTransfer
+        fields = (
+            "id",
+            "asset_id",
+            "from_laboratory_id",
+            "to_laboratory_id",
+            "transferred_by_membership_id",
+            "reason",
+            "transferred_at",
+        )
+        read_only_fields = fields
+
+
+class AssetStatusHistorySerializer(serializers.ModelSerializer[AssetStatusHistory]):
+    """Read serializer for immutable AssetStatusHistory entries."""
+
+    class Meta:
+        model = AssetStatusHistory
+        fields = (
+            "id",
+            "asset_id",
+            "from_status",
+            "to_status",
+            "from_condition",
+            "to_condition",
+            "changed_by_membership_id",
+            "reason",
+            "changed_at",
+        )
+        read_only_fields = fields
+
+
+class AssetHistorySerializer(serializers.Serializer[Any]):
+    """Chronological timeline bundle for an asset detail workbench."""
+
+    status_history = AssetStatusHistorySerializer(many=True)
+    transfers = AssetTransferSerializer(many=True)
+    assignments = AssetAssignmentSerializer(many=True)
+
+
+class AssetDocumentSerializer(serializers.Serializer[Any]):
+    """Joined AssetDocument and FileRecord metadata representation."""
+
+    id = serializers.UUIDField(read_only=True)
+    asset_id = serializers.UUIDField(read_only=True)
+    file_record_id = serializers.UUIDField(read_only=True)
+    document_type = serializers.ChoiceField(
+        choices=AssetDocumentType.choices, read_only=True
+    )
+    title = serializers.CharField(read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    original_filename = serializers.CharField(read_only=True)
+    mime_type = serializers.CharField(read_only=True)
+    size_bytes = serializers.IntegerField(read_only=True)
+    upload_status = serializers.CharField(read_only=True)
+    scan_status = serializers.CharField(read_only=True)
+
+
+class AssetDocumentUploadUrlRequestSerializer(serializers.Serializer[dict[str, Any]]):
+    """Presign upload payload scoped strictly to a target asset."""
+
+    original_filename = serializers.CharField(max_length=255)
+    mime_type = serializers.CharField(max_length=120)
+    size_bytes = serializers.IntegerField(min_value=1)
+
+
+class AssetDocumentUploadUrlResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """Presigned PUT response returned for asset uploads."""
+
+    file_record_id = serializers.UUIDField()
+    upload_url = serializers.URLField()
+    headers = serializers.DictField(child=serializers.CharField())
+    expires_in = serializers.IntegerField()
+    s3_key = serializers.CharField()
+
+
+class AssetDocumentAttachSerializer(serializers.Serializer[dict[str, Any]]):
+    """Attach a confirmed AVAILABLE FileRecord to an asset."""
+
+    file_record_id = serializers.UUIDField()
+    document_type = serializers.ChoiceField(
+        choices=AssetDocumentType.choices,
+        default=AssetDocumentType.MANUAL,
+    )
+    title = serializers.CharField(max_length=160)
+
+
+class AssetDocumentDownloadUrlResponseSerializer(
+    serializers.Serializer[dict[str, Any]]
+):
+    """Scoped short-lived download URL response."""
+
+    document_id = serializers.UUIDField()
+    file_record_id = serializers.UUIDField()
+    original_filename = serializers.CharField()
+    mime_type = serializers.CharField()
+    size_bytes = serializers.IntegerField()
+    download_url = serializers.URLField()
+    expires_in = serializers.IntegerField()
+
+
+class SupplierSummarySerializer(serializers.ModelSerializer[Supplier]):
+    """Read-only supplier selector representation for M4.3 asset forms."""
+
+    class Meta:
+        model = Supplier
+        fields = ("id", "name", "gstin", "contact_name", "email", "phone", "is_active")
+        read_only_fields = fields
+
+
+class LaboratoryMutationResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """OpenAPI wrapper combining updated laboratory and booking impact count."""
+
+    laboratory = LaboratorySerializer()
+    impacted_bookings_count = serializers.IntegerField()
+    impacted_booking_ids = serializers.ListField(child=serializers.UUIDField())
+
+
+class AssetMutationResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """OpenAPI wrapper combining mutated asset, optional history ID & impacts."""
+
+    asset = AssetSerializer()
+    history_entry_id = serializers.UUIDField(allow_null=True)
+    impacted_bookings_count = serializers.IntegerField()
+    impacted_booking_ids = serializers.ListField(child=serializers.UUIDField())
+
+
+class AssetTransferResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """OpenAPI wrapper for atomic transfer outcome."""
+
+    asset = AssetSerializer()
+    transfer = AssetTransferSerializer()
+    closed_assignment_id = serializers.UUIDField(allow_null=True)
+    impacted_bookings_count = serializers.IntegerField()
+    impacted_booking_ids = serializers.ListField(child=serializers.UUIDField())
+
+
+class AssetRegenerateQrResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """OpenAPI response returning rotated QR asset payload & inline SVG."""
+
+    asset = AssetSerializer()
+    qr_identifier = serializers.CharField()
+    qr_svg = serializers.CharField()

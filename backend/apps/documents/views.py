@@ -110,6 +110,7 @@ class DocumentUploadUrlView(GenericAPIView[Any]):
             size_bytes=int(data["size_bytes"]),
             uploaded_by_membership_id=ctx.membership.id,
             resource_id=data.get("resource_id"),
+            caller_scope=getattr(request, "labops_scope", None),
             actor_user_id=ctx.user.id,
             ip_address=extract_client_ip(request._request),
             user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:512],
@@ -196,6 +197,10 @@ class DocumentDownloadUrlView(GenericAPIView[Any]):
             file_record_id=coerce_uuid(file_id),
             caller_permissions=rbac.permissions,
             expires_in=ttl,
+            caller_scope=getattr(request, "labops_scope", None),
+            caller_membership_id=(
+                ctx.membership.id if ctx.membership is not None else None
+            ),
         )
         return Response(
             {
