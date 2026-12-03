@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
@@ -17,8 +17,10 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from apps.accounts.models import UserStatus
 from apps.core.exceptions import (
     AssetHasHistoryError,
+    LabOpsAPIError,
     PermissionDeniedDomainError,
     QuotaExceededError,
+    ResourceNotFoundDomainError,
     ServiceUnavailableDomainError,
     SubscriptionExpiredError,
     ValidationDomainError,
@@ -51,7 +53,7 @@ from apps.labops.enums import (
     BookingStatus,
     LaboratoryStatus,
 )
-from apps.labops.events import flag_impacted_bookings_and_notify
+from apps.labops.events import BookingImpactSummary, flag_impacted_bookings_and_notify
 from apps.labops.exceptions import (
     ConcurrentModificationError,
     DuplicateResourceError,
@@ -74,6 +76,7 @@ from apps.labops.selectors import (
     get_laboratory_type,
     list_active_suppliers,
     list_asset_categories,
+    list_assets,
     list_laboratories,
     list_laboratory_types,
     list_scoped_asset_documents,
@@ -2230,3 +2233,2244 @@ def test_booking_impact_outbox_consumer_persists_expected_notification() -> None
             categorize_event_type(create_kw["event_type"])
             == NotificationCategory.BOOKINGS
         )
+
+
+def test_selectors_filtering_and_not_found_units() -> None:
+    """Exercise LabOps read selectors, filters, scope handling & 404 paths."""
+
+    class _RecordingQS:
+        def __init__(self, items: list[Any]) -> None:
+            self.items = list(items)
+            self.filter_calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+        def order_by(self, *args: Any) -> _RecordingQS:
+            del args
+            return self
+
+        def filter(self, *args: Any, **kwargs: Any) -> _RecordingQS:
+            self.filter_calls.append((args, kwargs))
+            return self
+
+        def none(self) -> _RecordingQS:
+            self.items = []
+            return self
+
+        def first(self) -> Any:
+            return None
+
+        def __iter__(self) -> Iterator[Any]:
+            return iter(self.items)
+
+    tid = generate_uuid7()
+    cid = generate_uuid7()
+    did = generate_uuid7()
+    ltid = generate_uuid7()
+    cat_id = generate_uuid7()
+    parent_id = generate_uuid7()
+    lab_id = generate_uuid7()
+    dscope = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(did)])
+
+    lt = LaboratoryType(id=ltid, tenant_id=tid, code="OPT", name="Optics")
+    cat = AssetCategory(id=cat_id, tenant_id=tid, code="MIC", name="Microscopes")
+    lab = Laboratory(
+        id=lab_id,
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        laboratory_type_id=ltid,
+        code="LAB-1",
+        name="Optics Lab",
+        status=LaboratoryStatus.ACTIVE,
+        is_bookable=True,
+    )
+    asset = Asset(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        laboratory_id=lab_id,
+        category_id=cat_id,
+        asset_code="AST-99",
+        name="FTIR Unit",
+        condition=AssetCondition.GOOD,
+        operational_status=AssetOperationalStatus.ACTIVE,
+        qr_identifier="LABOPS-QR-99",
+    )
+    supplier = SimpleNamespace(id=generate_uuid7(), name="Zeiss India", is_active=True)
+
+    with (
+        _tenant_ctx(tid),
+        patch("apps.labops.selectors.LaboratoryType.objects") as m_lt,
+        patch("apps.labops.selectors.AssetCategory.objects") as m_cat,
+        patch("apps.labops.selectors.Laboratory.objects") as m_lab,
+        patch("apps.labops.selectors.Asset.objects") as m_ast,
+        patch("apps.labops.selectors.Supplier.objects") as m_sup,
+    ):
+        # LaboratoryType filters & 404
+        lt_qs = _RecordingQS([lt])
+        m_lt.for_tenant.return_value = lt_qs
+        assert list(
+            list_laboratory_types(tenant_id=tid, is_active=True, search=" opt ")
+        ) == [lt]
+        assert any(kw == {"is_active": True} for _, kw in lt_qs.filter_calls)
+        assert any(len(args) == 1 for args, _ in lt_qs.filter_calls)
+        with pytest.raises(ResourceNotFoundDomainError):
+            get_laboratory_type(tenant_id=tid, type_id=ltid)
+
+        # AssetCategory filters & 404
+        cat_qs = _RecordingQS([cat])
+        m_cat.for_tenant.return_value = cat_qs
+        assert list(
+            list_asset_categories(
+                tenant_id=tid,
+                parent_id=parent_id,
+                is_active=True,
+                requires_calibration=True,
+                search="mic",
+            )
+        ) == [cat]
+        cat_kwargs = [kw for _, kw in cat_qs.filter_calls]
+        assert {"parent_id": parent_id} in cat_kwargs
+        assert {"is_active": True} in cat_kwargs
+        assert {"requires_calibration": True} in cat_kwargs
+        with pytest.raises(ResourceNotFoundDomainError):
+            get_asset_category(tenant_id=tid, category_id=cat_id)
+
+        # Laboratory list: scope=None + all filters
+        lab_qs = _RecordingQS([lab])
+        m_lab.for_tenant.return_value = lab_qs
+        assert list(
+            list_laboratories(
+                tenant_id=tid,
+                scope=None,
+                campus_id=cid,
+                department_id=did,
+                status_value=LaboratoryStatus.ACTIVE,
+                laboratory_type_id=ltid,
+                is_bookable=True,
+                search="LAB-1",
+            )
+        ) == [lab]
+        lab_kwargs = [kw for _, kw in lab_qs.filter_calls]
+        assert {"campus_id": cid} in lab_kwargs
+        assert {"department_id": did} in lab_kwargs
+        assert {"status": LaboratoryStatus.ACTIVE} in lab_kwargs
+        assert {"laboratory_type_id": ltid} in lab_kwargs
+        assert {"is_bookable": True} in lab_kwargs
+
+        # Asset list: unfiltered scope=None, then scoped + all filters, and 404
+        ast_unfiltered_qs = _RecordingQS([asset])
+        m_ast.for_tenant.return_value = ast_unfiltered_qs
+        assert list(list_assets(tenant_id=tid, scope=None)) == [asset]
+        assert ast_unfiltered_qs.filter_calls == []
+
+        ast_filtered_qs = _RecordingQS([asset])
+        m_ast.for_tenant.return_value = ast_filtered_qs
+        assert list(
+            list_assets(
+                tenant_id=tid,
+                scope=dscope,
+                campus_id=cid,
+                department_id=did,
+                laboratory_id=lab_id,
+                category_id=cat_id,
+                operational_status=AssetOperationalStatus.ACTIVE,
+                condition=AssetCondition.GOOD,
+                is_bookable=False,
+                search="FTIR",
+            )
+        ) == [asset]
+        ast_kwargs = [kw for _, kw in ast_filtered_qs.filter_calls]
+        assert {"department_id__in": (str(did),)} in ast_kwargs
+        assert {"campus_id": cid} in ast_kwargs
+        assert {"department_id": did} in ast_kwargs
+        assert {"laboratory_id": lab_id} in ast_kwargs
+        assert {"category_id": cat_id} in ast_kwargs
+        assert {"operational_status": AssetOperationalStatus.ACTIVE} in ast_kwargs
+        assert {"condition": AssetCondition.GOOD} in ast_kwargs
+        assert {"is_bookable": False} in ast_kwargs
+
+        with pytest.raises(ResourceNotFoundDomainError):
+            get_asset_for_scope(tenant_id=tid, asset_id=asset.id, scope=dscope)
+
+        # Active supplier search filter
+        sup_qs = _RecordingQS([supplier])
+        m_sup.for_tenant.return_value = sup_qs
+        assert list(list_active_suppliers(tenant_id=tid, search="zeiss")) == [supplier]
+        assert ((), {"is_active": True}) in sup_qs.filter_calls
+        assert ((), {"name__icontains": "zeiss"}) in sup_qs.filter_calls
+
+
+def test_asset_update_metadata_clears_bookability_and_lifecycle_guards_units() -> None:
+    """Exercise asset validation, full metadata/clear updates & lifecycle guards."""
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    cid = generate_uuid7()
+    did = generate_uuid7()
+    other_did = generate_uuid7()
+    lab_id = generate_uuid7()
+    cat_id = generate_uuid7()
+    cat2_id = generate_uuid7()
+    sup_id = generate_uuid7()
+    ts = timezone.now()
+    tscope = _scope(ScopeLevel.TENANT, member_id=mid)
+    dscope = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(did)], member_id=mid)
+
+    active_lab = Laboratory(
+        id=lab_id,
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        laboratory_type_id=generate_uuid7(),
+        code="L1",
+        name="Main Lab",
+        status=LaboratoryStatus.ACTIVE,
+    )
+    other_dept_lab = Laboratory(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=other_did,
+        laboratory_type_id=generate_uuid7(),
+        code="L-EXT",
+        name="External Dept Lab",
+        status=LaboratoryStatus.ACTIVE,
+    )
+    inactive_lab = Laboratory(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        laboratory_type_id=generate_uuid7(),
+        code="L-INACT",
+        name="Closed Lab",
+        status=LaboratoryStatus.INACTIVE,
+    )
+    active_cat = AssetCategory(
+        id=cat_id, tenant_id=tid, code="C1", name="Cat 1", is_active=True
+    )
+    inactive_cat = AssetCategory(
+        id=cat2_id, tenant_id=tid, code="C2", name="Cat 2", is_active=False
+    )
+
+    asset = Asset(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        laboratory_id=lab_id,
+        category_id=cat_id,
+        supplier_id=None,
+        asset_code="AST-01",
+        name="Initial Instrument",
+        manufacturer="",
+        model_number="",
+        serial_number="",
+        purchase_date=None,
+        purchase_cost_paise=None,
+        warranty_expiry=None,
+        condition=AssetCondition.GOOD,
+        operational_status=AssetOperationalStatus.ACTIVE,
+        qr_identifier="LABOPS-QR-INIT",
+        is_bookable=True,
+        booking_mode=AssetBookingMode.FOLLOW_LAB_LOCK,
+        specifications="Old spec",
+    )
+    asset.updated_at = ts
+
+    with _tenant_ctx(tid):
+        # 1. register_asset input, lab, category, supplier & duplicate validations
+        for bad_kw in (
+            {"asset_code": "   ", "name": "Valid"},
+            {"asset_code": "OK", "name": ""},
+            {"asset_code": "OK", "name": "Valid", "condition": "BROKEN"},
+            {"asset_code": "OK", "name": "Valid", "booking_mode": "FREE_FOR_ALL"},
+            {"asset_code": "OK", "name": "Valid", "purchase_cost_paise": -1},
+        ):
+            with pytest.raises(ValidationDomainError):
+                register_asset(
+                    tenant_id=tid,
+                    laboratory_id=lab_id,
+                    category_id=cat_id,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                    **bad_kw,  # type: ignore[arg-type]
+                )
+
+        with patch("apps.labops.services.assets.Laboratory.objects") as m_lab:
+            m_lab.for_tenant.return_value.filter.return_value.first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                register_asset(
+                    tenant_id=tid,
+                    laboratory_id=lab_id,
+                    category_id=cat_id,
+                    asset_code="AST-X",
+                    name="Scope",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            lab_flt = m_lab.for_tenant.return_value.filter.return_value
+            lab_flt.first.return_value = other_dept_lab
+            with pytest.raises(PermissionDeniedDomainError):
+                register_asset(
+                    tenant_id=tid,
+                    laboratory_id=other_dept_lab.id,
+                    category_id=cat_id,
+                    asset_code="AST-X",
+                    name="Scope",
+                    scope=dscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            lab_flt.first.return_value = inactive_lab
+            with pytest.raises(ValidationDomainError):
+                register_asset(
+                    tenant_id=tid,
+                    laboratory_id=inactive_lab.id,
+                    category_id=cat_id,
+                    asset_code="AST-X",
+                    name="Scope",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+        with (
+            patch("apps.labops.services.assets.Laboratory.objects") as m_lab,
+            patch("apps.labops.services.assets.AssetCategory.objects") as m_cat,
+            patch("apps.labops.services.assets.Supplier.objects") as m_sup,
+            patch("apps.labops.services.assets.transaction.atomic", _noop_tx),
+            patch("apps.labops.services.assets.assert_labops_quota"),
+            patch("apps.labops.services.assets.Asset.objects") as m_ast,
+        ):
+            m_lab.for_tenant.return_value.filter.return_value.first.return_value = (
+                active_lab
+            )
+            cat_flt = m_cat.for_tenant.return_value.filter.return_value
+            cat_flt.first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                register_asset(
+                    tenant_id=tid,
+                    laboratory_id=lab_id,
+                    category_id=cat_id,
+                    asset_code="AST-X",
+                    name="Scope",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            cat_flt.first.return_value = inactive_cat
+            with pytest.raises(ValidationDomainError):
+                register_asset(
+                    tenant_id=tid,
+                    laboratory_id=lab_id,
+                    category_id=cat2_id,
+                    asset_code="AST-X",
+                    name="Scope",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            cat_flt.first.return_value = active_cat
+            m_sup.for_tenant.return_value.filter.return_value.exists.return_value = (
+                False
+            )
+            with pytest.raises(ResourceNotFoundDomainError):
+                register_asset(
+                    tenant_id=tid,
+                    laboratory_id=lab_id,
+                    category_id=cat_id,
+                    supplier_id=sup_id,
+                    asset_code="AST-X",
+                    name="Scope",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
+            ast_lock.filter.return_value.exists.return_value = True
+            with pytest.raises(DuplicateResourceError):
+                register_asset(
+                    tenant_id=tid,
+                    laboratory_id=lab_id,
+                    category_id=cat_id,
+                    asset_code="AST-01",
+                    name="Duplicate",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+        # 2. update_asset: validations, 404/403, all metadata/clears & bookability
+        for bad_upd in (
+            {"condition": "INVALID"},
+            {"booking_mode": "INVALID"},
+            {"purchase_cost_paise": -10},
+        ):
+            with pytest.raises(ValidationDomainError):
+                update_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                    **bad_upd,  # type: ignore[arg-type]
+                )
+
+        with (
+            patch("apps.labops.services.assets.transaction.atomic", _noop_tx),
+            patch("apps.labops.services.assets.Asset.objects") as m_ast,
+        ):
+            ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
+            ast_lock.filter.return_value.first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                update_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            ast_lock.filter.return_value.first.return_value = asset
+            with pytest.raises(PermissionDeniedDomainError):
+                update_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    expected_updated_at=ts,
+                    scope=_scope(ScopeLevel.DEPARTMENT, dept_ids=[str(other_did)]),
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+        with (
+            patch("apps.labops.services.assets.transaction.atomic", _noop_tx),
+            patch("apps.labops.services.assets.Asset.objects") as m_ast,
+            patch("apps.labops.services.assets.AssetCategory.objects") as m_cat,
+            patch("apps.labops.services.assets.Supplier.objects") as m_sup,
+            patch("apps.labops.services.assets.AssetStatusHistory.objects") as m_ash,
+            patch(
+                "apps.labops.services.assets.flag_impacted_bookings_and_notify"
+            ) as m_blk,
+            patch("apps.labops.services.assets.AuditService.log_tenant_event") as m_aud,
+            patch("apps.labops.services.assets.OutboxService.publish"),
+        ):
+            ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
+            ast_lock.filter.return_value.first.return_value = asset
+            m_ast.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
+                False
+            )
+            m_cat.for_tenant.return_value.filter.return_value.first.return_value = (
+                AssetCategory(
+                    id=cat2_id, tenant_id=tid, code="C2", name="Cat 2", is_active=True
+                )
+            )
+            m_sup.for_tenant.return_value.filter.return_value.exists.return_value = True
+            bkg_id = generate_uuid7()
+            m_blk.return_value = BookingImpactSummary(1, (bkg_id,), (mid,))
+
+            # Pass A: populate all metadata + disable bookability (no condition change)
+            with patch.object(asset, "full_clean"), patch.object(asset, "save"):
+                res_a = update_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    expected_updated_at=ts,
+                    category_id=cat2_id,
+                    supplier_id=sup_id,
+                    asset_code="ast-new",
+                    name="NMR 500",
+                    manufacturer="Bruker",
+                    model_number="Avance",
+                    serial_number="SN-42",
+                    purchase_date=date(2025, 1, 10),
+                    purchase_cost_paise=250000,
+                    warranty_expiry=date(2028, 1, 10),
+                    condition=None,
+                    is_bookable=False,
+                    booking_mode=AssetBookingMode.EXCLUSIVE_INDEPENDENT,
+                    specifications="500 MHz",
+                    reason="",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            assert res_a.history_entry_id is None
+            m_ash.create.assert_not_called()
+            assert res_a.booking_impact.impacted_count == 1
+            m_blk.assert_called_once()
+            assert "reason" not in m_aud.call_args.kwargs["changes"]
+            assert asset.asset_code == "AST-NEW"
+            assert asset.booking_mode == AssetBookingMode.EXCLUSIVE_INDEPENDENT
+
+            # Pass B: clear_* when fields are set + pass unchanged strings
+            m_blk.reset_mock()
+            with patch.object(asset, "full_clean"), patch.object(asset, "save"):
+                update_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    expected_updated_at=ts,
+                    clear_supplier=True,
+                    asset_code="AST-NEW",
+                    name="NMR 500",
+                    manufacturer="Bruker",
+                    clear_purchase_date=True,
+                    clear_purchase_cost=True,
+                    clear_warranty_expiry=True,
+                    condition=AssetCondition.GOOD,
+                    is_bookable=False,
+                    booking_mode=AssetBookingMode.EXCLUSIVE_INDEPENDENT,
+                    specifications="500 MHz",
+                    reason="Cleared procurement fields",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            m_blk.assert_not_called()
+            assert asset.supplier_id is None
+            assert asset.purchase_date is None
+            assert asset.purchase_cost_paise is None
+            assert asset.warranty_expiry is None
+
+            # Pass C: clear_* when already None + code/name update errors
+            with patch.object(asset, "full_clean"), patch.object(asset, "save"):
+                update_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    expected_updated_at=ts,
+                    clear_supplier=True,
+                    clear_purchase_date=True,
+                    clear_purchase_cost=True,
+                    clear_warranty_expiry=True,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(ValidationDomainError):
+                update_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    expected_updated_at=ts,
+                    asset_code="   ",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            m_ast.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
+                True
+            )
+            with pytest.raises(DuplicateResourceError):
+                update_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    expected_updated_at=ts,
+                    asset_code="AST-TAKEN",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(ValidationDomainError):
+                update_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    expected_updated_at=ts,
+                    name=" ",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+        # 3. Draft delete, transition, decommission, reactivate & QR guards
+        other_scope = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(other_did)])
+        decomm_asset = Asset(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            campus_id=cid,
+            department_id=did,
+            laboratory_id=lab_id,
+            category_id=cat_id,
+            asset_code="AST-DEC",
+            name="Retired Bench",
+            condition=AssetCondition.GOOD,
+            operational_status=AssetOperationalStatus.DECOMMISSIONED,
+            qr_identifier="LABOPS-QR-DEC",
+        )
+        decomm_asset.updated_at = ts
+        disp_asset = Asset(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            campus_id=cid,
+            department_id=did,
+            laboratory_id=lab_id,
+            category_id=cat_id,
+            asset_code="AST-DISP2",
+            name="Disposed Bench",
+            operational_status=AssetOperationalStatus.DISPOSED,
+            qr_identifier="LABOPS-QR-D2",
+        )
+        disp_asset.updated_at = ts
+
+        with pytest.raises(ValidationDomainError):
+            transition_asset_status(
+                tenant_id=tid,
+                asset_id=asset.id,
+                to_status=AssetOperationalStatus.UNDER_MAINTENANCE,
+                reason=" ",
+                expected_updated_at=ts,
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+        with pytest.raises(ValidationDomainError):
+            transition_asset_status(
+                tenant_id=tid,
+                asset_id=asset.id,
+                to_status="UNKNOWN_STATUS",
+                reason="Test",
+                expected_updated_at=ts,
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+        with pytest.raises(ValidationDomainError):
+            transition_asset_status(
+                tenant_id=tid,
+                asset_id=asset.id,
+                to_status=AssetOperationalStatus.INACTIVE,
+                to_condition="BROKEN",
+                reason="Test",
+                expected_updated_at=ts,
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+        with pytest.raises(ValidationDomainError):
+            decommission_asset(
+                tenant_id=tid,
+                asset_id=asset.id,
+                target_status=AssetOperationalStatus.DECOMMISSIONED,
+                reason="",
+                expected_updated_at=ts,
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+        with pytest.raises(ValidationDomainError):
+            decommission_asset(
+                tenant_id=tid,
+                asset_id=asset.id,
+                target_status=AssetOperationalStatus.ACTIVE,
+                reason="Invalid target",
+                expected_updated_at=ts,
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+        with pytest.raises(ValidationDomainError):
+            reactivate_asset(
+                tenant_id=tid,
+                asset_id=asset.id,
+                reason="",
+                expected_updated_at=ts,
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+        with pytest.raises(ValidationDomainError):
+            reactivate_asset(
+                tenant_id=tid,
+                asset_id=asset.id,
+                target_status=AssetOperationalStatus.DISPOSED,
+                reason="Invalid",
+                expected_updated_at=ts,
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+        with pytest.raises(ValidationDomainError):
+            regenerate_asset_qr(
+                tenant_id=tid,
+                asset_id=asset.id,
+                reason=" ",
+                expected_updated_at=ts,
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        with (
+            patch("apps.labops.services.assets.transaction.atomic", _noop_tx),
+            patch("apps.labops.services.assets.Asset.objects") as m_ast,
+        ):
+            ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
+            ast_lock.filter.return_value.first.return_value = None
+            m_ast.for_tenant.return_value.filter.return_value.first.return_value = None
+
+            with pytest.raises(ResourceNotFoundDomainError):
+                delete_draft_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(ResourceNotFoundDomainError):
+                transition_asset_status(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    to_status=AssetOperationalStatus.INACTIVE,
+                    reason="Missing",
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(ResourceNotFoundDomainError):
+                decommission_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    target_status=AssetOperationalStatus.DECOMMISSIONED,
+                    reason="Missing",
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(ResourceNotFoundDomainError):
+                reactivate_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    reason="Missing",
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(ResourceNotFoundDomainError):
+                regenerate_asset_qr(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    reason="Missing",
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            ast_lock.filter.return_value.first.return_value = asset
+            m_ast.for_tenant.return_value.filter.return_value.first.return_value = asset
+            with pytest.raises(PermissionDeniedDomainError):
+                delete_draft_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    expected_updated_at=ts,
+                    scope=other_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(PermissionDeniedDomainError):
+                transition_asset_status(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    to_status=AssetOperationalStatus.INACTIVE,
+                    reason="Scope",
+                    expected_updated_at=ts,
+                    scope=other_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(PermissionDeniedDomainError):
+                decommission_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    target_status=AssetOperationalStatus.DECOMMISSIONED,
+                    reason="Scope",
+                    expected_updated_at=ts,
+                    scope=other_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(PermissionDeniedDomainError):
+                reactivate_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    reason="Scope",
+                    expected_updated_at=ts,
+                    scope=other_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(PermissionDeniedDomainError):
+                regenerate_asset_qr(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    reason="Scope",
+                    expected_updated_at=ts,
+                    scope=other_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            # Invalid transitions: no-op, ACTIVE on reactivate, DECOMMISSIONED, DISPOSED
+            with pytest.raises(InvalidStateTransitionError, match="already"):
+                transition_asset_status(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    to_status=AssetOperationalStatus.ACTIVE,
+                    to_condition=AssetCondition.GOOD,
+                    reason="No-op",
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(
+                InvalidStateTransitionError, match="Only DECOMMISSIONED"
+            ):
+                reactivate_asset(
+                    tenant_id=tid,
+                    asset_id=asset.id,
+                    reason="Already active",
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            ast_lock.filter.return_value.first.return_value = decomm_asset
+            with pytest.raises(InvalidStateTransitionError, match="reactivate"):
+                transition_asset_status(
+                    tenant_id=tid,
+                    asset_id=decomm_asset.id,
+                    to_status=AssetOperationalStatus.ACTIVE,
+                    reason="Must reactivate",
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(InvalidStateTransitionError, match="already in status"):
+                decommission_asset(
+                    tenant_id=tid,
+                    asset_id=decomm_asset.id,
+                    target_status=AssetOperationalStatus.DECOMMISSIONED,
+                    reason="Already retired",
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            ast_lock.filter.return_value.first.return_value = disp_asset
+            with pytest.raises(InvalidStateTransitionError, match="terminal"):
+                decommission_asset(
+                    tenant_id=tid,
+                    asset_id=disp_asset.id,
+                    target_status=AssetOperationalStatus.DECOMMISSIONED,
+                    reason="Terminal",
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+
+def test_laboratory_incharge_hierarchy_and_update_fields_units() -> None:
+    """Exercise laboratory hierarchy, in-charge validation & metadata/lock updates."""
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    incharge_id = generate_uuid7()
+    cid = generate_uuid7()
+    did = generate_uuid7()
+    other_did = generate_uuid7()
+    ltid = generate_uuid7()
+    lt2_id = generate_uuid7()
+    ts = timezone.now()
+    tscope = _scope(ScopeLevel.TENANT, member_id=mid)
+    dscope = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(did)], member_id=mid)
+
+    with _tenant_ctx(tid):
+        # 1. Input & hierarchy validations on create_laboratory
+        for bad_kw in (
+            {"code": " ", "name": "Valid"},
+            {"code": "LAB-1", "name": ""},
+            {"code": "LAB-1", "name": "Valid", "status_value": "RETIRED"},
+            {"code": "LAB-1", "name": "Valid", "capacity": -5},
+        ):
+            with pytest.raises(ValidationDomainError):
+                create_laboratory(
+                    tenant_id=tid,
+                    campus_id=cid,
+                    department_id=did,
+                    laboratory_type_id=ltid,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                    **bad_kw,  # type: ignore[arg-type]
+                )
+
+        with (
+            patch("apps.labops.services.laboratories.Campus.objects") as m_c,
+            patch("apps.labops.services.laboratories.Department.objects") as m_d,
+            patch("apps.labops.services.laboratories.LaboratoryType.objects") as m_lt,
+            patch("apps.labops.services.laboratories.Membership.objects") as m_mem,
+            patch("apps.labops.services.laboratories.transaction.atomic", _noop_tx),
+            patch("apps.labops.services.laboratories.assert_labops_quota"),
+            patch("apps.labops.services.laboratories.Laboratory.objects") as m_lab,
+            patch("apps.labops.services.laboratories.AuditService.log_tenant_event"),
+            patch("apps.labops.services.laboratories.OutboxService.publish"),
+        ):
+            c_first = m_c.filter.return_value.only.return_value.first
+            d_first = m_d.filter.return_value.only.return_value.first
+            lt_first = (
+                m_lt.for_tenant.return_value.filter.return_value.only.return_value.first
+            )
+            mem_first = m_mem.filter.return_value.only.return_value.first
+
+            c_first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                create_laboratory(
+                    tenant_id=tid,
+                    campus_id=cid,
+                    department_id=did,
+                    laboratory_type_id=ltid,
+                    code="L1",
+                    name="Lab",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            c_first.return_value = SimpleNamespace(
+                id=cid, status=OrgUnitStatus.INACTIVE
+            )
+            with pytest.raises(ValidationDomainError, match="campus"):
+                create_laboratory(
+                    tenant_id=tid,
+                    campus_id=cid,
+                    department_id=did,
+                    laboratory_type_id=ltid,
+                    code="L1",
+                    name="Lab",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            c_first.return_value = SimpleNamespace(id=cid, status=OrgUnitStatus.ACTIVE)
+
+            d_first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                create_laboratory(
+                    tenant_id=tid,
+                    campus_id=cid,
+                    department_id=did,
+                    laboratory_type_id=ltid,
+                    code="L1",
+                    name="Lab",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            d_first.return_value = SimpleNamespace(
+                id=did, status=OrgUnitStatus.INACTIVE
+            )
+            with pytest.raises(ValidationDomainError, match="department"):
+                create_laboratory(
+                    tenant_id=tid,
+                    campus_id=cid,
+                    department_id=did,
+                    laboratory_type_id=ltid,
+                    code="L1",
+                    name="Lab",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            d_first.return_value = SimpleNamespace(id=did, status=OrgUnitStatus.ACTIVE)
+
+            lt_first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                create_laboratory(
+                    tenant_id=tid,
+                    campus_id=cid,
+                    department_id=did,
+                    laboratory_type_id=ltid,
+                    code="L1",
+                    name="Lab",
+                    scope=dscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            lt_first.return_value = SimpleNamespace(id=ltid, is_active=False)
+            with pytest.raises(ValidationDomainError, match="laboratory type"):
+                create_laboratory(
+                    tenant_id=tid,
+                    campus_id=cid,
+                    department_id=did,
+                    laboratory_type_id=ltid,
+                    code="L1",
+                    name="Lab",
+                    scope=dscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            lt_first.return_value = SimpleNamespace(id=ltid, is_active=True)
+
+            # In-charge validation: inactive/missing -> 400; out-of-scope -> 403
+            mem_first.return_value = None
+            with pytest.raises(ValidationDomainError, match="in-charge"):
+                create_laboratory(
+                    tenant_id=tid,
+                    campus_id=cid,
+                    department_id=did,
+                    laboratory_type_id=ltid,
+                    code="L1",
+                    name="Lab",
+                    incharge_membership_id=incharge_id,
+                    scope=dscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            mem_first.return_value = SimpleNamespace(
+                id=incharge_id, primary_campus_id=cid, primary_department_id=other_did
+            )
+            with pytest.raises(PermissionDeniedDomainError, match="in-charge"):
+                create_laboratory(
+                    tenant_id=tid,
+                    campus_id=cid,
+                    department_id=did,
+                    laboratory_type_id=ltid,
+                    code="L1",
+                    name="Lab",
+                    incharge_membership_id=incharge_id,
+                    scope=dscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            # Duplicate campus+code -> 409, valid incharge -> 201
+            mem_first.return_value = SimpleNamespace(
+                id=incharge_id, primary_campus_id=cid, primary_department_id=did
+            )
+            lab_lock = m_lab.for_tenant.return_value.select_for_update.return_value
+            lab_lock.filter.return_value.exists.return_value = True
+            with pytest.raises(DuplicateResourceError):
+                create_laboratory(
+                    tenant_id=tid,
+                    campus_id=cid,
+                    department_id=did,
+                    laboratory_type_id=ltid,
+                    code="L1",
+                    name="Lab",
+                    incharge_membership_id=incharge_id,
+                    scope=dscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            lab_lock.filter.return_value.exists.return_value = False
+            created_lab = Laboratory(
+                id=generate_uuid7(),
+                tenant_id=tid,
+                campus_id=cid,
+                department_id=did,
+                laboratory_type_id=ltid,
+                code="L1",
+                name="Lab",
+                incharge_membership_id=incharge_id,
+                status=LaboratoryStatus.ACTIVE,
+            )
+            m_lab.create.return_value = created_lab
+            assert (
+                create_laboratory(
+                    tenant_id=tid,
+                    campus_id=cid,
+                    department_id=did,
+                    laboratory_type_id=ltid,
+                    code="L1",
+                    name="Lab",
+                    incharge_membership_id=incharge_id,
+                    scope=dscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                ).incharge_membership_id
+                == incharge_id
+            )
+
+        # 2. update_laboratory guards & full field mutations
+        lab = Laboratory(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            campus_id=cid,
+            department_id=did,
+            laboratory_type_id=ltid,
+            code="L-OLD",
+            name="Old Lab",
+            room_number="101",
+            capacity=10,
+            incharge_membership_id=incharge_id,
+            is_bookable=True,
+            lock_contained_assets=True,
+            status=LaboratoryStatus.ACTIVE,
+        )
+        lab.updated_at = ts
+
+        with pytest.raises(ValidationDomainError):
+            update_laboratory(
+                tenant_id=tid,
+                laboratory_id=lab.id,
+                expected_updated_at=ts,
+                status_value="INVALID",
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+        with pytest.raises(ValidationDomainError):
+            update_laboratory(
+                tenant_id=tid,
+                laboratory_id=lab.id,
+                expected_updated_at=ts,
+                capacity=-1,
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        with (
+            patch("apps.labops.services.laboratories.transaction.atomic", _noop_tx),
+            patch("apps.labops.services.laboratories.Laboratory.objects") as m_lab,
+            patch("apps.labops.services.laboratories.LaboratoryType.objects") as m_lt,
+            patch("apps.labops.services.laboratories.Membership.objects") as m_mem,
+            patch("apps.labops.services.laboratories.Asset.objects") as m_ast,
+            patch(
+                "apps.labops.services.laboratories.flag_impacted_bookings_and_notify"
+            ) as m_blk,
+            patch(
+                "apps.labops.services.laboratories.AuditService.log_tenant_event"
+            ) as m_aud,
+            patch("apps.labops.services.laboratories.OutboxService.publish"),
+        ):
+            lab_lock = m_lab.for_tenant.return_value.select_for_update.return_value
+            lab_lock.filter.return_value.first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                update_laboratory(
+                    tenant_id=tid,
+                    laboratory_id=lab.id,
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            lab_lock.filter.return_value.first.return_value = lab
+            with pytest.raises(PermissionDeniedDomainError):
+                update_laboratory(
+                    tenant_id=tid,
+                    laboratory_id=lab.id,
+                    expected_updated_at=ts,
+                    scope=_scope(ScopeLevel.DEPARTMENT, dept_ids=[str(other_did)]),
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            lt_first = (
+                m_lt.for_tenant.return_value.filter.return_value.only.return_value.first
+            )
+            lt_first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                update_laboratory(
+                    tenant_id=tid,
+                    laboratory_id=lab.id,
+                    expected_updated_at=ts,
+                    laboratory_type_id=lt2_id,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            lt_first.return_value = SimpleNamespace(id=lt2_id, is_active=False)
+            with pytest.raises(ValidationDomainError):
+                update_laboratory(
+                    tenant_id=tid,
+                    laboratory_id=lab.id,
+                    expected_updated_at=ts,
+                    laboratory_type_id=lt2_id,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            lt_first.return_value = SimpleNamespace(id=lt2_id, is_active=True)
+
+            with pytest.raises(ValidationDomainError):
+                update_laboratory(
+                    tenant_id=tid,
+                    laboratory_id=lab.id,
+                    expected_updated_at=ts,
+                    code=" ",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            m_lab.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
+                True
+            )
+            with pytest.raises(DuplicateResourceError):
+                update_laboratory(
+                    tenant_id=tid,
+                    laboratory_id=lab.id,
+                    expected_updated_at=ts,
+                    code="L-DUP",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            m_lab.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
+                False
+            )
+            with pytest.raises(ValidationDomainError):
+                update_laboratory(
+                    tenant_id=tid,
+                    laboratory_id=lab.id,
+                    expected_updated_at=ts,
+                    name="",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            # Update fields, clear_incharge, bookability & lock_contained_assets
+            m_blk.return_value = BookingImpactSummary(1, (generate_uuid7(),), (mid,))
+            with patch.object(lab, "full_clean"), patch.object(lab, "save"):
+                res_upd = update_laboratory(
+                    tenant_id=tid,
+                    laboratory_id=lab.id,
+                    expected_updated_at=ts,
+                    laboratory_type_id=lt2_id,
+                    code="L-NEW",
+                    name="Photonics Annex",
+                    room_number="202B",
+                    capacity=24,
+                    clear_incharge=True,
+                    is_bookable=False,
+                    lock_contained_assets=False,
+                    status_value=LaboratoryStatus.ACTIVE,
+                    reason="Reassigned annex bench",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            assert res_upd.laboratory.code == "L-NEW"
+            assert res_upd.laboratory.incharge_membership_id is None
+            assert res_upd.booking_impact.impacted_count == 1
+            m_ast.for_tenant.assert_not_called()
+            m_blk.assert_called_once()
+            assert m_blk.call_args.kwargs["impact_reason"] == "LABORATORY_LOCKED"
+            assert m_aud.call_args.kwargs["action"] == "labops.laboratory_updated"
+            assert (
+                m_aud.call_args.kwargs["changes"]["reason"] == "Reassigned annex bench"
+            )
+
+            # Second update: assign new in-charge + unchanged field branches
+            new_incharge = generate_uuid7()
+            m_mem.filter.return_value.only.return_value.first.return_value = (
+                SimpleNamespace(
+                    id=new_incharge, primary_campus_id=cid, primary_department_id=did
+                )
+            )
+            with patch.object(lab, "full_clean"), patch.object(lab, "save"):
+                update_laboratory(
+                    tenant_id=tid,
+                    laboratory_id=lab.id,
+                    expected_updated_at=ts,
+                    code="L-NEW",
+                    name="Photonics Annex",
+                    room_number="202B",
+                    capacity=24,
+                    incharge_membership_id=new_incharge,
+                    is_bookable=False,
+                    lock_contained_assets=False,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+                assert lab.incharge_membership_id == new_incharge
+
+                # Clear when already None after resetting incharge_membership_id
+                lab.incharge_membership_id = None
+                update_laboratory(
+                    tenant_id=tid,
+                    laboratory_id=lab.id,
+                    expected_updated_at=ts,
+                    clear_incharge=True,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+
+def test_taxonomy_update_delete_and_validation_units() -> None:
+    """Exercise taxonomy validation, updates, reparenting & delete checks."""
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    tscope = _scope(ScopeLevel.TENANT, member_id=mid)
+
+    with _tenant_ctx(tid):
+        # 1. Code & name normalization bounds
+        with pytest.raises(ValidationDomainError):
+            create_laboratory_type(
+                tenant_id=tid,
+                code=" ",
+                name="Valid",
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+        with pytest.raises(ValidationDomainError):
+            create_asset_category(
+                tenant_id=tid,
+                code="CAT",
+                name=" ",
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        lt = LaboratoryType(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            code="OPT",
+            name="Optics",
+            description="Initial",
+            is_active=True,
+        )
+        root_id = generate_uuid7()
+        root_cat = AssetCategory(
+            id=root_id, tenant_id=tid, parent_id=None, code="ROOT", name="Instruments"
+        )
+        cat = AssetCategory(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            parent_id=None,
+            code="MIC",
+            name="Microscopes",
+            requires_calibration=False,
+            is_active=True,
+        )
+
+        # 2. update_laboratory_type & delete_laboratory_type
+        with (
+            patch("apps.labops.services.taxonomy.transaction.atomic", _noop_tx),
+            patch("apps.labops.services.taxonomy.LaboratoryType.objects") as m_lt,
+            patch("apps.labops.services.taxonomy.Laboratory.objects") as m_lab,
+            patch(
+                "apps.labops.services.taxonomy.AuditService.log_tenant_event"
+            ) as m_aud,
+        ):
+            lt_lock = m_lt.for_tenant.return_value.select_for_update.return_value
+            lt_lock.filter.return_value.first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                update_laboratory_type(
+                    tenant_id=tid,
+                    type_id=lt.id,
+                    name="New",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(ResourceNotFoundDomainError):
+                delete_laboratory_type(
+                    tenant_id=tid,
+                    type_id=lt.id,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            lt_lock.filter.return_value.first.return_value = lt
+            m_lt.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
+                True
+            )
+            with pytest.raises(DuplicateResourceError):
+                update_laboratory_type(
+                    tenant_id=tid,
+                    type_id=lt.id,
+                    code="BIO",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            m_lt.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
+                False
+            )
+            with patch.object(lt, "full_clean"), patch.object(lt, "save"):
+                upd_lt = update_laboratory_type(
+                    tenant_id=tid,
+                    type_id=lt.id,
+                    code="opt2",
+                    name=None,
+                    description="Updated optical labs",
+                    is_active=False,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+                assert upd_lt.code == "OPT2"
+                assert upd_lt.description == "Updated optical labs"
+                assert upd_lt.is_active is False
+
+                # Unchanged code/name/description branch coverage
+                update_laboratory_type(
+                    tenant_id=tid,
+                    type_id=lt.id,
+                    code="OPT2",
+                    name="Optics",
+                    description="Updated optical labs",
+                    is_active=False,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            # Happy-path delete_laboratory_type when unused
+            m_lab.for_tenant.return_value.filter.return_value.exists.return_value = (
+                False
+            )
+            with patch.object(lt, "delete") as m_del:
+                delete_laboratory_type(
+                    tenant_id=tid,
+                    type_id=lt.id,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+                m_del.assert_called_once()
+                assert (
+                    m_aud.call_args.kwargs["action"] == "labops.laboratory_type_deleted"
+                )
+
+        # 3. create_asset_category dup check, update_asset_category & delete checks
+        def _lookup_parent(**kw: Any) -> Any:
+            cid = kw.get("id")
+            obj = root_cat if cid == root_id else None
+            return SimpleNamespace(only=lambda *_: SimpleNamespace(first=lambda: obj))
+
+        with (
+            patch("apps.labops.services.taxonomy.transaction.atomic", _noop_tx),
+            patch("apps.labops.services.taxonomy.AssetCategory.objects") as m_cat,
+            patch("apps.labops.services.taxonomy.Asset.objects") as m_ast,
+            patch(
+                "apps.labops.services.taxonomy.AuditService.log_tenant_event"
+            ) as m_aud,
+        ):
+            cat_lock = m_cat.for_tenant.return_value.select_for_update.return_value
+            cat_lock.filter.return_value.exists.return_value = True
+            with pytest.raises(DuplicateResourceError):
+                create_asset_category(
+                    tenant_id=tid,
+                    code="MIC",
+                    name="Microscopes",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            cat_lock.filter.return_value.first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                update_asset_category(
+                    tenant_id=tid,
+                    category_id=cat.id,
+                    name="X",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(ResourceNotFoundDomainError):
+                delete_asset_category(
+                    tenant_id=tid,
+                    category_id=cat.id,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            cat_lock.filter.return_value.first.return_value = cat
+            with pytest.raises(ValidationDomainError, match="own parent"):
+                update_asset_category(
+                    tenant_id=tid,
+                    category_id=cat.id,
+                    parent_id=cat.id,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            m_cat.for_tenant.return_value.filter.side_effect = _lookup_parent
+            with pytest.raises(ResourceNotFoundDomainError, match="Parent"):
+                update_asset_category(
+                    tenant_id=tid,
+                    category_id=cat.id,
+                    parent_id=generate_uuid7(),
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            # Reparent cleanly + rename/toggle all fields
+            m_cat.for_tenant.return_value.filter.side_effect = None
+            m_cat.for_tenant.return_value.filter.return_value.only.return_value.first.side_effect = [  # noqa: E501
+                root_cat
+            ]
+            m_cat.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
+                True
+            )
+            with pytest.raises(DuplicateResourceError):
+                update_asset_category(
+                    tenant_id=tid,
+                    category_id=cat.id,
+                    code="DUP",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            m_cat.for_tenant.return_value.filter.return_value.only.return_value.first.side_effect = [  # noqa: E501
+                root_cat
+            ]
+            m_cat.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
+                False
+            )
+            with patch.object(cat, "full_clean"), patch.object(cat, "save"):
+                upd_cat = update_asset_category(
+                    tenant_id=tid,
+                    category_id=cat.id,
+                    parent_id=root_id,
+                    code="mic-pro",
+                    name="Optical Microscopes",
+                    requires_calibration=True,
+                    is_active=False,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+                assert upd_cat.parent_id == root_id
+                assert upd_cat.code == "MIC-PRO"
+                assert upd_cat.requires_calibration is True
+                assert upd_cat.is_active is False
+                assert (
+                    m_aud.call_args.kwargs["action"] == "labops.asset_category_updated"
+                )
+
+                # Clear parent when set + unchanged code/name + clear when None
+                update_asset_category(
+                    tenant_id=tid,
+                    category_id=cat.id,
+                    clear_parent=True,
+                    code="MIC-PRO",
+                    name="Optical Microscopes",
+                    requires_calibration=True,
+                    is_active=False,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+                assert cat.parent_id is None
+                update_asset_category(
+                    tenant_id=tid,
+                    category_id=cat.id,
+                    clear_parent=True,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            # Delete blocked by child categories (409), then by referenced assets (409)
+            m_cat.for_tenant.return_value.filter.return_value.exists.return_value = True
+            with pytest.raises(DuplicateResourceError, match="child"):
+                delete_asset_category(
+                    tenant_id=tid,
+                    category_id=cat.id,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            m_cat.for_tenant.return_value.filter.return_value.exists.return_value = (
+                False
+            )
+            m_ast.for_tenant.return_value.filter.return_value.exists.return_value = True
+            with pytest.raises(DuplicateResourceError, match="assets"):
+                delete_asset_category(
+                    tenant_id=tid,
+                    category_id=cat.id,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+
+def test_asset_document_attachment_and_authorizer_guards_units() -> None:
+    """Exercise asset document validation, quarantine, same-dept IDOR & scope exits."""
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    did = generate_uuid7()
+    other_did = generate_uuid7()
+    member_a = generate_uuid7()
+    member_b = generate_uuid7()
+    tscope = _scope(ScopeLevel.TENANT, member_id=member_a)
+    d1_scope_a = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(did)], member_id=member_a)
+    d1_scope_b = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(did)], member_id=member_b)
+    d2_scope = _scope(
+        ScopeLevel.DEPARTMENT, dept_ids=[str(other_did)], member_id=member_b
+    )
+
+    active_asset = Asset(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=generate_uuid7(),
+        department_id=did,
+        laboratory_id=generate_uuid7(),
+        category_id=generate_uuid7(),
+        asset_code="AST-DOC",
+        name="FTIR Unit",
+        operational_status=AssetOperationalStatus.ACTIVE,
+        qr_identifier="LABOPS-QR-DOC",
+    )
+    disposed_asset = Asset(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=generate_uuid7(),
+        department_id=did,
+        laboratory_id=generate_uuid7(),
+        category_id=generate_uuid7(),
+        asset_code="AST-DISP-DOC",
+        name="Disposed Unit",
+        operational_status=AssetOperationalStatus.DISPOSED,
+        qr_identifier="LABOPS-QR-DISP-DOC",
+    )
+    frec_ok = FileRecord(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        module=DocumentModule.LABOPS,
+        original_filename="manual.pdf",
+        s3_key="labops/manual.pdf",
+        mime_type="application/pdf",
+        size_bytes=512,
+        upload_status=FileUploadStatus.AVAILABLE,
+        uploaded_by_membership_id=member_a,
+    )
+
+    with _tenant_ctx(tid):
+        # 1. Generic LabOps authorizer exits: TENANT scope, unlinked write, own read
+        authorize_labops_document_access(
+            DocumentAuthorizationContext(
+                tenant_id=tid,
+                module=DocumentModule.LABOPS,
+                caller_membership_id=member_a,
+                caller_scope=tscope,
+                write=True,
+                resource_type="assets",
+                resource_id=active_asset.id,
+            )
+        )
+        authorize_labops_document_access(
+            DocumentAuthorizationContext(
+                tenant_id=tid,
+                module=DocumentModule.LABOPS,
+                caller_membership_id=member_a,
+                caller_scope=d1_scope_a,
+                write=True,
+                resource_type="assets",
+                resource_id=None,
+            )
+        )
+        with patch("apps.labops.services.documents.AssetDocument.objects") as m_adoc:
+            m_adoc.for_tenant.return_value.filter.return_value.values_list.return_value = (  # noqa: E501
+                []
+            )
+            authorize_labops_document_access(
+                DocumentAuthorizationContext(
+                    tenant_id=tid,
+                    module=DocumentModule.LABOPS,
+                    caller_membership_id=member_a,
+                    caller_scope=d1_scope_a,
+                    write=False,
+                    file_record=frec_ok,
+                )
+            )
+
+        # 2. Validation & lifecycle blocks on upload / attach / download / detach
+        with pytest.raises(ValidationDomainError, match="document type"):
+            attach_asset_document(
+                tenant_id=tid,
+                asset_id=active_asset.id,
+                file_record_id=frec_ok.id,
+                document_type="UNKNOWN_DOC",
+                title="Manual",
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=member_a,
+            )
+        with pytest.raises(ValidationDomainError, match="title"):
+            attach_asset_document(
+                tenant_id=tid,
+                asset_id=active_asset.id,
+                file_record_id=frec_ok.id,
+                document_type=AssetDocumentType.MANUAL,
+                title="   ",
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=member_a,
+            )
+
+        with (
+            patch("apps.labops.services.documents.transaction.atomic", _noop_tx),
+            patch("apps.labops.services.documents.Asset.objects") as m_ast,
+            patch("apps.labops.services.documents.FileRecord.objects") as m_fr,
+            patch("apps.labops.services.documents.AssetDocument.objects") as m_adoc,
+        ):
+            m_ast.for_tenant.return_value.filter.return_value.first.return_value = (
+                disposed_asset
+            )
+            with pytest.raises(InvalidStateTransitionError, match="DISPOSED"):
+                create_asset_document_upload_url(
+                    tenant_id=tid,
+                    asset_id=disposed_asset.id,
+                    original_filename="m.pdf",
+                    mime_type="application/pdf",
+                    size_bytes=100,
+                    scope=tscope,
+                    uploaded_by_membership_id=member_a,
+                    actor_user_id=uid,
+                )
+
+            ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
+            ast_lock.filter.return_value.first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                attach_asset_document(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    file_record_id=frec_ok.id,
+                    document_type=AssetDocumentType.MANUAL,
+                    title="SOP",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=member_a,
+                )
+            with pytest.raises(ResourceNotFoundDomainError):
+                detach_asset_document(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    document_id=generate_uuid7(),
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=member_a,
+                )
+
+            ast_lock.filter.return_value.first.return_value = disposed_asset
+            with pytest.raises(InvalidStateTransitionError, match="DISPOSED"):
+                attach_asset_document(
+                    tenant_id=tid,
+                    asset_id=disposed_asset.id,
+                    file_record_id=frec_ok.id,
+                    document_type=AssetDocumentType.MANUAL,
+                    title="SOP",
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=member_a,
+                )
+            with pytest.raises(InvalidStateTransitionError, match="DISPOSED"):
+                detach_asset_document(
+                    tenant_id=tid,
+                    asset_id=disposed_asset.id,
+                    document_id=generate_uuid7(),
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=member_a,
+                )
+
+            ast_lock.filter.return_value.first.return_value = active_asset
+            m_ast.for_tenant.return_value.filter.return_value.first.return_value = (
+                active_asset
+            )
+            with pytest.raises(PermissionDeniedDomainError):
+                detach_asset_document(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    document_id=generate_uuid7(),
+                    scope=d2_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=member_b,
+                )
+
+            # FileRecord validation, quarantine, pending, cross-asset & same-dept IDOR
+            m_fr.for_tenant.return_value.filter.return_value.first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                attach_asset_document(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    file_record_id=frec_ok.id,
+                    document_type=AssetDocumentType.MANUAL,
+                    title="SOP",
+                    scope=d1_scope_a,
+                    actor_user_id=uid,
+                    actor_membership_id=member_a,
+                )
+
+            wrong_mod = FileRecord(
+                id=generate_uuid7(),
+                tenant_id=tid,
+                module=DocumentModule.REPORTS,
+                original_filename="r.pdf",
+                s3_key="k",
+                mime_type="application/pdf",
+                size_bytes=10,
+                upload_status=FileUploadStatus.AVAILABLE,
+            )
+            m_fr.for_tenant.return_value.filter.return_value.first.return_value = (
+                wrong_mod
+            )
+            with pytest.raises(ValidationDomainError, match="labops"):
+                attach_asset_document(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    file_record_id=wrong_mod.id,
+                    document_type=AssetDocumentType.MANUAL,
+                    title="SOP",
+                    scope=d1_scope_a,
+                    actor_user_id=uid,
+                    actor_membership_id=member_a,
+                )
+
+            quarantined = FileRecord(
+                id=generate_uuid7(),
+                tenant_id=tid,
+                module=DocumentModule.LABOPS,
+                original_filename="q.pdf",
+                s3_key="k",
+                mime_type="application/pdf",
+                size_bytes=10,
+                upload_status=FileUploadStatus.QUARANTINED,
+            )
+            m_fr.for_tenant.return_value.filter.return_value.first.return_value = (
+                quarantined
+            )
+            with pytest.raises(LabOpsAPIError) as exc_q:
+                attach_asset_document(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    file_record_id=quarantined.id,
+                    document_type=AssetDocumentType.MANUAL,
+                    title="SOP",
+                    scope=d1_scope_a,
+                    actor_user_id=uid,
+                    actor_membership_id=member_a,
+                )
+            assert exc_q.value.error_code == "DOCUMENT_QUARANTINED"
+            assert exc_q.value.status_code == 403
+
+            pending = FileRecord(
+                id=generate_uuid7(),
+                tenant_id=tid,
+                module=DocumentModule.LABOPS,
+                original_filename="p.pdf",
+                s3_key="k",
+                mime_type="application/pdf",
+                size_bytes=10,
+                upload_status=FileUploadStatus.PENDING_UPLOAD,
+            )
+            m_fr.for_tenant.return_value.filter.return_value.first.return_value = (
+                pending
+            )
+            with pytest.raises(InvalidStateTransitionError, match="confirmed"):
+                attach_asset_document(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    file_record_id=pending.id,
+                    document_type=AssetDocumentType.MANUAL,
+                    title="SOP",
+                    scope=d1_scope_a,
+                    actor_user_id=uid,
+                    actor_membership_id=member_a,
+                )
+
+            m_fr.for_tenant.return_value.filter.return_value.first.return_value = (
+                frec_ok
+            )
+            adoc_flt = m_adoc.for_tenant.return_value.filter.return_value
+            adoc_flt.exclude.return_value.exists.return_value = True
+            with pytest.raises(DuplicateResourceError, match="another asset"):
+                attach_asset_document(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    file_record_id=frec_ok.id,
+                    document_type=AssetDocumentType.MANUAL,
+                    title="SOP",
+                    scope=d1_scope_a,
+                    actor_user_id=uid,
+                    actor_membership_id=member_a,
+                )
+
+            # Different member inside the SAME dept cannot hijack member_a's upload
+            adoc_flt.exclude.return_value.exists.return_value = False
+            with pytest.raises(PermissionDeniedDomainError, match="another staff"):
+                attach_asset_document(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    file_record_id=frec_ok.id,
+                    document_type=AssetDocumentType.MANUAL,
+                    title="Hijack",
+                    scope=d1_scope_b,
+                    actor_user_id=uid,
+                    actor_membership_id=member_b,
+                )
+
+            # Missing AssetDocument link on download & detach -> 404
+            m_adoc.for_tenant.return_value.filter.return_value.first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                create_asset_document_download_url(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    document_id=generate_uuid7(),
+                    scope=d1_scope_a,
+                    caller_permissions=frozenset({"labops.assets.view"}),
+                )
+            adoc_lock = m_adoc.for_tenant.return_value.select_for_update.return_value
+            adoc_lock.filter.return_value.first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                detach_asset_document(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    document_id=generate_uuid7(),
+                    scope=d1_scope_a,
+                    actor_user_id=uid,
+                    actor_membership_id=member_a,
+                )
+
+
+def test_custodian_and_transfer_validation_units() -> None:
+    """Exercise custodian assignment/unassignment & transfer guard branches."""
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    cid = generate_uuid7()
+    did = generate_uuid7()
+    other_did = generate_uuid7()
+    lab1_id = generate_uuid7()
+    lab2_id = generate_uuid7()
+    ts = timezone.now()
+    tscope = _scope(ScopeLevel.TENANT, member_id=mid)
+    d1_scope = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(did)], member_id=mid)
+    d2_scope = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(other_did)], member_id=mid)
+
+    active_asset = Asset(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        laboratory_id=lab1_id,
+        category_id=generate_uuid7(),
+        asset_code="AST-TR",
+        name="Oscilloscope",
+        operational_status=AssetOperationalStatus.ACTIVE,
+        qr_identifier="LABOPS-QR-TR",
+    )
+    active_asset.updated_at = ts
+    retired_asset = Asset(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        laboratory_id=lab1_id,
+        category_id=generate_uuid7(),
+        asset_code="AST-RET",
+        name="Retired Scope",
+        operational_status=AssetOperationalStatus.DECOMMISSIONED,
+        qr_identifier="LABOPS-QR-RET",
+    )
+    retired_asset.updated_at = ts
+    active_dest_lab = Laboratory(
+        id=lab2_id,
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        laboratory_type_id=generate_uuid7(),
+        code="L2",
+        name="Lab 2",
+        status=LaboratoryStatus.ACTIVE,
+    )
+    inactive_dest_lab = Laboratory(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        laboratory_type_id=generate_uuid7(),
+        code="L-DEAD",
+        name="Inactive Dest",
+        status=LaboratoryStatus.INACTIVE,
+    )
+
+    with _tenant_ctx(tid):
+        # Blank transfer reason rejected immediately
+        with pytest.raises(ValidationDomainError, match="reason"):
+            transfer_asset(
+                tenant_id=tid,
+                asset_id=active_asset.id,
+                to_laboratory_id=lab2_id,
+                reason="   ",
+                expected_updated_at=ts,
+                scope=tscope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        with (
+            patch("apps.labops.services.transfers.transaction.atomic", _noop_tx),
+            patch("apps.labops.services.transfers.Asset.objects") as m_ast,
+            patch("apps.labops.services.transfers.Laboratory.objects") as m_lab,
+            patch("apps.labops.services.transfers.Membership.objects") as m_mem,
+            patch("apps.labops.services.transfers.AssetAssignment.objects") as m_asgn,
+            patch("apps.labops.services.transfers.AssetTransfer.objects") as m_tr,
+            patch(
+                "apps.labops.services.transfers.flag_impacted_bookings_and_notify"
+            ) as m_blk,
+            patch("apps.labops.services.transfers.AuditService.log_tenant_event"),
+            patch("apps.labops.services.transfers.OutboxService.publish"),
+        ):
+            ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
+            ast_lock.filter.return_value.first.return_value = None
+            for fn_call in (
+                lambda: assign_asset_custodian(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    assignee_membership_id=mid,
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                ),
+                lambda: unassign_asset_custodian(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                ),
+                lambda: transfer_asset(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    to_laboratory_id=lab2_id,
+                    reason="Missing",
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                ),
+            ):
+                with pytest.raises(ResourceNotFoundDomainError):
+                    fn_call()
+
+            ast_lock.filter.return_value.first.return_value = active_asset
+            for scoped_call in (
+                lambda: assign_asset_custodian(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    assignee_membership_id=mid,
+                    expected_updated_at=ts,
+                    scope=d2_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                ),
+                lambda: unassign_asset_custodian(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    expected_updated_at=ts,
+                    scope=d2_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                ),
+                lambda: transfer_asset(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    to_laboratory_id=lab2_id,
+                    reason="Out of source scope",
+                    expected_updated_at=ts,
+                    scope=d2_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                ),
+            ):
+                with pytest.raises(PermissionDeniedDomainError):
+                    scoped_call()
+
+            # Retired assets blocked for assignment & transfer
+            ast_lock.filter.return_value.first.return_value = retired_asset
+            with pytest.raises(InvalidStateTransitionError):
+                assign_asset_custodian(
+                    tenant_id=tid,
+                    asset_id=retired_asset.id,
+                    assignee_membership_id=mid,
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(InvalidStateTransitionError):
+                transfer_asset(
+                    tenant_id=tid,
+                    asset_id=retired_asset.id,
+                    to_laboratory_id=lab2_id,
+                    reason="Retired",
+                    expected_updated_at=ts,
+                    scope=tscope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            # Assignee validation, scope check & duplicate active custodian
+            ast_lock.filter.return_value.first.return_value = active_asset
+            m_mem.filter.return_value.only.return_value.first.return_value = None
+            with pytest.raises(ValidationDomainError, match="active member"):
+                assign_asset_custodian(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    assignee_membership_id=generate_uuid7(),
+                    expected_updated_at=ts,
+                    scope=d1_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            m_mem.filter.return_value.only.return_value.first.return_value = (
+                SimpleNamespace(
+                    id=generate_uuid7(),
+                    primary_campus_id=cid,
+                    primary_department_id=other_did,
+                )
+            )
+            with pytest.raises(PermissionDeniedDomainError, match="custodian"):
+                assign_asset_custodian(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    assignee_membership_id=generate_uuid7(),
+                    expected_updated_at=ts,
+                    scope=d1_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            m_mem.filter.return_value.only.return_value.first.return_value = (
+                SimpleNamespace(
+                    id=mid, primary_campus_id=cid, primary_department_id=did
+                )
+            )
+            asgn_lock = m_asgn.for_tenant.return_value.select_for_update.return_value
+            asgn_lock.filter.return_value.exists.return_value = True
+            with pytest.raises(DuplicateResourceError, match="already"):
+                assign_asset_custodian(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    assignee_membership_id=mid,
+                    expected_updated_at=ts,
+                    scope=d1_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            # Unassign: no active assignment (409), then closing with notes appended
+            asgn_lock.filter.return_value.first.return_value = None
+            with pytest.raises(InvalidStateTransitionError, match="does not have"):
+                unassign_asset_custodian(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    expected_updated_at=ts,
+                    scope=d1_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            open_asgn = SimpleNamespace(
+                id=generate_uuid7(),
+                assignee_membership_id=mid,
+                unassigned_at=None,
+                notes="Issued on Day 1",
+                full_clean=MagicMock(),
+                save=MagicMock(),
+            )
+            asgn_lock.filter.return_value.first.return_value = open_asgn
+            with patch.object(active_asset, "save"):
+                _, closed = unassign_asset_custodian(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    notes="Handed over cleanly",
+                    expected_updated_at=ts,
+                    scope=d1_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            assert closed.notes == "Issued on Day 1\nUnassigned: Handed over cleanly"
+
+            # Transfer: same lab (400), missing dest (404), INACTIVE dest (400), no cust
+            with pytest.raises(ValidationDomainError, match="differ"):
+                transfer_asset(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    to_laboratory_id=lab1_id,
+                    reason="No-op",
+                    expected_updated_at=ts,
+                    scope=d1_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            m_lab.for_tenant.return_value.filter.return_value.first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError, match="Destination"):
+                transfer_asset(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    to_laboratory_id=lab2_id,
+                    reason="Missing lab",
+                    expected_updated_at=ts,
+                    scope=d1_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            m_lab.for_tenant.return_value.filter.return_value.first.return_value = (
+                inactive_dest_lab
+            )
+            with pytest.raises(ValidationDomainError, match="INACTIVE"):
+                transfer_asset(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    to_laboratory_id=inactive_dest_lab.id,
+                    reason="Closed dest",
+                    expected_updated_at=ts,
+                    scope=d1_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
+            m_lab.for_tenant.return_value.filter.return_value.first.return_value = (
+                active_dest_lab
+            )
+            asgn_lock.filter.return_value.first.return_value = None
+            m_tr.create.return_value = SimpleNamespace(id=generate_uuid7())
+            m_blk.return_value = BookingImpactSummary(0, (), ())
+            with (
+                patch.object(active_asset, "full_clean"),
+                patch.object(active_asset, "save"),
+            ):
+                t_res = transfer_asset(
+                    tenant_id=tid,
+                    asset_id=active_asset.id,
+                    to_laboratory_id=lab2_id,
+                    reason="Bench reallocation",
+                    expected_updated_at=ts,
+                    scope=d1_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            assert t_res.closed_assignment_id is None
+            assert t_res.asset.laboratory_id == lab2_id
