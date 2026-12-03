@@ -47,6 +47,8 @@ _EVENT_CATEGORY_MAP: tuple[tuple[str, str], ...] = (
     ("labops.calibration.", NotificationCategory.CALIBRATION),
     ("labops.inventory.", NotificationCategory.INVENTORY),
     ("labops.booking.", NotificationCategory.BOOKINGS),
+    ("labops.asset.", NotificationCategory.ORGANIZATION),
+    ("labops.laboratory.", NotificationCategory.ORGANIZATION),
     ("researchops.milestone.", NotificationCategory.RESEARCH_MILESTONES),
     ("researchops.", NotificationCategory.RESEARCH_PROJECTS),
     ("industryops.", NotificationCategory.INDUSTRY_MOUS),
@@ -468,6 +470,69 @@ def _format_event_copy(event: OutboxEvent) -> tuple[str, str, str, str]:
             "Your workspace role assignments or permissions were updated by an "
             "administrator.",
             "/notifications",
+            str(event.idempotency_key),
+        )
+    if ev == "labops.booking.impact_flagged":
+        code = str(data.get("resource_code", "")).strip()
+        name = str(data.get("resource_name", "")).strip()
+        label = f"{name} ({code})" if name and code else (name or code or "resource")
+        reason = str(
+            data.get("detail_reason", "") or data.get("impact_reason", "")
+        ).strip()
+        action_url = str(data.get("action_url", "") or "/notifications").strip()
+        return (
+            f"Upcoming Booking Impacted: {label}",
+            (
+                f"An upcoming reservation on {label} was flagged due to a resource "
+                f"update ({reason}). Your booking remains active pending review."
+                if reason
+                else f"An upcoming reservation on {label} was flagged for review."
+            ),
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "labops.asset.transferred":
+        code = str(data.get("asset_code", "")).strip()
+        dest = str(data.get("to_laboratory_code", "")).strip()
+        aid = str(data.get("asset_id", "")).strip()
+        action_url = f"/labops/assets/{aid}" if aid else "/labops/assets"
+        return (
+            f"Asset Transferred ({code})".strip(),
+            (
+                f"Equipment {code} was transferred to laboratory {dest}."
+                if dest
+                else f"Equipment {code} was transferred to another laboratory."
+            ),
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev in {"labops.asset.assigned", "labops.asset.unassigned"}:
+        code = str(data.get("asset_code", "")).strip()
+        name = str(data.get("name", "")).strip()
+        label = f"{name} ({code})" if name and code else (code or name or "equipment")
+        aid = str(data.get("asset_id", "")).strip()
+        action_url = f"/labops/assets/{aid}" if aid else "/labops/assets"
+        assigned = ev == "labops.asset.assigned"
+        prefix = "Custodian Assigned" if assigned else "Custodian Unassigned"
+        return (
+            f"{prefix} ({code})" if code else prefix,
+            (
+                f"You have been assigned as custodian for {label}."
+                if assigned
+                else f"Your custodian assignment for {label} has been closed."
+            ),
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev in {"labops.asset.decommissioned", "labops.asset.disposed"}:
+        code = str(data.get("asset_code", "")).strip()
+        to_st = str(data.get("to_status", "")).strip()
+        aid = str(data.get("asset_id", "")).strip()
+        action_url = f"/labops/assets/{aid}" if aid else "/labops/assets"
+        return (
+            f"Asset {to_st.title() or 'Retired'} ({code})".strip(),
+            f"Equipment {code} transitioned to {to_st}.",
+            action_url,
             str(event.idempotency_key),
         )
     if ev.startswith(("auth.", "security.")):

@@ -15,9 +15,13 @@ non-retired `max_assets` per `GOV-003`) without violating `.importlinter`.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Protocol
 
+from apps.core.exceptions import ServiceUnavailableDomainError
 from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerce_uuid
 
 
@@ -65,6 +69,24 @@ class EntitlementUsageCounter(Protocol):
 
 _active_provider: CommercialQuotaProvider | None = None
 _usage_counters: dict[str, EntitlementUsageCounter] = {}
+_QUOTA_FAIL_CLOSED: ContextVar[bool] = ContextVar(
+    "labops_quota_fail_closed", default=False
+)
+
+
+@contextmanager
+def quota_fail_closed_scope(enabled: bool = True) -> Iterator[None]:
+    """Temporarily enforce fail-closed quota resolution across Layer-0/1 calls."""
+    token = _QUOTA_FAIL_CLOSED.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _QUOTA_FAIL_CLOSED.reset(token)
+
+
+def is_quota_fail_closed_active() -> bool:
+    """Return True when active call chain requires fail-closed quota guarantees."""
+    return bool(_QUOTA_FAIL_CLOSED.get())
 
 
 def _normalize_entitlement_key(entitlement_key: str) -> str:
@@ -111,6 +133,31 @@ def clear_entitlement_usage_counters() -> None:
     _usage_counters.clear()
 
 
+def snapshot_entitlement_usage_counters() -> dict[str, EntitlementUsageCounter]:
+    """Return a shallow copy of registered usage counters for isolated restoration."""
+    return dict(_usage_counters)
+
+
+def restore_entitlement_usage_counters(
+    snapshot: Mapping[str, EntitlementUsageCounter],
+) -> None:
+    """Restore registered usage counters from an earlier snapshot."""
+    _usage_counters.clear()
+    _usage_counters.update(snapshot)
+
+
+@contextmanager
+def entitlement_usage_counters_scope(*, clear: bool = False) -> Iterator[None]:
+    """Isolate temporary usage-counter mutations and restore baseline on exit."""
+    snapshot = snapshot_entitlement_usage_counters()
+    if clear:
+        clear_entitlement_usage_counters()
+    try:
+        yield
+    finally:
+        restore_entitlement_usage_counters(snapshot)
+
+
 def get_entitlement_usage_counter(
     entitlement_key: str,
 ) -> EntitlementUsageCounter | None:
@@ -155,18 +202,25 @@ def assert_entitlement_quota(
     lock_for_update: bool = True,
     verify_within_limit: bool = False,
     allow_write_restricted: bool = False,
+    fail_closed: bool = False,
 ) -> None:
     """Check tenant entitlement cap when provider is active (zero-import-cycle)."""
+    effective_fail_closed = fail_closed or is_quota_fail_closed_active()
     if _active_provider is None:
+        if effective_fail_closed:
+            raise ServiceUnavailableDomainError(
+                "Commercial quota provider is not initialized; failing closed."
+            )
         return
-    _active_provider.check_and_reserve_quota(
-        tenant_id=tenant_id,
-        entitlement_key=entitlement_key,
-        requested_delta=requested_delta,
-        lock_for_update=lock_for_update,
-        verify_within_limit=verify_within_limit,
-        allow_write_restricted=allow_write_restricted,
-    )
+    with quota_fail_closed_scope(effective_fail_closed):
+        _active_provider.check_and_reserve_quota(
+            tenant_id=tenant_id,
+            entitlement_key=entitlement_key,
+            requested_delta=requested_delta,
+            lock_for_update=lock_for_update,
+            verify_within_limit=verify_within_limit,
+            allow_write_restricted=allow_write_restricted,
+        )
 
 
 def resolve_subscription_state(

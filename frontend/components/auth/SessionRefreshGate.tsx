@@ -5,9 +5,21 @@ import { useRouter } from "next/navigation";
 import { useEffect } from "react";
 
 import { refreshSessionWithCsrf } from "@/lib/api/client";
+import { appendNextParam, sanitizeNextPath } from "@/lib/auth/next-path";
 
 export interface SessionRefreshGateProps {
   redirectOnFail?: string;
+}
+
+function resolveFailRedirect(redirectOnFail: string): string {
+  if (redirectOnFail !== "/login" || typeof window === "undefined") {
+    return redirectOnFail;
+  }
+  const current = `${window.location.pathname}${window.location.search}`;
+  if (!current.startsWith("/labops")) {
+    return redirectOnFail;
+  }
+  return appendNextParam(redirectOnFail, sanitizeNextPath(current));
 }
 
 /**
@@ -22,6 +34,7 @@ export function SessionRefreshGate({
   useEffect(() => {
     let active = true;
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const failTarget = resolveFailRedirect(redirectOnFail);
     void (async () => {
       const ok = await refreshSessionWithCsrf();
       if (!active) {
@@ -31,11 +44,11 @@ export function SessionRefreshGate({
         router.refresh();
         fallbackTimer = setTimeout(() => {
           if (active) {
-            router.replace(redirectOnFail);
+            router.replace(failTarget);
           }
         }, 2500);
       } else {
-        router.replace(redirectOnFail);
+        router.replace(failTarget);
       }
     })();
     return () => {

@@ -18,7 +18,16 @@ import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/api/client";
 import { LabOpsClientError } from "@/lib/api/errors";
 import { setPendingMfaChallenge } from "@/lib/auth/context";
+import { appendNextParam, sanitizeNextPath } from "@/lib/auth/next-path";
 import { LoginResponse } from "@/lib/auth/types";
+
+function getSafeWindowNext(): string | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+  const params = new URLSearchParams(window.location.search);
+  return sanitizeNextPath(params.get("next"));
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -43,6 +52,8 @@ export default function LoginPage() {
         body: { email: email.trim(), password },
       });
 
+      const safeNext = getSafeWindowNext();
+
       if (res.mfa_required) {
         if (res.challenge_token) {
           setPendingMfaChallenge({
@@ -50,15 +61,18 @@ export default function LoginPage() {
             enrollmentRequired: Boolean(res.mfa_enrollment_required),
           });
         }
-        router.push(res.mfa_enrollment_required ? "/mfa?enroll=1" : "/mfa");
+        const mfaBase = res.mfa_enrollment_required ? "/mfa?enroll=1" : "/mfa";
+        router.push(appendNextParam(mfaBase, safeNext));
         return;
       }
 
       if (res.user?.is_platform_admin && !res.active_tenant) {
-        router.push("/platform/tenants");
+        router.push(safeNext?.startsWith("/platform") ? safeNext : "/platform/tenants");
         return;
       }
-      router.push("/dashboard");
+      router.push(
+        safeNext && !safeNext.startsWith("/platform") ? safeNext : "/dashboard"
+      );
     } catch (err) {
       if (err instanceof LabOpsClientError) {
         setError({ message: err.message, requestId: err.requestId });

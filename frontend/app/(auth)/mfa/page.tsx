@@ -19,12 +19,14 @@ import { Tabs } from "@/components/ui/tabs";
 import { apiFetch } from "@/lib/api/client";
 import { LabOpsClientError } from "@/lib/api/errors";
 import { getPendingMfaChallenge, setPendingMfaChallenge } from "@/lib/auth/context";
+import { sanitizeNextPath } from "@/lib/auth/next-path";
 import { MfaVerifyResponse } from "@/lib/auth/types";
 
 function MfaPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const initialEnroll = searchParams.get("enroll") === "1";
+  const safeNext = sanitizeNextPath(searchParams.get("next"));
 
   const [mode, setMode] = useState<"totp" | "recovery">("totp");
   const [enrollData, setEnrollData] = useState<{
@@ -111,10 +113,15 @@ function MfaPageContent() {
       });
 
       setPendingMfaChallenge(null);
+      const isPlatformOnly = Boolean(res.user.is_platform_admin && !res.active_tenant);
+      const defaultDest = isPlatformOnly ? "/platform/tenants" : "/dashboard";
       const dest =
-        res.user.is_platform_admin && !res.active_tenant
-          ? "/platform/tenants"
-          : "/dashboard";
+        safeNext &&
+        (isPlatformOnly
+          ? safeNext.startsWith("/platform")
+          : !safeNext.startsWith("/platform"))
+          ? safeNext
+          : defaultDest;
 
       if (res.recovery_codes && res.recovery_codes.length > 0) {
         setFinalDestination(dest);

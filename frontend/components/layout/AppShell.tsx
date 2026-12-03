@@ -3,16 +3,20 @@
 import {
   Bell,
   Building2,
+  Cpu,
   CreditCard,
   Download,
   FileSearch,
+  FlaskConical,
   KeyRound,
   LayoutDashboard,
   LogOut,
   MapPin,
   Menu,
   Network,
+  QrCode,
   ShieldCheck,
+  Tags,
   Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -46,6 +50,30 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "Workspace Overview",
       icon: LayoutDashboard,
       visible: true,
+    },
+    {
+      href: "/labops/laboratories",
+      label: "Laboratories",
+      icon: FlaskConical,
+      visible: can("labops.laboratories.view"),
+    },
+    {
+      href: "/labops/assets",
+      label: "Equipment & Assets",
+      icon: Cpu,
+      visible: can("labops.assets.view"),
+    },
+    {
+      href: "/labops/assets/scan",
+      label: "QR Asset Scanner",
+      icon: QrCode,
+      visible: can("labops.assets.view"),
+    },
+    {
+      href: "/labops/taxonomy",
+      label: "LabOps Taxonomy",
+      icon: Tags,
+      visible: canAny("labops.laboratories.view", "labops.assets.view"),
     },
     {
       href: "/organization/profile",
@@ -114,7 +142,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       {navItems.map((item) => {
         const active =
           pathname === item.href ||
-          (item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
+          (item.href === "/labops/assets"
+            ? pathname.startsWith("/labops/assets/") &&
+              !pathname.startsWith("/labops/assets/scan")
+            : item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
         const Icon = item.icon;
         return (
           <Link

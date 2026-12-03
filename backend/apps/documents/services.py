@@ -7,7 +7,7 @@ import logging
 import posixpath
 import socket
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -134,6 +134,45 @@ class PresignedDownloadResult:
     expires_in: int
 
 
+@dataclass(frozen=True, slots=True)
+class DocumentAuthorizationContext:
+    """Invocation context passed to Layer-2 object-scope document authorizers."""
+
+    tenant_id: uuid.UUID
+    module: str
+    caller_membership_id: uuid.UUID | None
+    caller_scope: Any | None
+    write: bool
+    file_record: FileRecord | None = None
+    resource_type: str = ""
+    resource_id: uuid.UUID | None = None
+
+
+DocumentScopeAuthorizerFn = Callable[[DocumentAuthorizationContext], None]
+_MODULE_DOCUMENT_AUTHORIZERS: dict[str, DocumentScopeAuthorizerFn] = {}
+
+
+def register_module_document_authorizer(
+    *,
+    module: str,
+    authorizer: DocumentScopeAuthorizerFn | None,
+) -> None:
+    """Register a Layer-2 object-scope callback without reversing .importlinter."""
+    if module not in DocumentModule.values:
+        raise ValueError(f"Unsupported document module '{module}'.")
+    if authorizer is None:
+        _MODULE_DOCUMENT_AUTHORIZERS.pop(module, None)
+        return
+    if not callable(authorizer):
+        raise TypeError("Document scope authorizer must be callable or None.")
+    _MODULE_DOCUMENT_AUTHORIZERS[module] = authorizer
+
+
+def get_module_document_authorizer(module: str) -> DocumentScopeAuthorizerFn | None:
+    """Return registered scope authorizer for `module`, if any."""
+    return _MODULE_DOCUMENT_AUTHORIZERS.get(module)
+
+
 def assert_caller_module_permission(
     *,
     module: str,
@@ -194,6 +233,7 @@ def create_presigned_upload(
     size_bytes: int,
     uploaded_by_membership_id: uuid.UUID,
     resource_id: uuid.UUID | None = None,
+    caller_scope: Any | None = None,
     actor_user_id: uuid.UUID | None = None,
     ip_address: str | None = None,
     user_agent: str = "",
@@ -207,6 +247,19 @@ def create_presigned_upload(
         raise ValidationDomainError(f"Unsupported document module '{module}'.")
 
     clean_resource = normalize_resource_type(resource_type)
+    authorizer = _MODULE_DOCUMENT_AUTHORIZERS.get(module)
+    if authorizer is not None and caller_scope is not None:
+        authorizer(
+            DocumentAuthorizationContext(
+                tenant_id=tenant_id,
+                module=module,
+                caller_membership_id=uploaded_by_membership_id,
+                caller_scope=caller_scope,
+                write=True,
+                resource_type=clean_resource,
+                resource_id=resource_id,
+            )
+        )
     safe_name, normalized_mime, _ = validate_upload_metadata(
         original_filename=original_filename,
         mime_type=mime_type,
@@ -510,6 +563,8 @@ def create_download_url(
     expires_in: int = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
     skip_permission_check: bool = False,
     required_module: str | None = None,
+    caller_scope: Any | None = None,
+    caller_membership_id: uuid.UUID | None = None,
 ) -> PresignedDownloadResult:
     """Issue a 60-300s presigned attachment download URL for clean AVAILABLE files."""
     if active_tenant_id() != tenant_id:
@@ -531,6 +586,18 @@ def create_download_url(
             caller_permissions=caller_permissions,
             write=False,
         )
+        authorizer = _MODULE_DOCUMENT_AUTHORIZERS.get(record.module)
+        if authorizer is not None and caller_scope is not None:
+            authorizer(
+                DocumentAuthorizationContext(
+                    tenant_id=tenant_id,
+                    module=record.module,
+                    caller_membership_id=caller_membership_id,
+                    caller_scope=caller_scope,
+                    write=False,
+                    file_record=record,
+                )
+            )
 
     if record.upload_status == FileUploadStatus.QUARANTINED or (
         record.scan_status == FileScanStatus.INFECTED

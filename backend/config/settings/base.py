@@ -406,6 +406,13 @@ SPECTACULAR_SETTINGS = {
         "ExportTypeEnum": "apps.reports.models.ExportType.choices",
         "ExportFormatEnum": "apps.reports.models.ExportFormat.choices",
         "ExportJobStatusEnum": "apps.reports.models.ExportJobStatus.choices",
+        "LaboratoryStatusEnum": "apps.labops.enums.LaboratoryStatus.choices",
+        "AssetConditionEnum": "apps.labops.enums.AssetCondition.choices",
+        "AssetOperationalStatusEnum": (
+            "apps.labops.enums.AssetOperationalStatus.choices"
+        ),
+        "AssetBookingModeEnum": "apps.labops.enums.AssetBookingMode.choices",
+        "AssetDocumentTypeEnum": "apps.labops.enums.AssetDocumentType.choices",
     },
 }
 

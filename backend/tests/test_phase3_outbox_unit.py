@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import timedelta
 from pathlib import Path
@@ -605,3 +606,94 @@ def test_outbox_managers_dlq_command_dispatch_loop_and_guards() -> None:
             "replay_outbox_dlq", str(ev.id), "--reason=fixed outage", stdout=out
         )
     assert "Replayed outbox event" in out.getvalue()
+
+
+@pytest.mark.unit
+def test_claim_outbox_batch_decodes_raw_psycopg_jsonb_strings_and_bytes() -> None:
+    """claim_outbox_batch must decode JSONB TextLoader str/bytes into dict payloads."""
+    now = timezone.now()
+    tid = generate_uuid7()
+    asset_id = generate_uuid7()
+    requester_mid = generate_uuid7()
+
+    impact_payload = {
+        "schema_version": 1,
+        "event_id": str(generate_uuid7()),
+        "event_type": "labops.booking.impact_flagged",
+        "tenant_id": str(tid),
+        "data": {
+            "resource_type": "asset",
+            "resource_id": str(asset_id),
+            "recipient_membership_ids": [str(requester_mid)],
+            "action_url": f"/labops/assets/{asset_id}",
+        },
+    }
+    bytes_payload = {"schema_version": 1, "data": {"asset_code": "AST-01"}}
+    bytearray_payload = {"schema_version": 1, "data": {"bytearray_ok": True}}
+    dict_payload = {"schema_version": 1, "data": {"already_dict": True}}
+
+    def _row(event_type: str, raw_payload: object) -> tuple[object, ...]:
+        return (
+            generate_uuid7(),
+            tid,
+            event_type,
+            "asset",
+            asset_id,
+            raw_payload,
+            f"ik:{generate_uuid7()}",
+            OutboxProcessingStatus.PROCESSING,
+            0,
+            now + timedelta(minutes=5),
+            None,
+            now,
+            None,
+        )
+
+    rows = [
+        _row("labops.booking.impact_flagged", json.dumps(impact_payload)),
+        _row("labops.asset.transferred", json.dumps(bytes_payload).encode("utf-8")),
+        _row(
+            "labops.asset.updated",
+            bytearray(json.dumps(bytearray_payload).encode("utf-8")),
+        ),
+        _row("labops.asset.created", dict_payload),
+        _row("labops.bad.json", "{not-valid-json"),
+        _row("labops.bad.non_object", '["unexpected", "list"]'),
+        _row("labops.bad.type", 12345),
+    ]
+    cursor_mock = MagicMock()
+    cursor_mock.fetchall.return_value = rows
+    cm = MagicMock()
+    cm.__enter__ = MagicMock(return_value=cursor_mock)
+    cm.__exit__ = MagicMock(return_value=False)
+
+    with (
+        patch(
+            "apps.outbox.services.platform_admin_db_context",
+            return_value=_fake_cursor_cm(),
+        ),
+        patch(
+            "apps.outbox.services.connections",
+            {"platform_admin": MagicMock(cursor=MagicMock(return_value=cm))},
+        ),
+    ):
+        claimed = claim_outbox_batch(limit=10)
+
+    assert len(claimed) == 7
+    assert isinstance(claimed[0].payload, dict)
+    assert claimed[0].payload == impact_payload
+    assert claimed[0].payload["data"]["recipient_membership_ids"] == [
+        str(requester_mid)
+    ]
+    assert claimed[0].payload["data"]["action_url"] == f"/labops/assets/{asset_id}"
+
+    assert isinstance(claimed[1].payload, dict)
+    assert claimed[1].payload == bytes_payload
+    assert isinstance(claimed[2].payload, dict)
+    assert claimed[2].payload == bytearray_payload
+    assert isinstance(claimed[3].payload, dict)
+    assert claimed[3].payload == dict_payload
+
+    assert claimed[4].payload == {}
+    assert claimed[5].payload == {}
+    assert claimed[6].payload == {}
