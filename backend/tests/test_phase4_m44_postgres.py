@@ -56,7 +56,7 @@ from apps.organizations.models import (
     TenantStatus,
 )
 from apps.outbox.models import OutboxEvent, OutboxProcessingStatus
-from apps.outbox.services import claim_outbox_batch, dispatch_outbox_batch
+from apps.outbox.services import dispatch_outbox_batch
 from apps.permissions.auth_services import _create_session_for_user
 from apps.permissions.models import (
     MembershipPermission,
@@ -590,10 +590,16 @@ class TestPhase4M44PostgresIntegration(TransactionTestCase):
             assert bkg_checked_in.status == BookingStatus.CHECKED_IN
 
         # Outbox delivery creates Notifications for booking impact & ticket events
-        with platform_admin_db_context():
-            batch = claim_outbox_batch(limit=50)
-            assert len(batch) >= 3
-            dispatch_outbox_batch(batch)
+        total_claimed = 0
+        total_processed = 0
+        for _ in range(5):
+            batch_res = dispatch_outbox_batch(limit=50, jitter=False)
+            total_claimed += batch_res.claimed
+            total_processed += batch_res.processed
+            if batch_res.claimed == 0:
+                break
+        assert total_claimed >= 3
+        assert total_processed >= 3
         with tenant_context(tenant_a.id):
             assert (
                 Notification.objects.for_tenant(tenant_a.id)
