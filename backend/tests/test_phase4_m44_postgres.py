@@ -1041,9 +1041,9 @@ class TestPhase4M44PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_a.id,
                 idempotency_key=f"cal_due:{due7_id}:7d",
             ).exists()
-            assert FileRecord.objects.filter(tenant_id=tenant_a.id).exists()
 
         with tenant_context(tenant_a.id):
+            assert FileRecord.objects.filter(tenant_id=tenant_a.id).exists()
             assert MaintenanceRecord.objects.filter(
                 repair_cost_paise=42550,
             ).exists()
