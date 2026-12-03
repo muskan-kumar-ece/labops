@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRightLeft,
+  ClipboardCheck,
   Download,
   Edit3,
   FileText,
@@ -15,6 +16,7 @@ import {
   Trash2,
   Upload,
   UserCheck,
+  Wrench,
 } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -270,6 +272,24 @@ export default function AssetDetailWorkbenchPage() {
 
         {asset ? (
           <div className="flex flex-wrap items-center gap-2">
+            {!isRetired && can("labops.maintenance.create") ? (
+              <Link
+                href={`/labops/maintenance?asset_id=${asset.id}&new=1`}
+                className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[13px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+              >
+                <Wrench className="size-4" aria-hidden="true" />
+                <span>Report Maintenance</span>
+              </Link>
+            ) : null}
+            {can("labops.assets.view") || can("labops.calibration.manage") ? (
+              <Link
+                href={`/labops/calibration?asset_id=${asset.id}`}
+                className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[13px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+              >
+                <ClipboardCheck className="size-4" aria-hidden="true" />
+                <span>Calibration</span>
+              </Link>
+            ) : null}
             <Button type="button" variant="outline" onClick={() => setQrPrintOpen(true)}>
               <Printer className="size-4" aria-hidden="true" />
               <span>QR Sticker</span>

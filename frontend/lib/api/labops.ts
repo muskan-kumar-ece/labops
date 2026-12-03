@@ -16,10 +16,27 @@ import {
   AssetQrRegenerateResponse,
   AssetRecord,
   AssetTransferResponse,
+  CalibrationAlertsResponse,
+  CalibrationCertificateDownloadResponse,
+  CalibrationListFilters,
+  CalibrationProviderFilters,
+  CalibrationProviderRecord,
+  CalibrationRecordItem,
+  CalibrationResult,
   LaboratoryMutationResponse,
   LaboratoryRecord,
   LaboratoryStatus,
   LaboratoryTypeRecord,
+  MaintenanceAttachmentDownloadResponse,
+  MaintenanceAttachmentRecord,
+  MaintenanceListFilters,
+  MaintenanceMutationResponse,
+  MaintenancePriority,
+  MaintenanceTechnicianOption,
+  MaintenanceTicketDetailResponse,
+  MaintenanceTicketRecord,
+  MaintenanceTicketStatus,
+  MaintenanceWorklogRecord,
   SupplierSummaryRecord,
 } from "@/lib/types/labops";
 import { FileRecordItem, UploadUrlResponse } from "@/lib/types/phase3";
@@ -434,5 +451,532 @@ export function detachAssetDocument(assetId: string, documentId: string) {
 export function listSuppliersSelector(search?: string) {
   return apiFetch<PaginatedResponse<SupplierSummaryRecord>>(
     `/labops/suppliers/${buildQuery({ search, page_size: 100 })}`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// M4.4 Corrective Maintenance & Calibration Tracking APIs
+// ---------------------------------------------------------------------------
+
+export const LABOPS_MAINTENANCE_ALLOWED_EXTENSIONS = [
+  ".pdf",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+  ".csv",
+] as const;
+
+export const LABOPS_CALIBRATION_ALLOWED_EXTENSIONS = [
+  ".pdf",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+] as const;
+
+const LABOPS_EXT_TO_MIME: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".csv": "text/csv",
+};
+
+const LABOPS_ALLOWED_MIMES_BY_EXT: Record<string, readonly string[]> = {
+  ".pdf": ["application/pdf"],
+  ".png": ["image/png"],
+  ".jpg": ["image/jpeg"],
+  ".jpeg": ["image/jpeg"],
+  ".webp": ["image/webp"],
+  ".csv": ["text/csv", "application/csv", "text/plain"],
+};
+
+export function validateLabopsUploadFile(
+  file: File,
+  allowedExtensions: readonly string[]
+): { ext: string; mimeType: string } {
+  const dotIdx = file.name.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
+  if (!ext || !allowedExtensions.includes(ext)) {
+    throw new Error(
+      `Unsupported or dangerous file type '${ext || "unknown"}'. Allowed: ${allowedExtensions.join(", ")}.`
+    );
+  }
+  const resolvedMime =
+    file.type.split(";")[0]?.trim().toLowerCase() || LABOPS_EXT_TO_MIME[ext] || "";
+  const validMimes = LABOPS_ALLOWED_MIMES_BY_EXT[ext] ?? [];
+  if (!resolvedMime || !validMimes.includes(resolvedMime)) {
+    throw new Error(
+      `MIME type '${resolvedMime || "unknown"}' is not valid for '${ext}' uploads.`
+    );
+  }
+  return { ext, mimeType: resolvedMime };
+}
+
+export class PaginationLimitExceededError extends Error {
+  public readonly code = "PAGINATION_LIMIT_EXCEEDED";
+  public readonly maxPages: number;
+  public readonly collectedCount: number;
+  public readonly nextPage: string;
+
+  constructor(options: { maxPages: number; collectedCount: number; nextPage: string }) {
+    super(
+      `Result set exceeded the ${options.maxPages}-page fetch limit (${options.collectedCount} items loaded); narrow filters or refine search to load all records.`
+    );
+    this.name = "PaginationLimitExceededError";
+    this.maxPages = options.maxPages;
+    this.collectedCount = options.collectedCount;
+    this.nextPage = options.nextPage;
+  }
+}
+
+export async function fetchAllPagesWithMeta<T>(
+  fetchPage: (page: number) => Promise<PaginatedResponse<T>>,
+  maxPages = 50
+): Promise<{ results: T[]; count: number }> {
+  if (!Number.isInteger(maxPages) || maxPages < 1) {
+    throw new RangeError("maxPages must be a positive integer.");
+  }
+  const all: T[] = [];
+  let totalCount: number | undefined;
+  for (let page = 1; page <= maxPages; page += 1) {
+    const res = await fetchPage(page);
+    if (page === 1 && typeof res.count === "number") {
+      totalCount = res.count;
+    }
+    all.push(...res.results);
+    if (!res.next) {
+      return {
+        results: all,
+        count: totalCount ?? all.length,
+      };
+    }
+    if (page === maxPages) {
+      throw new PaginationLimitExceededError({
+        maxPages,
+        collectedCount: all.length,
+        nextPage: res.next,
+      });
+    }
+  }
+  return {
+    results: all,
+    count: totalCount ?? all.length,
+  };
+}
+
+export async function fetchAllPages<T>(
+  fetchPage: (page: number) => Promise<PaginatedResponse<T>>,
+  maxPages = 50
+): Promise<T[]> {
+  const { results } = await fetchAllPagesWithMeta(fetchPage, maxPages);
+  return results;
+}
+
+export function rupeesInputToPaise(rawValue: string | number): number {
+  const normalized =
+    typeof rawValue === "number" ? rawValue : Number(String(rawValue || "0").trim());
+  if (!Number.isFinite(normalized) || normalized < 0) {
+    throw new Error("Amount in INR must be a non-negative number.");
+  }
+  return Math.round(normalized * 100);
+}
+
+export function paiseToRupeesInput(paise: number | null | undefined): string {
+  if (paise === null || paise === undefined || paise <= 0) {
+    return "";
+  }
+  return (paise / 100).toFixed(2);
+}
+
+export function listMaintenanceTickets(filters: MaintenanceListFilters = {}) {
+  return apiFetch<PaginatedResponse<MaintenanceTicketRecord>>(
+    `/labops/maintenance/${buildQuery({
+      page: filters.page,
+      page_size: filters.page_size,
+      campus_id: filters.campus_id,
+      department_id: filters.department_id,
+      laboratory_id: filters.laboratory_id,
+      asset_id: filters.asset_id,
+      technician_membership_id: filters.technician_membership_id,
+      status: filters.status,
+      priority: filters.priority,
+      search: filters.search,
+    })}`
+  );
+}
+
+export function createMaintenanceTicket(payload: {
+  asset_id: string;
+  title: string;
+  description: string;
+  priority?: MaintenancePriority;
+  attachment_file_ids?: string[];
+}) {
+  return apiFetch<MaintenanceMutationResponse>("/labops/maintenance/", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function getMaintenanceTicketDetail(ticketId: string) {
+  return apiFetch<MaintenanceTicketDetailResponse>(`/labops/maintenance/${ticketId}/`);
+}
+
+export function patchMaintenanceTicket(
+  ticketId: string,
+  payload: {
+    expected_updated_at: string;
+    status?: MaintenanceTicketStatus | null;
+    priority?: MaintenancePriority | null;
+    title?: string;
+    description?: string;
+    mark_asset_under_maintenance?: boolean;
+    restore_asset_active?: boolean;
+    reason?: string;
+  }
+) {
+  return apiFetch<MaintenanceMutationResponse>(`/labops/maintenance/${ticketId}/`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
+export function triageMaintenanceTicket(
+  ticketId: string,
+  payload: {
+    expected_updated_at: string;
+    priority?: MaintenancePriority | null;
+    mark_asset_under_maintenance?: boolean;
+    reason?: string;
+  }
+) {
+  return apiFetch<MaintenanceMutationResponse>(
+    `/labops/maintenance/${ticketId}/triage/`,
+    {
+      method: "POST",
+      body: payload,
+    }
+  );
+}
+
+export function assignMaintenanceTicket(
+  ticketId: string,
+  payload: {
+    expected_updated_at: string;
+    technician_membership_id: string;
+    notes?: string;
+    mark_asset_under_maintenance?: boolean;
+  }
+) {
+  return apiFetch<MaintenanceMutationResponse>(
+    `/labops/maintenance/${ticketId}/assign/`,
+    {
+      method: "POST",
+      body: payload,
+    }
+  );
+}
+
+export function listMaintenanceRecords(ticketId: string) {
+  return apiFetch<{ results: MaintenanceWorklogRecord[] }>(
+    `/labops/maintenance/${ticketId}/records/`
+  );
+}
+
+export function createMaintenanceRecord(
+  ticketId: string,
+  payload: {
+    work_summary: string;
+    parts_replaced?: string;
+    repair_cost_paise?: number;
+    external_vendor_name?: string;
+    downtime_minutes?: number;
+    performed_at?: string | null;
+    attachment_file_ids?: string[];
+  }
+) {
+  return apiFetch<MaintenanceWorklogRecord>(`/labops/maintenance/${ticketId}/records/`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function resolveMaintenanceTicket(
+  ticketId: string,
+  payload: {
+    expected_updated_at: string;
+    reason?: string;
+  }
+) {
+  return apiFetch<MaintenanceMutationResponse>(
+    `/labops/maintenance/${ticketId}/resolve/`,
+    {
+      method: "POST",
+      body: payload,
+    }
+  );
+}
+
+export function closeMaintenanceTicket(
+  ticketId: string,
+  payload: {
+    expected_updated_at: string;
+    restore_asset_active?: boolean;
+    closing_notes?: string;
+  }
+) {
+  return apiFetch<MaintenanceMutationResponse>(`/labops/maintenance/${ticketId}/close/`, {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function cancelMaintenanceTicket(
+  ticketId: string,
+  payload: {
+    expected_updated_at: string;
+    reason?: string;
+    restore_asset_active?: boolean;
+  }
+) {
+  return apiFetch<MaintenanceMutationResponse>(
+    `/labops/maintenance/${ticketId}/cancel/`,
+    {
+      method: "POST",
+      body: payload,
+    }
+  );
+}
+
+export function listMaintenanceTechnicians(
+  params: { laboratory_id?: string; asset_id?: string } = {}
+) {
+  return apiFetch<{ results: MaintenanceTechnicianOption[] }>(
+    `/labops/maintenance/technicians/${buildQuery({
+      laboratory_id: params.laboratory_id,
+      asset_id: params.asset_id,
+    })}`
+  );
+}
+
+export function listMaintenanceAttachments(ticketId: string) {
+  return apiFetch<{ results: MaintenanceAttachmentRecord[] }>(
+    `/labops/maintenance/${ticketId}/attachments/`
+  );
+}
+
+export async function uploadAndAttachMaintenanceAttachment(params: {
+  ticketId: string;
+  file: File;
+  mimeType?: string;
+  caption?: string;
+  maintenanceRecordId?: string | null;
+}): Promise<MaintenanceAttachmentRecord> {
+  const validated = validateLabopsUploadFile(
+    params.file,
+    LABOPS_MAINTENANCE_ALLOWED_EXTENSIONS
+  );
+  const resolvedMime = params.mimeType?.trim() || validated.mimeType;
+  const presigned = await apiFetch<UploadUrlResponse>(
+    `/labops/maintenance/${params.ticketId}/attachments/upload-url/`,
+    {
+      method: "POST",
+      body: {
+        original_filename: params.file.name,
+        mime_type: resolvedMime,
+        size_bytes: params.file.size,
+      },
+    }
+  );
+  const putRes = await fetch(presigned.upload_url, {
+    method: "PUT",
+    headers: presigned.headers,
+    body: params.file,
+  });
+  if (!putRes.ok) {
+    throw new Error(`Object storage upload failed (${putRes.status}).`);
+  }
+  await apiFetch<FileRecordItem>(`/documents/${presigned.file_record_id}/confirm/`, {
+    method: "POST",
+  });
+  return apiFetch<MaintenanceAttachmentRecord>(
+    `/labops/maintenance/${params.ticketId}/attachments/`,
+    {
+      method: "POST",
+      body: {
+        file_record_id: presigned.file_record_id,
+        maintenance_record_id: params.maintenanceRecordId ?? null,
+        caption: params.caption ?? "",
+      },
+    }
+  );
+}
+
+export function getMaintenanceAttachmentDownloadUrl(
+  ticketId: string,
+  attachmentId: string
+) {
+  return apiFetch<MaintenanceAttachmentDownloadResponse>(
+    `/labops/maintenance/${ticketId}/attachments/${attachmentId}/download-url/`
+  );
+}
+
+export function detachMaintenanceAttachment(ticketId: string, attachmentId: string) {
+  return apiFetch<void>(`/labops/maintenance/${ticketId}/attachments/${attachmentId}/`, {
+    method: "DELETE",
+  });
+}
+
+export function listCalibrationProviders(filters: CalibrationProviderFilters = {}) {
+  return apiFetch<PaginatedResponse<CalibrationProviderRecord>>(
+    `/labops/calibration-providers/${buildQuery({
+      page: filters.page,
+      page_size: filters.page_size,
+      is_active: filters.is_active,
+      search: filters.search,
+    })}`
+  );
+}
+
+export function createCalibrationProvider(payload: {
+  name: string;
+  accreditation_reference?: string;
+  contact_name?: string;
+  contact_email?: string;
+  contact_phone?: string;
+  is_active?: boolean;
+}) {
+  return apiFetch<CalibrationProviderRecord>("/labops/calibration-providers/", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function updateCalibrationProvider(
+  providerId: string,
+  payload: {
+    name?: string;
+    accreditation_reference?: string;
+    contact_name?: string;
+    contact_email?: string;
+    contact_phone?: string;
+    is_active?: boolean;
+  }
+) {
+  return apiFetch<CalibrationProviderRecord>(
+    `/labops/calibration-providers/${providerId}/`,
+    {
+      method: "PATCH",
+      body: payload,
+    }
+  );
+}
+
+export function deleteCalibrationProvider(providerId: string) {
+  return apiFetch<void>(`/labops/calibration-providers/${providerId}/`, {
+    method: "DELETE",
+  });
+}
+
+export function listCalibrationRecords(filters: CalibrationListFilters = {}) {
+  return apiFetch<PaginatedResponse<CalibrationRecordItem>>(
+    `/labops/calibration/${buildQuery({
+      page: filters.page,
+      page_size: filters.page_size,
+      asset_id: filters.asset_id,
+      provider_id: filters.provider_id,
+      laboratory_id: filters.laboratory_id,
+      result: filters.result,
+      is_latest: filters.is_latest,
+      search: filters.search,
+    })}`
+  );
+}
+
+export function getCalibrationRecord(calibrationId: string) {
+  return apiFetch<CalibrationRecordItem>(`/labops/calibration/${calibrationId}/`);
+}
+
+export function createCalibrationRecord(payload: {
+  asset_id: string;
+  provider_id?: string | null;
+  calibrated_at: string;
+  next_due_date?: string | null;
+  result?: CalibrationResult;
+  certificate_number?: string;
+  certificate_file_id?: string | null;
+  cost_paise?: number;
+  notes?: string;
+  mark_asset_under_maintenance?: boolean;
+}) {
+  return apiFetch<CalibrationRecordItem>("/labops/calibration/", {
+    method: "POST",
+    body: payload,
+  });
+}
+
+export function getCalibrationAlerts(
+  params: {
+    window_days?: number;
+    include_overdue?: boolean;
+    include_failed?: boolean;
+    asset_id?: string;
+    laboratory_id?: string;
+    search?: string;
+  } = {}
+) {
+  return apiFetch<CalibrationAlertsResponse>(
+    `/labops/calibration/alerts/${buildQuery({
+      window_days: params.window_days,
+      include_overdue: params.include_overdue,
+      include_failed: params.include_failed,
+      asset_id: params.asset_id,
+      laboratory_id: params.laboratory_id,
+      search: params.search,
+    })}`
+  );
+}
+
+export async function uploadCalibrationCertificate(params: {
+  assetId: string;
+  file: File;
+  mimeType?: string;
+}): Promise<FileRecordItem> {
+  const validated = validateLabopsUploadFile(
+    params.file,
+    LABOPS_CALIBRATION_ALLOWED_EXTENSIONS
+  );
+  const resolvedMime = params.mimeType?.trim() || validated.mimeType;
+  const presigned = await apiFetch<UploadUrlResponse>(
+    "/labops/calibration/certificates/upload-url/",
+    {
+      method: "POST",
+      body: {
+        original_filename: params.file.name,
+        mime_type: resolvedMime,
+        size_bytes: params.file.size,
+        asset_id: params.assetId,
+      },
+    }
+  );
+  const putRes = await fetch(presigned.upload_url, {
+    method: "PUT",
+    headers: presigned.headers,
+    body: params.file,
+  });
+  if (!putRes.ok) {
+    throw new Error(`Object storage upload failed (${putRes.status}).`);
+  }
+  return apiFetch<FileRecordItem>(`/documents/${presigned.file_record_id}/confirm/`, {
+    method: "POST",
+  });
+}
+
+export function getCalibrationCertificateDownloadUrl(calibrationId: string) {
+  return apiFetch<CalibrationCertificateDownloadResponse>(
+    `/labops/calibration/${calibrationId}/certificate/download-url/`
   );
 }

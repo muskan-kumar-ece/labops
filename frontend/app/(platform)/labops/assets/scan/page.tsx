@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation } from "@tanstack/react-query";
-import { ArrowRight, QrCode } from "lucide-react";
+import { ArrowRight, QrCode, Wrench } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { LabOpsClientError } from "@/lib/api/errors";
 import { resolveAssetQr } from "@/lib/api/labops";
+import { useAuth } from "@/lib/auth/context";
 import { AssetRecord } from "@/lib/types/labops";
 
 const DynamicQrScanner = dynamic(
@@ -29,6 +30,7 @@ const DynamicQrScanner = dynamic(
 );
 
 function AssetQrScanContent() {
+  const { can } = useAuth();
   const searchParams = useSearchParams();
   const initialCode = searchParams.get("code") ?? searchParams.get("qr") ?? "";
   const autoResolvedRef = useRef<string | null>(null);
@@ -108,13 +110,27 @@ function AssetQrScanContent() {
               </div>
               <CardTitle className="mt-1 text-[18px]">{resolvedAsset.name}</CardTitle>
             </div>
-            <Link
-              href={`/labops/assets/${resolvedAsset.id}`}
-              className="inline-flex h-10 items-center gap-2 rounded-[var(--radius-md)] bg-[var(--primary)] px-4 text-[14px] font-medium text-[var(--primary-foreground)] hover:opacity-90"
-            >
-              <span>Open Asset Workbench</span>
-              <ArrowRight className="size-4" aria-hidden="true" />
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              {can("labops.maintenance.create") &&
+              !["DECOMMISSIONED", "DISPOSED"].includes(
+                resolvedAsset.operational_status
+              ) ? (
+                <Link
+                  href={`/labops/maintenance?asset_id=${resolvedAsset.id}&new=1`}
+                  className="inline-flex h-10 items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-4 text-[14px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+                >
+                  <Wrench className="size-4" aria-hidden="true" />
+                  <span>Report Maintenance</span>
+                </Link>
+              ) : null}
+              <Link
+                href={`/labops/assets/${resolvedAsset.id}`}
+                className="inline-flex h-10 items-center gap-2 rounded-[var(--radius-md)] bg-[var(--primary)] px-4 text-[14px] font-medium text-[var(--primary-foreground)] hover:opacity-90"
+              >
+                <span>Open Asset Workbench</span>
+                <ArrowRight className="size-4" aria-hidden="true" />
+              </Link>
+            </div>
           </CardHeader>
           <CardContent className="grid gap-3 text-[13px] sm:grid-cols-3">
             <div>

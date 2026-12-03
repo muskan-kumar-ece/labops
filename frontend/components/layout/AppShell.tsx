@@ -3,6 +3,7 @@
 import {
   Bell,
   Building2,
+  ClipboardCheck,
   Cpu,
   CreditCard,
   Download,
@@ -18,6 +19,7 @@ import {
   ShieldCheck,
   Tags,
   Users,
+  Wrench,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -74,6 +76,23 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "LabOps Taxonomy",
       icon: Tags,
       visible: canAny("labops.laboratories.view", "labops.assets.view"),
+    },
+    {
+      href: "/labops/maintenance",
+      label: "Maintenance",
+      icon: Wrench,
+      visible: canAny(
+        "labops.assets.view",
+        "labops.maintenance.create",
+        "labops.maintenance.assign",
+        "labops.maintenance.close"
+      ),
+    },
+    {
+      href: "/labops/calibration",
+      label: "Calibration",
+      icon: ClipboardCheck,
+      visible: canAny("labops.assets.view", "labops.calibration.manage"),
     },
     {
       href: "/organization/profile",

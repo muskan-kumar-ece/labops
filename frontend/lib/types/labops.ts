@@ -182,3 +182,227 @@ export interface AssetDocumentDownloadResponse {
   download_url: string;
   expires_in: number;
 }
+
+// ---------------------------------------------------------------------------
+// M4.4 Corrective Maintenance & Calibration Tracking Types
+// ---------------------------------------------------------------------------
+
+export type MaintenancePriority = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+
+export type MaintenanceTicketStatus =
+  | "OPEN"
+  | "IN_REVIEW"
+  | "ASSIGNED"
+  | "IN_PROGRESS"
+  | "WAITING_PARTS"
+  | "RESOLVED"
+  | "CLOSED"
+  | "CANCELLED";
+
+export type CalibrationResult = "PASS" | "FAIL" | "CONDITIONAL" | "SCHEDULED";
+
+export type CalibrationDueStatus =
+  "NO_DUE_DATE" | "OVERDUE" | "DUE_7D" | "DUE_30D" | "COMPLIANT";
+
+export interface MaintenanceTicketRecord {
+  id: string;
+  tenant_id: string;
+  asset_id: string;
+  laboratory_id: string;
+  ticket_number: string;
+  title: string;
+  description: string;
+  priority: MaintenancePriority;
+  status: MaintenanceTicketStatus;
+  reported_by_membership_id: string;
+  reported_at: string;
+  resolved_at: string | null;
+  closed_at: string | null;
+  created_at: string;
+  updated_at: string;
+  asset_code: string;
+  asset_name: string;
+  asset_operational_status: string;
+  laboratory_code: string;
+  laboratory_name: string;
+  campus_id: string | null;
+  department_id: string | null;
+  reported_by_name: string;
+  reported_by_email: string;
+  current_technician_membership_id: string | null;
+  current_technician_name: string;
+  current_technician_email: string;
+  records_count: number;
+  total_repair_cost_paise: number;
+  total_downtime_minutes: number;
+  attachments_count: number;
+}
+
+export interface MaintenanceAssignmentRecord {
+  id: string;
+  ticket_id: string;
+  technician_membership_id: string;
+  technician_name: string;
+  technician_email: string;
+  assigned_by_membership_id: string;
+  assigned_by_name: string;
+  is_current: boolean;
+  assigned_at: string;
+  notes: string;
+}
+
+export interface MaintenanceWorklogRecord {
+  id: string;
+  ticket_id: string;
+  performed_by_membership_id: string;
+  performed_by_name: string;
+  performed_by_email: string;
+  work_summary: string;
+  parts_replaced: string;
+  repair_cost_paise: number;
+  external_vendor_name: string;
+  downtime_minutes: number;
+  performed_at: string;
+}
+
+export interface MaintenanceAttachmentRecord {
+  id: string;
+  ticket_id: string;
+  maintenance_record_id: string | null;
+  file_record_id: string;
+  caption: string;
+  created_at: string;
+  uploaded_by_membership_id: string | null;
+  original_filename: string;
+  mime_type: string;
+  size_bytes: number;
+  upload_status: string;
+  scan_status: string;
+}
+
+export interface MaintenanceTicketDetailResponse {
+  ticket: MaintenanceTicketRecord;
+  asset: AssetRecord;
+  laboratory: LaboratoryRecord;
+  assignments: MaintenanceAssignmentRecord[];
+  records: MaintenanceWorklogRecord[];
+  attachments: MaintenanceAttachmentRecord[];
+}
+
+export interface MaintenanceMutationResponse {
+  ticket: MaintenanceTicketRecord;
+  asset: AssetRecord;
+  assignment: MaintenanceAssignmentRecord | null;
+  impacted_bookings_count: number;
+  impacted_booking_ids: string[];
+}
+
+export interface MaintenanceTechnicianOption {
+  membership_id: string;
+  user_id: string;
+  full_name: string;
+  email: string;
+  scope_level: string;
+  primary_campus_id: string | null;
+  primary_department_id: string | null;
+}
+
+export interface MaintenanceAttachmentDownloadResponse {
+  attachment_id: string;
+  file_record_id: string;
+  original_filename: string;
+  mime_type: string;
+  size_bytes: number;
+  download_url: string;
+  expires_in: number;
+}
+
+export interface MaintenanceListFilters {
+  page?: number;
+  page_size?: number;
+  campus_id?: string;
+  department_id?: string;
+  laboratory_id?: string;
+  asset_id?: string;
+  technician_membership_id?: string;
+  status?: string;
+  priority?: string;
+  search?: string;
+}
+
+export interface CalibrationProviderRecord {
+  id: string;
+  tenant_id: string;
+  name: string;
+  accreditation_reference: string;
+  contact_name: string;
+  contact_email: string;
+  contact_phone: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface CalibrationRecordItem {
+  id: string;
+  tenant_id: string;
+  asset_id: string;
+  provider_id: string | null;
+  certificate_number: string;
+  certificate_file_id: string | null;
+  calibrated_at: string;
+  next_due_date: string | null;
+  result: CalibrationResult;
+  cost_paise: number;
+  is_latest: boolean;
+  recorded_by_membership_id: string;
+  notes: string;
+  created_at: string;
+  asset_code: string;
+  asset_name: string;
+  laboratory_id: string | null;
+  laboratory_name: string;
+  provider_name: string;
+  recorded_by_name: string;
+  certificate_filename: string;
+  certificate_mime_type: string;
+  due_status: CalibrationDueStatus;
+  days_until_due: number | null;
+}
+
+export interface CalibrationAlertsResponse {
+  as_of_date: string;
+  window_days: number;
+  overdue_count: number;
+  due_soon_count: number;
+  failed_count: number;
+  total_alerts: number;
+  results: CalibrationRecordItem[];
+}
+
+export interface CalibrationCertificateDownloadResponse {
+  calibration_id: string;
+  file_record_id: string;
+  original_filename: string;
+  mime_type: string;
+  size_bytes: number;
+  download_url: string;
+  expires_in: number;
+}
+
+export interface CalibrationListFilters {
+  page?: number;
+  page_size?: number;
+  asset_id?: string;
+  provider_id?: string;
+  laboratory_id?: string;
+  result?: CalibrationResult | "";
+  is_latest?: boolean;
+  search?: string;
+}
+
+export interface CalibrationProviderFilters {
+  page?: number;
+  page_size?: number;
+  is_active?: boolean;
+  search?: string;
+}
