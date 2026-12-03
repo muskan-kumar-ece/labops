@@ -187,6 +187,8 @@ AUTH_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS = get_env_int(
 LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS = get_env_bool(
     "LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS", default=False
 )
+# M4.4 calibration reminder day thresholds prior to next_due_date
+CALIBRATION_DUE_ALERT_WINDOWS: tuple[int, ...] = (30, 7)
 MFA_ENCRYPTION_KEY = os.environ.get("MFA_ENCRYPTION_KEY", "")
 DEFAULT_GRACE_PERIOD_DAYS = get_env_int("DEFAULT_GRACE_PERIOD_DAYS", 15)
 
@@ -273,6 +275,7 @@ CELERY_TASK_ROUTES = {
     "reports.*": {"queue": "imports_exports"},
     "subscriptions.*": {"queue": "scheduled"},
     "billing.*": {"queue": "scheduled"},
+    "labops.run_daily_calibration_alert_sweep": {"queue": "scheduled"},
 }
 CELERY_BEAT_SCHEDULE = {
     "outbox-fallback-sweep": {
@@ -298,6 +301,11 @@ CELERY_BEAT_SCHEDULE = {
     "billing-expired-idempotency-cleanup": {
         "task": "billing.cleanup_expired_idempotency_records",
         "schedule": 3600.0,
+        "options": {"queue": "scheduled"},
+    },
+    "labops-daily-calibration-alerts": {
+        "task": "labops.run_daily_calibration_alert_sweep",
+        "schedule": 86400.0,
         "options": {"queue": "scheduled"},
     },
 }
@@ -413,6 +421,11 @@ SPECTACULAR_SETTINGS = {
         ),
         "AssetBookingModeEnum": "apps.labops.enums.AssetBookingMode.choices",
         "AssetDocumentTypeEnum": "apps.labops.enums.AssetDocumentType.choices",
+        "MaintenancePriorityEnum": "apps.labops.enums.MaintenancePriority.choices",
+        "MaintenanceTicketStatusEnum": (
+            "apps.labops.enums.MaintenanceTicketStatus.choices"
+        ),
+        "CalibrationResultEnum": "apps.labops.enums.CalibrationResult.choices",
     },
 }
 

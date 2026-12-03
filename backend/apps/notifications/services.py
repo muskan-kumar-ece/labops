@@ -535,6 +535,100 @@ def _format_event_copy(event: OutboxEvent) -> tuple[str, str, str, str]:
             action_url,
             str(event.idempotency_key),
         )
+    if ev == "labops.maintenance.reported":
+        tnum = str(data.get("ticket_number", "")).strip()
+        code = str(data.get("asset_code", "")).strip()
+        tid = str(data.get("ticket_id", "")).strip()
+        action_url = f"/labops/maintenance/{tid}" if tid else "/labops/maintenance"
+        return (
+            f"Maintenance Reported: {tnum}" if tnum else "Maintenance Fault Reported",
+            f"Fault reported on {code or 'laboratory equipment'}: "
+            f"{str(data.get('title', '')).strip() or 'Review required'}.",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "labops.maintenance.assigned":
+        tnum = str(data.get("ticket_number", "")).strip()
+        tid = str(data.get("ticket_id", "")).strip()
+        action_url = f"/labops/maintenance/{tid}" if tid else "/labops/maintenance"
+        return (
+            f"Maintenance Ticket Assigned: {tnum}"
+            if tnum
+            else "Maintenance Ticket Assigned",
+            f"You have been assigned maintenance ticket {tnum} for "
+            f"{str(data.get('asset_code', '')).strip() or 'equipment'}.",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "labops.maintenance.status_changed":
+        tnum = str(data.get("ticket_number", "")).strip()
+        to_st = str(data.get("to_status", "")).strip()
+        tid = str(data.get("ticket_id", "")).strip()
+        action_url = f"/labops/maintenance/{tid}" if tid else "/labops/maintenance"
+        return (
+            f"Maintenance {to_st.replace('_', ' ').title()}: {tnum}"
+            if tnum
+            else "Maintenance Ticket Updated",
+            f"Maintenance ticket {tnum} transitioned to {to_st}.",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "labops.maintenance.closed":
+        tnum = str(data.get("ticket_number", "")).strip()
+        code = str(data.get("asset_code", "")).strip()
+        tid = str(data.get("ticket_id", "")).strip()
+        action_url = f"/labops/maintenance/{tid}" if tid else "/labops/maintenance"
+        return (
+            f"Maintenance Closed: {tnum}" if tnum else "Maintenance Ticket Closed",
+            f"Ticket {tnum} on {code or 'equipment'} has been verified and closed.",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "labops.calibration.due_soon":
+        code = str(data.get("asset_code", "")).strip()
+        name = str(data.get("asset_name", "")).strip()
+        due = str(data.get("next_due_date", "")).strip()
+        aid = str(data.get("asset_id", "")).strip()
+        days_left = data.get("days_left", "")
+        label = f"{name} ({code})" if name and code else (code or name or "equipment")
+        action_url = (
+            f"/labops/calibration?asset_id={aid}" if aid else "/labops/calibration"
+        )
+        return (
+            f"Calibration Due Soon: {code or label}",
+            f"{label} calibration is due on {due} ({days_left} day(s) remaining).",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "labops.calibration.overdue":
+        code = str(data.get("asset_code", "")).strip()
+        name = str(data.get("asset_name", "")).strip()
+        due = str(data.get("next_due_date", "")).strip()
+        aid = str(data.get("asset_id", "")).strip()
+        label = f"{name} ({code})" if name and code else (code or name or "equipment")
+        action_url = (
+            f"/labops/calibration?asset_id={aid}" if aid else "/labops/calibration"
+        )
+        return (
+            f"Calibration Overdue: {code or label}",
+            f"{label} calibration expired on {due}. Schedule recalibration promptly.",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "labops.calibration.failed":
+        code = str(data.get("asset_code", "")).strip()
+        name = str(data.get("asset_name", "")).strip()
+        aid = str(data.get("asset_id", "")).strip()
+        label = f"{name} ({code})" if name and code else (code or name or "equipment")
+        action_url = (
+            f"/labops/calibration?asset_id={aid}" if aid else "/labops/calibration"
+        )
+        return (
+            f"Calibration Failed: {code or label}",
+            f"{label} recorded a FAIL calibration outcome. Review equipment status.",
+            action_url,
+            str(event.idempotency_key),
+        )
     if ev.startswith(("auth.", "security.")):
         return (
             "Security Alert",

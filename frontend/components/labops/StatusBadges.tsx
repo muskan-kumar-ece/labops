@@ -4,7 +4,11 @@ import { Badge } from "@/components/ui/badge";
 import {
   AssetCondition,
   AssetOperationalStatus,
+  CalibrationDueStatus,
+  CalibrationResult,
   LaboratoryStatus,
+  MaintenancePriority,
+  MaintenanceTicketStatus,
 } from "@/lib/types/labops";
 
 const LAB_STATUS_CONFIG: Record<
@@ -80,4 +84,97 @@ export function formatLabopsTimestamp(iso: string | null | undefined): string {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(d);
+}
+
+export function MaintenanceTicketStatusBadge({
+  status,
+}: {
+  status: MaintenanceTicketStatus;
+}) {
+  const map: Record<
+    MaintenanceTicketStatus,
+    { label: string; variant: React.ComponentProps<typeof Badge>["variant"] }
+  > = {
+    OPEN: { label: "Open", variant: "info" },
+    IN_REVIEW: { label: "In Review", variant: "warning" },
+    ASSIGNED: { label: "Assigned", variant: "labops" },
+    IN_PROGRESS: { label: "In Progress", variant: "info" },
+    WAITING_PARTS: { label: "Waiting Parts", variant: "warning" },
+    RESOLVED: { label: "Resolved", variant: "success" },
+    CLOSED: { label: "Closed", variant: "neutral" },
+    CANCELLED: { label: "Cancelled", variant: "destructive" },
+  };
+  const cfg = map[status] ?? { label: status, variant: "neutral" as const };
+  return <Badge variant={cfg.variant}>{cfg.label}</Badge>;
+}
+
+export function MaintenancePriorityBadge({
+  priority,
+}: {
+  priority: MaintenancePriority;
+}) {
+  const map: Record<
+    MaintenancePriority,
+    { label: string; variant: React.ComponentProps<typeof Badge>["variant"] }
+  > = {
+    CRITICAL: { label: "Critical", variant: "destructive" },
+    HIGH: { label: "High", variant: "warning" },
+    MEDIUM: { label: "Medium", variant: "info" },
+    LOW: { label: "Low", variant: "neutral" },
+  };
+  const cfg = map[priority] ?? { label: priority, variant: "neutral" as const };
+  return <Badge variant={cfg.variant}>{cfg.label}</Badge>;
+}
+
+export function CalibrationResultBadge({ result }: { result: CalibrationResult }) {
+  const map: Record<
+    CalibrationResult,
+    { label: string; variant: React.ComponentProps<typeof Badge>["variant"] }
+  > = {
+    PASS: { label: "Pass", variant: "success" },
+    CONDITIONAL: { label: "Conditional", variant: "warning" },
+    FAIL: { label: "Fail", variant: "destructive" },
+    SCHEDULED: { label: "Scheduled", variant: "info" },
+  };
+  const cfg = map[result] ?? { label: result, variant: "neutral" as const };
+  return <Badge variant={cfg.variant}>{cfg.label}</Badge>;
+}
+
+export function CalibrationDueBadge({
+  dueStatus,
+  daysUntilDue,
+}: {
+  dueStatus: CalibrationDueStatus;
+  daysUntilDue?: number | null;
+}) {
+  if (dueStatus === "OVERDUE") {
+    const overdueDays = typeof daysUntilDue === "number" ? Math.abs(daysUntilDue) : null;
+    return (
+      <Badge variant="destructive">
+        {overdueDays !== null ? `Overdue (${overdueDays}d)` : "Overdue"}
+      </Badge>
+    );
+  }
+  if (dueStatus === "DUE_7D") {
+    return (
+      <Badge variant="warning">
+        {daysUntilDue === 0
+          ? "Due Today"
+          : typeof daysUntilDue === "number"
+            ? `Due in ${daysUntilDue}d`
+            : "Due Soon"}
+      </Badge>
+    );
+  }
+  if (dueStatus === "DUE_30D") {
+    return (
+      <Badge variant="info">
+        {typeof daysUntilDue === "number" ? `Due in ${daysUntilDue}d` : "Due <= 30d"}
+      </Badge>
+    );
+  }
+  if (dueStatus === "COMPLIANT") {
+    return <Badge variant="success">Compliant</Badge>;
+  }
+  return <Badge variant="neutral">No Due Date</Badge>;
 }

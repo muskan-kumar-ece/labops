@@ -64,6 +64,8 @@ MODULE_UPLOAD_PERMISSIONS: dict[str, tuple[str, ...]] = {
         "labops.assets.update",
         "labops.assets.import",
         "labops.maintenance.create",
+        "labops.maintenance.assign",
+        "labops.maintenance.close",
         "labops.calibration.manage",
         "labops.suppliers.manage",
     ),

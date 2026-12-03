@@ -18,27 +18,41 @@ from apps.core.exceptions import ValidationDomainError
 from apps.core.pagination import LabOpsPagination
 from apps.core.tenancy import coerce_uuid
 from apps.documents.services import DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
-from apps.labops.enums import RETIRED_ASSET_STATUSES
+from apps.labops.enums import RETIRED_ASSET_STATUSES, MaintenanceTicketStatus
 from apps.labops.models import (
     Asset,
     AssetAssignment,
     AssetCategory,
+    CalibrationProvider,
+    CalibrationRecord,
     Laboratory,
     LaboratoryType,
+    MaintenanceTicket,
     Supplier,
 )
 from apps.labops.selectors import (
+    build_calibration_record_context,
+    build_maintenance_ticket_context,
     get_asset_category,
     get_asset_for_scope,
     get_asset_history,
+    get_calibration_provider,
+    get_calibration_record_for_scope,
     get_laboratory_for_scope,
     get_laboratory_type,
+    get_maintenance_ticket_detail_bundle,
     list_active_suppliers,
     list_asset_categories,
     list_assets,
+    list_calibration_alerts,
+    list_calibration_providers,
+    list_calibration_records,
     list_laboratories,
     list_laboratory_types,
+    list_maintenance_tickets,
     list_scoped_asset_documents,
+    list_scoped_maintenance_attachments,
+    list_scoped_maintenance_technicians,
     resolve_asset_by_qr_or_code,
 )
 from apps.labops.serializers import (
@@ -64,46 +78,91 @@ from apps.labops.serializers import (
     AssetTransitionStatusSerializer,
     AssetUnassignSerializer,
     AssetUpdateSerializer,
+    CalibrationAlertsResponseSerializer,
+    CalibrationCertificateDownloadUrlResponseSerializer,
+    CalibrationCertificateUploadUrlRequestSerializer,
+    CalibrationProviderCreateSerializer,
+    CalibrationProviderSerializer,
+    CalibrationProviderUpdateSerializer,
+    CalibrationRecordCreateSerializer,
+    CalibrationRecordSerializer,
     LaboratoryCreateSerializer,
     LaboratoryMutationResponseSerializer,
     LaboratorySerializer,
     LaboratoryTypeSerializer,
     LaboratoryTypeWriteSerializer,
     LaboratoryUpdateSerializer,
+    MaintenanceAssignmentSerializer,
+    MaintenanceAttachmentAttachSerializer,
+    MaintenanceAttachmentDownloadUrlResponseSerializer,
+    MaintenanceAttachmentSerializer,
+    MaintenanceAttachmentUploadUrlRequestSerializer,
+    MaintenanceMutationResponseSerializer,
+    MaintenanceRecordCreateSerializer,
+    MaintenanceRecordSerializer,
+    MaintenanceTechnicianSerializer,
+    MaintenanceTicketAssignSerializer,
+    MaintenanceTicketCancelSerializer,
+    MaintenanceTicketCloseSerializer,
+    MaintenanceTicketCreateSerializer,
+    MaintenanceTicketDetailSerializer,
+    MaintenanceTicketPatchSerializer,
+    MaintenanceTicketResolveSerializer,
+    MaintenanceTicketSerializer,
+    MaintenanceTicketTriageSerializer,
     SupplierSummarySerializer,
     render_qr_svg,
 )
 from apps.labops.services import (
+    MaintenanceMutationResult,
+    add_maintenance_record,
     assign_asset_custodian,
+    assign_maintenance_technician,
     attach_asset_document,
+    attach_maintenance_attachment,
+    cancel_maintenance_ticket,
+    close_maintenance_ticket,
     create_asset_category,
     create_asset_document_download_url,
     create_asset_document_upload_url,
+    create_calibration_certificate_download_url,
+    create_calibration_certificate_upload_url,
+    create_calibration_provider,
     create_laboratory,
     create_laboratory_type,
+    create_maintenance_attachment_download_url,
+    create_maintenance_attachment_upload_url,
+    create_maintenance_ticket,
     decommission_asset,
     delete_asset_category,
+    delete_calibration_provider,
     delete_draft_asset,
     delete_laboratory_type,
     detach_asset_document,
+    detach_maintenance_attachment,
     reactivate_asset,
+    record_calibration,
     regenerate_asset_qr,
     register_asset,
     transfer_asset,
     transition_asset_status,
+    transition_maintenance_ticket,
+    triage_maintenance_ticket,
     unassign_asset_custodian,
     update_asset,
     update_asset_category,
+    update_calibration_provider,
     update_laboratory,
     update_laboratory_type,
 )
-from apps.organizations.models import Campus, Department
+from apps.organizations.models import Campus, Department, Membership
 from apps.permissions.evaluator import (
     EvaluatedRBAC,
     ScopeResolver,
     require_tenant_permissions,
 )
 from apps.permissions.org_views import TenantBoundAPIView, _ctx_ids, _rbac, _scope, _ua
+from apps.subscriptions.guards import SubscriptionActiveWriteRequired
 
 
 def _coerce_optional_uuid(
@@ -1438,4 +1497,1128 @@ class SupplierSelectorListView(TenantBoundAPIView):
             )
         return Response(
             {"results": SupplierSummarySerializer(qs, many=True).data}, status=200
+        )
+
+
+# ---------------------------------------------------------------------------
+# M4.4 Corrective Maintenance & Calibration Tracking APIs
+# ---------------------------------------------------------------------------
+
+_MAINTENANCE_READ_PERMS: tuple[str, ...] = (
+    "labops.assets.view",
+    "labops.maintenance.create",
+    "labops.maintenance.assign",
+    "labops.maintenance.close",
+)
+_MAINTENANCE_WORK_PERMS: tuple[str, ...] = (
+    "labops.maintenance.create",
+    "labops.maintenance.assign",
+    "labops.maintenance.close",
+)
+_CALIBRATION_READ_PERMS: tuple[str, ...] = (
+    "labops.assets.view",
+    "labops.calibration.manage",
+)
+
+
+def _caller_permissions(request: Request) -> frozenset[str]:
+    rbac = _rbac_obj(request)
+    return rbac.permissions if rbac is not None else frozenset()
+
+
+def _parse_download_ttl(request: Request) -> int:
+    raw_expires = request.query_params.get("expires_in")
+    ttl = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
+    if raw_expires is not None:
+        try:
+            ttl = int(raw_expires)
+        except (TypeError, ValueError):
+            ttl = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
+    return ttl
+
+
+def _serialize_maintenance_mutation(
+    *, tenant_id: uuid.UUID, res: MaintenanceMutationResult
+) -> dict[str, Any]:
+    t_ctx = build_maintenance_ticket_context(tenant_id=tenant_id, tickets=[res.ticket])
+    a_ctx = _build_asset_serializer_context(tenant_id=tenant_id, assets=[res.asset])
+    assign_payload = None
+    if res.assignment is not None:
+        assign_member_ids = {
+            res.assignment.technician_membership_id,
+            res.assignment.assigned_by_membership_id,
+        }
+        assign_memberships = {
+            m.id: m
+            for m in Membership.objects.filter(
+                tenant_id=tenant_id, id__in=assign_member_ids
+            ).select_related("user")
+        }
+        assign_payload = MaintenanceAssignmentSerializer(
+            res.assignment, context={"memberships": assign_memberships}
+        ).data
+    return {
+        "ticket": MaintenanceTicketSerializer(res.ticket, context=t_ctx).data,
+        "asset": AssetSerializer(res.asset, context=a_ctx).data,
+        "assignment": assign_payload,
+        "impacted_bookings_count": res.booking_impact.impacted_count,
+        "impacted_booking_ids": [str(bid) for bid in res.booking_impact.booking_ids],
+    }
+
+
+class MaintenanceTicketListCreateView(TenantBoundAPIView):
+    """List scoped maintenance tickets or create an asset-linked fault ticket."""
+
+    serializer_class = MaintenanceTicketSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=_MAINTENANCE_READ_PERMS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=("labops.maintenance.create",))(),
+        ]
+
+    @extend_schema(responses={200: MaintenanceTicketSerializer(many=True)})
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_maintenance_tickets(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            laboratory_id=_coerce_optional_uuid(
+                request.query_params.get("laboratory_id"), param_name="laboratory_id"
+            ),
+            asset_id=_coerce_optional_uuid(
+                request.query_params.get("asset_id"), param_name="asset_id"
+            ),
+            technician_membership_id=_coerce_optional_uuid(
+                request.query_params.get("technician_membership_id"),
+                param_name="technician_membership_id",
+            ),
+            status=request.query_params.get("status") or None,
+            priority=request.query_params.get("priority") or None,
+            search=str(request.query_params.get("search") or ""),
+        )
+        page = self.paginate_queryset(qs)
+        items: list[MaintenanceTicket] = list(page) if page is not None else list(qs)
+        ctx = build_maintenance_ticket_context(tenant_id=tenant_id, tickets=items)
+        serialized = MaintenanceTicketSerializer(items, many=True, context=ctx).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        request=MaintenanceTicketCreateSerializer,
+        responses={201: MaintenanceMutationResponseSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = MaintenanceTicketCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        res = create_maintenance_ticket(
+            tenant_id=tenant_id,
+            asset_id=data["asset_id"],
+            title=str(data["title"]),
+            description=str(data["description"]),
+            priority=str(data["priority"]),
+            attachment_file_ids=tuple(data.get("attachment_file_ids") or ()),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            _serialize_maintenance_mutation(tenant_id=tenant_id, res=res),
+            status=201,
+        )
+
+
+class MaintenanceTechnicianListView(TenantBoundAPIView):
+    """Scoped active technicians selector for maintenance ticket assignments."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=("labops.maintenance.assign",)),
+    ]
+    serializer_class = MaintenanceTechnicianSerializer
+
+    @extend_schema(responses={200: MaintenanceTechnicianSerializer(many=True)})
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        rows = list_scoped_maintenance_technicians(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            laboratory_id=_coerce_optional_uuid(
+                request.query_params.get("laboratory_id"), param_name="laboratory_id"
+            ),
+            asset_id=_coerce_optional_uuid(
+                request.query_params.get("asset_id"), param_name="asset_id"
+            ),
+        )
+        return Response(
+            {"results": MaintenanceTechnicianSerializer(rows, many=True).data},
+            status=200,
+        )
+
+
+class MaintenanceTicketDetailView(TenantBoundAPIView):
+    """Retrieve full ticket workbench detail or transition ticket fields/status."""
+
+    serializer_class = MaintenanceTicketDetailSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=_MAINTENANCE_READ_PERMS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=_MAINTENANCE_WORK_PERMS)(),
+        ]
+
+    @extend_schema(responses={200: MaintenanceTicketDetailSerializer})
+    def get(self, request: Request, ticket_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        bundle = get_maintenance_ticket_detail_bundle(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            scope=_scope_obj(request),
+        )
+        t_ctx = build_maintenance_ticket_context(
+            tenant_id=tenant_id, tickets=[bundle.ticket]
+        )
+        a_ctx = _build_asset_serializer_context(
+            tenant_id=tenant_id, assets=[bundle.asset]
+        )
+        l_ctx = _build_lab_serializer_context(
+            tenant_id=tenant_id, labs=[bundle.laboratory]
+        )
+        return Response(
+            {
+                "ticket": MaintenanceTicketSerializer(
+                    bundle.ticket, context=t_ctx
+                ).data,
+                "asset": AssetSerializer(bundle.asset, context=a_ctx).data,
+                "laboratory": LaboratorySerializer(
+                    bundle.laboratory, context=l_ctx
+                ).data,
+                "assignments": MaintenanceAssignmentSerializer(
+                    bundle.assignments, many=True
+                ).data,
+                "records": MaintenanceRecordSerializer(bundle.records, many=True).data,
+                "attachments": MaintenanceAttachmentSerializer(
+                    bundle.attachments, many=True
+                ).data,
+            },
+            status=200,
+        )
+
+    @extend_schema(
+        request=MaintenanceTicketPatchSerializer,
+        responses={200: MaintenanceMutationResponseSerializer},
+    )
+    def patch(self, request: Request, ticket_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = MaintenanceTicketPatchSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        res = transition_maintenance_ticket(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            expected_updated_at=data["expected_updated_at"],
+            status_value=data.get("status"),
+            priority=data.get("priority"),
+            title=data.get("title"),
+            description=data.get("description"),
+            mark_asset_under_maintenance=bool(
+                data.get("mark_asset_under_maintenance", False)
+            ),
+            restore_asset_active=bool(data.get("restore_asset_active", False)),
+            reason=str(data.get("reason", "")),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            _serialize_maintenance_mutation(tenant_id=tenant_id, res=res),
+            status=200,
+        )
+
+
+class MaintenanceTicketTriageView(TenantBoundAPIView):
+    """Manager triage moving OPEN ticket -> IN_REVIEW & optional outage flag."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.maintenance.assign",)),
+    ]
+    serializer_class = MaintenanceTicketTriageSerializer
+
+    @extend_schema(
+        request=MaintenanceTicketTriageSerializer,
+        responses={200: MaintenanceMutationResponseSerializer},
+    )
+    def post(self, request: Request, ticket_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = MaintenanceTicketTriageSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        res = triage_maintenance_ticket(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            expected_updated_at=data["expected_updated_at"],
+            priority=data.get("priority"),
+            mark_asset_under_maintenance=bool(
+                data.get("mark_asset_under_maintenance", False)
+            ),
+            reason=str(data.get("reason", "")),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            _serialize_maintenance_mutation(tenant_id=tenant_id, res=res),
+            status=200,
+        )
+
+
+class MaintenanceTicketAssignView(TenantBoundAPIView):
+    """Assign or reassign a scoped active technician onto a maintenance ticket."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.maintenance.assign",)),
+    ]
+    serializer_class = MaintenanceTicketAssignSerializer
+
+    @extend_schema(
+        request=MaintenanceTicketAssignSerializer,
+        responses={200: MaintenanceMutationResponseSerializer},
+    )
+    def post(self, request: Request, ticket_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = MaintenanceTicketAssignSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        res = assign_maintenance_technician(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            technician_membership_id=data["technician_membership_id"],
+            expected_updated_at=data["expected_updated_at"],
+            notes=str(data.get("notes", "")),
+            mark_asset_under_maintenance=bool(
+                data.get("mark_asset_under_maintenance", False)
+            ),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            _serialize_maintenance_mutation(tenant_id=tenant_id, res=res),
+            status=200,
+        )
+
+
+class MaintenanceRecordListCreateView(TenantBoundAPIView):
+    """List or append immutable repair worklogs & paise expenses for a ticket."""
+
+    serializer_class = MaintenanceRecordSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=_MAINTENANCE_READ_PERMS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=_MAINTENANCE_WORK_PERMS)(),
+        ]
+
+    @extend_schema(responses={200: MaintenanceRecordSerializer(many=True)})
+    def get(self, request: Request, ticket_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        bundle = get_maintenance_ticket_detail_bundle(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            scope=_scope_obj(request),
+        )
+        return Response(
+            {"results": MaintenanceRecordSerializer(bundle.records, many=True).data},
+            status=200,
+        )
+
+    @extend_schema(
+        request=MaintenanceRecordCreateSerializer,
+        responses={201: MaintenanceRecordSerializer},
+    )
+    def post(self, request: Request, ticket_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = MaintenanceRecordCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        record = add_maintenance_record(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            work_summary=str(data["work_summary"]),
+            parts_replaced=str(data.get("parts_replaced", "")),
+            repair_cost_paise=int(data.get("repair_cost_paise", 0)),
+            external_vendor_name=str(data.get("external_vendor_name", "")),
+            downtime_minutes=int(data.get("downtime_minutes", 0)),
+            performed_at=data.get("performed_at"),
+            attachment_file_ids=tuple(data.get("attachment_file_ids") or ()),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        memberships = {
+            m.id: m
+            for m in Membership.objects.filter(
+                tenant_id=tenant_id, id=record.performed_by_membership_id
+            ).select_related("user")
+        }
+        return Response(
+            MaintenanceRecordSerializer(
+                record, context={"memberships": memberships}
+            ).data,
+            status=201,
+        )
+
+
+class MaintenanceTicketResolveView(TenantBoundAPIView):
+    """Transition an active ticket into RESOLVED after repair execution."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=_MAINTENANCE_WORK_PERMS),
+    ]
+    serializer_class = MaintenanceTicketResolveSerializer
+
+    @extend_schema(
+        request=MaintenanceTicketResolveSerializer,
+        responses={200: MaintenanceMutationResponseSerializer},
+    )
+    def post(self, request: Request, ticket_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = MaintenanceTicketResolveSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        res = transition_maintenance_ticket(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            expected_updated_at=data["expected_updated_at"],
+            status_value=MaintenanceTicketStatus.RESOLVED,
+            reason=str(data.get("reason", "")),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            _serialize_maintenance_mutation(tenant_id=tenant_id, res=res),
+            status=200,
+        )
+
+
+class MaintenanceTicketCloseView(TenantBoundAPIView):
+    """Verify & close a RESOLVED ticket (requires .close + >= 1 repair record)."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.maintenance.close",)),
+    ]
+    serializer_class = MaintenanceTicketCloseSerializer
+
+    @extend_schema(
+        request=MaintenanceTicketCloseSerializer,
+        responses={200: MaintenanceMutationResponseSerializer},
+    )
+    def post(self, request: Request, ticket_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = MaintenanceTicketCloseSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        res = close_maintenance_ticket(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            expected_updated_at=data["expected_updated_at"],
+            restore_asset_active=bool(data.get("restore_asset_active", True)),
+            closing_notes=str(data.get("closing_notes", "")),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            _serialize_maintenance_mutation(tenant_id=tenant_id, res=res),
+            status=200,
+        )
+
+
+class MaintenanceTicketCancelView(TenantBoundAPIView):
+    """Cancel an unclosed maintenance ticket with optional asset restoration."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=_MAINTENANCE_WORK_PERMS),
+    ]
+    serializer_class = MaintenanceTicketCancelSerializer
+
+    @extend_schema(
+        request=MaintenanceTicketCancelSerializer,
+        responses={200: MaintenanceMutationResponseSerializer},
+    )
+    def post(self, request: Request, ticket_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = MaintenanceTicketCancelSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        res = cancel_maintenance_ticket(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            expected_updated_at=data["expected_updated_at"],
+            reason=str(data.get("reason", "")),
+            restore_asset_active=bool(data.get("restore_asset_active", False)),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            _serialize_maintenance_mutation(tenant_id=tenant_id, res=res),
+            status=200,
+        )
+
+
+class MaintenanceAttachmentUploadUrlView(TenantBoundAPIView):
+    """Issue a scoped presigned upload URL for maintenance ticket attachments."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=_MAINTENANCE_WORK_PERMS),
+    ]
+    serializer_class = MaintenanceAttachmentUploadUrlRequestSerializer
+
+    @extend_schema(
+        request=MaintenanceAttachmentUploadUrlRequestSerializer,
+        responses={201: AssetDocumentUploadUrlResponseSerializer},
+    )
+    def post(self, request: Request, ticket_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError("Active membership required for upload.")
+        enforce_rate_limit(
+            scope="labops_maint_attachment_presign",
+            identifier=f"{tenant_id}:{user_id}",
+            max_attempts=30,
+            window_seconds=60,
+        )
+        serializer = MaintenanceAttachmentUploadUrlRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        res = create_maintenance_attachment_upload_url(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            original_filename=str(data["original_filename"]),
+            mime_type=str(data["mime_type"]),
+            size_bytes=int(data["size_bytes"]),
+            scope=_scope_obj(request),
+            uploaded_by_membership_id=member_id,
+            actor_user_id=user_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            {
+                "file_record_id": str(res.file_record.id),
+                "upload_url": res.upload_url,
+                "headers": res.headers,
+                "expires_in": res.expires_in,
+                "s3_key": res.file_record.s3_key,
+            },
+            status=201,
+        )
+
+
+class MaintenanceAttachmentListAttachView(TenantBoundAPIView):
+    """List scoped ticket attachments or link a confirmed LabOps file record."""
+
+    serializer_class = MaintenanceAttachmentSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=_MAINTENANCE_READ_PERMS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=_MAINTENANCE_WORK_PERMS)(),
+        ]
+
+    @extend_schema(responses={200: MaintenanceAttachmentSerializer(many=True)})
+    def get(self, request: Request, ticket_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        rows = list_scoped_maintenance_attachments(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            scope=_scope_obj(request),
+        )
+        return Response(
+            {"results": MaintenanceAttachmentSerializer(rows, many=True).data},
+            status=200,
+        )
+
+    @extend_schema(
+        request=MaintenanceAttachmentAttachSerializer,
+        responses={201: MaintenanceAttachmentSerializer},
+    )
+    def post(self, request: Request, ticket_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = MaintenanceAttachmentAttachSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        attach_maintenance_attachment(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            file_record_id=data["file_record_id"],
+            maintenance_record_id=data.get("maintenance_record_id"),
+            caption=str(data.get("caption", "")),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        rows = list_scoped_maintenance_attachments(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            scope=_scope_obj(request),
+        )
+        matched = next(
+            (r for r in rows if r["file_record_id"] == data["file_record_id"]),
+            rows[0],
+        )
+        return Response(MaintenanceAttachmentSerializer(matched).data, status=201)
+
+
+class MaintenanceAttachmentDetailView(TenantBoundAPIView):
+    """Detach a maintenance attachment link from a ticket."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=_MAINTENANCE_WORK_PERMS),
+    ]
+    serializer_class = MaintenanceAttachmentSerializer
+
+    @extend_schema(responses={204: None})
+    def delete(
+        self, request: Request, ticket_id: uuid.UUID, attachment_id: uuid.UUID
+    ) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        detach_maintenance_attachment(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            attachment_id=attachment_id,
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(status=204)
+
+
+class MaintenanceAttachmentDownloadUrlView(TenantBoundAPIView):
+    """Issue a short-lived download URL enforcing ticket & asset scope."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=_MAINTENANCE_READ_PERMS),
+    ]
+    serializer_class = MaintenanceAttachmentDownloadUrlResponseSerializer
+
+    @extend_schema(responses={200: MaintenanceAttachmentDownloadUrlResponseSerializer})
+    def get(
+        self, request: Request, ticket_id: uuid.UUID, attachment_id: uuid.UUID
+    ) -> Response:
+        tenant_id, user_id, _ = _ctx_ids(request)
+        enforce_rate_limit(
+            scope="labops_maint_attachment_download",
+            identifier=f"{tenant_id}:{user_id}",
+            max_attempts=60,
+            window_seconds=60,
+        )
+        res = create_maintenance_attachment_download_url(
+            tenant_id=tenant_id,
+            ticket_id=ticket_id,
+            attachment_id=attachment_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            expires_in=_parse_download_ttl(request),
+        )
+        return Response(
+            {
+                "attachment_id": str(res.attachment.id),
+                "file_record_id": str(res.download.file_record.id),
+                "original_filename": res.download.file_record.original_filename,
+                "mime_type": res.download.file_record.mime_type,
+                "size_bytes": res.download.file_record.size_bytes,
+                "download_url": res.download.download_url,
+                "expires_in": res.download.expires_in,
+            },
+            status=200,
+        )
+
+
+class CalibrationProviderListCreateView(TenantBoundAPIView):
+    """List tenant calibration providers or register a new provider."""
+
+    serializer_class = CalibrationProviderSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=_CALIBRATION_READ_PERMS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=("labops.calibration.manage",))(),
+        ]
+
+    @extend_schema(responses={200: CalibrationProviderSerializer(many=True)})
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_calibration_providers(
+            tenant_id=tenant_id,
+            is_active=_coerce_optional_bool(
+                request.query_params.get("is_active"), param_name="is_active"
+            ),
+            search=str(request.query_params.get("search") or ""),
+        )
+        page = self.paginate_queryset(qs)
+        items: list[CalibrationProvider] = list(page) if page is not None else list(qs)
+        serialized = CalibrationProviderSerializer(items, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        request=CalibrationProviderCreateSerializer,
+        responses={201: CalibrationProviderSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = CalibrationProviderCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        provider = create_calibration_provider(
+            tenant_id=tenant_id,
+            name=str(data["name"]),
+            accreditation_reference=str(data.get("accreditation_reference", "")),
+            contact_name=str(data.get("contact_name", "")),
+            contact_email=str(data.get("contact_email", "")),
+            contact_phone=str(data.get("contact_phone", "")),
+            is_active=bool(data.get("is_active", True)),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(CalibrationProviderSerializer(provider).data, status=201)
+
+
+class CalibrationProviderDetailView(TenantBoundAPIView):
+    """Retrieve, update or delete an unreferenced calibration provider."""
+
+    serializer_class = CalibrationProviderSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=_CALIBRATION_READ_PERMS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=("labops.calibration.manage",))(),
+        ]
+
+    @extend_schema(responses={200: CalibrationProviderSerializer})
+    def get(self, request: Request, provider_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        provider = get_calibration_provider(
+            tenant_id=tenant_id, provider_id=provider_id
+        )
+        return Response(CalibrationProviderSerializer(provider).data, status=200)
+
+    @extend_schema(
+        request=CalibrationProviderUpdateSerializer,
+        responses={200: CalibrationProviderSerializer},
+    )
+    def patch(self, request: Request, provider_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = CalibrationProviderUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        provider = update_calibration_provider(
+            tenant_id=tenant_id,
+            provider_id=provider_id,
+            name=data.get("name"),
+            accreditation_reference=data.get("accreditation_reference"),
+            contact_name=data.get("contact_name"),
+            contact_email=data.get("contact_email"),
+            contact_phone=data.get("contact_phone"),
+            is_active=data.get("is_active"),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(CalibrationProviderSerializer(provider).data, status=200)
+
+    @extend_schema(responses={204: None})
+    def delete(self, request: Request, provider_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        delete_calibration_provider(
+            tenant_id=tenant_id,
+            provider_id=provider_id,
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(status=204)
+
+
+class CalibrationRecordListCreateView(TenantBoundAPIView):
+    """List scoped calibration history or record a new immutable calibration."""
+
+    serializer_class = CalibrationRecordSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=_CALIBRATION_READ_PERMS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=("labops.calibration.manage",))(),
+        ]
+
+    @extend_schema(responses={200: CalibrationRecordSerializer(many=True)})
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_calibration_records(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            asset_id=_coerce_optional_uuid(
+                request.query_params.get("asset_id"), param_name="asset_id"
+            ),
+            provider_id=_coerce_optional_uuid(
+                request.query_params.get("provider_id"), param_name="provider_id"
+            ),
+            laboratory_id=_coerce_optional_uuid(
+                request.query_params.get("laboratory_id"), param_name="laboratory_id"
+            ),
+            result=request.query_params.get("result") or None,
+            is_latest=_coerce_optional_bool(
+                request.query_params.get("is_latest"), param_name="is_latest"
+            ),
+            search=str(request.query_params.get("search") or ""),
+        )
+        page = self.paginate_queryset(qs)
+        items: list[CalibrationRecord] = list(page) if page is not None else list(qs)
+        ctx = build_calibration_record_context(tenant_id=tenant_id, records=items)
+        serialized = CalibrationRecordSerializer(items, many=True, context=ctx).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        request=CalibrationRecordCreateSerializer,
+        responses={201: CalibrationRecordSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = CalibrationRecordCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        record = record_calibration(
+            tenant_id=tenant_id,
+            asset_id=data["asset_id"],
+            provider_id=data.get("provider_id"),
+            calibrated_at=data["calibrated_at"],
+            next_due_date=data.get("next_due_date"),
+            result=str(data.get("result", "PASS")),
+            certificate_number=str(data.get("certificate_number", "")),
+            certificate_file_id=data.get("certificate_file_id"),
+            cost_paise=int(data.get("cost_paise", 0)),
+            notes=str(data.get("notes", "")),
+            mark_asset_under_maintenance=bool(
+                data.get("mark_asset_under_maintenance", False)
+            ),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        ctx = build_calibration_record_context(tenant_id=tenant_id, records=[record])
+        return Response(
+            CalibrationRecordSerializer(record, context=ctx).data, status=201
+        )
+
+
+class CalibrationAlertsView(TenantBoundAPIView):
+    """Scoped due-soon, overdue & failed calibration compliance summary."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=_CALIBRATION_READ_PERMS),
+    ]
+    serializer_class = CalibrationAlertsResponseSerializer
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="asset_id",
+                type=uuid.UUID,
+                required=False,
+                location=OpenApiParameter.QUERY,
+                description="Filter calibration alerts to a specific asset UUID.",
+            ),
+            OpenApiParameter(
+                name="laboratory_id",
+                type=uuid.UUID,
+                required=False,
+                location=OpenApiParameter.QUERY,
+                description="Filter calibration alerts by laboratory UUID.",
+            ),
+            OpenApiParameter(
+                name="window_days",
+                type=int,
+                required=False,
+                location=OpenApiParameter.QUERY,
+                description="Lookahead days (1-365, default 30).",
+            ),
+            OpenApiParameter(
+                name="include_overdue",
+                type=bool,
+                required=False,
+                location=OpenApiParameter.QUERY,
+            ),
+            OpenApiParameter(
+                name="include_failed",
+                type=bool,
+                required=False,
+                location=OpenApiParameter.QUERY,
+            ),
+            OpenApiParameter(
+                name="search",
+                type=str,
+                required=False,
+                location=OpenApiParameter.QUERY,
+            ),
+        ],
+        responses={200: CalibrationAlertsResponseSerializer},
+    )
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        raw_window = request.query_params.get("window_days")
+        window_days = 30
+        if raw_window is not None and raw_window != "":
+            try:
+                window_days = int(raw_window)
+            except (TypeError, ValueError) as exc:
+                raise ValidationDomainError(
+                    "Invalid integer for query parameter 'window_days'."
+                ) from exc
+        include_overdue = _coerce_optional_bool(
+            request.query_params.get("include_overdue"),
+            param_name="include_overdue",
+        )
+        include_failed = _coerce_optional_bool(
+            request.query_params.get("include_failed"),
+            param_name="include_failed",
+        )
+        summary = list_calibration_alerts(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            window_days=window_days,
+            include_overdue=True if include_overdue is None else include_overdue,
+            include_failed=True if include_failed is None else include_failed,
+            asset_id=_coerce_optional_uuid(
+                request.query_params.get("asset_id"), param_name="asset_id"
+            ),
+            laboratory_id=_coerce_optional_uuid(
+                request.query_params.get("laboratory_id"), param_name="laboratory_id"
+            ),
+            search=str(request.query_params.get("search") or ""),
+        )
+        records: list[CalibrationRecord] = summary["records"]
+        ctx = build_calibration_record_context(
+            tenant_id=tenant_id, records=records, today=summary["as_of_date"]
+        )
+        return Response(
+            {
+                "as_of_date": summary["as_of_date"].isoformat(),
+                "window_days": summary["window_days"],
+                "overdue_count": summary["overdue_count"],
+                "due_soon_count": summary["due_soon_count"],
+                "failed_count": summary["failed_count"],
+                "total_alerts": summary["total_alerts"],
+                "results": CalibrationRecordSerializer(
+                    records, many=True, context=ctx
+                ).data,
+            },
+            status=200,
+        )
+
+
+class CalibrationCertificateUploadUrlView(TenantBoundAPIView):
+    """Issue a scoped presigned upload URL for calibration certificate files."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.calibration.manage",)),
+    ]
+    serializer_class = CalibrationCertificateUploadUrlRequestSerializer
+
+    @extend_schema(
+        request=CalibrationCertificateUploadUrlRequestSerializer,
+        responses={201: AssetDocumentUploadUrlResponseSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError("Active membership required for upload.")
+        enforce_rate_limit(
+            scope="labops_calib_cert_presign",
+            identifier=f"{tenant_id}:{user_id}",
+            max_attempts=30,
+            window_seconds=60,
+        )
+        serializer = CalibrationCertificateUploadUrlRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        res = create_calibration_certificate_upload_url(
+            tenant_id=tenant_id,
+            asset_id=data["asset_id"],
+            original_filename=str(data["original_filename"]),
+            mime_type=str(data["mime_type"]),
+            size_bytes=int(data["size_bytes"]),
+            scope=_scope_obj(request),
+            uploaded_by_membership_id=member_id,
+            actor_user_id=user_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            {
+                "file_record_id": str(res.file_record.id),
+                "upload_url": res.upload_url,
+                "headers": res.headers,
+                "expires_in": res.expires_in,
+                "s3_key": res.file_record.s3_key,
+            },
+            status=201,
+        )
+
+
+class CalibrationRecordDetailView(TenantBoundAPIView):
+    """Immutable read-only detail view for a CalibrationRecord (405 on writes)."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=_CALIBRATION_READ_PERMS),
+    ]
+    serializer_class = CalibrationRecordSerializer
+
+    @extend_schema(responses={200: CalibrationRecordSerializer})
+    def get(self, request: Request, calibration_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        record = get_calibration_record_for_scope(
+            tenant_id=tenant_id,
+            calibration_id=calibration_id,
+            scope=_scope_obj(request),
+        )
+        ctx = build_calibration_record_context(tenant_id=tenant_id, records=[record])
+        return Response(
+            CalibrationRecordSerializer(record, context=ctx).data, status=200
+        )
+
+
+class CalibrationCertificateDownloadUrlView(TenantBoundAPIView):
+    """Issue a short-lived download URL for a calibration certificate file."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=_CALIBRATION_READ_PERMS),
+    ]
+    serializer_class = CalibrationCertificateDownloadUrlResponseSerializer
+
+    @extend_schema(responses={200: CalibrationCertificateDownloadUrlResponseSerializer})
+    def get(self, request: Request, calibration_id: uuid.UUID) -> Response:
+        tenant_id, user_id, _ = _ctx_ids(request)
+        enforce_rate_limit(
+            scope="labops_calib_cert_download",
+            identifier=f"{tenant_id}:{user_id}",
+            max_attempts=60,
+            window_seconds=60,
+        )
+        res = create_calibration_certificate_download_url(
+            tenant_id=tenant_id,
+            calibration_id=calibration_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            expires_in=_parse_download_ttl(request),
+        )
+        return Response(
+            {
+                "calibration_id": str(res.record.id),
+                "file_record_id": str(res.download.file_record.id),
+                "original_filename": res.download.file_record.original_filename,
+                "mime_type": res.download.file_record.mime_type,
+                "size_bytes": res.download.file_record.size_bytes,
+                "download_url": res.download.download_url,
+                "expires_in": res.download.expires_in,
+            },
+            status=200,
         )

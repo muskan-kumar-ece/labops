@@ -566,6 +566,1799 @@ paths:
           description: Unsupported or blocked extension/MIME
         '429':
           description: Rate limit exceeded
+  /api/v1/labops/asset-categories/:
+    get:
+      operationId: api_v1_labops_asset_categories_list
+      description: List tenant equipment categories or create one (TENANT scope writes
+        only).
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAssetCategoryList'
+          description: ''
+    post:
+      operationId: api_v1_labops_asset_categories_create
+      description: List tenant equipment categories or create one (TENANT scope writes
+        only).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetCategoryWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssetCategoryWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetCategoryWriteRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetCategory'
+          description: ''
+  /api/v1/labops/asset-categories/{category_id}/:
+    get:
+      operationId: api_v1_labops_asset_categories_retrieve
+      description: Retrieve, update, or delete an unused AssetCategory.
+      parameters:
+      - in: path
+        name: category_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetCategory'
+          description: ''
+    patch:
+      operationId: api_v1_labops_asset_categories_partial_update
+      description: Retrieve, update, or delete an unused AssetCategory.
+      parameters:
+      - in: path
+        name: category_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAssetCategoryWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedAssetCategoryWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedAssetCategoryWriteRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetCategory'
+          description: ''
+    delete:
+      operationId: api_v1_labops_asset_categories_destroy
+      description: Retrieve, update, or delete an unused AssetCategory.
+      parameters:
+      - in: path
+        name: category_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Deleted.
+  /api/v1/labops/assets/:
+    get:
+      operationId: api_v1_labops_assets_list
+      description: List scoped equipment assets or register a new asset under MAX_ASSETS.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAssetList'
+          description: ''
+    post:
+      operationId: api_v1_labops_assets_create
+      description: List scoped equipment assets or register a new asset under MAX_ASSETS.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssetCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+          description: ''
+  /api/v1/labops/assets/{asset_id}/:
+    get:
+      operationId: api_v1_labops_assets_retrieve
+      description: Retrieve, update metadata on, or hard-delete a scoped draft asset.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+          description: ''
+    patch:
+      operationId: api_v1_labops_assets_partial_update
+      description: Retrieve, update metadata on, or hard-delete a scoped draft asset.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedAssetUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedAssetUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedAssetUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetMutationResponse'
+          description: ''
+    delete:
+      operationId: api_v1_labops_assets_destroy
+      description: Retrieve, update metadata on, or hard-delete a scoped draft asset.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: expected_updated_at
+        schema:
+          type: string
+        description: ISO-8601 asset updated_at for optimistic concurrency.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Draft asset deleted.
+  /api/v1/labops/assets/{asset_id}/assign/:
+    post:
+      operationId: api_v1_labops_assets_assign_create
+      description: Assign an active staff custodian to an operational asset.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetAssignRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssetAssignRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetAssignRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetAssignment'
+          description: ''
+  /api/v1/labops/assets/{asset_id}/decommission/:
+    post:
+      operationId: api_v1_labops_assets_decommission_create
+      description: Retire an asset to DECOMMISSIONED or permanent DISPOSED.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetDecommissionRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssetDecommissionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetDecommissionRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetMutationResponse'
+          description: ''
+  /api/v1/labops/assets/{asset_id}/documents/:
+    get:
+      operationId: api_v1_labops_assets_documents_list
+      description: List scoped asset documents or attach a confirmed LabOps file record.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAssetDocumentList'
+          description: ''
+    post:
+      operationId: api_v1_labops_assets_documents_create
+      description: List scoped asset documents or attach a confirmed LabOps file record.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetDocumentAttachRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssetDocumentAttachRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetDocumentAttachRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetDocument'
+          description: ''
+  /api/v1/labops/assets/{asset_id}/documents/{document_id}/:
+    delete:
+      operationId: api_v1_labops_assets_documents_destroy
+      description: Detach a document link from a scoped asset.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: document_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Document detached.
+  /api/v1/labops/assets/{asset_id}/documents/{document_id}/download-url/:
+    get:
+      operationId: api_v1_labops_assets_documents_download_url_retrieve
+      description: Issue a scoped presigned download URL enforcing asset-level ScopeResolver.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: document_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetDocumentDownloadUrlResponse'
+          description: ''
+  /api/v1/labops/assets/{asset_id}/documents/upload-url/:
+    post:
+      operationId: api_v1_labops_assets_documents_upload_url_create
+      description: Issue scoped presigned upload URL targeting a specific laboratory
+        asset.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetDocumentUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssetDocumentUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetDocumentUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetDocumentUploadUrlResponse'
+          description: ''
+  /api/v1/labops/assets/{asset_id}/history/:
+    get:
+      operationId: api_v1_labops_assets_history_retrieve
+      description: Fetch chronological status transitions, transfers & assignments
+        for an asset.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetHistory'
+          description: ''
+  /api/v1/labops/assets/{asset_id}/reactivate/:
+    post:
+      operationId: api_v1_labops_assets_reactivate_create
+      description: Reactivate a DECOMMISSIONED asset after fail-closed MAX_ASSETS
+        quota check.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetReactivateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssetReactivateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetReactivateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetMutationResponse'
+          description: ''
+  /api/v1/labops/assets/{asset_id}/regenerate-qr/:
+    post:
+      operationId: api_v1_labops_assets_regenerate_qr_create
+      description: Rotate asset QR identifier with CSPRNG entropy and audit logging.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetRegenerateQrRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssetRegenerateQrRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetRegenerateQrRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetRegenerateQrResponse'
+          description: ''
+  /api/v1/labops/assets/{asset_id}/transfer/:
+    post:
+      operationId: api_v1_labops_assets_transfer_create
+      description: Single-step atomic transfer auto-closing custodian & flagging bookings.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetTransferRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssetTransferRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetTransferRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetTransferResponse'
+          description: ''
+  /api/v1/labops/assets/{asset_id}/transition-status/:
+    post:
+      operationId: api_v1_labops_assets_transition_status_create
+      description: Transition operational status/condition between active states.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetTransitionStatusRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssetTransitionStatusRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetTransitionStatusRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetMutationResponse'
+          description: ''
+  /api/v1/labops/assets/{asset_id}/unassign/:
+    post:
+      operationId: api_v1_labops_assets_unassign_create
+      description: Close active custodian assignment on an asset.
+      parameters:
+      - in: path
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetUnassignRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssetUnassignRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetUnassignRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetAssignment'
+          description: ''
+  /api/v1/labops/assets/resolve-qr/:
+    get:
+      operationId: api_v1_labops_assets_resolve_qr_retrieve
+      description: Resolve an opaque QR identifier or asset_code within caller scope.
+      parameters:
+      - in: query
+        name: code
+        schema:
+          type: string
+        description: Opaque qr_identifier or exact asset_code fallback.
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Asset'
+          description: ''
+  /api/v1/labops/calibration/:
+    get:
+      operationId: api_v1_labops_calibration_list
+      description: List scoped calibration history or record a new immutable calibration.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCalibrationRecordList'
+          description: ''
+    post:
+      operationId: api_v1_labops_calibration_create
+      description: List scoped calibration history or record a new immutable calibration.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CalibrationRecordCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CalibrationRecordCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CalibrationRecordCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalibrationRecord'
+          description: ''
+  /api/v1/labops/calibration-providers/:
+    get:
+      operationId: api_v1_labops_calibration_providers_list
+      description: List tenant calibration providers or register a new provider.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCalibrationProviderList'
+          description: ''
+    post:
+      operationId: api_v1_labops_calibration_providers_create
+      description: List tenant calibration providers or register a new provider.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CalibrationProviderCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CalibrationProviderCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CalibrationProviderCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalibrationProvider'
+          description: ''
+  /api/v1/labops/calibration-providers/{provider_id}/:
+    get:
+      operationId: api_v1_labops_calibration_providers_retrieve
+      description: Retrieve, update or delete an unreferenced calibration provider.
+      parameters:
+      - in: path
+        name: provider_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalibrationProvider'
+          description: ''
+    patch:
+      operationId: api_v1_labops_calibration_providers_partial_update
+      description: Retrieve, update or delete an unreferenced calibration provider.
+      parameters:
+      - in: path
+        name: provider_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCalibrationProviderUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedCalibrationProviderUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedCalibrationProviderUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalibrationProvider'
+          description: ''
+    delete:
+      operationId: api_v1_labops_calibration_providers_destroy
+      description: Retrieve, update or delete an unreferenced calibration provider.
+      parameters:
+      - in: path
+        name: provider_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/labops/calibration/{calibration_id}/:
+    get:
+      operationId: api_v1_labops_calibration_retrieve
+      description: Immutable read-only detail view for a CalibrationRecord (405 on
+        writes).
+      parameters:
+      - in: path
+        name: calibration_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalibrationRecord'
+          description: ''
+  /api/v1/labops/calibration/{calibration_id}/certificate/download-url/:
+    get:
+      operationId: api_v1_labops_calibration_certificate_download_url_retrieve
+      description: Issue a short-lived download URL for a calibration certificate
+        file.
+      parameters:
+      - in: path
+        name: calibration_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalibrationCertificateDownloadUrlResponse'
+          description: ''
+  /api/v1/labops/calibration/alerts/:
+    get:
+      operationId: api_v1_labops_calibration_alerts_retrieve
+      description: Scoped due-soon, overdue & failed calibration compliance summary.
+      parameters:
+      - in: query
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter calibration alerts to a specific asset UUID.
+      - in: query
+        name: include_failed
+        schema:
+          type: boolean
+      - in: query
+        name: include_overdue
+        schema:
+          type: boolean
+      - in: query
+        name: laboratory_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter calibration alerts by laboratory UUID.
+      - in: query
+        name: search
+        schema:
+          type: string
+      - in: query
+        name: window_days
+        schema:
+          type: integer
+        description: Lookahead days (1-365, default 30).
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CalibrationAlertsResponse'
+          description: ''
+  /api/v1/labops/calibration/certificates/upload-url/:
+    post:
+      operationId: api_v1_labops_calibration_certificates_upload_url_create
+      description: Issue a scoped presigned upload URL for calibration certificate
+        files.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CalibrationCertificateUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CalibrationCertificateUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CalibrationCertificateUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetDocumentUploadUrlResponse'
+          description: ''
+  /api/v1/labops/laboratories/:
+    get:
+      operationId: api_v1_labops_laboratories_list
+      description: List scoped laboratories or register a new laboratory under quota
+        lock.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedLaboratoryList'
+          description: ''
+    post:
+      operationId: api_v1_labops_laboratories_create
+      description: List scoped laboratories or register a new laboratory under quota
+        lock.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LaboratoryCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LaboratoryCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/LaboratoryCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Laboratory'
+          description: ''
+  /api/v1/labops/laboratories/{laboratory_id}/:
+    get:
+      operationId: api_v1_labops_laboratories_retrieve
+      description: Retrieve or optimistically update a scoped laboratory.
+      parameters:
+      - in: path
+        name: laboratory_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Laboratory'
+          description: ''
+    patch:
+      operationId: api_v1_labops_laboratories_partial_update
+      description: Retrieve or optimistically update a scoped laboratory.
+      parameters:
+      - in: path
+        name: laboratory_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedLaboratoryUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedLaboratoryUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedLaboratoryUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LaboratoryMutationResponse'
+          description: ''
+  /api/v1/labops/laboratory-types/:
+    get:
+      operationId: api_v1_labops_laboratory_types_list
+      description: List tenant laboratory types or create one (TENANT scope writes
+        only).
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedLaboratoryTypeList'
+          description: ''
+    post:
+      operationId: api_v1_labops_laboratory_types_create
+      description: List tenant laboratory types or create one (TENANT scope writes
+        only).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LaboratoryTypeWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/LaboratoryTypeWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/LaboratoryTypeWriteRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LaboratoryType'
+          description: ''
+  /api/v1/labops/laboratory-types/{type_id}/:
+    get:
+      operationId: api_v1_labops_laboratory_types_retrieve
+      description: Retrieve, update, or delete an unused LaboratoryType.
+      parameters:
+      - in: path
+        name: type_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LaboratoryType'
+          description: ''
+    patch:
+      operationId: api_v1_labops_laboratory_types_partial_update
+      description: Retrieve, update, or delete an unused LaboratoryType.
+      parameters:
+      - in: path
+        name: type_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedLaboratoryTypeWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedLaboratoryTypeWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedLaboratoryTypeWriteRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LaboratoryType'
+          description: ''
+    delete:
+      operationId: api_v1_labops_laboratory_types_destroy
+      description: Retrieve, update, or delete an unused LaboratoryType.
+      parameters:
+      - in: path
+        name: type_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Deleted.
+  /api/v1/labops/maintenance/:
+    get:
+      operationId: api_v1_labops_maintenance_list
+      description: List scoped maintenance tickets or create an asset-linked fault
+        ticket.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMaintenanceTicketList'
+          description: ''
+    post:
+      operationId: api_v1_labops_maintenance_create
+      description: List scoped maintenance tickets or create an asset-linked fault
+        ticket.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceMutationResponse'
+          description: ''
+  /api/v1/labops/maintenance/{ticket_id}/:
+    get:
+      operationId: api_v1_labops_maintenance_retrieve
+      description: Retrieve full ticket workbench detail or transition ticket fields/status.
+      parameters:
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceTicketDetail'
+          description: ''
+    patch:
+      operationId: api_v1_labops_maintenance_partial_update
+      description: Retrieve full ticket workbench detail or transition ticket fields/status.
+      parameters:
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedMaintenanceTicketPatchRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedMaintenanceTicketPatchRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedMaintenanceTicketPatchRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceMutationResponse'
+          description: ''
+  /api/v1/labops/maintenance/{ticket_id}/assign/:
+    post:
+      operationId: api_v1_labops_maintenance_assign_create
+      description: Assign or reassign a scoped active technician onto a maintenance
+        ticket.
+      parameters:
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketAssignRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketAssignRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketAssignRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceMutationResponse'
+          description: ''
+  /api/v1/labops/maintenance/{ticket_id}/attachments/:
+    get:
+      operationId: api_v1_labops_maintenance_attachments_list
+      description: List scoped ticket attachments or link a confirmed LabOps file
+        record.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMaintenanceAttachmentList'
+          description: ''
+    post:
+      operationId: api_v1_labops_maintenance_attachments_create
+      description: List scoped ticket attachments or link a confirmed LabOps file
+        record.
+      parameters:
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaintenanceAttachmentAttachRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MaintenanceAttachmentAttachRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MaintenanceAttachmentAttachRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceAttachment'
+          description: ''
+  /api/v1/labops/maintenance/{ticket_id}/attachments/{attachment_id}/:
+    delete:
+      operationId: api_v1_labops_maintenance_attachments_destroy
+      description: Detach a maintenance attachment link from a ticket.
+      parameters:
+      - in: path
+        name: attachment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/v1/labops/maintenance/{ticket_id}/attachments/{attachment_id}/download-url/:
+    get:
+      operationId: api_v1_labops_maintenance_attachments_download_url_retrieve
+      description: Issue a short-lived download URL enforcing ticket & asset scope.
+      parameters:
+      - in: path
+        name: attachment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceAttachmentDownloadUrlResponse'
+          description: ''
+  /api/v1/labops/maintenance/{ticket_id}/attachments/upload-url/:
+    post:
+      operationId: api_v1_labops_maintenance_attachments_upload_url_create
+      description: Issue a scoped presigned upload URL for maintenance ticket attachments.
+      parameters:
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaintenanceAttachmentUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MaintenanceAttachmentUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MaintenanceAttachmentUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetDocumentUploadUrlResponse'
+          description: ''
+  /api/v1/labops/maintenance/{ticket_id}/cancel/:
+    post:
+      operationId: api_v1_labops_maintenance_cancel_create
+      description: Cancel an unclosed maintenance ticket with optional asset restoration.
+      parameters:
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketCancelRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketCancelRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketCancelRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceMutationResponse'
+          description: ''
+  /api/v1/labops/maintenance/{ticket_id}/close/:
+    post:
+      operationId: api_v1_labops_maintenance_close_create
+      description: Verify & close a RESOLVED ticket (requires .close + >= 1 repair
+        record).
+      parameters:
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketCloseRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketCloseRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketCloseRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceMutationResponse'
+          description: ''
+  /api/v1/labops/maintenance/{ticket_id}/records/:
+    get:
+      operationId: api_v1_labops_maintenance_records_list
+      description: List or append immutable repair worklogs & paise expenses for a
+        ticket.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMaintenanceRecordList'
+          description: ''
+    post:
+      operationId: api_v1_labops_maintenance_records_create
+      description: List or append immutable repair worklogs & paise expenses for a
+        ticket.
+      parameters:
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaintenanceRecordCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MaintenanceRecordCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MaintenanceRecordCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceRecord'
+          description: ''
+  /api/v1/labops/maintenance/{ticket_id}/resolve/:
+    post:
+      operationId: api_v1_labops_maintenance_resolve_create
+      description: Transition an active ticket into RESOLVED after repair execution.
+      parameters:
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketResolveRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketResolveRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketResolveRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceMutationResponse'
+          description: ''
+  /api/v1/labops/maintenance/{ticket_id}/triage/:
+    post:
+      operationId: api_v1_labops_maintenance_triage_create
+      description: Manager triage moving OPEN ticket -> IN_REVIEW & optional outage
+        flag.
+      parameters:
+      - in: path
+        name: ticket_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketTriageRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketTriageRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MaintenanceTicketTriageRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MaintenanceMutationResponse'
+          description: ''
+  /api/v1/labops/maintenance/technicians/:
+    get:
+      operationId: api_v1_labops_maintenance_technicians_list
+      description: Scoped active technicians selector for maintenance ticket assignments.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMaintenanceTechnicianList'
+          description: ''
+  /api/v1/labops/suppliers/:
+    get:
+      operationId: api_v1_labops_suppliers_list
+      description: Read-only active tenant supplier selector for M4.3 asset forms.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSupplierSummaryList'
+          description: ''
   /api/v1/notifications/:
     get:
       operationId: api_v1_notifications_retrieve
@@ -2138,6 +3931,808 @@ paths:
           description: ''
 components:
   schemas:
+    Asset:
+      type: object
+      description: Read serializer for scoped laboratory equipment assets.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        laboratory_id:
+          type: string
+          format: uuid
+          readOnly: true
+        laboratory_code:
+          type: string
+          readOnly: true
+        laboratory_name:
+          type: string
+          readOnly: true
+        category_id:
+          type: string
+          format: uuid
+          readOnly: true
+        category_name:
+          type: string
+          readOnly: true
+        supplier_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        supplier_name:
+          type: string
+          readOnly: true
+        asset_code:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        manufacturer:
+          type: string
+          readOnly: true
+        model_number:
+          type: string
+          readOnly: true
+        serial_number:
+          type: string
+          readOnly: true
+        purchase_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        purchase_cost_paise:
+          type: integer
+          readOnly: true
+          nullable: true
+        warranty_expiry:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        condition:
+          allOf:
+          - $ref: '#/components/schemas/AssetConditionEnum'
+          readOnly: true
+        operational_status:
+          allOf:
+          - $ref: '#/components/schemas/AssetOperationalStatusEnum'
+          readOnly: true
+        qr_identifier:
+          type: string
+          readOnly: true
+        qr_svg:
+          type: string
+          readOnly: true
+        is_bookable:
+          type: boolean
+          readOnly: true
+        booking_mode:
+          allOf:
+          - $ref: '#/components/schemas/AssetBookingModeEnum'
+          readOnly: true
+        effective_is_bookable:
+          type: boolean
+          readOnly: true
+        specifications:
+          type: string
+          readOnly: true
+        created_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        active_assignment:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - active_assignment
+      - asset_code
+      - booking_mode
+      - campus_id
+      - category_id
+      - category_name
+      - condition
+      - created_at
+      - created_by_membership_id
+      - department_id
+      - effective_is_bookable
+      - id
+      - is_bookable
+      - laboratory_code
+      - laboratory_id
+      - laboratory_name
+      - manufacturer
+      - model_number
+      - name
+      - operational_status
+      - purchase_cost_paise
+      - purchase_date
+      - qr_identifier
+      - qr_svg
+      - serial_number
+      - specifications
+      - supplier_id
+      - supplier_name
+      - updated_at
+      - warranty_expiry
+    AssetAssignRequest:
+      type: object
+      description: Custodian assignment payload.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        assignee_membership_id:
+          type: string
+          format: uuid
+        notes:
+          type: string
+          default: ''
+      required:
+      - assignee_membership_id
+      - expected_updated_at
+    AssetAssignment:
+      type: object
+      description: Read serializer for custodian assignment log rows.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        asset_id:
+          type: string
+          format: uuid
+          readOnly: true
+        assignee_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        assigned_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        assigned_at:
+          type: string
+          format: date-time
+          readOnly: true
+        unassigned_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        notes:
+          type: string
+          readOnly: true
+      required:
+      - asset_id
+      - assigned_at
+      - assigned_by_membership_id
+      - assignee_membership_id
+      - id
+      - notes
+      - unassigned_at
+    AssetBookingModeEnum:
+      enum:
+      - FOLLOW_LAB_LOCK
+      - EXCLUSIVE_INDEPENDENT
+      type: string
+      description: |-
+        * `FOLLOW_LAB_LOCK` - Follow Parent Lab Lock (Default)
+        * `EXCLUSIVE_INDEPENDENT` - Exclusive Independent Booking
+    AssetCategory:
+      type: object
+      description: Read serializer for hierarchical asset categories.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        parent_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        code:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        requires_calibration:
+          type: boolean
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+      required:
+      - code
+      - id
+      - is_active
+      - name
+      - parent_id
+      - requires_calibration
+    AssetCategoryWriteRequest:
+      type: object
+      description: Create/update serializer for TENANT-scoped asset categories.
+      properties:
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+        code:
+          type: string
+          minLength: 1
+          maxLength: 40
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        requires_calibration:
+          type: boolean
+          default: false
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - code
+      - name
+    AssetConditionEnum:
+      enum:
+      - EXCELLENT
+      - GOOD
+      - FAIR
+      - POOR
+      - DAMAGED
+      type: string
+      description: |-
+        * `EXCELLENT` - Excellent
+        * `GOOD` - Good
+        * `FAIR` - Fair
+        * `POOR` - Poor
+        * `DAMAGED` - Damaged
+    AssetCreateRequest:
+      type: object
+      description: Input serializer for POST /api/v1/labops/assets/.
+      properties:
+        laboratory_id:
+          type: string
+          format: uuid
+        category_id:
+          type: string
+          format: uuid
+        supplier_id:
+          type: string
+          format: uuid
+          nullable: true
+        asset_code:
+          type: string
+          minLength: 1
+          maxLength: 64
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        manufacturer:
+          type: string
+          default: ''
+          maxLength: 120
+        model_number:
+          type: string
+          default: ''
+          maxLength: 120
+        serial_number:
+          type: string
+          default: ''
+          maxLength: 120
+        purchase_date:
+          type: string
+          format: date
+          nullable: true
+        purchase_cost_paise:
+          type: integer
+          minimum: 0
+          nullable: true
+        warranty_expiry:
+          type: string
+          format: date
+          nullable: true
+        condition:
+          allOf:
+          - $ref: '#/components/schemas/AssetConditionEnum'
+          default: GOOD
+        is_bookable:
+          type: boolean
+          default: true
+        booking_mode:
+          allOf:
+          - $ref: '#/components/schemas/AssetBookingModeEnum'
+          default: FOLLOW_LAB_LOCK
+        specifications:
+          type: string
+          default: ''
+      required:
+      - asset_code
+      - category_id
+      - laboratory_id
+      - name
+    AssetDecommissionRequest:
+      type: object
+      description: Retirement payload for DECOMMISSIONED or permanent DISPOSED transition.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        target_status:
+          allOf:
+          - $ref: '#/components/schemas/AssetOperationalStatusEnum'
+          default: DECOMMISSIONED
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+      required:
+      - expected_updated_at
+      - reason
+    AssetDocument:
+      type: object
+      description: Joined AssetDocument and FileRecord metadata representation.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        asset_id:
+          type: string
+          format: uuid
+          readOnly: true
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        document_type:
+          allOf:
+          - $ref: '#/components/schemas/AssetDocumentTypeEnum'
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+        size_bytes:
+          type: integer
+          readOnly: true
+        upload_status:
+          type: string
+          readOnly: true
+        scan_status:
+          type: string
+          readOnly: true
+      required:
+      - asset_id
+      - created_at
+      - document_type
+      - file_record_id
+      - id
+      - mime_type
+      - original_filename
+      - scan_status
+      - size_bytes
+      - title
+      - upload_status
+    AssetDocumentAttachRequest:
+      type: object
+      description: Attach a confirmed AVAILABLE FileRecord to an asset.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+        document_type:
+          allOf:
+          - $ref: '#/components/schemas/AssetDocumentTypeEnum'
+          default: MANUAL
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+      required:
+      - file_record_id
+      - title
+    AssetDocumentDownloadUrlResponse:
+      type: object
+      description: Scoped short-lived download URL response.
+      properties:
+        document_id:
+          type: string
+          format: uuid
+        file_record_id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+        mime_type:
+          type: string
+        size_bytes:
+          type: integer
+        download_url:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+      required:
+      - document_id
+      - download_url
+      - expires_in
+      - file_record_id
+      - mime_type
+      - original_filename
+      - size_bytes
+    AssetDocumentTypeEnum:
+      enum:
+      - MANUAL
+      - INVOICE
+      - WARRANTY
+      - DATASHEET
+      - PHOTO
+      - OTHER
+      type: string
+      description: |-
+        * `MANUAL` - Manual
+        * `INVOICE` - Invoice
+        * `WARRANTY` - Warranty
+        * `DATASHEET` - Datasheet
+        * `PHOTO` - Photo
+        * `OTHER` - Other
+    AssetDocumentUploadUrlRequestRequest:
+      type: object
+      description: Presign upload payload scoped strictly to a target asset.
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+      required:
+      - mime_type
+      - original_filename
+      - size_bytes
+    AssetDocumentUploadUrlResponse:
+      type: object
+      description: Presigned PUT response returned for asset uploads.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+        upload_url:
+          type: string
+          format: uri
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        expires_in:
+          type: integer
+        s3_key:
+          type: string
+      required:
+      - expires_in
+      - file_record_id
+      - headers
+      - s3_key
+      - upload_url
+    AssetHistory:
+      type: object
+      description: Chronological timeline bundle for an asset detail workbench.
+      properties:
+        status_history:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssetStatusHistory'
+        transfers:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssetTransfer'
+        assignments:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssetAssignment'
+      required:
+      - assignments
+      - status_history
+      - transfers
+    AssetMutationResponse:
+      type: object
+      description: OpenAPI wrapper combining mutated asset, optional history ID &
+        impacts.
+      properties:
+        asset:
+          $ref: '#/components/schemas/Asset'
+        history_entry_id:
+          type: string
+          format: uuid
+          nullable: true
+        impacted_bookings_count:
+          type: integer
+        impacted_booking_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - asset
+      - history_entry_id
+      - impacted_booking_ids
+      - impacted_bookings_count
+    AssetOperationalStatusEnum:
+      enum:
+      - ACTIVE
+      - UNDER_MAINTENANCE
+      - INACTIVE
+      - DECOMMISSIONED
+      - DISPOSED
+      type: string
+      description: |-
+        * `ACTIVE` - Active
+        * `UNDER_MAINTENANCE` - Under Maintenance
+        * `INACTIVE` - Inactive
+        * `DECOMMISSIONED` - Decommissioned
+        * `DISPOSED` - Disposed
+    AssetReactivateRequest:
+      type: object
+      description: Reactivation payload returning DECOMMISSIONED asset into active
+        quota pool.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        target_status:
+          allOf:
+          - $ref: '#/components/schemas/AssetOperationalStatusEnum'
+          default: ACTIVE
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+      required:
+      - expected_updated_at
+      - reason
+    AssetRegenerateQrRequest:
+      type: object
+      description: QR identifier rotation request payload.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+      required:
+      - expected_updated_at
+      - reason
+    AssetRegenerateQrResponse:
+      type: object
+      description: OpenAPI response returning rotated QR asset payload & inline SVG.
+      properties:
+        asset:
+          $ref: '#/components/schemas/Asset'
+        qr_identifier:
+          type: string
+        qr_svg:
+          type: string
+      required:
+      - asset
+      - qr_identifier
+      - qr_svg
+    AssetStatusHistory:
+      type: object
+      description: Read serializer for immutable AssetStatusHistory entries.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        asset_id:
+          type: string
+          format: uuid
+          readOnly: true
+        from_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/AssetOperationalStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        to_status:
+          allOf:
+          - $ref: '#/components/schemas/AssetOperationalStatusEnum'
+          readOnly: true
+        from_condition:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/AssetConditionEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        to_condition:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/AssetConditionEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        changed_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        reason:
+          type: string
+          readOnly: true
+        changed_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - asset_id
+      - changed_at
+      - changed_by_membership_id
+      - from_condition
+      - from_status
+      - id
+      - reason
+      - to_condition
+      - to_status
+    AssetTransfer:
+      type: object
+      description: Read serializer for immutable AssetTransfer ledger entries.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        asset_id:
+          type: string
+          format: uuid
+          readOnly: true
+        from_laboratory_id:
+          type: string
+          format: uuid
+          readOnly: true
+        to_laboratory_id:
+          type: string
+          format: uuid
+          readOnly: true
+        transferred_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        reason:
+          type: string
+          readOnly: true
+        transferred_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - asset_id
+      - from_laboratory_id
+      - id
+      - reason
+      - to_laboratory_id
+      - transferred_at
+      - transferred_by_membership_id
+    AssetTransferRequestRequest:
+      type: object
+      description: Single-step atomic transfer payload across authorized laboratories.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        to_laboratory_id:
+          type: string
+          format: uuid
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+      required:
+      - expected_updated_at
+      - reason
+      - to_laboratory_id
+    AssetTransferResponse:
+      type: object
+      description: OpenAPI wrapper for atomic transfer outcome.
+      properties:
+        asset:
+          $ref: '#/components/schemas/Asset'
+        transfer:
+          $ref: '#/components/schemas/AssetTransfer'
+        closed_assignment_id:
+          type: string
+          format: uuid
+          nullable: true
+        impacted_bookings_count:
+          type: integer
+        impacted_booking_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - asset
+      - closed_assignment_id
+      - impacted_booking_ids
+      - impacted_bookings_count
+      - transfer
+    AssetTransitionStatusRequest:
+      type: object
+      description: Operational lifecycle transition payload for non-retired asset
+        states.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        to_status:
+          $ref: '#/components/schemas/AssetOperationalStatusEnum'
+        to_condition:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/AssetConditionEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+      required:
+      - expected_updated_at
+      - reason
+      - to_status
+    AssetUnassignRequest:
+      type: object
+      description: Custodian unassignment payload.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        notes:
+          type: string
+          default: ''
+      required:
+      - expected_updated_at
     AuthContextMembership:
       type: object
       description: Active tenant membership scope summary inside /api/v1/auth/me/.
@@ -2429,6 +5024,338 @@ components:
       - tax_inclusive
       - tenant_id
       - total_paise
+    CalibrationAlertsResponse:
+      type: object
+      description: Scoped alert summary of due-soon, overdue & failed calibrations.
+      properties:
+        as_of_date:
+          type: string
+          format: date
+        window_days:
+          type: integer
+        overdue_count:
+          type: integer
+        due_soon_count:
+          type: integer
+        failed_count:
+          type: integer
+        total_alerts:
+          type: integer
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CalibrationRecord'
+      required:
+      - as_of_date
+      - due_soon_count
+      - failed_count
+      - overdue_count
+      - results
+      - total_alerts
+      - window_days
+    CalibrationCertificateDownloadUrlResponse:
+      type: object
+      description: Scoped short-lived download URL response for calibration certificates.
+      properties:
+        calibration_id:
+          type: string
+          format: uuid
+        file_record_id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+        mime_type:
+          type: string
+        size_bytes:
+          type: integer
+        download_url:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+      required:
+      - calibration_id
+      - download_url
+      - expires_in
+      - file_record_id
+      - mime_type
+      - original_filename
+      - size_bytes
+    CalibrationCertificateUploadUrlRequestRequest:
+      type: object
+      description: Input request for a scoped calibration certificate upload URL.
+      properties:
+        asset_id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+      required:
+      - asset_id
+      - mime_type
+      - original_filename
+      - size_bytes
+    CalibrationProvider:
+      type: object
+      description: Read serializer for tenant CalibrationProvider records.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        accreditation_reference:
+          type: string
+          readOnly: true
+        contact_name:
+          type: string
+          readOnly: true
+        contact_email:
+          type: string
+          readOnly: true
+        contact_phone:
+          type: string
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - accreditation_reference
+      - contact_email
+      - contact_name
+      - contact_phone
+      - created_at
+      - id
+      - is_active
+      - name
+      - tenant_id
+    CalibrationProviderCreateRequest:
+      type: object
+      description: Input payload for creating a calibration vendor/laboratory provider.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        accreditation_reference:
+          type: string
+          default: ''
+          maxLength: 100
+        contact_name:
+          type: string
+          default: ''
+          maxLength: 120
+        contact_email:
+          oneOf:
+          - type: string
+            format: email
+            default: ''
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        contact_phone:
+          type: string
+          default: ''
+          maxLength: 24
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - name
+    CalibrationRecord:
+      type: object
+      description: Read serializer for immutable CalibrationRecord logs with due status.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        asset_id:
+          type: string
+          format: uuid
+          readOnly: true
+        provider_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        certificate_number:
+          type: string
+          readOnly: true
+        certificate_file_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        calibrated_at:
+          type: string
+          format: date
+          readOnly: true
+        next_due_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        result:
+          allOf:
+          - $ref: '#/components/schemas/CalibrationResultEnum'
+          readOnly: true
+        cost_paise:
+          type: integer
+          readOnly: true
+        is_latest:
+          type: boolean
+          readOnly: true
+          default: true
+        recorded_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        notes:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        asset_code:
+          type: string
+          readOnly: true
+        asset_name:
+          type: string
+          readOnly: true
+        laboratory_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        laboratory_name:
+          type: string
+          readOnly: true
+        provider_name:
+          type: string
+          readOnly: true
+        recorded_by_name:
+          type: string
+          readOnly: true
+        certificate_filename:
+          type: string
+          readOnly: true
+        certificate_mime_type:
+          type: string
+          readOnly: true
+        due_status:
+          type: string
+          readOnly: true
+        days_until_due:
+          type: integer
+          nullable: true
+          readOnly: true
+      required:
+      - asset_code
+      - asset_id
+      - asset_name
+      - calibrated_at
+      - certificate_file_id
+      - certificate_filename
+      - certificate_mime_type
+      - certificate_number
+      - cost_paise
+      - created_at
+      - days_until_due
+      - due_status
+      - id
+      - is_latest
+      - laboratory_id
+      - laboratory_name
+      - next_due_date
+      - notes
+      - provider_id
+      - provider_name
+      - recorded_by_membership_id
+      - recorded_by_name
+      - result
+      - tenant_id
+    CalibrationRecordCreateRequest:
+      type: object
+      description: Input payload for recording an immutable equipment calibration
+        event.
+      properties:
+        asset_id:
+          type: string
+          format: uuid
+        provider_id:
+          type: string
+          format: uuid
+          nullable: true
+        calibrated_at:
+          type: string
+          format: date
+        next_due_date:
+          type: string
+          format: date
+          nullable: true
+        result:
+          allOf:
+          - $ref: '#/components/schemas/CalibrationResultEnum'
+          default: PASS
+        certificate_number:
+          type: string
+          default: ''
+          maxLength: 100
+        certificate_file_id:
+          type: string
+          format: uuid
+          nullable: true
+        cost_paise:
+          type: integer
+          minimum: 0
+          default: 0
+        notes:
+          type: string
+          default: ''
+        mark_asset_under_maintenance:
+          type: boolean
+          default: false
+      required:
+      - asset_id
+      - calibrated_at
+    CalibrationResultEnum:
+      enum:
+      - PASS
+      - FAIL
+      - CONDITIONAL
+      - SCHEDULED
+      type: string
+      description: |-
+        * `PASS` - Pass
+        * `FAIL` - Fail
+        * `CONDITIONAL` - Conditional
+        * `SCHEDULED` - Scheduled
     Campus:
       type: object
       description: Institutional campus read representation.
@@ -3144,6 +6071,215 @@ components:
         * `ISSUED` - Issued
         * `PAID` - Paid
         * `VOID` - Void
+    Laboratory:
+      type: object
+      description: Read serializer for scoped physical laboratories with display labels.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        laboratory_type_id:
+          type: string
+          format: uuid
+          readOnly: true
+        laboratory_type_name:
+          type: string
+          readOnly: true
+        campus_name:
+          type: string
+          readOnly: true
+        department_name:
+          type: string
+          readOnly: true
+        code:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        room_number:
+          type: string
+          readOnly: true
+        capacity:
+          type: integer
+          readOnly: true
+        incharge_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        is_bookable:
+          type: boolean
+          readOnly: true
+        lock_contained_assets:
+          type: boolean
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/LaboratoryStatusEnum'
+          readOnly: true
+        active_asset_count:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - active_asset_count
+      - campus_id
+      - campus_name
+      - capacity
+      - code
+      - created_at
+      - department_id
+      - department_name
+      - id
+      - incharge_membership_id
+      - is_bookable
+      - laboratory_type_id
+      - laboratory_type_name
+      - lock_contained_assets
+      - name
+      - room_number
+      - status
+      - updated_at
+    LaboratoryCreateRequest:
+      type: object
+      description: Input serializer for POST /api/v1/labops/laboratories/.
+      properties:
+        campus_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+          format: uuid
+        laboratory_type_id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 1
+          maxLength: 40
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        room_number:
+          type: string
+          maxLength: 60
+        capacity:
+          type: integer
+          minimum: 0
+          default: 0
+        incharge_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        is_bookable:
+          type: boolean
+          default: true
+        lock_contained_assets:
+          type: boolean
+          default: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/LaboratoryStatusEnum'
+          default: ACTIVE
+      required:
+      - campus_id
+      - code
+      - department_id
+      - laboratory_type_id
+      - name
+    LaboratoryMutationResponse:
+      type: object
+      description: OpenAPI wrapper combining updated laboratory and booking impact
+        count.
+      properties:
+        laboratory:
+          $ref: '#/components/schemas/Laboratory'
+        impacted_bookings_count:
+          type: integer
+        impacted_booking_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - impacted_booking_ids
+      - impacted_bookings_count
+      - laboratory
+    LaboratoryStatusEnum:
+      enum:
+      - ACTIVE
+      - UNDER_MAINTENANCE
+      - INACTIVE
+      type: string
+      description: |-
+        * `ACTIVE` - Active
+        * `UNDER_MAINTENANCE` - Under Maintenance
+        * `INACTIVE` - Inactive
+    LaboratoryType:
+      type: object
+      description: Read serializer for shared institutional laboratory types.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        code:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+      required:
+      - code
+      - description
+      - id
+      - is_active
+      - name
+    LaboratoryTypeWriteRequest:
+      type: object
+      description: Create/update serializer for TENANT-scoped laboratory types.
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          default: ''
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - code
+      - name
     LoginRequestRequest:
       type: object
       description: Email/password authentication request.
@@ -3184,6 +6320,639 @@ components:
         recovery_code:
           type: string
           maxLength: 32
+    MaintenanceAssignment:
+      type: object
+      description: Read serializer matching MaintenanceAssignment rows or detail dicts.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        ticket_id:
+          type: string
+          format: uuid
+          readOnly: true
+        technician_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        technician_name:
+          type: string
+          readOnly: true
+        technician_email:
+          type: string
+          readOnly: true
+        assigned_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        assigned_by_name:
+          type: string
+          readOnly: true
+        is_current:
+          type: boolean
+          readOnly: true
+        assigned_at:
+          type: string
+          format: date-time
+          readOnly: true
+        notes:
+          type: string
+          readOnly: true
+      required:
+      - assigned_at
+      - assigned_by_membership_id
+      - assigned_by_name
+      - id
+      - is_current
+      - notes
+      - technician_email
+      - technician_membership_id
+      - technician_name
+      - ticket_id
+    MaintenanceAttachment:
+      type: object
+      description: Read serializer for MaintenanceAttachment joined with FileRecord
+        metadata.
+      properties:
+        id:
+          type: string
+          format: uuid
+        ticket_id:
+          type: string
+          format: uuid
+        maintenance_record_id:
+          type: string
+          format: uuid
+          nullable: true
+        file_record_id:
+          type: string
+          format: uuid
+        caption:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        uploaded_by_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        original_filename:
+          type: string
+        mime_type:
+          type: string
+        size_bytes:
+          type: integer
+        upload_status:
+          type: string
+        scan_status:
+          type: string
+      required:
+      - caption
+      - created_at
+      - file_record_id
+      - id
+      - maintenance_record_id
+      - mime_type
+      - original_filename
+      - scan_status
+      - size_bytes
+      - ticket_id
+      - upload_status
+      - uploaded_by_membership_id
+    MaintenanceAttachmentAttachRequest:
+      type: object
+      description: Input payload linking a confirmed FileRecord onto a ticket/record.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+        maintenance_record_id:
+          type: string
+          format: uuid
+          nullable: true
+        caption:
+          type: string
+          default: ''
+          maxLength: 200
+      required:
+      - file_record_id
+    MaintenanceAttachmentDownloadUrlResponse:
+      type: object
+      description: Scoped short-lived download URL response for ticket attachments.
+      properties:
+        attachment_id:
+          type: string
+          format: uuid
+        file_record_id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+        mime_type:
+          type: string
+        size_bytes:
+          type: integer
+        download_url:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+      required:
+      - attachment_id
+      - download_url
+      - expires_in
+      - file_record_id
+      - mime_type
+      - original_filename
+      - size_bytes
+    MaintenanceAttachmentUploadUrlRequestRequest:
+      type: object
+      description: Input request for a scoped maintenance evidence/receipt upload
+        URL.
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+      required:
+      - mime_type
+      - original_filename
+      - size_bytes
+    MaintenanceMutationResponse:
+      type: object
+      description: OpenAPI wrapper combining ticket, asset, assignment & booking impact.
+      properties:
+        ticket:
+          $ref: '#/components/schemas/MaintenanceTicket'
+        asset:
+          $ref: '#/components/schemas/Asset'
+        assignment:
+          allOf:
+          - $ref: '#/components/schemas/MaintenanceAssignment'
+          nullable: true
+        impacted_bookings_count:
+          type: integer
+        impacted_booking_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - asset
+      - assignment
+      - impacted_booking_ids
+      - impacted_bookings_count
+      - ticket
+    MaintenancePriorityEnum:
+      enum:
+      - LOW
+      - MEDIUM
+      - HIGH
+      - CRITICAL
+      type: string
+      description: |-
+        * `LOW` - Low
+        * `MEDIUM` - Medium
+        * `HIGH` - High
+        * `CRITICAL` - Critical
+    MaintenanceRecord:
+      type: object
+      description: Read serializer matching append-only MaintenanceRecord worklogs.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        ticket_id:
+          type: string
+          format: uuid
+          readOnly: true
+        performed_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        performed_by_name:
+          type: string
+          readOnly: true
+        performed_by_email:
+          type: string
+          readOnly: true
+        work_summary:
+          type: string
+          readOnly: true
+        parts_replaced:
+          type: string
+          readOnly: true
+        repair_cost_paise:
+          type: integer
+          readOnly: true
+        external_vendor_name:
+          type: string
+          readOnly: true
+        downtime_minutes:
+          type: integer
+          readOnly: true
+        performed_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - downtime_minutes
+      - external_vendor_name
+      - id
+      - parts_replaced
+      - performed_at
+      - performed_by_email
+      - performed_by_membership_id
+      - performed_by_name
+      - repair_cost_paise
+      - ticket_id
+      - work_summary
+    MaintenanceRecordCreateRequest:
+      type: object
+      description: Input payload for appending an immutable repair worklog & expense.
+      properties:
+        work_summary:
+          type: string
+          minLength: 1
+        parts_replaced:
+          type: string
+          default: ''
+        repair_cost_paise:
+          type: integer
+          minimum: 0
+          default: 0
+        external_vendor_name:
+          type: string
+          default: ''
+          maxLength: 160
+        downtime_minutes:
+          type: integer
+          minimum: 0
+          default: 0
+        performed_at:
+          type: string
+          format: date-time
+          nullable: true
+        attachment_file_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - work_summary
+    MaintenanceTechnician:
+      type: object
+      description: Scoped active technician option for ticket assignment dropdowns.
+      properties:
+        membership_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        full_name:
+          type: string
+        email:
+          type: string
+        scope_level:
+          type: string
+        primary_campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        primary_department_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - email
+      - full_name
+      - membership_id
+      - primary_campus_id
+      - primary_department_id
+      - scope_level
+      - user_id
+    MaintenanceTicket:
+      type: object
+      description: Scoped maintenance ticket projection with asset, lab, assignee
+        & metrics.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        asset_id:
+          type: string
+          format: uuid
+          readOnly: true
+        laboratory_id:
+          type: string
+          format: uuid
+          readOnly: true
+        ticket_number:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        priority:
+          allOf:
+          - $ref: '#/components/schemas/MaintenancePriorityEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/MaintenanceTicketStatusEnum'
+          readOnly: true
+        reported_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        reported_at:
+          type: string
+          format: date-time
+          readOnly: true
+        resolved_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        closed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        asset_code:
+          type: string
+          readOnly: true
+        asset_name:
+          type: string
+          readOnly: true
+        asset_operational_status:
+          type: string
+          readOnly: true
+        laboratory_code:
+          type: string
+          readOnly: true
+        laboratory_name:
+          type: string
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        reported_by_name:
+          type: string
+          readOnly: true
+        reported_by_email:
+          type: string
+          readOnly: true
+        current_technician_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        current_technician_name:
+          type: string
+          readOnly: true
+        current_technician_email:
+          type: string
+          readOnly: true
+        records_count:
+          type: integer
+          readOnly: true
+        total_repair_cost_paise:
+          type: integer
+          readOnly: true
+        total_downtime_minutes:
+          type: integer
+          readOnly: true
+        attachments_count:
+          type: integer
+          readOnly: true
+      required:
+      - asset_code
+      - asset_id
+      - asset_name
+      - asset_operational_status
+      - attachments_count
+      - campus_id
+      - closed_at
+      - created_at
+      - current_technician_email
+      - current_technician_membership_id
+      - current_technician_name
+      - department_id
+      - description
+      - id
+      - laboratory_code
+      - laboratory_id
+      - laboratory_name
+      - priority
+      - records_count
+      - reported_at
+      - reported_by_email
+      - reported_by_membership_id
+      - reported_by_name
+      - resolved_at
+      - status
+      - tenant_id
+      - ticket_number
+      - title
+      - total_downtime_minutes
+      - total_repair_cost_paise
+      - updated_at
+    MaintenanceTicketAssignRequest:
+      type: object
+      description: Input payload for assigning or reassigning the active technician.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        technician_membership_id:
+          type: string
+          format: uuid
+        notes:
+          type: string
+          default: ''
+        mark_asset_under_maintenance:
+          type: boolean
+          default: false
+      required:
+      - expected_updated_at
+      - technician_membership_id
+    MaintenanceTicketCancelRequest:
+      type: object
+      description: Input payload for cancelling an unclosed maintenance ticket.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        reason:
+          type: string
+          default: ''
+          maxLength: 500
+        restore_asset_active:
+          type: boolean
+          default: false
+      required:
+      - expected_updated_at
+    MaintenanceTicketCloseRequest:
+      type: object
+      description: Input payload for verified manager closure of a RESOLVED ticket.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        restore_asset_active:
+          type: boolean
+          default: true
+        closing_notes:
+          type: string
+          default: ''
+          maxLength: 500
+      required:
+      - expected_updated_at
+    MaintenanceTicketCreateRequest:
+      type: object
+      description: Input payload for asset-linked corrective maintenance fault reporting.
+      properties:
+        asset_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          minLength: 1
+        priority:
+          allOf:
+          - $ref: '#/components/schemas/MaintenancePriorityEnum'
+          default: MEDIUM
+        attachment_file_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+      required:
+      - asset_id
+      - description
+      - title
+    MaintenanceTicketDetail:
+      type: object
+      description: Full ticket workbench payload with asset, assignments, logs & files.
+      properties:
+        ticket:
+          $ref: '#/components/schemas/MaintenanceTicket'
+        asset:
+          $ref: '#/components/schemas/Asset'
+        laboratory:
+          $ref: '#/components/schemas/Laboratory'
+        assignments:
+          type: array
+          items:
+            $ref: '#/components/schemas/MaintenanceAssignment'
+        records:
+          type: array
+          items:
+            $ref: '#/components/schemas/MaintenanceRecord'
+        attachments:
+          type: array
+          items:
+            $ref: '#/components/schemas/MaintenanceAttachment'
+      required:
+      - asset
+      - assignments
+      - attachments
+      - laboratory
+      - records
+      - ticket
+    MaintenanceTicketResolveRequest:
+      type: object
+      description: Input payload for technician resolution transition -> RESOLVED.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        reason:
+          type: string
+          default: ''
+          maxLength: 500
+      required:
+      - expected_updated_at
+    MaintenanceTicketStatusEnum:
+      enum:
+      - OPEN
+      - IN_REVIEW
+      - ASSIGNED
+      - IN_PROGRESS
+      - WAITING_PARTS
+      - RESOLVED
+      - CLOSED
+      - CANCELLED
+      type: string
+      description: |-
+        * `OPEN` - Open
+        * `IN_REVIEW` - In Review
+        * `ASSIGNED` - Assigned
+        * `IN_PROGRESS` - In Progress
+        * `WAITING_PARTS` - Waiting on Parts
+        * `RESOLVED` - Resolved
+        * `CLOSED` - Closed
+        * `CANCELLED` - Cancelled
+    MaintenanceTicketTriageRequest:
+      type: object
+      description: Input payload for manager triage into IN_REVIEW (optional asset
+        outage).
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        priority:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/MaintenancePriorityEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        mark_asset_under_maintenance:
+          type: boolean
+          default: false
+        reason:
+          type: string
+          default: ''
+          maxLength: 500
+      required:
+      - expected_updated_at
     MembershipOverridesUpdateRequest:
       type: object
       description: Replace membership-level GRANT/DENY overrides.
@@ -3507,6 +7276,75 @@ components:
       required:
       - effect
       - permission_code
+    PaginatedAssetCategoryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssetCategory'
+    PaginatedAssetDocumentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AssetDocument'
+    PaginatedAssetList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Asset'
     PaginatedBillingInvoiceList:
       type: object
       required:
@@ -3530,6 +7368,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BillingInvoice'
+    PaginatedCalibrationProviderList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CalibrationProvider'
+    PaginatedCalibrationRecordList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CalibrationRecord'
     PaginatedCampusList:
       type: object
       required:
@@ -3645,6 +7529,144 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Invitation'
+    PaginatedLaboratoryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Laboratory'
+    PaginatedLaboratoryTypeList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/LaboratoryType'
+    PaginatedMaintenanceAttachmentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MaintenanceAttachment'
+    PaginatedMaintenanceRecordList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MaintenanceRecord'
+    PaginatedMaintenanceTechnicianList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MaintenanceTechnician'
+    PaginatedMaintenanceTicketList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MaintenanceTicket'
     PaginatedMembershipSummaryList:
       type: object
       required:
@@ -3807,6 +7829,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SubscriptionPlan'
+    PaginatedSupplierSummaryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SupplierSummary'
     PaginatedSupportTicketList:
       type: object
       required:
@@ -3879,6 +7924,83 @@ components:
           minLength: 1
       required:
       - email
+    PatchedAssetCategoryWriteRequest:
+      type: object
+      description: Create/update serializer for TENANT-scoped asset categories.
+      properties:
+        parent_id:
+          type: string
+          format: uuid
+          nullable: true
+        code:
+          type: string
+          minLength: 1
+          maxLength: 40
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        requires_calibration:
+          type: boolean
+          default: false
+        is_active:
+          type: boolean
+          default: true
+    PatchedAssetUpdateRequest:
+      type: object
+      description: Optimistic-locked metadata update serializer rejecting lifecycle/QR
+        edits.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        category_id:
+          type: string
+          format: uuid
+        supplier_id:
+          type: string
+          format: uuid
+          nullable: true
+        asset_code:
+          type: string
+          minLength: 1
+          maxLength: 64
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        manufacturer:
+          type: string
+          maxLength: 120
+        model_number:
+          type: string
+          maxLength: 120
+        serial_number:
+          type: string
+          maxLength: 120
+        purchase_date:
+          type: string
+          format: date
+          nullable: true
+        purchase_cost_paise:
+          type: integer
+          minimum: 0
+          nullable: true
+        warranty_expiry:
+          type: string
+          format: date
+          nullable: true
+        condition:
+          $ref: '#/components/schemas/AssetConditionEnum'
+        is_bookable:
+          type: boolean
+        booking_mode:
+          $ref: '#/components/schemas/AssetBookingModeEnum'
+        specifications:
+          type: string
+        reason:
+          type: string
+          default: ''
     PatchedAuthMeUpdateRequestRequest:
       type: object
       description: Self-profile update serializer (full_name & phone allowlist only).
@@ -3891,6 +8013,33 @@ components:
           type: string
           nullable: true
           maxLength: 24
+    PatchedCalibrationProviderUpdateRequest:
+      type: object
+      description: Input payload for updating calibration provider contact/active
+        state.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        accreditation_reference:
+          type: string
+          maxLength: 100
+        contact_name:
+          type: string
+          maxLength: 120
+        contact_email:
+          oneOf:
+          - type: string
+            format: email
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        contact_phone:
+          type: string
+          maxLength: 24
+        is_active:
+          type: boolean
     PatchedCampusWriteRequest:
       type: object
       description: Create or update campus payload.
@@ -3927,6 +8076,96 @@ components:
           nullable: true
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    PatchedLaboratoryTypeWriteRequest:
+      type: object
+      description: Create/update serializer for TENANT-scoped laboratory types.
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        description:
+          type: string
+          default: ''
+        is_active:
+          type: boolean
+          default: true
+    PatchedLaboratoryUpdateRequest:
+      type: object
+      description: Optimistic-locked partial update serializer for laboratories.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        laboratory_type_id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 1
+          maxLength: 40
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        room_number:
+          type: string
+          maxLength: 60
+        capacity:
+          type: integer
+          minimum: 0
+        incharge_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        is_bookable:
+          type: boolean
+        lock_contained_assets:
+          type: boolean
+        status:
+          $ref: '#/components/schemas/LaboratoryStatusEnum'
+        reason:
+          type: string
+          default: ''
+    PatchedMaintenanceTicketPatchRequest:
+      type: object
+      description: Input payload for updating status, priority, metadata or outage
+        flag.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+        status:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/MaintenanceTicketStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        priority:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/MaintenancePriorityEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          minLength: 1
+        mark_asset_under_maintenance:
+          type: boolean
+          default: false
+        restore_asset_active:
+          type: boolean
+          default: false
+        reason:
+          type: string
+          default: ''
+          maxLength: 500
     PatchedMembershipUpdateRequest:
       type: object
       description: Update membership status, institutional scope, and role assignments.
@@ -5012,6 +9251,41 @@ components:
         * `GRACE_PERIOD` - Grace Period (Restricted)
         * `EXPIRED_RESTRICTED` - Expired (Read-Only + Exports)
         * `CANCELLED` - Cancelled
+    SupplierSummary:
+      type: object
+      description: Read-only supplier selector representation for M4.3 asset forms.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        gstin:
+          type: string
+          readOnly: true
+          nullable: true
+        contact_name:
+          type: string
+          readOnly: true
+        email:
+          type: string
+          readOnly: true
+        phone:
+          type: string
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+      required:
+      - contact_name
+      - email
+      - gstin
+      - id
+      - is_active
+      - name
+      - phone
     SupportTicket:
       type: object
       description: Institutional support ticket representation.

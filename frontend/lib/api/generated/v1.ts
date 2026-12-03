@@ -397,6 +397,740 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/labops/asset-categories/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List tenant equipment categories or create one (TENANT scope writes only). */
+        get: operations["api_v1_labops_asset_categories_list"];
+        put?: never;
+        /** @description List tenant equipment categories or create one (TENANT scope writes only). */
+        post: operations["api_v1_labops_asset_categories_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/asset-categories/{category_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve, update, or delete an unused AssetCategory. */
+        get: operations["api_v1_labops_asset_categories_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description Retrieve, update, or delete an unused AssetCategory. */
+        delete: operations["api_v1_labops_asset_categories_destroy"];
+        options?: never;
+        head?: never;
+        /** @description Retrieve, update, or delete an unused AssetCategory. */
+        patch: operations["api_v1_labops_asset_categories_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/labops/assets/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped equipment assets or register a new asset under MAX_ASSETS. */
+        get: operations["api_v1_labops_assets_list"];
+        put?: never;
+        /** @description List scoped equipment assets or register a new asset under MAX_ASSETS. */
+        post: operations["api_v1_labops_assets_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve, update metadata on, or hard-delete a scoped draft asset. */
+        get: operations["api_v1_labops_assets_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description Retrieve, update metadata on, or hard-delete a scoped draft asset. */
+        delete: operations["api_v1_labops_assets_destroy"];
+        options?: never;
+        head?: never;
+        /** @description Retrieve, update metadata on, or hard-delete a scoped draft asset. */
+        patch: operations["api_v1_labops_assets_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/assign/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Assign an active staff custodian to an operational asset. */
+        post: operations["api_v1_labops_assets_assign_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/decommission/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Retire an asset to DECOMMISSIONED or permanent DISPOSED. */
+        post: operations["api_v1_labops_assets_decommission_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/documents/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped asset documents or attach a confirmed LabOps file record. */
+        get: operations["api_v1_labops_assets_documents_list"];
+        put?: never;
+        /** @description List scoped asset documents or attach a confirmed LabOps file record. */
+        post: operations["api_v1_labops_assets_documents_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/documents/{document_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Detach a document link from a scoped asset. */
+        delete: operations["api_v1_labops_assets_documents_destroy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/documents/{document_id}/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue a scoped presigned download URL enforcing asset-level ScopeResolver. */
+        get: operations["api_v1_labops_assets_documents_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/documents/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue scoped presigned upload URL targeting a specific laboratory asset. */
+        post: operations["api_v1_labops_assets_documents_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/history/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Fetch chronological status transitions, transfers & assignments for an asset. */
+        get: operations["api_v1_labops_assets_history_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/reactivate/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Reactivate a DECOMMISSIONED asset after fail-closed MAX_ASSETS quota check. */
+        post: operations["api_v1_labops_assets_reactivate_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/regenerate-qr/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Rotate asset QR identifier with CSPRNG entropy and audit logging. */
+        post: operations["api_v1_labops_assets_regenerate_qr_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/transfer/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Single-step atomic transfer auto-closing custodian & flagging bookings. */
+        post: operations["api_v1_labops_assets_transfer_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/transition-status/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Transition operational status/condition between active states. */
+        post: operations["api_v1_labops_assets_transition_status_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/{asset_id}/unassign/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Close active custodian assignment on an asset. */
+        post: operations["api_v1_labops_assets_unassign_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/resolve-qr/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Resolve an opaque QR identifier or asset_code within caller scope. */
+        get: operations["api_v1_labops_assets_resolve_qr_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/calibration/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped calibration history or record a new immutable calibration. */
+        get: operations["api_v1_labops_calibration_list"];
+        put?: never;
+        /** @description List scoped calibration history or record a new immutable calibration. */
+        post: operations["api_v1_labops_calibration_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/calibration-providers/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List tenant calibration providers or register a new provider. */
+        get: operations["api_v1_labops_calibration_providers_list"];
+        put?: never;
+        /** @description List tenant calibration providers or register a new provider. */
+        post: operations["api_v1_labops_calibration_providers_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/calibration-providers/{provider_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve, update or delete an unreferenced calibration provider. */
+        get: operations["api_v1_labops_calibration_providers_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description Retrieve, update or delete an unreferenced calibration provider. */
+        delete: operations["api_v1_labops_calibration_providers_destroy"];
+        options?: never;
+        head?: never;
+        /** @description Retrieve, update or delete an unreferenced calibration provider. */
+        patch: operations["api_v1_labops_calibration_providers_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/labops/calibration/{calibration_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Immutable read-only detail view for a CalibrationRecord (405 on writes). */
+        get: operations["api_v1_labops_calibration_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/calibration/{calibration_id}/certificate/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue a short-lived download URL for a calibration certificate file. */
+        get: operations["api_v1_labops_calibration_certificate_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/calibration/alerts/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Scoped due-soon, overdue & failed calibration compliance summary. */
+        get: operations["api_v1_labops_calibration_alerts_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/calibration/certificates/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue a scoped presigned upload URL for calibration certificate files. */
+        post: operations["api_v1_labops_calibration_certificates_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/laboratories/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped laboratories or register a new laboratory under quota lock. */
+        get: operations["api_v1_labops_laboratories_list"];
+        put?: never;
+        /** @description List scoped laboratories or register a new laboratory under quota lock. */
+        post: operations["api_v1_labops_laboratories_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/laboratories/{laboratory_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or optimistically update a scoped laboratory. */
+        get: operations["api_v1_labops_laboratories_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or optimistically update a scoped laboratory. */
+        patch: operations["api_v1_labops_laboratories_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/labops/laboratory-types/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List tenant laboratory types or create one (TENANT scope writes only). */
+        get: operations["api_v1_labops_laboratory_types_list"];
+        put?: never;
+        /** @description List tenant laboratory types or create one (TENANT scope writes only). */
+        post: operations["api_v1_labops_laboratory_types_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/laboratory-types/{type_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve, update, or delete an unused LaboratoryType. */
+        get: operations["api_v1_labops_laboratory_types_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description Retrieve, update, or delete an unused LaboratoryType. */
+        delete: operations["api_v1_labops_laboratory_types_destroy"];
+        options?: never;
+        head?: never;
+        /** @description Retrieve, update, or delete an unused LaboratoryType. */
+        patch: operations["api_v1_labops_laboratory_types_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped maintenance tickets or create an asset-linked fault ticket. */
+        get: operations["api_v1_labops_maintenance_list"];
+        put?: never;
+        /** @description List scoped maintenance tickets or create an asset-linked fault ticket. */
+        post: operations["api_v1_labops_maintenance_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/{ticket_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve full ticket workbench detail or transition ticket fields/status. */
+        get: operations["api_v1_labops_maintenance_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve full ticket workbench detail or transition ticket fields/status. */
+        patch: operations["api_v1_labops_maintenance_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/{ticket_id}/assign/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Assign or reassign a scoped active technician onto a maintenance ticket. */
+        post: operations["api_v1_labops_maintenance_assign_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/{ticket_id}/attachments/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped ticket attachments or link a confirmed LabOps file record. */
+        get: operations["api_v1_labops_maintenance_attachments_list"];
+        put?: never;
+        /** @description List scoped ticket attachments or link a confirmed LabOps file record. */
+        post: operations["api_v1_labops_maintenance_attachments_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/{ticket_id}/attachments/{attachment_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Detach a maintenance attachment link from a ticket. */
+        delete: operations["api_v1_labops_maintenance_attachments_destroy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/{ticket_id}/attachments/{attachment_id}/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue a short-lived download URL enforcing ticket & asset scope. */
+        get: operations["api_v1_labops_maintenance_attachments_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/{ticket_id}/attachments/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue a scoped presigned upload URL for maintenance ticket attachments. */
+        post: operations["api_v1_labops_maintenance_attachments_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/{ticket_id}/cancel/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Cancel an unclosed maintenance ticket with optional asset restoration. */
+        post: operations["api_v1_labops_maintenance_cancel_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/{ticket_id}/close/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Verify & close a RESOLVED ticket (requires .close + >= 1 repair record). */
+        post: operations["api_v1_labops_maintenance_close_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/{ticket_id}/records/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or append immutable repair worklogs & paise expenses for a ticket. */
+        get: operations["api_v1_labops_maintenance_records_list"];
+        put?: never;
+        /** @description List or append immutable repair worklogs & paise expenses for a ticket. */
+        post: operations["api_v1_labops_maintenance_records_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/{ticket_id}/resolve/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Transition an active ticket into RESOLVED after repair execution. */
+        post: operations["api_v1_labops_maintenance_resolve_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/{ticket_id}/triage/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Manager triage moving OPEN ticket -> IN_REVIEW & optional outage flag. */
+        post: operations["api_v1_labops_maintenance_triage_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/maintenance/technicians/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Scoped active technicians selector for maintenance ticket assignments. */
+        get: operations["api_v1_labops_maintenance_technicians_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/suppliers/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read-only active tenant supplier selector for M4.3 asset forms. */
+        get: operations["api_v1_labops_suppliers_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications/": {
         parameters: {
             query?: never;
@@ -1041,6 +1775,326 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Read serializer for scoped laboratory equipment assets. */
+        Asset: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            /** Format: uuid */
+            readonly laboratory_id: string;
+            readonly laboratory_code: string;
+            readonly laboratory_name: string;
+            /** Format: uuid */
+            readonly category_id: string;
+            readonly category_name: string;
+            /** Format: uuid */
+            readonly supplier_id: string | null;
+            readonly supplier_name: string;
+            readonly asset_code: string;
+            readonly name: string;
+            readonly manufacturer: string;
+            readonly model_number: string;
+            readonly serial_number: string;
+            /** Format: date */
+            readonly purchase_date: string | null;
+            readonly purchase_cost_paise: number | null;
+            /** Format: date */
+            readonly warranty_expiry: string | null;
+            readonly condition: components["schemas"]["AssetConditionEnum"];
+            readonly operational_status: components["schemas"]["AssetOperationalStatusEnum"];
+            readonly qr_identifier: string;
+            readonly qr_svg: string;
+            readonly is_bookable: boolean;
+            readonly booking_mode: components["schemas"]["AssetBookingModeEnum"];
+            readonly effective_is_bookable: boolean;
+            readonly specifications: string;
+            /** Format: uuid */
+            readonly created_by_membership_id: string | null;
+            readonly active_assignment: {
+                [key: string]: unknown;
+            } | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Custodian assignment payload. */
+        AssetAssignRequest: {
+            /** Format: date-time */
+            expected_updated_at: string;
+            /** Format: uuid */
+            assignee_membership_id: string;
+            /** @default  */
+            notes: string;
+        };
+        /** @description Read serializer for custodian assignment log rows. */
+        AssetAssignment: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly asset_id: string;
+            /** Format: uuid */
+            readonly assignee_membership_id: string;
+            /** Format: uuid */
+            readonly assigned_by_membership_id: string | null;
+            /** Format: date-time */
+            readonly assigned_at: string;
+            /** Format: date-time */
+            readonly unassigned_at: string | null;
+            readonly notes: string;
+        };
+        /**
+         * @description * `FOLLOW_LAB_LOCK` - Follow Parent Lab Lock (Default)
+         *     * `EXCLUSIVE_INDEPENDENT` - Exclusive Independent Booking
+         * @enum {string}
+         */
+        AssetBookingModeEnum: "FOLLOW_LAB_LOCK" | "EXCLUSIVE_INDEPENDENT";
+        /** @description Read serializer for hierarchical asset categories. */
+        AssetCategory: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly parent_id: string | null;
+            readonly code: string;
+            readonly name: string;
+            readonly requires_calibration: boolean;
+            readonly is_active: boolean;
+        };
+        /** @description Create/update serializer for TENANT-scoped asset categories. */
+        AssetCategoryWriteRequest: {
+            /** Format: uuid */
+            parent_id?: string | null;
+            code: string;
+            name: string;
+            /** @default false */
+            requires_calibration: boolean;
+            /** @default true */
+            is_active: boolean;
+        };
+        /**
+         * @description * `EXCELLENT` - Excellent
+         *     * `GOOD` - Good
+         *     * `FAIR` - Fair
+         *     * `POOR` - Poor
+         *     * `DAMAGED` - Damaged
+         * @enum {string}
+         */
+        AssetConditionEnum: "EXCELLENT" | "GOOD" | "FAIR" | "POOR" | "DAMAGED";
+        /** @description Input serializer for POST /api/v1/labops/assets/. */
+        AssetCreateRequest: {
+            /** Format: uuid */
+            laboratory_id: string;
+            /** Format: uuid */
+            category_id: string;
+            /** Format: uuid */
+            supplier_id?: string | null;
+            asset_code: string;
+            name: string;
+            /** @default  */
+            manufacturer: string;
+            /** @default  */
+            model_number: string;
+            /** @default  */
+            serial_number: string;
+            /** Format: date */
+            purchase_date?: string | null;
+            purchase_cost_paise?: number | null;
+            /** Format: date */
+            warranty_expiry?: string | null;
+            /** @default GOOD */
+            condition: components["schemas"]["AssetConditionEnum"];
+            /** @default true */
+            is_bookable: boolean;
+            /** @default FOLLOW_LAB_LOCK */
+            booking_mode: components["schemas"]["AssetBookingModeEnum"];
+            /** @default  */
+            specifications: string;
+        };
+        /** @description Retirement payload for DECOMMISSIONED or permanent DISPOSED transition. */
+        AssetDecommissionRequest: {
+            /** Format: date-time */
+            expected_updated_at: string;
+            /** @default DECOMMISSIONED */
+            target_status: components["schemas"]["AssetOperationalStatusEnum"];
+            reason: string;
+        };
+        /** @description Joined AssetDocument and FileRecord metadata representation. */
+        AssetDocument: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly asset_id: string;
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly document_type: components["schemas"]["AssetDocumentTypeEnum"];
+            readonly title: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly original_filename: string;
+            readonly mime_type: string;
+            readonly size_bytes: number;
+            readonly upload_status: string;
+            readonly scan_status: string;
+        };
+        /** @description Attach a confirmed AVAILABLE FileRecord to an asset. */
+        AssetDocumentAttachRequest: {
+            /** Format: uuid */
+            file_record_id: string;
+            /** @default MANUAL */
+            document_type: components["schemas"]["AssetDocumentTypeEnum"];
+            title: string;
+        };
+        /** @description Scoped short-lived download URL response. */
+        AssetDocumentDownloadUrlResponse: {
+            /** Format: uuid */
+            document_id: string;
+            /** Format: uuid */
+            file_record_id: string;
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+            /** Format: uri */
+            download_url: string;
+            expires_in: number;
+        };
+        /**
+         * @description * `MANUAL` - Manual
+         *     * `INVOICE` - Invoice
+         *     * `WARRANTY` - Warranty
+         *     * `DATASHEET` - Datasheet
+         *     * `PHOTO` - Photo
+         *     * `OTHER` - Other
+         * @enum {string}
+         */
+        AssetDocumentTypeEnum: "MANUAL" | "INVOICE" | "WARRANTY" | "DATASHEET" | "PHOTO" | "OTHER";
+        /** @description Presign upload payload scoped strictly to a target asset. */
+        AssetDocumentUploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+        };
+        /** @description Presigned PUT response returned for asset uploads. */
+        AssetDocumentUploadUrlResponse: {
+            /** Format: uuid */
+            file_record_id: string;
+            /** Format: uri */
+            upload_url: string;
+            headers: {
+                [key: string]: string;
+            };
+            expires_in: number;
+            s3_key: string;
+        };
+        /** @description Chronological timeline bundle for an asset detail workbench. */
+        AssetHistory: {
+            status_history: components["schemas"]["AssetStatusHistory"][];
+            transfers: components["schemas"]["AssetTransfer"][];
+            assignments: components["schemas"]["AssetAssignment"][];
+        };
+        /** @description OpenAPI wrapper combining mutated asset, optional history ID & impacts. */
+        AssetMutationResponse: {
+            asset: components["schemas"]["Asset"];
+            /** Format: uuid */
+            history_entry_id: string | null;
+            impacted_bookings_count: number;
+            impacted_booking_ids: string[];
+        };
+        /**
+         * @description * `ACTIVE` - Active
+         *     * `UNDER_MAINTENANCE` - Under Maintenance
+         *     * `INACTIVE` - Inactive
+         *     * `DECOMMISSIONED` - Decommissioned
+         *     * `DISPOSED` - Disposed
+         * @enum {string}
+         */
+        AssetOperationalStatusEnum: "ACTIVE" | "UNDER_MAINTENANCE" | "INACTIVE" | "DECOMMISSIONED" | "DISPOSED";
+        /** @description Reactivation payload returning DECOMMISSIONED asset into active quota pool. */
+        AssetReactivateRequest: {
+            /** Format: date-time */
+            expected_updated_at: string;
+            /** @default ACTIVE */
+            target_status: components["schemas"]["AssetOperationalStatusEnum"];
+            reason: string;
+        };
+        /** @description QR identifier rotation request payload. */
+        AssetRegenerateQrRequest: {
+            /** Format: date-time */
+            expected_updated_at: string;
+            reason: string;
+        };
+        /** @description OpenAPI response returning rotated QR asset payload & inline SVG. */
+        AssetRegenerateQrResponse: {
+            asset: components["schemas"]["Asset"];
+            qr_identifier: string;
+            qr_svg: string;
+        };
+        /** @description Read serializer for immutable AssetStatusHistory entries. */
+        AssetStatusHistory: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly asset_id: string;
+            readonly from_status: (components["schemas"]["AssetOperationalStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            readonly to_status: components["schemas"]["AssetOperationalStatusEnum"];
+            readonly from_condition: (components["schemas"]["AssetConditionEnum"] | components["schemas"]["NullEnum"]) | null;
+            readonly to_condition: (components["schemas"]["AssetConditionEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: uuid */
+            readonly changed_by_membership_id: string | null;
+            readonly reason: string;
+            /** Format: date-time */
+            readonly changed_at: string;
+        };
+        /** @description Read serializer for immutable AssetTransfer ledger entries. */
+        AssetTransfer: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly asset_id: string;
+            /** Format: uuid */
+            readonly from_laboratory_id: string;
+            /** Format: uuid */
+            readonly to_laboratory_id: string;
+            /** Format: uuid */
+            readonly transferred_by_membership_id: string;
+            readonly reason: string;
+            /** Format: date-time */
+            readonly transferred_at: string;
+        };
+        /** @description Single-step atomic transfer payload across authorized laboratories. */
+        AssetTransferRequestRequest: {
+            /** Format: date-time */
+            expected_updated_at: string;
+            /** Format: uuid */
+            to_laboratory_id: string;
+            reason: string;
+        };
+        /** @description OpenAPI wrapper for atomic transfer outcome. */
+        AssetTransferResponse: {
+            asset: components["schemas"]["Asset"];
+            transfer: components["schemas"]["AssetTransfer"];
+            /** Format: uuid */
+            closed_assignment_id: string | null;
+            impacted_bookings_count: number;
+            impacted_booking_ids: string[];
+        };
+        /** @description Operational lifecycle transition payload for non-retired asset states. */
+        AssetTransitionStatusRequest: {
+            /** Format: date-time */
+            expected_updated_at: string;
+            to_status: components["schemas"]["AssetOperationalStatusEnum"];
+            to_condition?: (components["schemas"]["AssetConditionEnum"] | components["schemas"]["NullEnum"]) | null;
+            reason: string;
+        };
+        /** @description Custodian unassignment payload. */
+        AssetUnassignRequest: {
+            /** Format: date-time */
+            expected_updated_at: string;
+            /** @default  */
+            notes: string;
+        };
         /** @description Active tenant membership scope summary inside /api/v1/auth/me/. */
         AuthContextMembership: {
             /** Format: uuid */
@@ -1146,6 +2200,135 @@ export interface components {
             readonly created_at: string;
             readonly payments: components["schemas"]["PaymentTransaction"][];
         };
+        /** @description Scoped alert summary of due-soon, overdue & failed calibrations. */
+        CalibrationAlertsResponse: {
+            /** Format: date */
+            as_of_date: string;
+            window_days: number;
+            overdue_count: number;
+            due_soon_count: number;
+            failed_count: number;
+            total_alerts: number;
+            results: components["schemas"]["CalibrationRecord"][];
+        };
+        /** @description Scoped short-lived download URL response for calibration certificates. */
+        CalibrationCertificateDownloadUrlResponse: {
+            /** Format: uuid */
+            calibration_id: string;
+            /** Format: uuid */
+            file_record_id: string;
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+            /** Format: uri */
+            download_url: string;
+            expires_in: number;
+        };
+        /** @description Input request for a scoped calibration certificate upload URL. */
+        CalibrationCertificateUploadUrlRequestRequest: {
+            /** Format: uuid */
+            asset_id: string;
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+        };
+        /** @description Read serializer for tenant CalibrationProvider records. */
+        CalibrationProvider: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            readonly name: string;
+            readonly accreditation_reference: string;
+            readonly contact_name: string;
+            readonly contact_email: string;
+            readonly contact_phone: string;
+            readonly is_active: boolean;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /** @description Input payload for creating a calibration vendor/laboratory provider. */
+        CalibrationProviderCreateRequest: {
+            name: string;
+            /** @default  */
+            accreditation_reference: string;
+            /** @default  */
+            contact_name: string;
+            contact_email?: string;
+            /** @default  */
+            contact_phone: string;
+            /** @default true */
+            is_active: boolean;
+        };
+        /** @description Read serializer for immutable CalibrationRecord logs with due status. */
+        CalibrationRecord: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly asset_id: string;
+            /** Format: uuid */
+            readonly provider_id: string | null;
+            readonly certificate_number: string;
+            /** Format: uuid */
+            readonly certificate_file_id: string | null;
+            /** Format: date */
+            readonly calibrated_at: string;
+            /** Format: date */
+            readonly next_due_date: string | null;
+            readonly result: components["schemas"]["CalibrationResultEnum"];
+            readonly cost_paise: number;
+            /** @default true */
+            readonly is_latest: boolean;
+            /** Format: uuid */
+            readonly recorded_by_membership_id: string;
+            readonly notes: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly asset_code: string;
+            readonly asset_name: string;
+            /** Format: uuid */
+            readonly laboratory_id: string | null;
+            readonly laboratory_name: string;
+            readonly provider_name: string;
+            readonly recorded_by_name: string;
+            readonly certificate_filename: string;
+            readonly certificate_mime_type: string;
+            readonly due_status: string;
+            readonly days_until_due: number | null;
+        };
+        /** @description Input payload for recording an immutable equipment calibration event. */
+        CalibrationRecordCreateRequest: {
+            /** Format: uuid */
+            asset_id: string;
+            /** Format: uuid */
+            provider_id?: string | null;
+            /** Format: date */
+            calibrated_at: string;
+            /** Format: date */
+            next_due_date?: string | null;
+            /** @default PASS */
+            result: components["schemas"]["CalibrationResultEnum"];
+            /** @default  */
+            certificate_number: string;
+            /** Format: uuid */
+            certificate_file_id?: string | null;
+            /** @default 0 */
+            cost_paise: number;
+            /** @default  */
+            notes: string;
+            /** @default false */
+            mark_asset_under_maintenance: boolean;
+        };
+        /**
+         * @description * `PASS` - Pass
+         *     * `FAIL` - Fail
+         *     * `CONDITIONAL` - Conditional
+         *     * `SCHEDULED` - Scheduled
+         * @enum {string}
+         */
+        CalibrationResultEnum: "PASS" | "FAIL" | "CONDITIONAL" | "SCHEDULED";
         /** @description Institutional campus read representation. */
         Campus: {
             /** Format: uuid */
@@ -1462,6 +2645,87 @@ export interface components {
          * @enum {string}
          */
         InvoiceStatusEnum: "DRAFT" | "ISSUED" | "PAID" | "VOID";
+        /** @description Read serializer for scoped physical laboratories with display labels. */
+        Laboratory: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            /** Format: uuid */
+            readonly laboratory_type_id: string;
+            readonly laboratory_type_name: string;
+            readonly campus_name: string;
+            readonly department_name: string;
+            readonly code: string;
+            readonly name: string;
+            readonly room_number: string;
+            readonly capacity: number;
+            /** Format: uuid */
+            readonly incharge_membership_id: string | null;
+            readonly is_bookable: boolean;
+            readonly lock_contained_assets: boolean;
+            readonly status: components["schemas"]["LaboratoryStatusEnum"];
+            readonly active_asset_count: number;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Input serializer for POST /api/v1/labops/laboratories/. */
+        LaboratoryCreateRequest: {
+            /** Format: uuid */
+            campus_id: string;
+            /** Format: uuid */
+            department_id: string;
+            /** Format: uuid */
+            laboratory_type_id: string;
+            code: string;
+            name: string;
+            room_number?: string;
+            /** @default 0 */
+            capacity: number;
+            /** Format: uuid */
+            incharge_membership_id?: string | null;
+            /** @default true */
+            is_bookable: boolean;
+            /** @default true */
+            lock_contained_assets: boolean;
+            /** @default ACTIVE */
+            status: components["schemas"]["LaboratoryStatusEnum"];
+        };
+        /** @description OpenAPI wrapper combining updated laboratory and booking impact count. */
+        LaboratoryMutationResponse: {
+            laboratory: components["schemas"]["Laboratory"];
+            impacted_bookings_count: number;
+            impacted_booking_ids: string[];
+        };
+        /**
+         * @description * `ACTIVE` - Active
+         *     * `UNDER_MAINTENANCE` - Under Maintenance
+         *     * `INACTIVE` - Inactive
+         * @enum {string}
+         */
+        LaboratoryStatusEnum: "ACTIVE" | "UNDER_MAINTENANCE" | "INACTIVE";
+        /** @description Read serializer for shared institutional laboratory types. */
+        LaboratoryType: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly code: string;
+            readonly name: string;
+            readonly description: string;
+            readonly is_active: boolean;
+        };
+        /** @description Create/update serializer for TENANT-scoped laboratory types. */
+        LaboratoryTypeWriteRequest: {
+            code: string;
+            name: string;
+            /** @default  */
+            description: string;
+            /** @default true */
+            is_active: boolean;
+        };
         /** @description Email/password authentication request. */
         LoginRequestRequest: {
             /** Format: email */
@@ -1479,6 +2743,260 @@ export interface components {
             challenge_token?: string;
             code?: string;
             recovery_code?: string;
+        };
+        /** @description Read serializer matching MaintenanceAssignment rows or detail dicts. */
+        MaintenanceAssignment: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly ticket_id: string;
+            /** Format: uuid */
+            readonly technician_membership_id: string;
+            readonly technician_name: string;
+            readonly technician_email: string;
+            /** Format: uuid */
+            readonly assigned_by_membership_id: string;
+            readonly assigned_by_name: string;
+            readonly is_current: boolean;
+            /** Format: date-time */
+            readonly assigned_at: string;
+            readonly notes: string;
+        };
+        /** @description Read serializer for MaintenanceAttachment joined with FileRecord metadata. */
+        MaintenanceAttachment: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            ticket_id: string;
+            /** Format: uuid */
+            maintenance_record_id: string | null;
+            /** Format: uuid */
+            file_record_id: string;
+            caption: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            uploaded_by_membership_id: string | null;
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+            upload_status: string;
+            scan_status: string;
+        };
+        /** @description Input payload linking a confirmed FileRecord onto a ticket/record. */
+        MaintenanceAttachmentAttachRequest: {
+            /** Format: uuid */
+            file_record_id: string;
+            /** Format: uuid */
+            maintenance_record_id?: string | null;
+            /** @default  */
+            caption: string;
+        };
+        /** @description Scoped short-lived download URL response for ticket attachments. */
+        MaintenanceAttachmentDownloadUrlResponse: {
+            /** Format: uuid */
+            attachment_id: string;
+            /** Format: uuid */
+            file_record_id: string;
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+            /** Format: uri */
+            download_url: string;
+            expires_in: number;
+        };
+        /** @description Input request for a scoped maintenance evidence/receipt upload URL. */
+        MaintenanceAttachmentUploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+        };
+        /** @description OpenAPI wrapper combining ticket, asset, assignment & booking impact. */
+        MaintenanceMutationResponse: {
+            ticket: components["schemas"]["MaintenanceTicket"];
+            asset: components["schemas"]["Asset"];
+            assignment: components["schemas"]["MaintenanceAssignment"] | null;
+            impacted_bookings_count: number;
+            impacted_booking_ids: string[];
+        };
+        /**
+         * @description * `LOW` - Low
+         *     * `MEDIUM` - Medium
+         *     * `HIGH` - High
+         *     * `CRITICAL` - Critical
+         * @enum {string}
+         */
+        MaintenancePriorityEnum: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+        /** @description Read serializer matching append-only MaintenanceRecord worklogs. */
+        MaintenanceRecord: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly ticket_id: string;
+            /** Format: uuid */
+            readonly performed_by_membership_id: string;
+            readonly performed_by_name: string;
+            readonly performed_by_email: string;
+            readonly work_summary: string;
+            readonly parts_replaced: string;
+            readonly repair_cost_paise: number;
+            readonly external_vendor_name: string;
+            readonly downtime_minutes: number;
+            /** Format: date-time */
+            readonly performed_at: string;
+        };
+        /** @description Input payload for appending an immutable repair worklog & expense. */
+        MaintenanceRecordCreateRequest: {
+            work_summary: string;
+            /** @default  */
+            parts_replaced: string;
+            /** @default 0 */
+            repair_cost_paise: number;
+            /** @default  */
+            external_vendor_name: string;
+            /** @default 0 */
+            downtime_minutes: number;
+            /** Format: date-time */
+            performed_at?: string | null;
+            attachment_file_ids?: string[];
+        };
+        /** @description Scoped active technician option for ticket assignment dropdowns. */
+        MaintenanceTechnician: {
+            /** Format: uuid */
+            membership_id: string;
+            /** Format: uuid */
+            user_id: string;
+            full_name: string;
+            email: string;
+            scope_level: string;
+            /** Format: uuid */
+            primary_campus_id: string | null;
+            /** Format: uuid */
+            primary_department_id: string | null;
+        };
+        /** @description Scoped maintenance ticket projection with asset, lab, assignee & metrics. */
+        MaintenanceTicket: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly asset_id: string;
+            /** Format: uuid */
+            readonly laboratory_id: string;
+            readonly ticket_number: string;
+            readonly title: string;
+            readonly description: string;
+            readonly priority: components["schemas"]["MaintenancePriorityEnum"];
+            readonly status: components["schemas"]["MaintenanceTicketStatusEnum"];
+            /** Format: uuid */
+            readonly reported_by_membership_id: string;
+            /** Format: date-time */
+            readonly reported_at: string;
+            /** Format: date-time */
+            readonly resolved_at: string | null;
+            /** Format: date-time */
+            readonly closed_at: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly asset_code: string;
+            readonly asset_name: string;
+            readonly asset_operational_status: string;
+            readonly laboratory_code: string;
+            readonly laboratory_name: string;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            readonly reported_by_name: string;
+            readonly reported_by_email: string;
+            /** Format: uuid */
+            readonly current_technician_membership_id: string | null;
+            readonly current_technician_name: string;
+            readonly current_technician_email: string;
+            readonly records_count: number;
+            readonly total_repair_cost_paise: number;
+            readonly total_downtime_minutes: number;
+            readonly attachments_count: number;
+        };
+        /** @description Input payload for assigning or reassigning the active technician. */
+        MaintenanceTicketAssignRequest: {
+            /** Format: date-time */
+            expected_updated_at: string;
+            /** Format: uuid */
+            technician_membership_id: string;
+            /** @default  */
+            notes: string;
+            /** @default false */
+            mark_asset_under_maintenance: boolean;
+        };
+        /** @description Input payload for cancelling an unclosed maintenance ticket. */
+        MaintenanceTicketCancelRequest: {
+            /** Format: date-time */
+            expected_updated_at: string;
+            /** @default  */
+            reason: string;
+            /** @default false */
+            restore_asset_active: boolean;
+        };
+        /** @description Input payload for verified manager closure of a RESOLVED ticket. */
+        MaintenanceTicketCloseRequest: {
+            /** Format: date-time */
+            expected_updated_at: string;
+            /** @default true */
+            restore_asset_active: boolean;
+            /** @default  */
+            closing_notes: string;
+        };
+        /** @description Input payload for asset-linked corrective maintenance fault reporting. */
+        MaintenanceTicketCreateRequest: {
+            /** Format: uuid */
+            asset_id: string;
+            title: string;
+            description: string;
+            /** @default MEDIUM */
+            priority: components["schemas"]["MaintenancePriorityEnum"];
+            attachment_file_ids?: string[];
+        };
+        /** @description Full ticket workbench payload with asset, assignments, logs & files. */
+        MaintenanceTicketDetail: {
+            ticket: components["schemas"]["MaintenanceTicket"];
+            asset: components["schemas"]["Asset"];
+            laboratory: components["schemas"]["Laboratory"];
+            assignments: components["schemas"]["MaintenanceAssignment"][];
+            records: components["schemas"]["MaintenanceRecord"][];
+            attachments: components["schemas"]["MaintenanceAttachment"][];
+        };
+        /** @description Input payload for technician resolution transition -> RESOLVED. */
+        MaintenanceTicketResolveRequest: {
+            /** Format: date-time */
+            expected_updated_at: string;
+            /** @default  */
+            reason: string;
+        };
+        /**
+         * @description * `OPEN` - Open
+         *     * `IN_REVIEW` - In Review
+         *     * `ASSIGNED` - Assigned
+         *     * `IN_PROGRESS` - In Progress
+         *     * `WAITING_PARTS` - Waiting on Parts
+         *     * `RESOLVED` - Resolved
+         *     * `CLOSED` - Closed
+         *     * `CANCELLED` - Cancelled
+         * @enum {string}
+         */
+        MaintenanceTicketStatusEnum: "OPEN" | "IN_REVIEW" | "ASSIGNED" | "IN_PROGRESS" | "WAITING_PARTS" | "RESOLVED" | "CLOSED" | "CANCELLED";
+        /** @description Input payload for manager triage into IN_REVIEW (optional asset outage). */
+        MaintenanceTicketTriageRequest: {
+            /** Format: date-time */
+            expected_updated_at: string;
+            priority?: (components["schemas"]["MaintenancePriorityEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** @default false */
+            mark_asset_under_maintenance: boolean;
+            /** @default  */
+            reason: string;
         };
         /** @description Replace membership-level GRANT/DENY overrides. */
         MembershipOverridesUpdateRequest: {
@@ -1621,6 +3139,51 @@ export interface components {
             /** @default  */
             reason: string;
         };
+        PaginatedAssetCategoryList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["AssetCategory"][];
+        };
+        PaginatedAssetDocumentList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["AssetDocument"][];
+        };
+        PaginatedAssetList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Asset"][];
+        };
         PaginatedBillingInvoiceList: {
             /** @example 123 */
             count: number;
@@ -1635,6 +3198,36 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["BillingInvoice"][];
+        };
+        PaginatedCalibrationProviderList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["CalibrationProvider"][];
+        };
+        PaginatedCalibrationRecordList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["CalibrationRecord"][];
         };
         PaginatedCampusList: {
             /** @example 123 */
@@ -1710,6 +3303,96 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["Invitation"][];
+        };
+        PaginatedLaboratoryList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Laboratory"][];
+        };
+        PaginatedLaboratoryTypeList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["LaboratoryType"][];
+        };
+        PaginatedMaintenanceAttachmentList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["MaintenanceAttachment"][];
+        };
+        PaginatedMaintenanceRecordList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["MaintenanceRecord"][];
+        };
+        PaginatedMaintenanceTechnicianList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["MaintenanceTechnician"][];
+        };
+        PaginatedMaintenanceTicketList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["MaintenanceTicket"][];
         };
         PaginatedMembershipSummaryList: {
             /** @example 123 */
@@ -1811,6 +3494,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["SubscriptionPlan"][];
         };
+        PaginatedSupplierSummaryList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["SupplierSummary"][];
+        };
         PaginatedSupportTicketList: {
             /** @example 123 */
             count: number;
@@ -1851,10 +3549,55 @@ export interface components {
             /** Format: email */
             email: string;
         };
+        /** @description Create/update serializer for TENANT-scoped asset categories. */
+        PatchedAssetCategoryWriteRequest: {
+            /** Format: uuid */
+            parent_id?: string | null;
+            code?: string;
+            name?: string;
+            /** @default false */
+            requires_calibration: boolean;
+            /** @default true */
+            is_active: boolean;
+        };
+        /** @description Optimistic-locked metadata update serializer rejecting lifecycle/QR edits. */
+        PatchedAssetUpdateRequest: {
+            /** Format: date-time */
+            expected_updated_at?: string;
+            /** Format: uuid */
+            category_id?: string;
+            /** Format: uuid */
+            supplier_id?: string | null;
+            asset_code?: string;
+            name?: string;
+            manufacturer?: string;
+            model_number?: string;
+            serial_number?: string;
+            /** Format: date */
+            purchase_date?: string | null;
+            purchase_cost_paise?: number | null;
+            /** Format: date */
+            warranty_expiry?: string | null;
+            condition?: components["schemas"]["AssetConditionEnum"];
+            is_bookable?: boolean;
+            booking_mode?: components["schemas"]["AssetBookingModeEnum"];
+            specifications?: string;
+            /** @default  */
+            reason: string;
+        };
         /** @description Self-profile update serializer (full_name & phone allowlist only). */
         PatchedAuthMeUpdateRequestRequest: {
             full_name?: string;
             phone?: string | null;
+        };
+        /** @description Input payload for updating calibration provider contact/active state. */
+        PatchedCalibrationProviderUpdateRequest: {
+            name?: string;
+            accreditation_reference?: string;
+            contact_name?: string;
+            contact_email?: string;
+            contact_phone?: string;
+            is_active?: boolean;
         };
         /** @description Create or update campus payload. */
         PatchedCampusWriteRequest: {
@@ -1871,6 +3614,48 @@ export interface components {
             /** Format: uuid */
             head_membership_id?: string | null;
             status?: components["schemas"]["OrgUnitStatusEnum"];
+        };
+        /** @description Create/update serializer for TENANT-scoped laboratory types. */
+        PatchedLaboratoryTypeWriteRequest: {
+            code?: string;
+            name?: string;
+            /** @default  */
+            description: string;
+            /** @default true */
+            is_active: boolean;
+        };
+        /** @description Optimistic-locked partial update serializer for laboratories. */
+        PatchedLaboratoryUpdateRequest: {
+            /** Format: date-time */
+            expected_updated_at?: string;
+            /** Format: uuid */
+            laboratory_type_id?: string;
+            code?: string;
+            name?: string;
+            room_number?: string;
+            capacity?: number;
+            /** Format: uuid */
+            incharge_membership_id?: string | null;
+            is_bookable?: boolean;
+            lock_contained_assets?: boolean;
+            status?: components["schemas"]["LaboratoryStatusEnum"];
+            /** @default  */
+            reason: string;
+        };
+        /** @description Input payload for updating status, priority, metadata or outage flag. */
+        PatchedMaintenanceTicketPatchRequest: {
+            /** Format: date-time */
+            expected_updated_at?: string;
+            status?: (components["schemas"]["MaintenanceTicketStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            priority?: (components["schemas"]["MaintenancePriorityEnum"] | components["schemas"]["NullEnum"]) | null;
+            title?: string;
+            description?: string;
+            /** @default false */
+            mark_asset_under_maintenance: boolean;
+            /** @default false */
+            restore_asset_active: boolean;
+            /** @default  */
+            reason: string;
         };
         /** @description Update membership status, institutional scope, and role assignments. */
         PatchedMembershipUpdateRequest: {
@@ -2316,6 +4101,17 @@ export interface components {
          * @enum {string}
          */
         SubscriptionStatusEnum: "PENDING_ACTIVATION" | "PILOT" | "ACTIVE" | "GRACE_PERIOD" | "EXPIRED_RESTRICTED" | "CANCELLED";
+        /** @description Read-only supplier selector representation for M4.3 asset forms. */
+        SupplierSummary: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly name: string;
+            readonly gstin: string | null;
+            readonly contact_name: string;
+            readonly email: string;
+            readonly phone: string;
+            readonly is_active: boolean;
+        };
         /** @description Institutional support ticket representation. */
         SupportTicket: {
             /** Format: uuid */
@@ -3119,6 +4915,1530 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    api_v1_labops_asset_categories_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedAssetCategoryList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_asset_categories_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetCategoryWriteRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AssetCategoryWriteRequest"];
+                "multipart/form-data": components["schemas"]["AssetCategoryWriteRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetCategory"];
+                };
+            };
+        };
+    };
+    api_v1_labops_asset_categories_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                category_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetCategory"];
+                };
+            };
+        };
+    };
+    api_v1_labops_asset_categories_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                category_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_labops_asset_categories_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                category_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedAssetCategoryWriteRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedAssetCategoryWriteRequest"];
+                "multipart/form-data": components["schemas"]["PatchedAssetCategoryWriteRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetCategory"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedAssetList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AssetCreateRequest"];
+                "multipart/form-data": components["schemas"]["AssetCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Asset"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Asset"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_destroy: {
+        parameters: {
+            query?: {
+                /** @description ISO-8601 asset updated_at for optimistic concurrency. */
+                expected_updated_at?: string;
+            };
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Draft asset deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_labops_assets_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedAssetUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedAssetUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedAssetUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetMutationResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_assign_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetAssignRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AssetAssignRequest"];
+                "multipart/form-data": components["schemas"]["AssetAssignRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetAssignment"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_decommission_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetDecommissionRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AssetDecommissionRequest"];
+                "multipart/form-data": components["schemas"]["AssetDecommissionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetMutationResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_documents_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedAssetDocumentList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_documents_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetDocumentAttachRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AssetDocumentAttachRequest"];
+                "multipart/form-data": components["schemas"]["AssetDocumentAttachRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetDocument"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_documents_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Document detached. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_labops_assets_documents_download_url_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetDocumentDownloadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_documents_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetDocumentUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AssetDocumentUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["AssetDocumentUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetDocumentUploadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_history_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetHistory"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_reactivate_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetReactivateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AssetReactivateRequest"];
+                "multipart/form-data": components["schemas"]["AssetReactivateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetMutationResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_regenerate_qr_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetRegenerateQrRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AssetRegenerateQrRequest"];
+                "multipart/form-data": components["schemas"]["AssetRegenerateQrRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetRegenerateQrResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_transfer_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetTransferRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AssetTransferRequestRequest"];
+                "multipart/form-data": components["schemas"]["AssetTransferRequestRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetTransferResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_transition_status_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetTransitionStatusRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AssetTransitionStatusRequest"];
+                "multipart/form-data": components["schemas"]["AssetTransitionStatusRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetMutationResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_unassign_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetUnassignRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AssetUnassignRequest"];
+                "multipart/form-data": components["schemas"]["AssetUnassignRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetAssignment"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_resolve_qr_retrieve: {
+        parameters: {
+            query: {
+                /** @description Opaque qr_identifier or exact asset_code fallback. */
+                code: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Asset"];
+                };
+            };
+        };
+    };
+    api_v1_labops_calibration_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCalibrationRecordList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_calibration_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalibrationRecordCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CalibrationRecordCreateRequest"];
+                "multipart/form-data": components["schemas"]["CalibrationRecordCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalibrationRecord"];
+                };
+            };
+        };
+    };
+    api_v1_labops_calibration_providers_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCalibrationProviderList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_calibration_providers_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalibrationProviderCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CalibrationProviderCreateRequest"];
+                "multipart/form-data": components["schemas"]["CalibrationProviderCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalibrationProvider"];
+                };
+            };
+        };
+    };
+    api_v1_labops_calibration_providers_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalibrationProvider"];
+                };
+            };
+        };
+    };
+    api_v1_labops_calibration_providers_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_labops_calibration_providers_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedCalibrationProviderUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedCalibrationProviderUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedCalibrationProviderUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalibrationProvider"];
+                };
+            };
+        };
+    };
+    api_v1_labops_calibration_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                calibration_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalibrationRecord"];
+                };
+            };
+        };
+    };
+    api_v1_labops_calibration_certificate_download_url_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                calibration_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalibrationCertificateDownloadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_calibration_alerts_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Filter calibration alerts to a specific asset UUID. */
+                asset_id?: string;
+                include_failed?: boolean;
+                include_overdue?: boolean;
+                /** @description Filter calibration alerts by laboratory UUID. */
+                laboratory_id?: string;
+                search?: string;
+                /** @description Lookahead days (1-365, default 30). */
+                window_days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalibrationAlertsResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_calibration_certificates_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalibrationCertificateUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CalibrationCertificateUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["CalibrationCertificateUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetDocumentUploadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_laboratories_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedLaboratoryList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_laboratories_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LaboratoryCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["LaboratoryCreateRequest"];
+                "multipart/form-data": components["schemas"]["LaboratoryCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Laboratory"];
+                };
+            };
+        };
+    };
+    api_v1_labops_laboratories_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                laboratory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Laboratory"];
+                };
+            };
+        };
+    };
+    api_v1_labops_laboratories_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                laboratory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedLaboratoryUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedLaboratoryUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedLaboratoryUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LaboratoryMutationResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_laboratory_types_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedLaboratoryTypeList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_laboratory_types_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LaboratoryTypeWriteRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["LaboratoryTypeWriteRequest"];
+                "multipart/form-data": components["schemas"]["LaboratoryTypeWriteRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LaboratoryType"];
+                };
+            };
+        };
+    };
+    api_v1_labops_laboratory_types_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LaboratoryType"];
+                };
+            };
+        };
+    };
+    api_v1_labops_laboratory_types_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_labops_laboratory_types_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                type_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedLaboratoryTypeWriteRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedLaboratoryTypeWriteRequest"];
+                "multipart/form-data": components["schemas"]["PatchedLaboratoryTypeWriteRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LaboratoryType"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMaintenanceTicketList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceTicketCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MaintenanceTicketCreateRequest"];
+                "multipart/form-data": components["schemas"]["MaintenanceTicketCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceMutationResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceTicketDetail"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedMaintenanceTicketPatchRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedMaintenanceTicketPatchRequest"];
+                "multipart/form-data": components["schemas"]["PatchedMaintenanceTicketPatchRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceMutationResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_assign_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceTicketAssignRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MaintenanceTicketAssignRequest"];
+                "multipart/form-data": components["schemas"]["MaintenanceTicketAssignRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceMutationResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_attachments_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMaintenanceAttachmentList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_attachments_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceAttachmentAttachRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MaintenanceAttachmentAttachRequest"];
+                "multipart/form-data": components["schemas"]["MaintenanceAttachmentAttachRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceAttachment"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_attachments_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attachment_id: string;
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_labops_maintenance_attachments_download_url_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attachment_id: string;
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceAttachmentDownloadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_attachments_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceAttachmentUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MaintenanceAttachmentUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["MaintenanceAttachmentUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetDocumentUploadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_cancel_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceTicketCancelRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MaintenanceTicketCancelRequest"];
+                "multipart/form-data": components["schemas"]["MaintenanceTicketCancelRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceMutationResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_close_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceTicketCloseRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MaintenanceTicketCloseRequest"];
+                "multipart/form-data": components["schemas"]["MaintenanceTicketCloseRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceMutationResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_records_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMaintenanceRecordList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_records_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceRecordCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MaintenanceRecordCreateRequest"];
+                "multipart/form-data": components["schemas"]["MaintenanceRecordCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceRecord"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_resolve_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceTicketResolveRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MaintenanceTicketResolveRequest"];
+                "multipart/form-data": components["schemas"]["MaintenanceTicketResolveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceMutationResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_triage_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ticket_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceTicketTriageRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MaintenanceTicketTriageRequest"];
+                "multipart/form-data": components["schemas"]["MaintenanceTicketTriageRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceMutationResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_maintenance_technicians_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMaintenanceTechnicianList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_suppliers_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedSupplierSummaryList"];
+                };
             };
         };
     };

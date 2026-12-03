@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +20,11 @@ UPCOMING_IMPACTED_BOOKING_STATUSES: tuple[str, ...] = (
     BookingStatus.PENDING,
     BookingStatus.APPROVED,
     BookingStatus.CHECKED_IN,
+)
+
+MAINTENANCE_IMPACTED_BOOKING_STATUSES: tuple[str, ...] = (
+    BookingStatus.PENDING,
+    BookingStatus.APPROVED,
 )
 
 
@@ -45,9 +51,24 @@ def flag_impacted_bookings_and_notify(
     laboratory_id: uuid.UUID | None = None,
     include_lab_bookings: bool = False,
     asset_ids: tuple[uuid.UUID, ...] | list[uuid.UUID] = (),
+    impacted_statuses: Iterable[str] | None = None,
+    extra_event_data: dict[str, Any] | None = None,
+    idempotency_key: str | None = None,
+    skip_already_flagged: bool = False,
 ) -> BookingImpactSummary:
     """Set impact_flagged=True on active upcoming bookings without cancelling them."""
     validated_tenant = require_matching_tenant(tenant_id)
+    target_statuses = (
+        tuple(impacted_statuses)
+        if impacted_statuses is not None
+        else UPCOMING_IMPACTED_BOOKING_STATUSES
+    )
+    if not target_statuses:
+        return BookingImpactSummary(
+            impacted_count=0,
+            booking_ids=(),
+            recipient_membership_ids=(),
+        )
     target_filter = Q()
     has_target = False
     if include_lab_bookings and laboratory_id is not None:
@@ -72,10 +93,12 @@ def flag_impacted_bookings_and_notify(
         .filter(
             target_filter,
             ends_at__gt=now,
-            status__in=UPCOMING_IMPACTED_BOOKING_STATUSES,
+            status__in=target_statuses,
         )
         .order_by("starts_at")
     )
+    if skip_already_flagged:
+        affected = [b for b in affected if not b.impact_flagged]
     if not affected:
         return BookingImpactSummary(
             impacted_count=0,
@@ -101,6 +124,7 @@ def flag_impacted_bookings_and_notify(
         else f"/labops/assets/{resource_id}"
     )
     event_data: dict[str, Any] = {
+        **(extra_event_data or {}),
         "resource_type": resource_type,
         "resource_id": str(resource_id),
         "resource_code": resource_code,
@@ -112,6 +136,9 @@ def flag_impacted_bookings_and_notify(
         "recipient_membership_ids": [str(mid) for mid in recipient_ids],
         "action_url": action_url,
     }
+    resolved_key = (idempotency_key or "").strip() or (
+        f"labops-booking-impact:{resource_type}:{resource_id}:{generate_uuid7()}"
+    )
     OutboxService.publish(
         event_type="labops.booking.impact_flagged",
         aggregate_type=resource_type,
@@ -120,9 +147,7 @@ def flag_impacted_bookings_and_notify(
         actor_user_id=actor_user_id,
         actor_membership_id=actor_membership_id,
         data=event_data,
-        idempotency_key=(
-            f"labops-booking-impact:{resource_type}:{resource_id}:{generate_uuid7()}"
-        ),
+        idempotency_key=resolved_key,
     )
     return BookingImpactSummary(
         impacted_count=len(booking_ids),

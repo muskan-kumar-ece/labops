@@ -3,17 +3,22 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from datetime import date
+from typing import Any, cast
 
 import segno
 from rest_framework import serializers
 
+from apps.core.exceptions import ValidationDomainError
 from apps.labops.enums import (
     AssetBookingMode,
     AssetCondition,
     AssetDocumentType,
     AssetOperationalStatus,
+    CalibrationResult,
     LaboratoryStatus,
+    MaintenancePriority,
+    MaintenanceTicketStatus,
 )
 from apps.labops.models import (
     Asset,
@@ -21,11 +26,17 @@ from apps.labops.models import (
     AssetCategory,
     AssetStatusHistory,
     AssetTransfer,
+    CalibrationProvider,
+    CalibrationRecord,
     Laboratory,
     LaboratoryType,
+    MaintenanceTicket,
     Supplier,
 )
-from apps.labops.selectors import compute_effective_asset_bookable
+from apps.labops.selectors import (
+    compute_calibration_due_status,
+    compute_effective_asset_bookable,
+)
 
 _PROTECTED_ASSET_PATCH_FIELDS: frozenset[str] = frozenset(
     {
@@ -44,6 +55,20 @@ _PROTECTED_LAB_PATCH_FIELDS: frozenset[str] = frozenset(
     {
         "campus_id",
         "department_id",
+        "tenant_id",
+        "id",
+    }
+)
+
+_PROTECTED_MAINTENANCE_PATCH_FIELDS: frozenset[str] = frozenset(
+    {
+        "asset_id",
+        "laboratory_id",
+        "ticket_number",
+        "reported_by_membership_id",
+        "reported_at",
+        "resolved_at",
+        "closed_at",
         "tenant_id",
         "id",
     }
@@ -612,3 +637,699 @@ class AssetRegenerateQrResponseSerializer(serializers.Serializer[dict[str, Any]]
     asset = AssetSerializer()
     qr_identifier = serializers.CharField()
     qr_svg = serializers.CharField()
+
+
+# ---------------------------------------------------------------------------
+# M4.4 Corrective Maintenance & Calibration Tracking Serializers
+# ---------------------------------------------------------------------------
+
+
+def _obj_or_dict_val(obj: Any, key: str, default: Any = None) -> Any:
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+class MaintenanceTicketSerializer(serializers.ModelSerializer[MaintenanceTicket]):
+    """Scoped maintenance ticket projection with asset, lab, assignee & metrics."""
+
+    asset_code = serializers.SerializerMethodField()
+    asset_name = serializers.SerializerMethodField()
+    asset_operational_status = serializers.SerializerMethodField()
+    laboratory_code = serializers.SerializerMethodField()
+    laboratory_name = serializers.SerializerMethodField()
+    campus_id = serializers.SerializerMethodField()
+    department_id = serializers.SerializerMethodField()
+    reported_by_name = serializers.SerializerMethodField()
+    reported_by_email = serializers.SerializerMethodField()
+    current_technician_membership_id = serializers.SerializerMethodField()
+    current_technician_name = serializers.SerializerMethodField()
+    current_technician_email = serializers.SerializerMethodField()
+    records_count = serializers.SerializerMethodField()
+    total_repair_cost_paise = serializers.SerializerMethodField()
+    total_downtime_minutes = serializers.SerializerMethodField()
+    attachments_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = MaintenanceTicket
+        fields = (
+            "id",
+            "tenant_id",
+            "asset_id",
+            "laboratory_id",
+            "ticket_number",
+            "title",
+            "description",
+            "priority",
+            "status",
+            "reported_by_membership_id",
+            "reported_at",
+            "resolved_at",
+            "closed_at",
+            "created_at",
+            "updated_at",
+            "asset_code",
+            "asset_name",
+            "asset_operational_status",
+            "laboratory_code",
+            "laboratory_name",
+            "campus_id",
+            "department_id",
+            "reported_by_name",
+            "reported_by_email",
+            "current_technician_membership_id",
+            "current_technician_name",
+            "current_technician_email",
+            "records_count",
+            "total_repair_cost_paise",
+            "total_downtime_minutes",
+            "attachments_count",
+        )
+        read_only_fields = fields
+
+    def _asset(self, obj: MaintenanceTicket) -> Asset | None:
+        assets: dict[uuid.UUID, Asset] = self.context.get("assets", {})
+        return assets.get(obj.asset_id)
+
+    def _lab(self, obj: MaintenanceTicket) -> Laboratory | None:
+        labs: dict[uuid.UUID, Laboratory] = self.context.get("labs", {})
+        return labs.get(obj.laboratory_id)
+
+    def _member(self, member_id: uuid.UUID | None) -> Any | None:
+        if member_id is None:
+            return None
+        members: dict[uuid.UUID, Any] = self.context.get("memberships", {})
+        return members.get(member_id)
+
+    def _current_assignment(self, obj: MaintenanceTicket) -> Any | None:
+        assigns: dict[uuid.UUID, Any] = self.context.get("current_assignments", {})
+        return assigns.get(obj.id)
+
+    def _stats(self, obj: MaintenanceTicket) -> dict[str, int]:
+        stats: dict[uuid.UUID, dict[str, int]] = self.context.get("record_stats", {})
+        return stats.get(obj.id, {})
+
+    def get_asset_code(self, obj: MaintenanceTicket) -> str:
+        asset = self._asset(obj)
+        return asset.asset_code if asset is not None else ""
+
+    def get_asset_name(self, obj: MaintenanceTicket) -> str:
+        asset = self._asset(obj)
+        return asset.name if asset is not None else ""
+
+    def get_asset_operational_status(self, obj: MaintenanceTicket) -> str:
+        asset = self._asset(obj)
+        return asset.operational_status if asset is not None else ""
+
+    def get_laboratory_code(self, obj: MaintenanceTicket) -> str:
+        lab = self._lab(obj)
+        return lab.code if lab is not None else ""
+
+    def get_laboratory_name(self, obj: MaintenanceTicket) -> str:
+        lab = self._lab(obj)
+        return lab.name if lab is not None else ""
+
+    def get_campus_id(self, obj: MaintenanceTicket) -> uuid.UUID | None:
+        asset = self._asset(obj)
+        return asset.campus_id if asset is not None else None
+
+    def get_department_id(self, obj: MaintenanceTicket) -> uuid.UUID | None:
+        asset = self._asset(obj)
+        return asset.department_id if asset is not None else None
+
+    def get_reported_by_name(self, obj: MaintenanceTicket) -> str:
+        member = self._member(obj.reported_by_membership_id)
+        return member.user.full_name if member is not None else ""
+
+    def get_reported_by_email(self, obj: MaintenanceTicket) -> str:
+        member = self._member(obj.reported_by_membership_id)
+        return member.user.email if member is not None else ""
+
+    def get_current_technician_membership_id(
+        self, obj: MaintenanceTicket
+    ) -> uuid.UUID | None:
+        assign = self._current_assignment(obj)
+        if assign is None:
+            return None
+        return cast(
+            uuid.UUID | None, _obj_or_dict_val(assign, "technician_membership_id")
+        )
+
+    def get_current_technician_name(self, obj: MaintenanceTicket) -> str:
+        assign = self._current_assignment(obj)
+        if assign is None:
+            return ""
+        member = self._member(_obj_or_dict_val(assign, "technician_membership_id"))
+        return member.user.full_name if member is not None else ""
+
+    def get_current_technician_email(self, obj: MaintenanceTicket) -> str:
+        assign = self._current_assignment(obj)
+        if assign is None:
+            return ""
+        member = self._member(_obj_or_dict_val(assign, "technician_membership_id"))
+        return member.user.email if member is not None else ""
+
+    def get_records_count(self, obj: MaintenanceTicket) -> int:
+        return int(self._stats(obj).get("records_count", 0))
+
+    def get_total_repair_cost_paise(self, obj: MaintenanceTicket) -> int:
+        return int(self._stats(obj).get("total_repair_cost_paise", 0))
+
+    def get_total_downtime_minutes(self, obj: MaintenanceTicket) -> int:
+        return int(self._stats(obj).get("total_downtime_minutes", 0))
+
+    def get_attachments_count(self, obj: MaintenanceTicket) -> int:
+        counts: dict[uuid.UUID, int] = self.context.get("attachment_counts", {})
+        return int(counts.get(obj.id, 0))
+
+
+class MaintenanceAssignmentSerializer(serializers.Serializer[Any]):
+    """Read serializer matching MaintenanceAssignment rows or detail dicts."""
+
+    id = serializers.UUIDField(read_only=True)
+    ticket_id = serializers.UUIDField(read_only=True)
+    technician_membership_id = serializers.UUIDField(read_only=True)
+    technician_name = serializers.SerializerMethodField()
+    technician_email = serializers.SerializerMethodField()
+    assigned_by_membership_id = serializers.UUIDField(read_only=True)
+    assigned_by_name = serializers.SerializerMethodField()
+    is_current = serializers.BooleanField(read_only=True)
+    assigned_at = serializers.DateTimeField(read_only=True)
+    notes = serializers.CharField(read_only=True)
+
+    def get_technician_name(self, obj: Any) -> str:
+        explicit = _obj_or_dict_val(obj, "technician_name")
+        if explicit:
+            return str(explicit)
+        mid = _obj_or_dict_val(obj, "technician_membership_id")
+        member = self.context.get("memberships", {}).get(mid)
+        return member.user.full_name if member is not None else ""
+
+    def get_technician_email(self, obj: Any) -> str:
+        explicit = _obj_or_dict_val(obj, "technician_email")
+        if explicit:
+            return str(explicit)
+        mid = _obj_or_dict_val(obj, "technician_membership_id")
+        member = self.context.get("memberships", {}).get(mid)
+        return member.user.email if member is not None else ""
+
+    def get_assigned_by_name(self, obj: Any) -> str:
+        explicit = _obj_or_dict_val(obj, "assigned_by_name")
+        if explicit:
+            return str(explicit)
+        mid = _obj_or_dict_val(obj, "assigned_by_membership_id")
+        member = self.context.get("memberships", {}).get(mid)
+        return member.user.full_name if member is not None else ""
+
+
+class MaintenanceRecordSerializer(serializers.Serializer[Any]):
+    """Read serializer matching append-only MaintenanceRecord worklogs."""
+
+    id = serializers.UUIDField(read_only=True)
+    ticket_id = serializers.UUIDField(read_only=True)
+    performed_by_membership_id = serializers.UUIDField(read_only=True)
+    performed_by_name = serializers.SerializerMethodField()
+    performed_by_email = serializers.SerializerMethodField()
+    work_summary = serializers.CharField(read_only=True)
+    parts_replaced = serializers.CharField(read_only=True)
+    repair_cost_paise = serializers.IntegerField(read_only=True)
+    external_vendor_name = serializers.CharField(read_only=True)
+    downtime_minutes = serializers.IntegerField(read_only=True)
+    performed_at = serializers.DateTimeField(read_only=True)
+
+    def get_performed_by_name(self, obj: Any) -> str:
+        explicit = _obj_or_dict_val(obj, "performed_by_name")
+        if explicit:
+            return str(explicit)
+        mid = _obj_or_dict_val(obj, "performed_by_membership_id")
+        member = self.context.get("memberships", {}).get(mid)
+        return member.user.full_name if member is not None else ""
+
+    def get_performed_by_email(self, obj: Any) -> str:
+        explicit = _obj_or_dict_val(obj, "performed_by_email")
+        if explicit:
+            return str(explicit)
+        mid = _obj_or_dict_val(obj, "performed_by_membership_id")
+        member = self.context.get("memberships", {}).get(mid)
+        return member.user.email if member is not None else ""
+
+
+class MaintenanceAttachmentSerializer(serializers.Serializer[Any]):
+    """Read serializer for MaintenanceAttachment joined with FileRecord metadata."""
+
+    id = serializers.UUIDField()
+    ticket_id = serializers.UUIDField()
+    maintenance_record_id = serializers.UUIDField(allow_null=True)
+    file_record_id = serializers.UUIDField()
+    caption = serializers.CharField()
+    created_at = serializers.DateTimeField()
+    uploaded_by_membership_id = serializers.UUIDField(allow_null=True)
+    original_filename = serializers.CharField()
+    mime_type = serializers.CharField()
+    size_bytes = serializers.IntegerField()
+    upload_status = serializers.CharField()
+    scan_status = serializers.CharField()
+
+
+class MaintenanceTicketDetailSerializer(serializers.Serializer[Any]):
+    """Full ticket workbench payload with asset, assignments, logs & files."""
+
+    ticket = MaintenanceTicketSerializer()
+    asset = AssetSerializer()
+    laboratory = LaboratorySerializer()
+    assignments = MaintenanceAssignmentSerializer(many=True)
+    records = MaintenanceRecordSerializer(many=True)
+    attachments = MaintenanceAttachmentSerializer(many=True)
+
+
+class MaintenanceTicketCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for asset-linked corrective maintenance fault reporting."""
+
+    asset_id = serializers.UUIDField()
+    title = serializers.CharField(max_length=200)
+    description = serializers.CharField(allow_blank=False)
+    priority = serializers.ChoiceField(
+        choices=MaintenancePriority.choices,
+        required=False,
+        default=MaintenancePriority.MEDIUM,
+    )
+    attachment_file_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        default=list,
+    )
+
+
+class MaintenanceTicketTriageSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for manager triage into IN_REVIEW (optional asset outage)."""
+
+    expected_updated_at = serializers.DateTimeField()
+    priority = serializers.ChoiceField(
+        choices=MaintenancePriority.choices, required=False, allow_null=True
+    )
+    mark_asset_under_maintenance = serializers.BooleanField(
+        required=False, default=False
+    )
+    reason = serializers.CharField(
+        max_length=500, required=False, allow_blank=True, default=""
+    )
+
+
+class MaintenanceTicketAssignSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for assigning or reassigning the active technician."""
+
+    expected_updated_at = serializers.DateTimeField()
+    technician_membership_id = serializers.UUIDField()
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    mark_asset_under_maintenance = serializers.BooleanField(
+        required=False, default=False
+    )
+
+
+class MaintenanceTicketPatchSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for updating status, priority, metadata or outage flag."""
+
+    expected_updated_at = serializers.DateTimeField()
+    status = serializers.ChoiceField(
+        choices=MaintenanceTicketStatus.choices, required=False, allow_null=True
+    )
+    priority = serializers.ChoiceField(
+        choices=MaintenancePriority.choices, required=False, allow_null=True
+    )
+    title = serializers.CharField(max_length=200, required=False)
+    description = serializers.CharField(allow_blank=False, required=False)
+    mark_asset_under_maintenance = serializers.BooleanField(
+        required=False, default=False
+    )
+    restore_asset_active = serializers.BooleanField(required=False, default=False)
+    reason = serializers.CharField(
+        max_length=500, required=False, allow_blank=True, default=""
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_protected_fields(
+            self.initial_data,
+            forbidden=_PROTECTED_MAINTENANCE_PATCH_FIELDS,
+            message_prefix="Immutable ticket field(s) cannot be modified via PATCH",
+        )
+        return attrs
+
+
+class MaintenanceRecordCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for appending an immutable repair worklog & expense."""
+
+    work_summary = serializers.CharField(allow_blank=False)
+    parts_replaced = serializers.CharField(required=False, allow_blank=True, default="")
+    repair_cost_paise = serializers.IntegerField(min_value=0, required=False, default=0)
+    external_vendor_name = serializers.CharField(
+        max_length=160, required=False, allow_blank=True, default=""
+    )
+    downtime_minutes = serializers.IntegerField(min_value=0, required=False, default=0)
+    performed_at = serializers.DateTimeField(required=False, allow_null=True)
+    attachment_file_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        default=list,
+    )
+
+
+class MaintenanceTicketResolveSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for technician resolution transition -> RESOLVED."""
+
+    expected_updated_at = serializers.DateTimeField()
+    reason = serializers.CharField(
+        max_length=500, required=False, allow_blank=True, default=""
+    )
+
+
+class MaintenanceTicketCloseSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for verified manager closure of a RESOLVED ticket."""
+
+    expected_updated_at = serializers.DateTimeField()
+    restore_asset_active = serializers.BooleanField(required=False, default=True)
+    closing_notes = serializers.CharField(
+        max_length=500, required=False, allow_blank=True, default=""
+    )
+
+
+class MaintenanceTicketCancelSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for cancelling an unclosed maintenance ticket."""
+
+    expected_updated_at = serializers.DateTimeField()
+    reason = serializers.CharField(
+        max_length=500, required=False, allow_blank=True, default=""
+    )
+    restore_asset_active = serializers.BooleanField(required=False, default=False)
+
+
+class MaintenanceMutationResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """OpenAPI wrapper combining ticket, asset, assignment & booking impact."""
+
+    ticket = MaintenanceTicketSerializer()
+    asset = AssetSerializer()
+    assignment = MaintenanceAssignmentSerializer(allow_null=True)
+    impacted_bookings_count = serializers.IntegerField()
+    impacted_booking_ids = serializers.ListField(child=serializers.UUIDField())
+
+
+class MaintenanceTechnicianSerializer(serializers.Serializer[Any]):
+    """Scoped active technician option for ticket assignment dropdowns."""
+
+    membership_id = serializers.UUIDField()
+    user_id = serializers.UUIDField()
+    full_name = serializers.CharField()
+    email = serializers.CharField()
+    scope_level = serializers.CharField()
+    primary_campus_id = serializers.UUIDField(allow_null=True)
+    primary_department_id = serializers.UUIDField(allow_null=True)
+
+
+class MaintenanceAttachmentUploadUrlRequestSerializer(
+    serializers.Serializer[dict[str, Any]]
+):
+    """Input request for a scoped maintenance evidence/receipt upload URL."""
+
+    original_filename = serializers.CharField(max_length=255)
+    mime_type = serializers.CharField(max_length=120)
+    size_bytes = serializers.IntegerField(min_value=1)
+
+
+class MaintenanceAttachmentAttachSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload linking a confirmed FileRecord onto a ticket/record."""
+
+    file_record_id = serializers.UUIDField()
+    maintenance_record_id = serializers.UUIDField(required=False, allow_null=True)
+    caption = serializers.CharField(
+        max_length=200, required=False, allow_blank=True, default=""
+    )
+
+
+class MaintenanceAttachmentDownloadUrlResponseSerializer(
+    serializers.Serializer[dict[str, Any]]
+):
+    """Scoped short-lived download URL response for ticket attachments."""
+
+    attachment_id = serializers.UUIDField()
+    file_record_id = serializers.UUIDField()
+    original_filename = serializers.CharField()
+    mime_type = serializers.CharField()
+    size_bytes = serializers.IntegerField()
+    download_url = serializers.URLField()
+    expires_in = serializers.IntegerField()
+
+
+class CalibrationProviderSerializer(serializers.ModelSerializer[CalibrationProvider]):
+    """Read serializer for tenant CalibrationProvider records."""
+
+    class Meta:
+        model = CalibrationProvider
+        fields = (
+            "id",
+            "tenant_id",
+            "name",
+            "accreditation_reference",
+            "contact_name",
+            "contact_email",
+            "contact_phone",
+            "is_active",
+            "created_at",
+        )
+        read_only_fields = fields
+
+
+class CalibrationProviderCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for creating a calibration vendor/laboratory provider."""
+
+    name = serializers.CharField(max_length=160)
+    accreditation_reference = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default=""
+    )
+    contact_name = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    contact_email = serializers.EmailField(
+        max_length=254, required=False, allow_blank=True, default=""
+    )
+    contact_phone = serializers.CharField(
+        max_length=24, required=False, allow_blank=True, default=""
+    )
+    is_active = serializers.BooleanField(required=False, default=True)
+
+
+class CalibrationProviderUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for updating calibration provider contact/active state."""
+
+    name = serializers.CharField(max_length=160, required=False)
+    accreditation_reference = serializers.CharField(
+        max_length=100, required=False, allow_blank=True
+    )
+    contact_name = serializers.CharField(
+        max_length=120, required=False, allow_blank=True
+    )
+    contact_email = serializers.EmailField(
+        max_length=254, required=False, allow_blank=True
+    )
+    contact_phone = serializers.CharField(
+        max_length=24, required=False, allow_blank=True
+    )
+    is_active = serializers.BooleanField(required=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if not attrs:
+            raise serializers.ValidationError("At least one field must be provided.")
+        return attrs
+
+
+class CalibrationRecordSerializer(serializers.ModelSerializer[CalibrationRecord]):
+    """Read serializer for immutable CalibrationRecord logs with due status."""
+
+    asset_code = serializers.SerializerMethodField()
+    asset_name = serializers.SerializerMethodField()
+    laboratory_id = serializers.SerializerMethodField()
+    laboratory_name = serializers.SerializerMethodField()
+    provider_name = serializers.SerializerMethodField()
+    recorded_by_name = serializers.SerializerMethodField()
+    certificate_filename = serializers.SerializerMethodField()
+    certificate_mime_type = serializers.SerializerMethodField()
+    due_status = serializers.SerializerMethodField()
+    days_until_due = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CalibrationRecord
+        fields = (
+            "id",
+            "tenant_id",
+            "asset_id",
+            "provider_id",
+            "certificate_number",
+            "certificate_file_id",
+            "calibrated_at",
+            "next_due_date",
+            "result",
+            "cost_paise",
+            "is_latest",
+            "recorded_by_membership_id",
+            "notes",
+            "created_at",
+            "asset_code",
+            "asset_name",
+            "laboratory_id",
+            "laboratory_name",
+            "provider_name",
+            "recorded_by_name",
+            "certificate_filename",
+            "certificate_mime_type",
+            "due_status",
+            "days_until_due",
+        )
+        read_only_fields = fields
+
+    def _asset(self, obj: CalibrationRecord) -> Asset | None:
+        assets: dict[uuid.UUID, Asset] = self.context.get("assets", {})
+        return assets.get(obj.asset_id)
+
+    def _lab(self, obj: CalibrationRecord) -> Laboratory | None:
+        asset = self._asset(obj)
+        if asset is None:
+            return None
+        labs: dict[uuid.UUID, Laboratory] = self.context.get("labs", {})
+        return labs.get(asset.laboratory_id)
+
+    def _today(self) -> date | None:
+        return self.context.get("today")
+
+    def get_asset_code(self, obj: CalibrationRecord) -> str:
+        asset = self._asset(obj)
+        return asset.asset_code if asset is not None else ""
+
+    def get_asset_name(self, obj: CalibrationRecord) -> str:
+        asset = self._asset(obj)
+        return asset.name if asset is not None else ""
+
+    def get_laboratory_id(self, obj: CalibrationRecord) -> uuid.UUID | None:
+        asset = self._asset(obj)
+        return asset.laboratory_id if asset is not None else None
+
+    def get_laboratory_name(self, obj: CalibrationRecord) -> str:
+        lab = self._lab(obj)
+        return lab.name if lab is not None else ""
+
+    def get_provider_name(self, obj: CalibrationRecord) -> str:
+        if obj.provider_id is None:
+            return ""
+        providers: dict[uuid.UUID, CalibrationProvider] = self.context.get(
+            "providers", {}
+        )
+        prov = providers.get(obj.provider_id)
+        return prov.name if prov is not None else ""
+
+    def get_recorded_by_name(self, obj: CalibrationRecord) -> str:
+        members: dict[uuid.UUID, Any] = self.context.get("memberships", {})
+        member = members.get(obj.recorded_by_membership_id)
+        return member.user.full_name if member is not None else ""
+
+    def get_certificate_filename(self, obj: CalibrationRecord) -> str:
+        if obj.certificate_file_id is None:
+            return ""
+        files: dict[uuid.UUID, Any] = self.context.get("files", {})
+        frec = files.get(obj.certificate_file_id)
+        return frec.original_filename if frec is not None else ""
+
+    def get_certificate_mime_type(self, obj: CalibrationRecord) -> str:
+        if obj.certificate_file_id is None:
+            return ""
+        files: dict[uuid.UUID, Any] = self.context.get("files", {})
+        frec = files.get(obj.certificate_file_id)
+        return frec.mime_type if frec is not None else ""
+
+    def get_due_status(self, obj: CalibrationRecord) -> str:
+        status_label, _ = compute_calibration_due_status(
+            next_due_date=obj.next_due_date, today=self._today()
+        )
+        return status_label
+
+    def get_days_until_due(self, obj: CalibrationRecord) -> int | None:
+        _, delta = compute_calibration_due_status(
+            next_due_date=obj.next_due_date, today=self._today()
+        )
+        return delta
+
+
+class CalibrationRecordCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for recording an immutable equipment calibration event."""
+
+    asset_id = serializers.UUIDField()
+    provider_id = serializers.UUIDField(required=False, allow_null=True)
+    calibrated_at = serializers.DateField()
+    next_due_date = serializers.DateField(required=False, allow_null=True)
+    result = serializers.ChoiceField(
+        choices=CalibrationResult.choices,
+        required=False,
+        default=CalibrationResult.PASS,
+    )
+    certificate_number = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default=""
+    )
+    certificate_file_id = serializers.UUIDField(required=False, allow_null=True)
+    cost_paise = serializers.IntegerField(min_value=0, required=False, default=0)
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+    mark_asset_under_maintenance = serializers.BooleanField(
+        required=False, default=False
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        cal_date = attrs.get("calibrated_at")
+        due_date = attrs.get("next_due_date")
+        if cal_date is not None and due_date is not None and due_date < cal_date:
+            raise ValidationDomainError(
+                "next_due_date must be on or after calibrated_at.",
+                code="INVALID_DATE_RANGE",
+                field_errors={
+                    "next_due_date": [
+                        {
+                            "code": "INVALID_DATE_RANGE",
+                            "message": (
+                                "next_due_date must be on or after calibrated_at."
+                            ),
+                        }
+                    ]
+                },
+            )
+        return attrs
+
+
+class CalibrationCertificateUploadUrlRequestSerializer(
+    serializers.Serializer[dict[str, Any]]
+):
+    """Input request for a scoped calibration certificate upload URL."""
+
+    asset_id = serializers.UUIDField()
+    original_filename = serializers.CharField(max_length=255)
+    mime_type = serializers.CharField(max_length=120)
+    size_bytes = serializers.IntegerField(min_value=1)
+
+
+class CalibrationCertificateDownloadUrlResponseSerializer(
+    serializers.Serializer[dict[str, Any]]
+):
+    """Scoped short-lived download URL response for calibration certificates."""
+
+    calibration_id = serializers.UUIDField()
+    file_record_id = serializers.UUIDField()
+    original_filename = serializers.CharField()
+    mime_type = serializers.CharField()
+    size_bytes = serializers.IntegerField()
+    download_url = serializers.URLField()
+    expires_in = serializers.IntegerField()
+
+
+class CalibrationAlertsResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """Scoped alert summary of due-soon, overdue & failed calibrations."""
+
+    as_of_date = serializers.DateField()
+    window_days = serializers.IntegerField()
+    overdue_count = serializers.IntegerField()
+    due_soon_count = serializers.IntegerField()
+    failed_count = serializers.IntegerField()
+    total_alerts = serializers.IntegerField()
+    results = CalibrationRecordSerializer(many=True)
