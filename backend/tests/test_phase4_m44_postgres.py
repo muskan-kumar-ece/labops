@@ -1042,14 +1042,6 @@ class TestPhase4M44PostgresIntegration(TransactionTestCase):
                 idempotency_key=f"cal_due:{due7_id}:7d",
             ).exists()
             assert (
-                AuditLog.objects.unscoped_for_admin()
-                .filter(
-                    tenant_id=tenant_a.id,
-                    action="labops.calibration_recorded",
-                )
-                .exists()
-            )
-            assert (
                 MaintenanceRecord.objects.unscoped_for_admin()
                 .filter(
                     tenant_id=tenant_a.id,
@@ -1058,3 +1050,8 @@ class TestPhase4M44PostgresIntegration(TransactionTestCase):
                 .exists()
             )
             assert FileRecord.objects.filter(tenant_id=tenant_a.id).exists()
+
+        with tenant_context(tenant_a.id):
+            assert AuditLog.objects.filter(
+                action="labops.calibration_recorded",
+            ).exists()
