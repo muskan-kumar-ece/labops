@@ -59,6 +59,7 @@ from apps.organizations.models import (
     Tenant,
     TenantStatus,
 )
+from apps.outbox.models import OutboxEvent, OutboxProcessingStatus
 from apps.outbox.services import dispatch_outbox_batch
 from apps.permissions.auth_services import _create_session_for_user
 from apps.permissions.evaluator import ScopeResolver
@@ -158,6 +159,16 @@ class TestPhase4M43PostgresIntegration(TransactionTestCase):
         # Bootstrap Tenant A (owner + Dept 1/2 lab managers + limited updater)
         # and Tenant B (isolated institution)
         with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+            # Drain leftover PENDING/FAILED outbox rows under --reuse-db
+            OutboxEvent.objects.using("platform_admin").filter(
+                processing_status__in=(
+                    OutboxProcessingStatus.PENDING,
+                    OutboxProcessingStatus.FAILED,
+                )
+            ).update(
+                processing_status=OutboxProcessingStatus.PROCESSED,
+                processed_at=timezone.now(),
+            )
             tenant_a = Tenant.objects.create(
                 name=f"M43 Alpha {tag}",
                 slug=f"m43-alpha-{tag}",
@@ -784,8 +795,21 @@ class TestPhase4M43PostgresIntegration(TransactionTestCase):
                 .filter(asset_id=ast_1_id, to_laboratory_id=lab_2.id)
                 .exists()
             )
-        dispatch_outbox_batch(limit=50)
+        for _ in range(5):
+            batch_res = dispatch_outbox_batch(limit=50)
+            if batch_res.claimed == 0:
+                break
         with tenant_context(tenant_a.id):
+            impact_ev = (
+                OutboxEvent.objects.for_tenant(tenant_a.id)
+                .filter(
+                    aggregate_id=ast_1_id,
+                    event_type="labops.booking.impact_flagged",
+                )
+                .first()
+            )
+            assert impact_ev is not None
+            assert impact_ev.processing_status == OutboxProcessingStatus.PROCESSED
             impact_notif = (
                 Notification.objects.for_tenant(tenant_a.id)
                 .filter(

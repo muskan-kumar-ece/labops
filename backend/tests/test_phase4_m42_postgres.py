@@ -10,9 +10,10 @@ from threading import Barrier
 
 import pytest
 from django.db import IntegrityError, connection, connections, transaction
-from django.db.utils import DatabaseError
+from django.db.utils import DatabaseError, OperationalError
 from django.test import TransactionTestCase
 from django.utils import timezone
+from psycopg import errors as psycopg_errors
 from psycopg import sql
 
 from apps.accounts.models import User
@@ -119,6 +120,31 @@ def _assert_table_count(table_name: str, expected: int = 0) -> None:
         assert row is not None and row[0] == expected
 
 
+def _is_pg_deadlock_detected(exc: BaseException) -> bool:
+    """Return True strictly for PostgreSQL DeadlockDetected (SQLSTATE 40P01)."""
+    for candidate in (exc, exc.__cause__):
+        if candidate is None:
+            continue
+        if isinstance(candidate, psycopg_errors.DeadlockDetected):
+            return True
+        if getattr(candidate, "sqlstate", None) == "40P01":
+            return True
+    return False
+
+
+def _rollback_worker_tx() -> None:
+    """Ensure a failed worker transaction is rolled back cleanly before cleanup."""
+    if connection.in_atomic_block:
+        connection.set_rollback(True)
+        return
+    if (
+        connection.needs_rollback
+        or connection.errors_occurred
+        or not connection.get_autocommit()
+    ):
+        connection.rollback()
+
+
 def _run_concurrent_booking_race(
     tenant_id: uuid.UUID, bid_1: uuid.UUID, bid_2: uuid.UUID
 ) -> None:
@@ -132,6 +158,12 @@ def _run_concurrent_booking_race(
                 Booking.objects.filter(id=bid).update(status=BookingStatus.APPROVED)
             return "OK"
         except IntegrityError:
+            _rollback_worker_tx()
+            return "CONFLICT"
+        except (OperationalError, psycopg_errors.DeadlockDetected) as exc:
+            if not _is_pg_deadlock_detected(exc):
+                raise
+            _rollback_worker_tx()
             return "CONFLICT"
         finally:
             connections.close_all()
@@ -140,6 +172,14 @@ def _run_concurrent_booking_race(
         f1 = pool.submit(_approve_booking, bid_1)
         f2 = pool.submit(_approve_booking, bid_2)
         assert sorted([f1.result(), f2.result()]) == ["CONFLICT", "OK"]
+
+    with tenant_context(tenant_id):
+        statuses = list(
+            Booking.objects.for_tenant(tenant_id)
+            .filter(id__in=[bid_1, bid_2])
+            .values_list("status", flat=True)
+        )
+        assert sorted(statuses) == [BookingStatus.APPROVED, BookingStatus.PENDING]
 
 
 @pytest.mark.postgres_rls

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 
 from django.db import IntegrityError, connections, transaction
 from django.utils import timezone
@@ -180,6 +181,41 @@ class OutboxService:
         return event
 
 
+def _decode_outbox_payload(raw_payload: Any, *, event_id: Any) -> dict[str, Any]:
+    """Decode raw PostgreSQL JSONB cursor values into a JSON object dict."""
+    if isinstance(raw_payload, dict):
+        return cast(dict[str, Any], raw_payload)
+    if isinstance(raw_payload, (str, bytes, bytearray)):
+        try:
+            text = (
+                raw_payload
+                if isinstance(raw_payload, str)
+                else bytes(raw_payload).decode("utf-8")
+            )
+            decoded = json.loads(text)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            logger.warning(
+                "Malformed JSONB payload for outbox event_id=%s err=%s",
+                event_id,
+                type(exc).__name__,
+            )
+            return {}
+        if isinstance(decoded, dict):
+            return cast(dict[str, Any], decoded)
+        logger.warning(
+            "Non-object JSONB payload type=%s for outbox event_id=%s",
+            type(decoded).__name__,
+            event_id,
+        )
+        return {}
+    logger.warning(
+        "Unexpected raw payload type=%s for outbox event_id=%s",
+        type(raw_payload).__name__,
+        event_id,
+    )
+    return {}
+
+
 def claim_outbox_batch(*, limit: int = 25) -> list[OutboxEvent]:
     """Claim due outbox events via PostgreSQL SECURITY DEFINER SKIP LOCKED helper."""
     bounded = max(1, min(int(limit), 100))
@@ -217,7 +253,7 @@ def claim_outbox_batch(*, limit: int = 25) -> list[OutboxEvent]:
             event_type=row[2],
             aggregate_type=row[3],
             aggregate_id=row[4],
-            payload=row[5],
+            payload=_decode_outbox_payload(row[5], event_id=row[0]),
             idempotency_key=row[6],
             processing_status=row[7],
             retry_count=row[8],
