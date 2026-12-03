@@ -643,7 +643,7 @@ class TestPhase4M44PostgresIntegration(TransactionTestCase):
         s3_mock = MagicMock()
         s3_mock.generate_presigned_url.return_value = "https://s3.test.local/signed"
         s3_mock.head_object.return_value = {"ContentLength": 24}
-        s3_mock.get_object.return_value = {
+        s3_mock.get_object.side_effect = lambda **_kwargs: {
             "Body": io.BytesIO(b"%PDF-1.7 Repair Invoice")
         }
         with (
