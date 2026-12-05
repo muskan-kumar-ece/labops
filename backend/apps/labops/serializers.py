@@ -1333,3 +1333,171 @@ class CalibrationAlertsResponseSerializer(serializers.Serializer[dict[str, Any]]
     failed_count = serializers.IntegerField()
     total_alerts = serializers.IntegerField()
     results = CalibrationRecordSerializer(many=True)
+
+
+# ---------------------------------------------------------------------------
+# M4.5 Inventory, Stock Ledger & Procurement
+# ---------------------------------------------------------------------------
+
+from apps.labops.enums import StockAdjustmentStatus, StockTransactionType
+from apps.labops.models import (
+    Consumable,
+    InventoryBalance,
+    InventoryCategory,
+    InventoryLocation,
+    PurchaseRecord,
+    StockAdjustment,
+    StockTransaction,
+)
+
+
+class InventoryCategorySerializer(serializers.ModelSerializer[InventoryCategory]):
+    class Meta:
+        model = InventoryCategory
+        fields = ("id", "name", "code", "is_active", "created_at", "updated_at")
+        read_only_fields = ("id", "created_at", "updated_at")
+
+
+class ConsumableSerializer(serializers.ModelSerializer[Consumable]):
+    class Meta:
+        model = Consumable
+        fields = (
+            "id", "category_id", "sku", "name", "unit_of_measure",
+            "minimum_threshold", "description", "is_active", "created_at", "updated_at",
+        )
+        read_only_fields = ("id", "created_at", "updated_at")
+
+    def validate_minimum_threshold(self, value: Any) -> Any:
+        if value < 0:
+            raise serializers.ValidationError("Minimum threshold cannot be negative.")
+        return value
+
+
+class InventoryLocationSerializer(serializers.ModelSerializer[InventoryLocation]):
+    class Meta:
+        model = InventoryLocation
+        fields = (
+            "id", "campus_id", "department_id", "laboratory_id",
+            "name", "code", "is_active", "created_at", "updated_at",
+        )
+        read_only_fields = ("id", "created_at", "updated_at")
+
+
+class InventoryBalanceSerializer(serializers.ModelSerializer[InventoryBalance]):
+    consumable = serializers.SerializerMethodField()
+
+    class Meta:
+        model = InventoryBalance
+        fields = ("id", "consumable_id", "consumable", "location_id", "current_quantity", "updated_at")
+        read_only_fields = fields
+
+    def get_consumable(self, obj: InventoryBalance) -> dict[str, str] | None:
+        item = self.context.get("consumables", {}).get(obj.consumable_id)
+        if item is None:
+            return None
+        return {"sku": item.sku, "name": item.name, "unit_of_measure": item.unit_of_measure}
+
+
+class StockTransactionSerializer(serializers.ModelSerializer[StockTransaction]):
+    class Meta:
+        model = StockTransaction
+        fields = (
+            "id", "consumable_id", "location_id", "transaction_type",
+            "delta_quantity", "balance_after", "research_project_id",
+            "purchase_record_id", "performed_by_membership_id", "reference_note",
+            "created_at",
+        )
+        read_only_fields = fields
+
+
+class StockTransactionCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    consumable_id = serializers.UUIDField()
+    location_id = serializers.UUIDField()
+    transaction_type = serializers.ChoiceField(choices=StockTransactionType.choices)
+    delta_quantity = serializers.DecimalField(max_digits=14, decimal_places=3)
+    research_project_id = serializers.UUIDField(required=False, allow_null=True)
+    purchase_record_id = serializers.UUIDField(required=False, allow_null=True)
+    reference_note = serializers.CharField(required=False, allow_blank=True, max_length=255)
+
+
+class StockAdjustmentSerializer(serializers.ModelSerializer[StockAdjustment]):
+    class Meta:
+        model = StockAdjustment
+        fields = (
+            "id", "consumable_id", "location_id", "adjustment_quantity",
+            "reason_code", "justification", "status", "requested_by_membership_id",
+            "approved_by_membership_id", "stock_transaction_id", "decided_at", "created_at",
+        )
+        read_only_fields = (
+            "id", "status", "requested_by_membership_id", "approved_by_membership_id",
+            "stock_transaction_id", "decided_at", "created_at",
+        )
+
+
+class StockAdjustmentCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    consumable_id = serializers.UUIDField()
+    location_id = serializers.UUIDField()
+    adjustment_quantity = serializers.DecimalField(max_digits=14, decimal_places=3)
+    reason_code = serializers.CharField(max_length=32)
+    justification = serializers.CharField()
+
+
+class StockAdjustmentDecisionSerializer(serializers.Serializer[dict[str, Any]]):
+    decision = serializers.ChoiceField(
+        choices=(StockAdjustmentStatus.APPROVED, StockAdjustmentStatus.REJECTED)
+    )
+
+
+class SupplierSerializer(serializers.ModelSerializer[Supplier]):
+    class Meta:
+        model = Supplier
+        fields = (
+            "id", "name", "gstin", "contact_name", "email", "phone",
+            "address", "is_active", "created_at",
+        )
+        read_only_fields = ("id", "created_at")
+
+
+class SupplierCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    name = serializers.CharField(max_length=180)
+    gstin = serializers.CharField(max_length=15, required=False, allow_blank=True)
+    contact_name = serializers.CharField(max_length=120, required=False, allow_blank=True)
+    email = serializers.EmailField(required=False, allow_blank=True)
+    phone = serializers.CharField(max_length=24, required=False, allow_blank=True)
+    address = serializers.CharField(required=False, allow_blank=True)
+
+
+class PurchaseRecordSerializer(serializers.ModelSerializer[PurchaseRecord]):
+    class Meta:
+        model = PurchaseRecord
+        fields = (
+            "id", "supplier_id", "consumable_id", "asset_id", "invoice_reference",
+            "purchase_date", "quantity", "total_cost_paise", "invoice_file_id",
+            "recorded_by_membership_id", "created_at",
+        )
+        read_only_fields = fields
+
+
+class PurchaseRecordCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    supplier_id = serializers.UUIDField()
+    consumable_id = serializers.UUIDField(required=False)
+    asset_id = serializers.UUIDField(required=False)
+    invoice_reference = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    purchase_date = serializers.DateField()
+    quantity = serializers.DecimalField(max_digits=14, decimal_places=3)
+    total_cost_paise = serializers.IntegerField(min_value=0)
+    invoice_file_id = serializers.UUIDField(required=False, allow_null=True)
+    location_id = serializers.UUIDField(required=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if ("consumable_id" in attrs) == ("asset_id" in attrs):
+            raise serializers.ValidationError(
+                "Exactly one of consumable_id or asset_id is required."
+            )
+        if "consumable_id" in attrs and "location_id" not in attrs:
+            raise serializers.ValidationError(
+                {"location_id": "Required for consumable purchases."}
+            )
+        if attrs["quantity"] <= 0:
+            raise serializers.ValidationError({"quantity": "Quantity must be positive."})
+        return attrs
