@@ -351,7 +351,7 @@ def create_purchase_record(
     location_id: uuid.UUID | str | None = None,
     actor_user_id: uuid.UUID | str | None = None,
 ) -> PurchaseRecord:
-    """Record a purchase; consumable receipts and procurement record commit atomically."""
+    """Record a purchase and atomically post any consumable receipt."""
     tenant = _tenant(tenant_id)
     supplier = (
         Supplier.objects.for_tenant(tenant)
