@@ -2651,3 +2651,172 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             loc_pair = (pool.submit(_del_loc).result(), pool.submit(_add_adj).result())
         assert loc_pair in {(204, 404), (409, 201)}
+
+        # ------------------------------------------------------------------
+        # M45-F07 & M45-F08 Regression: Multi-Dept Low Stock & Self-Approval
+        # ------------------------------------------------------------------
+        f07_cons_id = c_inv_mgr.post(
+            "/api/v1/labops/consumables/",
+            {
+                "category_id": cat_id,
+                "sku": "F07-REAG",
+                "name": "Multi-Dept Buffer",
+                "unit_of_measure": "LITRE",
+                "minimum_threshold": "5.000",
+            },
+            format="json",
+        ).json()["id"]
+        assert (
+            c_mgr_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": f07_cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.OPENING,
+                    "delta_quantity": "3.000",
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+        assert (
+            c_mgr_d2.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": f07_cons_id,
+                    "location_id": loc_d2_id,
+                    "transaction_type": StockTransactionType.OPENING,
+                    "delta_quantity": "5.000",
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+
+        # Dept 2 issue drops total 8.000 -> 4.000 <= 5.000 -> notifies BOTH D1 & D2
+        assert (
+            c_mgr_d2.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": f07_cons_id,
+                    "location_id": loc_d2_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-4.000",
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+        # Repeat issue while still below threshold (4.000 -> 3.000) deduplicates
+        assert (
+            c_mgr_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": f07_cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-1.000",
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+        for _ in range(5):
+            if dispatch_outbox_batch(limit=50, jitter=False).claimed == 0:
+                break
+        with tenant_context(tenant_a.id):
+            assert (
+                Notification.objects.filter(
+                    recipient_membership_id=m_mgr_d1.id,
+                    event_type="labops.inventory.low_stock",
+                    title__contains="F07-REAG",
+                ).count()
+                == 1
+            )
+            assert (
+                Notification.objects.filter(
+                    recipient_membership_id=m_mgr_d2.id,
+                    event_type="labops.inventory.low_stock",
+                    title__contains="F07-REAG",
+                ).count()
+                == 1
+            )
+
+        # Same-day restock above threshold (3 -> 13) then re-deplete (13 -> 4) fires c2
+        assert (
+            c_mgr_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": f07_cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "10.000",
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+        assert (
+            c_mgr_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": f07_cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-9.000",
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+        for _ in range(5):
+            if dispatch_outbox_batch(limit=50, jitter=False).claimed == 0:
+                break
+        with tenant_context(tenant_a.id):
+            assert (
+                Notification.objects.filter(
+                    recipient_membership_id=m_mgr_d1.id,
+                    event_type="labops.inventory.low_stock",
+                    title__contains="F07-REAG",
+                ).count()
+                == 2
+            )
+            assert (
+                Notification.objects.filter(
+                    recipient_membership_id=m_mgr_d2.id,
+                    event_type="labops.inventory.low_stock",
+                    title__contains="F07-REAG",
+                ).count()
+                == 2
+            )
+
+        # M45-F08: In-scope manager with labops.inventory.adjust may decide own request
+        r_self_adj = c_mgr_d1.post(
+            "/api/v1/labops/stock-adjustments/",
+            {
+                "consumable_id": f07_cons_id,
+                "location_id": loc_d1_id,
+                "adjustment_quantity": "-1.000",
+                "reason_code": "COUNT",
+                "justification": "Self-logged physical bin count",
+            },
+            format="json",
+        )
+        assert r_self_adj.status_code == 201
+        self_adj_id = r_self_adj.json()["id"]
+        assert (
+            c_mgr_d2.post(
+                f"/api/v1/labops/stock-adjustments/{self_adj_id}/decide/",
+                {"decision": "APPROVED"},
+                format="json",
+            ).status_code
+            == 403
+        )
+        r_self_dec = c_mgr_d1.post(
+            f"/api/v1/labops/stock-adjustments/{self_adj_id}/decide/",
+            {"decision": "APPROVED", "review_note": "Approved per M45-F08 policy"},
+            format="json",
+        )
+        assert r_self_dec.status_code == 200
+        assert r_self_dec.json()["requested_by_membership_id"] == str(m_mgr_d1.id)
+        assert r_self_dec.json()["approved_by_membership_id"] == str(m_mgr_d1.id)

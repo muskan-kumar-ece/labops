@@ -80,6 +80,7 @@ from apps.labops.services.documents import (
     purchase_allowed_in_scope,
 )
 from apps.labops.services.inventory import (
+    _resolve_low_stock_idempotency_key,
     _resolve_low_stock_recipients,
     create_consumable,
     create_inventory_category,
@@ -270,6 +271,7 @@ def test_record_stock_movement_rules_atomic_balances_and_insufficient_stock() ->
         patch("apps.labops.services.inventory.InventoryLocation.objects") as m_loc,
         patch("apps.labops.services.inventory.InventoryBalance.objects") as m_bal,
         patch("apps.labops.services.inventory.StockTransaction.objects") as m_tx,
+        patch("apps.labops.services.inventory.OutboxEvent.objects") as m_outbox_qs,
         patch("apps.labops.services.inventory.OutboxService.publish") as m_outbox,
         patch(
             "apps.labops.services.inventory.AuditService.log_tenant_event"
@@ -410,6 +412,9 @@ def test_record_stock_movement_rules_atomic_balances_and_insufficient_stock() ->
         m_bal.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             balance
         )
+        m_outbox_qs.for_tenant.return_value.filter.return_value.filter.return_value.count.return_value = (  # noqa: E501
+            0
+        )
         m_tx.create.side_effect = lambda **kw: StockTransaction(
             id=generate_uuid7(), **kw
         )
@@ -509,6 +514,7 @@ def test_low_stock_outbox_threshold_edge_and_notification_formatter() -> None:
         patch("apps.labops.services.inventory.InventoryLocation.objects") as m_loc,
         patch("apps.labops.services.inventory.InventoryBalance.objects") as m_bal,
         patch("apps.labops.services.inventory.StockTransaction.objects") as m_tx,
+        patch("apps.labops.services.inventory.OutboxEvent.objects") as m_outbox_qs,
         patch("apps.labops.services.inventory.OutboxService.publish") as m_outbox,
         patch("apps.labops.services.inventory.AuditService.log_tenant_event"),
         patch(
@@ -530,6 +536,9 @@ def test_low_stock_outbox_threshold_edge_and_notification_formatter() -> None:
         )
         m_bal.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             balance
+        )
+        m_outbox_qs.for_tenant.return_value.filter.return_value.filter.return_value.count.return_value = (  # noqa: E501
+            0
         )
         m_tx.create.side_effect = lambda **kw: StockTransaction(
             id=generate_uuid7(), **kw
@@ -3458,3 +3467,136 @@ def test_m45_f04_f05_f06_integrity_error_handlers_and_constraints() -> None:
     assert "uq_suppliers_tenant_name_lower" in sup_constraints
     assert "uq_stock_tx_tenant_purchase_record" in tx_constraints
     assert "chk_purchase_records_exclusive_target" in po_constraints
+
+
+def test_m45_f07_f08_multi_dept_low_stock_cycles_and_self_approval_policy() -> None:
+    tid = generate_uuid7()
+    c1 = generate_uuid7()
+    d1, d2 = generate_uuid7(), generate_uuid7()
+    cons = _make_consumable(tid, min_threshold=Decimal("5.000"))
+    loc_d1 = _make_location(tid, c1, d1, code="D1-S")
+    loc_d2 = _make_location(tid, c1, d2, code="D2-S")
+    mgr_d1 = generate_uuid7()
+    mgr_d2 = generate_uuid7()
+    inv_mgr = generate_uuid7()
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.OutboxEvent.objects") as m_outbox_qs,
+        patch("apps.labops.services.inventory.InventoryBalance.objects") as m_bal,
+        patch("apps.labops.services.inventory.InventoryLocation.objects") as m_loc,
+        patch(
+            "apps.labops.services.inventory._resolve_location_low_stock_recipients"
+        ) as m_loc_rec,
+    ):
+        # First depletion crossing 8 -> 4 (< 5): emits base key
+        count_mock = (
+            m_outbox_qs.for_tenant.return_value.filter.return_value.filter.return_value
+        )
+        count_mock.count.return_value = 0
+        assert (
+            _resolve_low_stock_idempotency_key(
+                tenant_id=tid,
+                consumable=cons,
+                delta=Decimal("-4.000"),
+                total_after=Decimal("4.000"),
+                date_bucket="2026-12-05",
+            )
+            == f"inv_low:{cons.id}:2026-12-05"
+        )
+
+        # Consecutive issue while already low (4 -> 3): reuses active key -> deduped
+        count_mock.count.return_value = 1
+        assert (
+            _resolve_low_stock_idempotency_key(
+                tenant_id=tid,
+                consumable=cons,
+                delta=Decimal("-1.000"),
+                total_after=Decimal("3.000"),
+                date_bucket="2026-12-05",
+            )
+            == f"inv_low:{cons.id}:2026-12-05"
+        )
+
+        # Same-day restock above threshold (3 -> 13) then re-deplete (13 -> 4): c2 key
+        assert (
+            _resolve_low_stock_idempotency_key(
+                tenant_id=tid,
+                consumable=cons,
+                delta=Decimal("-9.000"),
+                total_after=Decimal("4.000"),
+                date_bucket="2026-12-05",
+            )
+            == f"inv_low:{cons.id}:2026-12-05:c2"
+        )
+
+        # Multi-dept consumable balance locations union both dept custodians
+        m_bal.for_tenant.return_value.filter.return_value.values_list.return_value = [
+            loc_d1.id,
+            loc_d2.id,
+        ]
+        m_loc.for_tenant.return_value.filter.return_value.exclude.return_value = [
+            loc_d2
+        ]
+        m_loc_rec.side_effect = lambda **kw: (
+            {inv_mgr, mgr_d1}
+            if kw["location"].department_id == d1
+            else {inv_mgr, mgr_d2}
+        )
+        recipients = _resolve_low_stock_recipients(
+            tenant_id=tid, location=loc_d1, consumable_id=cons.id
+        )
+        assert set(recipients) == {inv_mgr, mgr_d1, mgr_d2}
+
+    # M45-F08: Manager with in-scope permission can decide own PENDING request
+    uid = generate_uuid7()
+    adj = StockAdjustment(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        consumable_id=cons.id,
+        location_id=loc_d1.id,
+        adjustment_quantity=Decimal("-1.000"),
+        reason_code="COUNT",
+        justification="Cycle variance verified",
+        status=StockAdjustmentStatus.PENDING,
+        requested_by_membership_id=mgr_d1,
+    )
+    fake_tx = StockTransaction(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        consumable_id=cons.id,
+        location_id=loc_d1.id,
+        transaction_type=StockTransactionType.ADJUSTMENT_OUT,
+        delta_quantity=Decimal("-1.000"),
+        balance_after=Decimal("3.000"),
+        performed_by_membership_id=mgr_d1,
+    )
+    d1_scope = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(d1)], member_id=mgr_d1)
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.inventory.StockAdjustment.objects") as m_adj,
+        patch("apps.labops.services.inventory.InventoryLocation.objects") as m_loc,
+        patch("apps.labops.services.inventory.AuditService.log_tenant_event"),
+        patch(
+            "apps.labops.services.inventory.record_stock_movement",
+            return_value=SimpleNamespace(transaction=fake_tx),
+        ),
+        patch.object(StockAdjustment, "save"),
+    ):
+        m_adj.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            adj
+        )
+        m_loc.for_tenant.return_value.filter.return_value.first.return_value = loc_d1
+        decided = decide_stock_adjustment(
+            tenant_id=tid,
+            adjustment_id=adj.id,
+            decision="APPROVED",
+            review_note="Self-count variance verified",
+            scope=d1_scope,
+            actor_user_id=uid,
+            actor_membership_id=mgr_d1,
+        )
+        assert decided.adjustment.status == StockAdjustmentStatus.APPROVED
+        assert decided.adjustment.requested_by_membership_id == mgr_d1
+        assert decided.adjustment.approved_by_membership_id == mgr_d1

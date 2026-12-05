@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation
 from typing import cast
 
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -262,11 +262,11 @@ def _lock_or_create_inventory_balance(
         )
 
 
-def _resolve_low_stock_recipients(
+def _resolve_location_low_stock_recipients(
     *,
     tenant_id: uuid.UUID,
     location: InventoryLocation,
-) -> list[uuid.UUID]:
+) -> set[uuid.UUID]:
     explicit: tuple[uuid.UUID | None, ...] = ()
     if location.laboratory_id is not None:
         lab = (
@@ -279,12 +279,14 @@ def _resolve_low_stock_recipients(
             explicit = (lab.incharge_membership_id,)
 
     if location.department_id is not None:
-        return resolve_scoped_lab_recipients(
-            tenant_id=tenant_id,
-            campus_id=location.campus_id,
-            department_id=location.department_id,
-            permission_codes=("labops.inventory.adjust",),
-            explicit_membership_ids=explicit,
+        return set(
+            resolve_scoped_lab_recipients(
+                tenant_id=tenant_id,
+                campus_id=location.campus_id,
+                department_id=location.department_id,
+                permission_codes=("labops.inventory.adjust",),
+                explicit_membership_ids=explicit,
+            )
         )
 
     # Central campus store (department_id IS NULL): notify tenant/campus inventory
@@ -304,7 +306,7 @@ def _resolve_low_stock_recipients(
         )
     )
     if not active_members:
-        return []
+        return set()
     members_by_id = {m.id: m for m in active_members}
     candidates: set[uuid.UUID] = {
         mid for mid in explicit if mid is not None and mid in members_by_id
@@ -321,7 +323,74 @@ def _resolve_low_stock_recipients(
         ).allows_location(campus_id=location.campus_id, department_id=None)
         if member.scope_level == ScopeLevel.TENANT or is_campus_match:
             candidates.add(mid)
-    return sorted(candidates, key=str)
+    return candidates
+
+
+def _resolve_low_stock_recipients(
+    *,
+    tenant_id: uuid.UUID,
+    location: InventoryLocation,
+    consumable_id: uuid.UUID | None = None,
+) -> list[uuid.UUID]:
+    locations: list[InventoryLocation] = [location]
+    if consumable_id is not None:
+        bal_location_ids = list(
+            InventoryBalance.objects.for_tenant(tenant_id)
+            .filter(consumable_id=consumable_id)
+            .values_list("location_id", flat=True)
+        )
+        if bal_location_ids:
+            locations.extend(
+                InventoryLocation.objects.for_tenant(tenant_id)
+                .filter(id__in=bal_location_ids, is_active=True)
+                .exclude(id=location.id)
+            )
+
+    seen_scopes: set[tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID | None]] = (
+        set()
+    )
+    recipients: set[uuid.UUID] = set()
+    for loc in locations:
+        scope_key = (loc.campus_id, loc.department_id, loc.laboratory_id)
+        if scope_key in seen_scopes:
+            continue
+        seen_scopes.add(scope_key)
+        recipients |= _resolve_location_low_stock_recipients(
+            tenant_id=tenant_id,
+            location=loc,
+        )
+    return sorted(recipients, key=str)
+
+
+def _resolve_low_stock_idempotency_key(
+    *,
+    tenant_id: uuid.UUID,
+    consumable: Consumable,
+    delta: Decimal,
+    total_after: Decimal,
+    date_bucket: str,
+) -> str:
+    """Compute per-depletion-cycle key so same-day restock then re-deplete alerts."""
+    base_key = f"inv_low:{consumable.id}:{date_bucket}"
+    total_before = (total_after - delta).quantize(_QUANTUM_3DP)
+    crossed_down = total_before > consumable.minimum_threshold
+    existing_count = (
+        OutboxEvent.objects.for_tenant(tenant_id)
+        .filter(
+            event_type="labops.inventory.low_stock",
+            aggregate_type="consumable",
+            aggregate_id=consumable.id,
+        )
+        .filter(
+            Q(idempotency_key=base_key) | Q(idempotency_key__startswith=f"{base_key}:c")
+        )
+        .count()
+    )
+    if existing_count == 0:
+        return base_key
+    if crossed_down:
+        return f"{base_key}:c{existing_count + 1}"
+    return base_key if existing_count == 1 else f"{base_key}:c{existing_count}"
 
 
 # ---------------------------------------------------------------------------
@@ -1313,8 +1382,16 @@ def record_stock_movement(
             recipients = _resolve_low_stock_recipients(
                 tenant_id=validated_tenant,
                 location=location,
+                consumable_id=consumable.id,
             )
             date_bucket = timezone.localdate().isoformat()
+            low_stock_key = _resolve_low_stock_idempotency_key(
+                tenant_id=validated_tenant,
+                consumable=consumable,
+                delta=delta,
+                total_after=total_after,
+                date_bucket=date_bucket,
+            )
             low_stock_event = OutboxService.publish(
                 event_type="labops.inventory.low_stock",
                 aggregate_type="consumable",
@@ -1322,7 +1399,7 @@ def record_stock_movement(
                 tenant_id=validated_tenant,
                 actor_user_id=actor_user_id,
                 actor_membership_id=actor_membership_id,
-                idempotency_key=f"inv_low:{consumable.id}:{date_bucket}",
+                idempotency_key=low_stock_key,
                 data={
                     "consumable_id": str(consumable.id),
                     "consumable_name": consumable.name,
@@ -1483,7 +1560,13 @@ def decide_stock_adjustment(
     ip_address: str | None = None,
     user_agent: str = "",
 ) -> StockAdjustmentDecisionResult:
-    """Lock adjustment row, prevent duplicate decisions & atomically post ledger."""
+    """Lock adjustment row, prevent duplicate decisions & atomically post ledger.
+
+    M45-F08 Policy: Authorized managers holding `labops.inventory.adjust` within
+    location scope may decide their own `PENDING` adjustment request so single-
+    manager stores are never deadlocked; `requested_by_membership_id`,
+    `approved_by_membership_id`, and immutable audit logs preserve accountability.
+    """
     validated_tenant = require_matching_tenant(tenant_id)
     clean_decision = (decision or "").strip().upper()
     if clean_decision not in {
