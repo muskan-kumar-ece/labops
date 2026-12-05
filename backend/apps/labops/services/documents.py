@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import posixpath
 import uuid
 from dataclasses import dataclass
 from typing import cast
@@ -13,6 +14,7 @@ from apps.core.exceptions import (
     LabOpsAPIError,
     PermissionDeniedDomainError,
     ResourceNotFoundDomainError,
+    UnsupportedFileTypeError,
     ValidationDomainError,
 )
 from apps.documents.models import DocumentModule, FileRecord, FileUploadStatus
@@ -36,13 +38,19 @@ from apps.labops.models import (
     Asset,
     AssetDocument,
     CalibrationRecord,
+    InventoryLocation,
     Laboratory,
     MaintenanceAssignment,
     MaintenanceAttachment,
     MaintenanceRecord,
     MaintenanceTicket,
+    PurchaseRecord,
+    StockTransaction,
 )
-from apps.labops.selectors import get_asset_for_scope
+from apps.labops.selectors import (
+    get_asset_for_scope,
+    resolve_unreceived_purchase_recorder_ids,
+)
 from apps.organizations.models import ScopeLevel
 from apps.permissions.evaluator import ScopeResolver
 
@@ -78,6 +86,74 @@ class CalibrationCertificateDownloadResult:
     download: PresignedDownloadResult
 
 
+@dataclass(frozen=True, slots=True)
+class PurchaseInvoiceDownloadResult:
+    """Scoped PurchaseRecord metadata paired with short-lived invoice download URL."""
+
+    purchase: PurchaseRecord
+    download: PresignedDownloadResult
+
+
+PURCHASE_INVOICE_ALLOWED_EXTENSIONS: frozenset[str] = frozenset(
+    {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
+)
+
+
+def purchase_allowed_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    purchase: PurchaseRecord,
+    scope: ScopeResolver,
+) -> bool:
+    """Evaluate ScopeResolver against a purchase asset, store, or recorder."""
+    if scope.scope_level == ScopeLevel.TENANT:
+        return True
+    caller_mid = scope.membership.id
+    if purchase.asset_id is not None:
+        asset = Asset.objects.for_tenant(tenant_id).filter(id=purchase.asset_id).first()
+        if asset is None:
+            return False
+        if scope.scope_level == ScopeLevel.OWNED_ONLY:
+            return bool(
+                purchase.recorded_by_membership_id == caller_mid
+                or asset.created_by_membership_id == caller_mid
+            )
+        return bool(scope.allows_object(asset))
+
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        return bool(purchase.recorded_by_membership_id == caller_mid)
+
+    linked_tx = (
+        StockTransaction.objects.for_tenant(tenant_id)
+        .filter(purchase_record_id=purchase.id)
+        .only("location_id")
+        .first()
+    )
+    if linked_tx is not None:
+        loc = (
+            InventoryLocation.objects.for_tenant(tenant_id)
+            .filter(id=linked_tx.location_id)
+            .only("campus_id", "department_id")
+            .first()
+        )
+        if loc is None:
+            return False
+        return bool(
+            scope.allows_location(
+                campus_id=loc.campus_id,
+                department_id=loc.department_id,
+            )
+        )
+
+    if purchase.recorded_by_membership_id == caller_mid:
+        return True
+
+    return (
+        purchase.recorded_by_membership_id
+        in resolve_unreceived_purchase_recorder_ids(tenant_id=tenant_id, scope=scope)
+    )
+
+
 def _ticket_allowed_in_scope(
     *,
     tenant_id: uuid.UUID,
@@ -111,9 +187,25 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
         return
 
     if auth_ctx.write:
-        if auth_ctx.resource_id is None:
-            return
         rtype = auth_ctx.resource_type.lower()
+        if auth_ctx.resource_id is None:
+            if (
+                rtype
+                in {
+                    "purchase",
+                    "purchases",
+                    "purchase_record",
+                    "purchase_records",
+                    "purchase_invoice",
+                    "purchase_invoices",
+                }
+                and scope.scope_level == ScopeLevel.OWNED_ONLY
+            ):
+                raise PermissionDeniedDomainError(
+                    "Uploading purchase invoices requires department, campus, or "
+                    "tenant scope."
+                )
+            return
         if rtype in {
             "asset",
             "assets",
@@ -150,6 +242,31 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
             ):
                 raise PermissionDeniedDomainError(
                     "Uploading attachments for this maintenance ticket lies outside "
+                    "your scope."
+                )
+            return
+        if rtype in {
+            "purchase",
+            "purchases",
+            "purchase_record",
+            "purchase_records",
+            "purchase_invoice",
+            "purchase_invoices",
+        }:
+            purchase = (
+                PurchaseRecord.objects.for_tenant(auth_ctx.tenant_id)
+                .filter(id=auth_ctx.resource_id)
+                .first()
+            )
+            if purchase is None:
+                raise ResourceNotFoundDomainError(
+                    "Referenced purchase record was not found."
+                )
+            if not purchase_allowed_in_scope(
+                tenant_id=auth_ctx.tenant_id, purchase=purchase, scope=scope
+            ):
+                raise PermissionDeniedDomainError(
+                    "Uploading invoices for this purchase record lies outside "
                     "your scope."
                 )
             return
@@ -258,6 +375,22 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
             elif not scope.allows_object(c_asset):
                 raise PermissionDeniedDomainError(
                     "Access to this calibration certificate lies outside your "
+                    "institutional scope."
+                )
+        return
+
+    purchase_links = list(
+        PurchaseRecord.objects.for_tenant(auth_ctx.tenant_id).filter(
+            invoice_file_id=record.id
+        )
+    )
+    if purchase_links:
+        for purch in purchase_links:
+            if not purchase_allowed_in_scope(
+                tenant_id=auth_ctx.tenant_id, purchase=purch, scope=scope
+            ):
+                raise PermissionDeniedDomainError(
+                    "Access to this purchase invoice lies outside your "
                     "institutional scope."
                 )
         return
@@ -531,17 +664,28 @@ def validate_labops_file_for_linking(
     scope: ScopeResolver | None,
     actor_membership_id: uuid.UUID | None,
     exclude_ticket_id: uuid.UUID | None = None,
+    exclude_purchase_id: uuid.UUID | None = None,
+    allowed_extensions: frozenset[str] | None = None,
+    lock_file_record: bool = False,
 ) -> FileRecord:
     """Validate confirmed LabOps file & prevent cross-link hijacking."""
-    file_record = (
-        FileRecord.objects.for_tenant(tenant_id).filter(id=file_record_id).first()
-    )
+    file_qs = FileRecord.objects.for_tenant(tenant_id)
+    if lock_file_record:
+        file_qs = file_qs.select_for_update()
+    file_record = file_qs.filter(id=file_record_id).first()
     if file_record is None:
         raise ResourceNotFoundDomainError("Referenced file record was not found.")
     if file_record.module != DocumentModule.LABOPS:
         raise ValidationDomainError(
             "Only files uploaded to the 'labops' module can attach here."
         )
+    if allowed_extensions is not None:
+        _, ext = posixpath.splitext(file_record.original_filename.lower())
+        if ext not in allowed_extensions:
+            raise UnsupportedFileTypeError(
+                f"File extension '{ext or 'unknown'}' is not supported for this "
+                "document type."
+            )
     if file_record.upload_status == FileUploadStatus.QUARANTINED:
         raise LabOpsAPIError(
             "Quarantined file cannot be attached.",
@@ -586,6 +730,16 @@ def validate_labops_file_for_linking(
     ):
         raise DuplicateResourceError(
             "File record is already linked to a calibration record."
+        )
+
+    purch_qs = PurchaseRecord.objects.for_tenant(tenant_id).filter(
+        invoice_file_id=file_record.id
+    )
+    if exclude_purchase_id is not None:
+        purch_qs = purch_qs.exclude(id=exclude_purchase_id)
+    if purch_qs.exists():
+        raise DuplicateResourceError(
+            "File record is already linked to another purchase record."
         )
 
     if (
@@ -970,3 +1124,100 @@ def create_calibration_certificate_download_url(
         required_module=DocumentModule.LABOPS,
     )
     return CalibrationCertificateDownloadResult(record=rec, download=dl)
+
+
+def create_purchase_invoice_upload_url(
+    *,
+    tenant_id: uuid.UUID,
+    original_filename: str,
+    mime_type: str,
+    size_bytes: int,
+    scope: ScopeResolver | None,
+    uploaded_by_membership_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    purchase_id: uuid.UUID | None = None,
+    ip_address: str | None = None,
+    user_agent: str = "",
+) -> PresignedUploadResult:
+    """Issue presigned upload URL for a purchase bill PDF or receipt image."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if scope is not None and scope.scope_level == ScopeLevel.OWNED_ONLY:
+        raise PermissionDeniedDomainError(
+            "Uploading purchase invoices requires department, campus, or tenant scope."
+        )
+    if purchase_id is not None:
+        purchase = (
+            PurchaseRecord.objects.for_tenant(validated_tenant)
+            .filter(id=purchase_id)
+            .first()
+        )
+        if purchase is None:
+            raise ResourceNotFoundDomainError(
+                "Referenced purchase record was not found."
+            )
+        if scope is not None and not purchase_allowed_in_scope(
+            tenant_id=validated_tenant, purchase=purchase, scope=scope
+        ):
+            raise PermissionDeniedDomainError(
+                "Uploading invoices for this purchase record lies outside your scope."
+            )
+
+    _, ext = posixpath.splitext((original_filename or "").strip().lower())
+    if ext not in PURCHASE_INVOICE_ALLOWED_EXTENSIONS:
+        raise UnsupportedFileTypeError(
+            "Purchase invoices must be PDF documents or receipt images "
+            "(.pdf, .png, .jpg, .jpeg, .webp)."
+        )
+
+    return create_presigned_upload(
+        tenant_id=validated_tenant,
+        module=DocumentModule.LABOPS,
+        resource_type="purchase_invoices",
+        original_filename=original_filename,
+        mime_type=mime_type,
+        size_bytes=size_bytes,
+        uploaded_by_membership_id=uploaded_by_membership_id,
+        resource_id=purchase_id,
+        caller_scope=scope,
+        actor_user_id=actor_user_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+
+
+def create_purchase_invoice_download_url(
+    *,
+    tenant_id: uuid.UUID,
+    purchase_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: frozenset[str] | set[str],
+    expires_in: int = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
+) -> PurchaseInvoiceDownloadResult:
+    """Issue short-lived download URL for a PurchaseRecord invoice_file_id."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    purchase = (
+        PurchaseRecord.objects.for_tenant(validated_tenant)
+        .filter(id=purchase_id)
+        .first()
+    )
+    if purchase is None:
+        raise ResourceNotFoundDomainError("Purchase record was not found.")
+    if scope is not None and not purchase_allowed_in_scope(
+        tenant_id=validated_tenant, purchase=purchase, scope=scope
+    ):
+        raise PermissionDeniedDomainError(
+            "Access to this purchase invoice lies outside your institutional scope."
+        )
+    if purchase.invoice_file_id is None:
+        raise ResourceNotFoundDomainError(
+            "Purchase record does not have an attached invoice file."
+        )
+    dl = create_download_url(
+        tenant_id=validated_tenant,
+        file_record_id=purchase.invoice_file_id,
+        caller_permissions=caller_permissions,
+        expires_in=expires_in,
+        skip_permission_check=True,
+        required_module=DocumentModule.LABOPS,
+    )
+    return PurchaseInvoiceDownloadResult(purchase=purchase, download=dl)
