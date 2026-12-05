@@ -2,9 +2,10 @@ name: LabOps CI Pipeline (Phase 0+ Quality, Security & Real PostgreSQL 16 Gates)
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
