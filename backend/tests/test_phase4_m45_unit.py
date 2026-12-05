@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.conf import settings
+from django.db import IntegrityError
 from django.test import override_settings
 from freezegun import freeze_time
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -523,6 +524,7 @@ def test_low_stock_outbox_threshold_edge_and_notification_formatter() -> None:
         m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             consumable
         )
+        m_loc.for_tenant.return_value.filter.return_value.first.return_value = location
         m_loc.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             location
         )
@@ -629,10 +631,13 @@ def test_stock_adjustments_decision_guards_and_view_governance_contracts() -> No
                 actor_membership_id=mid,
             )
 
-        m_cons.for_tenant.return_value.filter.return_value.first.return_value = (
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             consumable
         )
         m_loc.for_tenant.return_value.filter.return_value.first.return_value = location
+        m_loc.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            location
+        )
         m_adj.create.side_effect = lambda **kw: StockAdjustment(
             id=generate_uuid7(), **kw
         )
@@ -969,8 +974,10 @@ def test_suppliers_purchases_atomic_receipt_and_invoice_authorization() -> None:
                 )
 
         # 5. Atomic consumable purchase + optional location_id creates 1 PO + 1 RECEIPT
-        m_sup.for_tenant.return_value.filter.return_value.first.return_value = supplier
-        m_cons.for_tenant.return_value.filter.return_value.first.return_value = (
+        m_sup.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            supplier
+        )
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             consumable
         )
         m_po.create.side_effect = lambda **kw: PurchaseRecord(id=generate_uuid7(), **kw)
@@ -1898,8 +1905,12 @@ def test_purchase_scope_parity_filters_and_invoice_locking() -> None:
         patch("apps.labops.services.documents.MaintenanceAttachment.objects") as m_ma,
         patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
     ):
-        m_sup.for_tenant.return_value.filter.return_value.first.return_value = sup
-        m_con.for_tenant.return_value.filter.return_value.first.return_value = cons
+        m_sup.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            sup
+        )
+        m_con.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            cons
+        )
         m_po.create.return_value = po
         m_po.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             po
@@ -2156,8 +2167,12 @@ def test_create_purchase_record_strict_integer_cost_validation() -> None:
         patch("apps.labops.services.procurement.record_stock_movement") as m_move,
         patch("apps.labops.services.procurement.AuditService.log_tenant_event"),
     ):
-        m_sup.for_tenant.return_value.filter.return_value.first.return_value = sup
-        m_cons.for_tenant.return_value.filter.return_value.first.return_value = cons
+        m_sup.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            sup
+        )
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            cons
+        )
         m_po.create.side_effect = lambda **kw: PurchaseRecord(id=generate_uuid7(), **kw)
 
         # 1 & 2. Zero and positive integers accepted
@@ -2346,8 +2361,12 @@ def test_purchase_record_serializer_and_api_strict_cost_validation() -> None:
             },
         ),
     ):
-        m_sup.for_tenant.return_value.filter.return_value.first.return_value = sup
-        m_cons.for_tenant.return_value.filter.return_value.first.return_value = cons
+        m_sup.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            sup
+        )
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            cons
+        )
         m_po.create.side_effect = lambda **kw: PurchaseRecord(
             id=generate_uuid7(),
             created_at=datetime(2026, 12, 3, 12, 0, tzinfo=UTC),
@@ -2548,7 +2567,8 @@ def test_inventory_catalog_and_location_crud_validations() -> None:
                 actor_membership_id=mid,
             )
 
-        m_cat.for_tenant.return_value.filter.return_value.first.return_value = None
+        cat_upd_locked = m_cat.for_tenant.return_value.select_for_update.return_value
+        cat_upd_locked.filter.return_value.first.return_value = None
         with pytest.raises(ResourceNotFoundDomainError, match="category"):
             update_consumable(
                 tenant_id=tid,
@@ -2559,9 +2579,7 @@ def test_inventory_catalog_and_location_crud_validations() -> None:
                 actor_membership_id=mid,
             )
 
-        m_cat.for_tenant.return_value.filter.return_value.first.return_value = (
-            inactive_cat
-        )
+        cat_upd_locked.filter.return_value.first.return_value = inactive_cat
         with pytest.raises(ValidationDomainError, match="inactive"):
             update_consumable(
                 tenant_id=tid,
@@ -2572,9 +2590,7 @@ def test_inventory_catalog_and_location_crud_validations() -> None:
                 actor_membership_id=mid,
             )
 
-        m_cat.for_tenant.return_value.filter.return_value.first.return_value = (
-            active_cat
-        )
+        cat_upd_locked.filter.return_value.first.return_value = active_cat
         sku_dup = m_cons.for_tenant.return_value.filter.return_value
         sku_dup.exclude.return_value.exists.return_value = True
         with pytest.raises(DuplicateResourceError, match="SKU"):
@@ -3285,3 +3301,160 @@ def test_m45_f02_f03_purchase_and_adjustment_idempotency() -> None:
                 "reason_code": "COUNT",
                 "justification": "Shelf recount discrepancy",
             }
+
+
+def test_m45_f04_f05_f06_integrity_error_handlers_and_constraints() -> None:
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    scope = _scope(ScopeLevel.TENANT, member_id=mid)
+
+    cat = InventoryCategory(id=generate_uuid7(), tenant_id=tid, code="C1", name="Cat")
+    cat.delete = MagicMock(side_effect=IntegrityError("fk violation"))  # type: ignore[method-assign]
+    loc = InventoryLocation(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=generate_uuid7(),
+        department_id=generate_uuid7(),
+        code="L1",
+        name="Loc",
+    )
+    loc.delete = MagicMock(side_effect=IntegrityError("fk violation"))  # type: ignore[method-assign]
+    sup = Supplier(id=generate_uuid7(), tenant_id=tid, name="Acme Labs")
+    sup.save = MagicMock(side_effect=IntegrityError("uq_suppliers_tenant_name_lower"))  # type: ignore[method-assign]
+    sup.delete = MagicMock(side_effect=IntegrityError("fk violation"))  # type: ignore[method-assign]
+    cons = Consumable(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        category_id=cat.id,
+        sku="SKU-F04",
+        name="Reagent",
+        is_active=True,
+    )
+    bal = InventoryBalance(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        consumable_id=cons.id,
+        location_id=loc.id,
+        current_quantity=Decimal("0.000"),
+    )
+    bal.save = MagicMock()  # type: ignore[method-assign]
+    po = PurchaseRecord(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        supplier_id=sup.id,
+        consumable_id=cons.id,
+        purchase_date=date(2026, 12, 3),
+        quantity=Decimal("5.000"),
+        total_cost_paise=1000,
+        recorded_by_membership_id=mid,
+    )
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.procurement.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.inventory.InventoryCategory.objects") as m_cat,
+        patch("apps.labops.services.inventory.Consumable.objects") as m_cons,
+        patch("apps.labops.services.inventory.InventoryLocation.objects") as m_loc,
+        patch("apps.labops.services.inventory.InventoryBalance.objects") as m_bal,
+        patch("apps.labops.services.inventory.StockTransaction.objects") as m_tx,
+        patch("apps.labops.services.inventory.PurchaseRecord.objects") as m_po,
+        patch(
+            "apps.labops.services.inventory._location_has_stock_history",
+            return_value=False,
+        ),
+        patch("apps.labops.services.procurement.Supplier.objects") as m_sup,
+        patch("apps.labops.services.procurement.Asset.objects") as m_ast,
+        patch("apps.labops.services.inventory.AuditService.log_tenant_event"),
+        patch("apps.labops.services.procurement.AuditService.log_tenant_event"),
+    ):
+        m_cat.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            cat
+        )
+        m_cons.for_tenant.return_value.filter.return_value.exists.return_value = False
+        with pytest.raises(InvalidStateTransitionError, match="referenced by"):
+            delete_inventory_category(
+                tenant_id=tid,
+                category_id=cat.id,
+                scope=scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_loc.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            loc
+        )
+        with pytest.raises(InvalidStateTransitionError, match="stock history"):
+            delete_inventory_location(
+                tenant_id=tid,
+                location_id=loc.id,
+                scope=scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_sup.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            sup
+        )
+        m_ast.for_tenant.return_value.filter.return_value.exists.return_value = False
+        m_po.for_tenant.return_value.filter.return_value.exists.return_value = False
+        with pytest.raises(InvalidStateTransitionError, match="referenced by"):
+            delete_supplier(
+                tenant_id=tid,
+                supplier_id=sup.id,
+                scope=scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        sup.full_clean = MagicMock()  # type: ignore[method-assign]
+        m_sup.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
+            False
+        )
+        with pytest.raises(DuplicateResourceError, match="already exists"):
+            update_supplier(
+                tenant_id=tid,
+                supplier_id=sup.id,
+                name="Concurrent Vendor",
+                scope=scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            cons
+        )
+        m_po.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            po
+        )
+        m_loc.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            loc
+        )
+        m_tx.for_tenant.return_value.filter.return_value.exists.return_value = False
+        m_tx.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+            None
+        )
+        m_bal.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            bal
+        )
+        m_tx.create.side_effect = IntegrityError("uq_stock_tx_tenant_purchase_record")
+        with pytest.raises(DuplicateResourceError, match="already been recorded"):
+            record_stock_movement(
+                tenant_id=tid,
+                consumable_id=cons.id,
+                location_id=loc.id,
+                transaction_type=StockTransactionType.RECEIPT,
+                delta_quantity="5.000",
+                purchase_record_id=po.id,
+                scope=scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+    sup_constraints = {c.name for c in Supplier._meta.constraints}
+    tx_constraints = {c.name for c in StockTransaction._meta.constraints}
+    po_constraints = {c.name for c in PurchaseRecord._meta.constraints}
+    assert "uq_suppliers_tenant_name_lower" in sup_constraints
+    assert "uq_stock_tx_tenant_purchase_record" in tx_constraints
+    assert "chk_purchase_records_exclusive_target" in po_constraints

@@ -77,10 +77,18 @@ def generate_opaque_qr_identifier() -> str:
     return f"LABOPS-QR-{secrets.token_urlsafe(24)}"
 
 
-def _validate_supplier(*, tenant_id: uuid.UUID, supplier_id: uuid.UUID | None) -> None:
+def _validate_supplier(
+    *,
+    tenant_id: uuid.UUID,
+    supplier_id: uuid.UUID | None,
+    lock: bool = False,
+) -> None:
     if supplier_id is None:
         return
-    if not Supplier.objects.for_tenant(tenant_id).filter(id=supplier_id).exists():
+    qs = Supplier.objects.for_tenant(tenant_id)
+    if lock:
+        qs = qs.select_for_update()
+    if not qs.filter(id=supplier_id).exists():
         raise ResourceNotFoundDomainError(
             "Referenced supplier was not found in this institution."
         )
@@ -185,9 +193,11 @@ def register_asset(
         )
 
     _validate_category(tenant_id=validated_tenant, category_id=category_id)
-    _validate_supplier(tenant_id=validated_tenant, supplier_id=supplier_id)
 
     with transaction.atomic():
+        _validate_supplier(
+            tenant_id=validated_tenant, supplier_id=supplier_id, lock=True
+        )
         assert_labops_quota(
             tenant_id=validated_tenant,
             entitlement_key=ASSET_QUOTA_KEY,
@@ -369,7 +379,9 @@ def update_asset(
                 changes["supplier_id"] = None
                 asset.supplier_id = None
         elif supplier_id is not None and supplier_id != asset.supplier_id:
-            _validate_supplier(tenant_id=validated_tenant, supplier_id=supplier_id)
+            _validate_supplier(
+                tenant_id=validated_tenant, supplier_id=supplier_id, lock=True
+            )
             changes["supplier_id"] = str(supplier_id)
             asset.supplier_id = supplier_id
 

@@ -502,7 +502,14 @@ def delete_inventory_category(
                 "deactivate it instead."
             )
         snapshot = {"code": cat.code, "name": cat.name}
-        cat.delete()
+        try:
+            with transaction.atomic():
+                cat.delete()
+        except IntegrityError as exc:
+            raise InvalidStateTransitionError(
+                "Inventory category is referenced by consumables; "
+                "deactivate it instead."
+            ) from exc
         AuditService.log_tenant_event(
             tenant_id=validated_tenant,
             action="labops.inventory_category_deleted",
@@ -556,6 +563,7 @@ def create_consumable(
     with transaction.atomic():
         category = (
             InventoryCategory.objects.for_tenant(validated_tenant)
+            .select_for_update()
             .filter(id=category_id)
             .first()
         )
@@ -658,6 +666,7 @@ def update_consumable(
         if category_id is not None and category_id != consumable.category_id:
             cat = (
                 InventoryCategory.objects.for_tenant(validated_tenant)
+                .select_for_update()
                 .filter(id=category_id)
                 .first()
             )
@@ -738,7 +747,8 @@ def update_consumable(
 
         consumable.full_clean()
         try:
-            consumable.save()
+            with transaction.atomic():
+                consumable.save()
         except IntegrityError as exc:
             raise DuplicateResourceError(
                 "Consumable SKU conflicts with an existing item."
@@ -1068,7 +1078,14 @@ def delete_inventory_location(
                 "Location has stock history; deactivate it instead of deleting."
             )
         snapshot = {"code": loc.code, "name": loc.name}
-        loc.delete()
+        try:
+            with transaction.atomic():
+                loc.delete()
+        except IntegrityError as exc:
+            raise InvalidStateTransitionError(
+                "Location has stock history or adjustments; "
+                "deactivate it instead of deleting."
+            ) from exc
         AuditService.log_tenant_event(
             tenant_id=validated_tenant,
             action="labops.inventory_location_deleted",
@@ -1262,21 +1279,30 @@ def record_stock_movement(
         balance.current_quantity = new_qty
         balance.save(update_fields=["current_quantity", "updated_at"])
 
-        tx = cast(
-            StockTransaction,
-            StockTransaction.objects.create(
-                tenant_id=validated_tenant,
-                consumable_id=consumable.id,
-                location_id=location.id,
-                transaction_type=tx_type,
-                delta_quantity=delta,
-                balance_after=new_qty,
-                research_project_id=research_project_id,
-                purchase_record_id=purchase_record_id,
-                performed_by_membership_id=actor_membership_id,
-                reference_note=clean_note,
-            ),
-        )
+        try:
+            with transaction.atomic():
+                tx = cast(
+                    StockTransaction,
+                    StockTransaction.objects.create(
+                        tenant_id=validated_tenant,
+                        consumable_id=consumable.id,
+                        location_id=location.id,
+                        transaction_type=tx_type,
+                        delta_quantity=delta,
+                        balance_after=new_qty,
+                        research_project_id=research_project_id,
+                        purchase_record_id=purchase_record_id,
+                        performed_by_membership_id=actor_membership_id,
+                        reference_note=clean_note,
+                    ),
+                )
+        except IntegrityError as exc:
+            if purchase_record_id is not None:
+                raise DuplicateResourceError(
+                    "A stock receipt has already been recorded for this "
+                    "purchase record."
+                ) from exc
+            raise
 
         total_after = _compute_active_total_stock(
             tenant_id=validated_tenant, consumable_id=consumable.id
@@ -1381,8 +1407,10 @@ def request_stock_adjustment(
         )
 
     with transaction.atomic():
+        # Match record_stock_movement lock order: Consumable -> InventoryLocation.
         consumable = (
             Consumable.objects.for_tenant(validated_tenant)
+            .select_for_update()
             .filter(id=consumable_id)
             .first()
         )
@@ -1395,6 +1423,7 @@ def request_stock_adjustment(
 
         location = (
             InventoryLocation.objects.for_tenant(validated_tenant)
+            .select_for_update()
             .filter(id=location_id)
             .first()
         )

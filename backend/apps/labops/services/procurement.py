@@ -250,7 +250,13 @@ def update_supplier(
             supplier.is_active = bool(is_active)
 
         supplier.full_clean()
-        supplier.save()
+        try:
+            with transaction.atomic():
+                supplier.save()
+        except IntegrityError as exc:
+            raise DuplicateResourceError(
+                f"Supplier '{supplier.name}' already exists."
+            ) from exc
         AuditService.log_tenant_event(
             tenant_id=validated_tenant,
             action="labops.supplier_updated",
@@ -304,7 +310,14 @@ def delete_supplier(
             )
 
         snapshot = {"name": supplier.name, "gstin": supplier.gstin}
-        supplier.delete()
+        try:
+            with transaction.atomic():
+                supplier.delete()
+        except IntegrityError as exc:
+            raise InvalidStateTransitionError(
+                "Supplier is referenced by assets or purchase records; "
+                "deactivate it instead of deleting."
+            ) from exc
         AuditService.log_tenant_event(
             tenant_id=validated_tenant,
             action="labops.supplier_deleted",
@@ -373,19 +386,11 @@ def create_purchase_record(
     clean_ref = (invoice_reference or "").strip()[:100]
 
     with transaction.atomic():
-        supplier = (
-            Supplier.objects.for_tenant(validated_tenant).filter(id=supplier_id).first()
-        )
-        if supplier is None:
-            raise ResourceNotFoundDomainError("Referenced supplier was not found.")
-        if not supplier.is_active:
-            raise ValidationDomainError(
-                f"Supplier '{supplier.name}' is inactive and cannot be selected."
-            )
-
+        # Lock order: Consumable/Asset -> Supplier -> FileRecord -> PurchaseRecord.
         if consumable_id is not None:
             consumable = (
                 Consumable.objects.for_tenant(validated_tenant)
+                .select_for_update()
                 .filter(id=consumable_id)
                 .first()
             )
@@ -400,7 +405,10 @@ def create_purchase_record(
 
         if asset_id is not None:
             asset = (
-                Asset.objects.for_tenant(validated_tenant).filter(id=asset_id).first()
+                Asset.objects.for_tenant(validated_tenant)
+                .select_for_update()
+                .filter(id=asset_id)
+                .first()
             )
             if asset is None:
                 raise ResourceNotFoundDomainError(
@@ -411,6 +419,19 @@ def create_purchase_record(
                     "Recording a purchase for this equipment asset lies "
                     "outside your scope."
                 )
+
+        supplier = (
+            Supplier.objects.for_tenant(validated_tenant)
+            .select_for_update()
+            .filter(id=supplier_id)
+            .first()
+        )
+        if supplier is None:
+            raise ResourceNotFoundDomainError("Referenced supplier was not found.")
+        if not supplier.is_active:
+            raise ValidationDomainError(
+                f"Supplier '{supplier.name}' is inactive and cannot be selected."
+            )
 
         if invoice_file_id is not None:
             validate_labops_file_for_linking(

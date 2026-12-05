@@ -13,7 +13,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import DatabaseError, connections, transaction
+from django.db import DatabaseError, IntegrityError, connections, transaction
 from django.db.models import Sum
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
@@ -39,6 +39,7 @@ from apps.labops.models import (
     PurchaseRecord,
     StockAdjustment,
     StockTransaction,
+    Supplier,
 )
 from apps.notifications.models import Notification
 from apps.organizations.auth import ACCESS_COOKIE_NAME
@@ -2388,3 +2389,265 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             ).status_code
             == 201
         )
+
+        # ------------------------------------------------------------------
+        # M45-F04, M45-F05, M45-F06 Regression: PG Constraints & Concurrency
+        # ------------------------------------------------------------------
+        # M45-F05: Case-insensitive supplier uniqueness + concurrent rename/create 409
+        r_sup_a = c_inv_mgr.post(
+            "/api/v1/labops/suppliers/",
+            {"name": "Alpha Analytical"},
+            format="json",
+        )
+        assert r_sup_a.status_code == 201
+        r_sup_b = c_inv_mgr.post(
+            "/api/v1/labops/suppliers/",
+            {"name": "Beta Instruments"},
+            format="json",
+        )
+        assert r_sup_b.status_code == 201
+        sup_b_id = r_sup_b.json()["id"]
+        assert (
+            c_inv_mgr.patch(
+                f"/api/v1/labops/suppliers/{sup_b_id}/",
+                {"name": "alpha analytical"},
+                format="json",
+            ).status_code
+            == 409
+        )
+        with (
+            tenant_context(tenant_a.id),
+            pytest.raises(IntegrityError),
+            transaction.atomic(),
+        ):
+            Supplier.objects.create(
+                tenant_id=tenant_a.id,
+                name="ALPHA ANALYTICAL",
+            )
+
+        race_sup_barrier = Barrier(2)
+
+        def _race_supplier(vendor_name: str) -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_sup_barrier.wait()
+            try:
+                return cli.post(
+                    "/api/v1/labops/suppliers/",
+                    {"name": vendor_name},
+                    format="json",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futs = [
+                pool.submit(_race_supplier, nm)
+                for nm in ("Gamma Reagents", "gamma reagents")
+            ]
+            assert sorted(f.result() for f in futs) == [201, 409]
+
+        # M45-F05: Partial unique index on stock_transactions(tenant_id, po_id)
+        r_po_race = c_inv_mgr.post(
+            "/api/v1/labops/purchase-records/",
+            {
+                "supplier_id": sup_id,
+                "consumable_id": cons_id,
+                "purchase_date": "2026-12-03",
+                "quantity": "2.000",
+                "total_cost_paise": 2000,
+            },
+            format="json",
+        )
+        assert r_po_race.status_code == 201
+        po_race_id = r_po_race.json()["id"]
+        race_rx_barrier = Barrier(2)
+
+        def _race_po_receipt() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_rx_barrier.wait()
+            try:
+                return cli.post(
+                    "/api/v1/labops/stock-transactions/",
+                    {
+                        "consumable_id": cons_id,
+                        "location_id": loc_d1_id,
+                        "transaction_type": StockTransactionType.RECEIPT,
+                        "delta_quantity": "2.000",
+                        "purchase_record_id": po_race_id,
+                    },
+                    format="json",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futs = [pool.submit(_race_po_receipt) for _ in range(2)]
+            assert sorted(f.result() for f in futs) == [201, 409]
+
+        with tenant_context(tenant_a.id):
+            assert (
+                StockTransaction.objects.for_tenant(tenant_a.id)
+                .filter(purchase_record_id=po_race_id)
+                .count()
+                == 1
+            )
+            # M45-F06: DB CHECK enforces exclusive target on purchase_records
+            with pytest.raises(IntegrityError), transaction.atomic():
+                PurchaseRecord.objects.create(
+                    tenant_id=tenant_a.id,
+                    supplier_id=uuid.UUID(sup_id),
+                    consumable_id=None,
+                    asset_id=None,
+                    purchase_date="2026-12-03",
+                    quantity=Decimal("1.000"),
+                    total_cost_paise=100,
+                    recorded_by_membership_id=m_inv_mgr.id,
+                )
+            with pytest.raises(IntegrityError), transaction.atomic():
+                PurchaseRecord.objects.create(
+                    tenant_id=tenant_a.id,
+                    supplier_id=uuid.UUID(sup_id),
+                    consumable_id=uuid.UUID(cons_id),
+                    asset_id=asset_owned_d1.id,
+                    purchase_date="2026-12-03",
+                    quantity=Decimal("1.000"),
+                    total_cost_paise=100,
+                    recorded_by_membership_id=m_inv_mgr.id,
+                )
+
+        # M45-F04: Parent delete vs child create races return clean 2xx/4xx, never 500
+        tmp_cat_id = c_inv_mgr.post(
+            "/api/v1/labops/inventory-categories/",
+            {"code": "RACECAT", "name": "Race Category"},
+            format="json",
+        ).json()["id"]
+        tmp_sup_id = c_inv_mgr.post(
+            "/api/v1/labops/suppliers/",
+            {"name": "Race Delete Vendor"},
+            format="json",
+        ).json()["id"]
+        tmp_loc_id = c_inv_mgr.post(
+            "/api/v1/labops/inventory-locations/",
+            {
+                "campus_id": str(campus_1.id),
+                "department_id": str(dept_1.id),
+                "code": "RACE-LOC",
+                "name": "Race Store",
+            },
+            format="json",
+        ).json()["id"]
+
+        race_cat_barrier = Barrier(2)
+
+        def _del_cat() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_cat_barrier.wait()
+            try:
+                return cli.delete(
+                    f"/api/v1/labops/inventory-categories/{tmp_cat_id}/"
+                ).status_code
+            finally:
+                connections.close_all()
+
+        def _add_cons() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_cat_barrier.wait()
+            try:
+                return cli.post(
+                    "/api/v1/labops/consumables/",
+                    {
+                        "category_id": tmp_cat_id,
+                        "sku": "RACE-SKU-1",
+                        "name": "Race Reagent",
+                        "minimum_threshold": "1.000",
+                    },
+                    format="json",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            cat_pair = (pool.submit(_del_cat).result(), pool.submit(_add_cons).result())
+        assert cat_pair in {(204, 404), (409, 201)}
+
+        race_sup_del_barrier = Barrier(2)
+
+        def _del_sup() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_sup_del_barrier.wait()
+            try:
+                return cli.delete(f"/api/v1/labops/suppliers/{tmp_sup_id}/").status_code
+            finally:
+                connections.close_all()
+
+        def _add_po() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_sup_del_barrier.wait()
+            try:
+                return cli.post(
+                    "/api/v1/labops/purchase-records/",
+                    {
+                        "supplier_id": tmp_sup_id,
+                        "consumable_id": cons_id,
+                        "purchase_date": "2026-12-03",
+                        "quantity": "1.000",
+                        "total_cost_paise": 500,
+                    },
+                    format="json",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            sup_pair = (pool.submit(_del_sup).result(), pool.submit(_add_po).result())
+        assert sup_pair in {(204, 404), (409, 201)}
+
+        race_loc_barrier = Barrier(2)
+
+        def _del_loc() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_loc_barrier.wait()
+            try:
+                return cli.delete(
+                    f"/api/v1/labops/inventory-locations/{tmp_loc_id}/"
+                ).status_code
+            finally:
+                connections.close_all()
+
+        def _add_adj() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_loc_barrier.wait()
+            try:
+                return cli.post(
+                    "/api/v1/labops/stock-adjustments/",
+                    {
+                        "consumable_id": cons_id,
+                        "location_id": tmp_loc_id,
+                        "adjustment_quantity": "1.000",
+                        "reason_code": "COUNT",
+                        "justification": "Race check",
+                    },
+                    format="json",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            loc_pair = (pool.submit(_del_loc).result(), pool.submit(_add_adj).result())
+        assert loc_pair in {(204, 404), (409, 201)}
