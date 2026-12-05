@@ -7,6 +7,7 @@ stock transaction ledger is append-only and is the source of movement history.
 from __future__ import annotations
 
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Final
@@ -153,16 +154,13 @@ def record_stock_transaction(
     with transaction.atomic():
         # get_or_create is protected by the unique tenant/item/location key;
         # the subsequent SELECT FOR UPDATE serializes all mutations.
-        try:
+        with suppress(IntegrityError):
             InventoryBalance.objects.get_or_create(
                 tenant_id=tenant,
                 consumable_id=item_id,
                 location_id=location,
                 defaults={"current_quantity": Decimal("0.000")},
             )
-        except IntegrityError:
-            # A concurrent first movement may win the unique-key insert.
-            pass
         balance = (
             InventoryBalance.objects.for_tenant(tenant)
             .select_for_update()

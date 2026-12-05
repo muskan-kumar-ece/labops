@@ -34,12 +34,12 @@ from apps.labops.models import (
     InventoryBalance,
     InventoryCategory,
     InventoryLocation,
-    PurchaseRecord,
-    StockAdjustment,
-    StockTransaction,
     Laboratory,
     LaboratoryType,
     MaintenanceTicket,
+    PurchaseRecord,
+    StockAdjustment,
+    StockTransaction,
     Supplier,
 )
 from apps.labops.selectors import (

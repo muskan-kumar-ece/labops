@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from apps.core.exceptions import InsufficientStockError, ValidationDomainError
+from apps.core.exceptions import ValidationDomainError
 from apps.core.tenancy import TenantContextMissingError
 from apps.labops.enums import StockTransactionType
 from apps.labops.services.inventory import (
@@ -45,9 +44,11 @@ def test_inventory_quantity_rejects_invalid_values(raw: str) -> None:
 
 def test_inventory_service_requires_matching_tenant_context() -> None:
     tenant_id = uuid.uuid4()
-    with patch("apps.labops.services.inventory.active_tenant_id", return_value=None):
-        with pytest.raises(TenantContextMissingError):
-            _tenant(tenant_id)
+    with (
+        patch("apps.labops.services.inventory.active_tenant_id", return_value=None),
+        pytest.raises(TenantContextMissingError),
+    ):
+        _tenant(tenant_id)
 
 
 def test_inventory_stock_movement_rejects_sign_mismatch_before_database_write() -> None:

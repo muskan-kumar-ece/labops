@@ -14,6 +14,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.accounts.rate_limit import enforce_rate_limit, extract_client_ip
+from apps.billing.services import execute_idempotent_operation
 from apps.core.exceptions import ValidationDomainError
 from apps.core.pagination import LabOpsPagination
 from apps.core.tenancy import coerce_uuid
@@ -62,21 +63,7 @@ from apps.labops.selectors import (
     list_scoped_maintenance_technicians,
     resolve_asset_by_qr_or_code,
 )
-from apps.billing.services import execute_idempotent_operation
 from apps.labops.serializers import (
-    ConsumableSerializer,
-    InventoryBalanceSerializer,
-    InventoryCategorySerializer,
-    InventoryLocationSerializer,
-    PurchaseRecordCreateSerializer,
-    PurchaseRecordSerializer,
-    StockAdjustmentCreateSerializer,
-    StockAdjustmentDecisionSerializer,
-    StockAdjustmentSerializer,
-    StockTransactionCreateSerializer,
-    StockTransactionSerializer,
-    SupplierCreateSerializer,
-    SupplierSerializer,
     AssetAssignmentSerializer,
     AssetAssignSerializer,
     AssetCategorySerializer,
@@ -107,6 +94,10 @@ from apps.labops.serializers import (
     CalibrationProviderUpdateSerializer,
     CalibrationRecordCreateSerializer,
     CalibrationRecordSerializer,
+    ConsumableSerializer,
+    InventoryBalanceSerializer,
+    InventoryCategorySerializer,
+    InventoryLocationSerializer,
     LaboratoryCreateSerializer,
     LaboratoryMutationResponseSerializer,
     LaboratorySerializer,
@@ -131,15 +122,17 @@ from apps.labops.serializers import (
     MaintenanceTicketResolveSerializer,
     MaintenanceTicketSerializer,
     MaintenanceTicketTriageSerializer,
+    PurchaseRecordCreateSerializer,
+    PurchaseRecordSerializer,
+    StockAdjustmentCreateSerializer,
+    StockAdjustmentDecisionSerializer,
+    StockAdjustmentSerializer,
+    StockTransactionCreateSerializer,
+    StockTransactionSerializer,
+    SupplierCreateSerializer,
+    SupplierSerializer,
     SupplierSummarySerializer,
     render_qr_svg,
-)
-from apps.labops.services.inventory import (
-    create_purchase_record,
-    create_supplier,
-    decide_stock_adjustment,
-    record_stock_transaction,
-    request_stock_adjustment,
 )
 from apps.labops.services import (
     MaintenanceMutationResult,
@@ -182,6 +175,13 @@ from apps.labops.services import (
     update_calibration_provider,
     update_laboratory,
     update_laboratory_type,
+)
+from apps.labops.services.inventory import (
+    create_purchase_record,
+    create_supplier,
+    decide_stock_adjustment,
+    record_stock_transaction,
+    request_stock_adjustment,
 )
 from apps.organizations.models import Campus, Department, Membership
 from apps.permissions.evaluator import (
