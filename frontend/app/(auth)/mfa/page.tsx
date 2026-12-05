@@ -66,6 +66,7 @@ function MfaPageContent() {
           body: pending?.challengeToken
             ? { challenge_token: pending.challengeToken }
             : {},
+          skipAuthRefresh: true,
         });
         if (!cancelled) {
           setEnrollData(res);
@@ -110,6 +111,7 @@ function MfaPageContent() {
       const res = await apiFetch<MfaVerifyResponse>("/auth/mfa/verify/", {
         method: "POST",
         body: payload,
+        skipAuthRefresh: true,
       });
 
       setPendingMfaChallenge(null);

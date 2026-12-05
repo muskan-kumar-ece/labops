@@ -50,6 +50,7 @@ export default function LoginPage() {
       const res = await apiFetch<LoginResponse>("/auth/login/", {
         method: "POST",
         body: { email: email.trim(), password },
+        skipAuthRefresh: true,
       });
 
       const safeNext = getSafeWindowNext();

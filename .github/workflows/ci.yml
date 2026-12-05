@@ -6,6 +6,16 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      e2e_repeat_each:
+        description: "Playwright --repeat-each count for stability verification"
+        required: false
+        default: "1"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "3"
 
 permissions:
   contents: read
@@ -765,39 +775,42 @@ jobs:
                       membership_id=m.id,
                       role_id=roles["institution_owner"].id,
                   )
-              admin_secrets: dict[str, str] = {}
-              for tag in ("desktop", "mobile"):
-                  secret = generate_totp_secret()
-                  _, recovery_hashes = generate_backup_codes()
-                  admin_u = User.objects.create_user(
-                      email=f"e2e-admin-{tag}@labops.internal",
-                      password="E2EAdminPass!2026",
-                      full_name=f"E2E Enrolled Admin {tag.title()}",
-                      mfa_enabled=True,
-                      mfa_secret_encrypted=encrypt_totp_secret(secret),
-                      mfa_recovery_hashes=recovery_hashes,
-                  )
-                  am = Membership.objects.create(
-                      tenant_id=t.id,
-                      user=admin_u,
-                      scope_level=ScopeLevel.TENANT,
-                      primary_campus_id=campus.id,
-                  )
-                  MembershipRole.objects.create(
-                      tenant_id=t.id,
-                      membership_id=am.id,
-                      role_id=roles["institution_admin"].id,
-                  )
-                  admin_secrets[tag] = secret
+              admin_scopes = ("phase2", "phase3", "m43", "m46")
+              admin_entries: list[tuple[str, str, str, str]] = []
+              for scope in admin_scopes:
+                  for tag in ("desktop", "mobile"):
+                      secret = generate_totp_secret()
+                      _, recovery_hashes = generate_backup_codes()
+                      admin_email = f"e2e-admin-{scope}-{tag}@labops.internal"
+                      admin_u = User.objects.create_user(
+                          email=admin_email,
+                          password="E2EAdminPass!2026",
+                          full_name=f"E2E Enrolled Admin {scope.upper()} {tag.title()}",
+                          mfa_enabled=True,
+                          mfa_secret_encrypted=encrypt_totp_secret(secret),
+                          mfa_recovery_hashes=recovery_hashes,
+                      )
+                      am = Membership.objects.create(
+                          tenant_id=t.id,
+                          user=admin_u,
+                          scope_level=ScopeLevel.TENANT,
+                          primary_campus_id=campus.id,
+                      )
+                      MembershipRole.objects.create(
+                          tenant_id=t.id,
+                          membership_id=am.id,
+                          role_id=roles["institution_admin"].id,
+                      )
+                      admin_entries.append((scope.upper(), tag.upper(), admin_email, secret))
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              fh.write("PLAYWRIGHT_E2E_TENANT_SLUG=e2e-ci-workspace\n")
               fh.write("PLAYWRIGHT_E2E_OWNER_DESKTOP_EMAIL=e2e-owner-desktop@labops.internal\n")
               fh.write("PLAYWRIGHT_E2E_OWNER_MOBILE_EMAIL=e2e-owner-mobile@labops.internal\n")
               fh.write("PLAYWRIGHT_E2E_OWNER_PASSWORD=E2EOwnerPass!2026\n")
-              fh.write("PLAYWRIGHT_E2E_ADMIN_DESKTOP_EMAIL=e2e-admin-desktop@labops.internal\n")
-              fh.write("PLAYWRIGHT_E2E_ADMIN_MOBILE_EMAIL=e2e-admin-mobile@labops.internal\n")
               fh.write("PLAYWRIGHT_E2E_ADMIN_PASSWORD=E2EAdminPass!2026\n")
-              fh.write(f"PLAYWRIGHT_E2E_ADMIN_DESKTOP_SECRET={admin_secrets['desktop']}\n")
-              fh.write(f"PLAYWRIGHT_E2E_ADMIN_MOBILE_SECRET={admin_secrets['mobile']}\n")
+              for scope_key, tag_key, admin_email, secret in admin_entries:
+                  fh.write(f"PLAYWRIGHT_E2E_ADMIN_{scope_key}_{tag_key}_EMAIL={admin_email}\n")
+                  fh.write(f"PLAYWRIGHT_E2E_ADMIN_{scope_key}_{tag_key}_SECRET={secret}\n")
           PY
           cd ../frontend
           npm ci
@@ -818,7 +831,19 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8000/health/ready/ | grep -q '"status":"ready"'
-          cd frontend && npm run test:e2e
+          REPEAT_EACH="${{ inputs.e2e_repeat_each || '1' }}"
+          case "$REPEAT_EACH" in
+            1)
+              cd frontend && npm run test:e2e
+              ;;
+            2|3)
+              cd frontend && npx playwright test --repeat-each="$REPEAT_EACH"
+              ;;
+            *)
+              echo "Invalid e2e_repeat_each: $REPEAT_EACH" >&2
+              exit 1
+              ;;
+          esac
 
   secret-scan:
     name: Secret Detection (Gitleaks)

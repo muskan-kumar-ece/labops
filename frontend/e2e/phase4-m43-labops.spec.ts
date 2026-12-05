@@ -1,63 +1,8 @@
-import AxeBuilder from "@axe-core/playwright";
+import { randomBytes } from "node:crypto";
 import { expect, test } from "@playwright/test";
-import crypto from "crypto";
 
-function base32Decode(encoded: string): Buffer {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const cleaned = encoded.toUpperCase().replace(/=+$/, "").replace(/\s+/g, "");
-  let bits = "";
-  for (const ch of cleaned) {
-    const idx = alphabet.indexOf(ch);
-    if (idx === -1) {
-      throw new Error(`Invalid base32 character: ${ch}`);
-    }
-    bits += idx.toString(2).padStart(5, "0");
-  }
-  const bytes: number[] = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) {
-    bytes.push(Number.parseInt(bits.slice(i, i + 8), 2));
-  }
-  return Buffer.from(bytes);
-}
-
-function computeTotp(secret: string, atMs = Date.now()): string {
-  const key = base32Decode(secret);
-  const counter = BigInt(Math.floor(atMs / 1000 / 30));
-  const msg = Buffer.alloc(8);
-  msg.writeBigUInt64BE(counter, 0);
-  const hmac = crypto.createHmac("sha1", key).update(msg).digest();
-  const offset = (hmac[hmac.length - 1] ?? 0) & 0x0f;
-  const codeInt =
-    ((((hmac[offset] ?? 0) & 0x7f) << 24) |
-      (((hmac[offset + 1] ?? 0) & 0xff) << 16) |
-      (((hmac[offset + 2] ?? 0) & 0xff) << 8) |
-      ((hmac[offset + 3] ?? 0) & 0xff)) %
-    1000000;
-  return String(codeInt).padStart(6, "0");
-}
-
-function getAdminCredentials(projectName: string) {
-  const isMobile = projectName.toLowerCase().includes("mobile");
-  return {
-    email: isMobile
-      ? process.env.PLAYWRIGHT_E2E_ADMIN_MOBILE_EMAIL
-      : process.env.PLAYWRIGHT_E2E_ADMIN_DESKTOP_EMAIL,
-    password: process.env.PLAYWRIGHT_E2E_ADMIN_PASSWORD,
-    secret: isMobile
-      ? process.env.PLAYWRIGHT_E2E_ADMIN_MOBILE_SECRET
-      : process.env.PLAYWRIGHT_E2E_ADMIN_DESKTOP_SECRET,
-  };
-}
-
-async function assertAccessible(page: import("@playwright/test").Page) {
-  const axe = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag22aa"])
-    .analyze();
-  const blocking = axe.violations.filter(
-    (v) => v.impact === "serious" || v.impact === "critical"
-  );
-  expect(blocking).toEqual([]);
-}
+import { assertAccessible } from "./helpers/accessibility";
+import { computeTotp, resolveE2EAdminCredentials } from "./helpers/auth";
 
 test.describe("M4.3 LabOps Navigation, Deep-Link Preservation & Accessibility", () => {
   test("SSR auth gate preserves /labops/* deep link into /login?next=... with zero Axe violations", async ({
@@ -73,13 +18,13 @@ test.describe("M4.3 LabOps Navigation, Deep-Link Preservation & Accessibility", 
   test("seeded admin authenticates via ?next=, navigates LabOps routes & verifies accessibility", async ({
     page,
   }, testInfo) => {
-    const { email, password, secret } = getAdminCredentials(testInfo.project.name);
+    const { email, password, secret } = resolveE2EAdminCredentials("m43", testInfo);
     test.skip(
       !email || !password || !secret,
       "Requires CI/seeded PLAYWRIGHT_E2E_ADMIN_* credentials with live PostgreSQL + Redis backend."
     );
 
-    const runTag = `${testInfo.project.name.toUpperCase()}-${Date.now().toString(36)}`;
+    const runTag = `${testInfo.project.name.toUpperCase()}-${randomBytes(3).toString("hex").toUpperCase()}`;
 
     // Deep-link redirect preservation across login -> MFA -> LabOps route
     await page.goto("/labops/assets/scan");

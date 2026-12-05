@@ -2,6 +2,23 @@ import { ApiErrorBody, isApiErrorEnvelope, LabOpsClientError } from "@/lib/api/e
 
 const API_BASE_PATH = process.env.NEXT_PUBLIC_API_BASE_PATH ?? "/api/v1";
 const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const UNAUTHENTICATED_AUTH_PATHS = [
+  "/auth/refresh/",
+  "/auth/login/",
+  "/auth/mfa/enroll/",
+  "/auth/mfa/verify/",
+  "/auth/password-reset/",
+] as const;
+
+export function shouldSkipAuthRefresh(path: string, explicitSkip?: boolean): boolean {
+  if (explicitSkip) {
+    return true;
+  }
+  const withoutOrigin = path.replace(/^https?:\/\/[^/]+/i, "");
+  const cleanPath = (withoutOrigin.split(/[?#]/, 1)[0] ?? "").replace(/\/+$/, "");
+  const normalized = `${cleanPath}/`;
+  return UNAUTHENTICATED_AUTH_PATHS.some((suffix) => normalized.endsWith(suffix));
+}
 
 let inflightRefreshPromise: Promise<boolean> | null = null;
 
@@ -150,11 +167,7 @@ export async function apiFetch<TResponse>(
 
   let response = await execute();
 
-  if (
-    response.status === 401 &&
-    !options.skipAuthRefresh &&
-    !path.includes("/auth/refresh/")
-  ) {
+  if (response.status === 401 && !shouldSkipAuthRefresh(path, options.skipAuthRefresh)) {
     const refreshed = await refreshSessionSingleFlight();
     if (refreshed) {
       response = await execute();
