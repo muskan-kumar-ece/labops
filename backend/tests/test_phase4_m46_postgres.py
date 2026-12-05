@@ -723,11 +723,14 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
         )
 
         # Dispatch outbox and confirm Notification records stored under RLS
-        dispatch_outbox_batch(limit=50)
+        for _ in range(5):
+            batch_res = dispatch_outbox_batch(limit=50, jitter=False)
+            if batch_res.claimed == 0:
+                break
         with tenant_context(tenant_a.id):
             assert (
                 Notification.objects.for_tenant(tenant_a.id)
-                .filter(category="BOOKINGS")
+                .filter(event_type__startswith="labops.booking.")
                 .exists()
             )
             assert (
