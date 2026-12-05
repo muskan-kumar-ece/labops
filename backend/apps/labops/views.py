@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, cast
@@ -398,6 +398,32 @@ def _scope_obj(request: Request) -> ScopeResolver | None:
 
 def _rbac_obj(request: Request) -> EvaluatedRBAC | None:
     return cast(EvaluatedRBAC | None, _rbac(request))
+
+
+def _execute_optional_idempotent_post(
+    *,
+    request: Request,
+    tenant_id: uuid.UUID,
+    endpoint: str,
+    request_payload: dict[str, Any],
+    handler: Callable[[], tuple[int, dict[str, Any]]],
+) -> Response:
+    idem_key = str(request.headers.get("Idempotency-Key", "") or "").strip()
+    if idem_key:
+        status_code, body, replayed = execute_idempotent_operation(
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            idempotency_key=idem_key,
+            request_payload=request_payload,
+            handler=handler,
+        )
+        resp = Response(body, status=status_code)
+        if replayed:
+            resp["X-Idempotent-Replay"] = "true"
+        return resp
+
+    status_code, body = handler()
+    return Response(body, status=status_code)
 
 
 # ---------------------------------------------------------------------------
@@ -3411,38 +3437,29 @@ class StockTransactionListCreateView(TenantBoundAPIView):
                 StockTransactionSerializer(res.transaction, context=ctx).data,
             )
 
-        idem_key = str(request.headers.get("Idempotency-Key", "") or "").strip()
-        if idem_key:
-            status_code, body, replayed = execute_idempotent_operation(
-                tenant_id=tenant_id,
-                endpoint="POST:/api/v1/labops/stock-transactions/",
-                idempotency_key=idem_key,
-                request_payload={
-                    "consumable_id": str(data["consumable_id"]),
-                    "location_id": str(data["location_id"]),
-                    "transaction_type": str(data["transaction_type"]),
-                    "delta_quantity": f"{Decimal(data['delta_quantity']):.3f}",
-                    "research_project_id": (
-                        str(data["research_project_id"])
-                        if data.get("research_project_id")
-                        else None
-                    ),
-                    "purchase_record_id": (
-                        str(data["purchase_record_id"])
-                        if data.get("purchase_record_id")
-                        else None
-                    ),
-                    "reference_note": str(data.get("reference_note") or "").strip(),
-                },
-                handler=_execute,
-            )
-            resp = Response(body, status=status_code)
-            if replayed:
-                resp["X-Idempotent-Replay"] = "true"
-            return resp
-
-        status_code, body = _execute()
-        return Response(body, status=status_code)
+        return _execute_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/stock-transactions/",
+            request_payload={
+                "consumable_id": str(data["consumable_id"]),
+                "location_id": str(data["location_id"]),
+                "transaction_type": str(data["transaction_type"]),
+                "delta_quantity": f"{Decimal(data['delta_quantity']):.3f}",
+                "research_project_id": (
+                    str(data["research_project_id"])
+                    if data.get("research_project_id")
+                    else None
+                ),
+                "purchase_record_id": (
+                    str(data["purchase_record_id"])
+                    if data.get("purchase_record_id")
+                    else None
+                ),
+                "reference_note": str(data.get("reference_note") or "").strip(),
+            },
+            handler=_execute,
+        )
 
 
 class StockTransactionDetailView(TenantBoundAPIView):
@@ -3508,8 +3525,23 @@ class StockAdjustmentListCreateView(TenantBoundAPIView):
         return Response({"results": serialized}, status=200)
 
     @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="Idempotency-Key",
+                type=str,
+                location=OpenApiParameter.HEADER,
+                required=False,
+                description=(
+                    "Optional key preventing duplicate adjustment requests on retry."
+                ),
+            )
+        ],
         request=StockAdjustmentCreateSerializer,
-        responses={201: StockAdjustmentSerializer},
+        responses={
+            201: StockAdjustmentSerializer,
+            409: OpenApiResponse(description="Conflicting state transition"),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
     )
     def post(self, request: Request) -> Response:
         tenant_id, user_id, member_id = _ctx_ids(request)
@@ -3520,21 +3552,44 @@ class StockAdjustmentListCreateView(TenantBoundAPIView):
         serializer = StockAdjustmentCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        adj = request_stock_adjustment(
+        scope = _scope_obj(request)
+        ip_addr = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            adj = request_stock_adjustment(
+                tenant_id=tenant_id,
+                consumable_id=data["consumable_id"],
+                location_id=data["location_id"],
+                adjustment_quantity=data["adjustment_quantity"],
+                reason_code=str(data.get("reason_code") or "AUDIT_VARIANCE"),
+                justification=str(data["justification"]),
+                scope=scope,
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=ip_addr,
+                user_agent=ua,
+            )
+            ctx = build_stock_adjustment_context(tenant_id=tenant_id, adjustments=[adj])
+            return 201, cast(
+                dict[str, Any], StockAdjustmentSerializer(adj, context=ctx).data
+            )
+
+        return _execute_optional_idempotent_post(
+            request=request,
             tenant_id=tenant_id,
-            consumable_id=data["consumable_id"],
-            location_id=data["location_id"],
-            adjustment_quantity=data["adjustment_quantity"],
-            reason_code=str(data.get("reason_code") or "AUDIT_VARIANCE"),
-            justification=str(data["justification"]),
-            scope=_scope_obj(request),
-            actor_user_id=user_id,
-            actor_membership_id=member_id,
-            ip_address=extract_client_ip(request._request),
-            user_agent=_ua(request),
+            endpoint="POST:/api/v1/labops/stock-adjustments/",
+            request_payload={
+                "consumable_id": str(data["consumable_id"]),
+                "location_id": str(data["location_id"]),
+                "adjustment_quantity": f"{Decimal(data['adjustment_quantity']):.3f}",
+                "reason_code": (
+                    str(data.get("reason_code") or "AUDIT_VARIANCE").strip().upper()
+                ),
+                "justification": str(data["justification"]).strip(),
+            },
+            handler=_execute,
         )
-        ctx = build_stock_adjustment_context(tenant_id=tenant_id, adjustments=[adj])
-        return Response(StockAdjustmentSerializer(adj, context=ctx).data, status=201)
 
 
 class StockAdjustmentDetailView(TenantBoundAPIView):
@@ -3618,26 +3673,17 @@ class StockAdjustmentDecideView(TenantBoundAPIView):
                 StockAdjustmentSerializer(res.adjustment, context=ctx).data,
             )
 
-        idem_key = str(request.headers.get("Idempotency-Key", "") or "").strip()
-        if idem_key:
-            status_code, body, replayed = execute_idempotent_operation(
-                tenant_id=tenant_id,
-                endpoint="POST:/api/v1/labops/stock-adjustments/{id}/decide/",
-                idempotency_key=idem_key,
-                request_payload={
-                    "adjustment_id": str(adjustment_id),
-                    "decision": str(data["decision"]),
-                    "review_note": str(data.get("review_note") or "").strip(),
-                },
-                handler=_execute,
-            )
-            resp = Response(body, status=status_code)
-            if replayed:
-                resp["X-Idempotent-Replay"] = "true"
-            return resp
-
-        status_code, body = _execute()
-        return Response(body, status=status_code)
+        return _execute_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/stock-adjustments/{id}/decide/",
+            request_payload={
+                "adjustment_id": str(adjustment_id),
+                "decision": str(data["decision"]),
+                "review_note": str(data.get("review_note") or "").strip(),
+            },
+            handler=_execute,
+        )
 
 
 class PurchaseRecordListCreateView(TenantBoundAPIView):
@@ -3696,8 +3742,25 @@ class PurchaseRecordListCreateView(TenantBoundAPIView):
         return Response({"results": serialized}, status=200)
 
     @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="Idempotency-Key",
+                type=str,
+                location=OpenApiParameter.HEADER,
+                required=False,
+                description=(
+                    "Optional key preventing duplicate purchase records on retry."
+                ),
+            )
+        ],
         request=PurchaseRecordCreateSerializer,
-        responses={201: PurchaseRecordSerializer},
+        responses={
+            201: PurchaseRecordSerializer,
+            409: OpenApiResponse(
+                description="Reused invoice file or insufficient store stock"
+            ),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
     )
     def post(self, request: Request) -> Response:
         tenant_id, user_id, member_id = _ctx_ids(request)
@@ -3708,28 +3771,60 @@ class PurchaseRecordListCreateView(TenantBoundAPIView):
         serializer = PurchaseRecordCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        res = create_purchase_record(
+        scope = _scope_obj(request)
+        ip_addr = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            res = create_purchase_record(
+                tenant_id=tenant_id,
+                supplier_id=data["supplier_id"],
+                consumable_id=data.get("consumable_id"),
+                asset_id=data.get("asset_id"),
+                location_id=data.get("location_id"),
+                invoice_reference=str(data.get("invoice_reference") or ""),
+                purchase_date=data["purchase_date"],
+                quantity=data.get("quantity", Decimal("1.000")),
+                total_cost_paise=data["total_cost_paise"],
+                invoice_file_id=data.get("invoice_file_id"),
+                scope=scope,
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=ip_addr,
+                user_agent=ua,
+            )
+            ctx = build_purchase_record_context(
+                tenant_id=tenant_id, purchases=[res.purchase]
+            )
+            return 201, cast(
+                dict[str, Any],
+                PurchaseRecordSerializer(res.purchase, context=ctx).data,
+            )
+
+        return _execute_optional_idempotent_post(
+            request=request,
             tenant_id=tenant_id,
-            supplier_id=data["supplier_id"],
-            consumable_id=data.get("consumable_id"),
-            asset_id=data.get("asset_id"),
-            location_id=data.get("location_id"),
-            invoice_reference=str(data.get("invoice_reference") or ""),
-            purchase_date=data["purchase_date"],
-            quantity=data.get("quantity", Decimal("1.000")),
-            total_cost_paise=data["total_cost_paise"],
-            invoice_file_id=data.get("invoice_file_id"),
-            scope=_scope_obj(request),
-            actor_user_id=user_id,
-            actor_membership_id=member_id,
-            ip_address=extract_client_ip(request._request),
-            user_agent=_ua(request),
-        )
-        ctx = build_purchase_record_context(
-            tenant_id=tenant_id, purchases=[res.purchase]
-        )
-        return Response(
-            PurchaseRecordSerializer(res.purchase, context=ctx).data, status=201
+            endpoint="POST:/api/v1/labops/purchase-records/",
+            request_payload={
+                "supplier_id": str(data["supplier_id"]),
+                "consumable_id": (
+                    str(data["consumable_id"]) if data.get("consumable_id") else None
+                ),
+                "asset_id": str(data["asset_id"]) if data.get("asset_id") else None,
+                "location_id": (
+                    str(data["location_id"]) if data.get("location_id") else None
+                ),
+                "invoice_reference": str(data.get("invoice_reference") or "").strip(),
+                "purchase_date": data["purchase_date"].isoformat(),
+                "quantity": f"{Decimal(data.get('quantity', Decimal('1.000'))):.3f}",
+                "total_cost_paise": int(data["total_cost_paise"]),
+                "invoice_file_id": (
+                    str(data["invoice_file_id"])
+                    if data.get("invoice_file_id")
+                    else None
+                ),
+            },
+            handler=_execute,
         )
 
 

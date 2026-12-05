@@ -1174,6 +1174,23 @@ export function listLinkableResearchProjects(params?: {
   );
 }
 
+export function createSubmissionIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `idem-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+}
+
+function buildIdempotencyHeaders(options?: {
+  idempotencyKey?: string;
+}): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+  return headers;
+}
+
 export function listStockTransactions(params?: {
   page?: number;
   page_size?: number;
@@ -1201,14 +1218,10 @@ export function createStockTransaction(
   },
   options?: { idempotencyKey?: string }
 ) {
-  const headers: Record<string, string> = {};
-  if (options?.idempotencyKey) {
-    headers["Idempotency-Key"] = options.idempotencyKey;
-  }
   return apiFetch<StockTransactionRecord>("/labops/stock-transactions/", {
     method: "POST",
     body,
-    headers,
+    headers: buildIdempotencyHeaders(options),
   });
 }
 
@@ -1226,16 +1239,20 @@ export function listStockAdjustments(params?: {
   );
 }
 
-export function requestStockAdjustment(body: {
-  consumable_id: string;
-  location_id: string;
-  adjustment_quantity: string;
-  reason_code?: string;
-  justification: string;
-}) {
+export function requestStockAdjustment(
+  body: {
+    consumable_id: string;
+    location_id: string;
+    adjustment_quantity: string;
+    reason_code?: string;
+    justification: string;
+  },
+  options?: { idempotencyKey?: string }
+) {
   return apiFetch<StockAdjustmentRecord>("/labops/stock-adjustments/", {
     method: "POST",
     body,
+    headers: buildIdempotencyHeaders(options),
   });
 }
 
@@ -1247,16 +1264,12 @@ export function decideStockAdjustment(
   },
   options?: { idempotencyKey?: string }
 ) {
-  const headers: Record<string, string> = {};
-  if (options?.idempotencyKey) {
-    headers["Idempotency-Key"] = options.idempotencyKey;
-  }
   return apiFetch<StockAdjustmentRecord>(
     `/labops/stock-adjustments/${adjustmentId}/decide/`,
     {
       method: "POST",
       body,
-      headers,
+      headers: buildIdempotencyHeaders(options),
     }
   );
 }
@@ -1330,20 +1343,24 @@ export function listPurchaseRecords(params?: {
   );
 }
 
-export function createPurchaseRecord(body: {
-  supplier_id: string;
-  consumable_id?: string | null;
-  asset_id?: string | null;
-  location_id?: string | null;
-  invoice_reference?: string;
-  purchase_date: string;
-  quantity: string;
-  total_cost_paise: number;
-  invoice_file_id?: string | null;
-}) {
+export function createPurchaseRecord(
+  body: {
+    supplier_id: string;
+    consumable_id?: string | null;
+    asset_id?: string | null;
+    location_id?: string | null;
+    invoice_reference?: string;
+    purchase_date: string;
+    quantity: string;
+    total_cost_paise: number;
+    invoice_file_id?: string | null;
+  },
+  options?: { idempotencyKey?: string }
+) {
   return apiFetch<PurchaseRecordItem>("/labops/purchase-records/", {
     method: "POST",
     body,
+    headers: buildIdempotencyHeaders(options),
   });
 }
 

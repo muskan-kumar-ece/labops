@@ -3179,3 +3179,109 @@ def test_m45_f01_purchase_link_requires_procurement_perm_and_scope() -> None:
                         caller_permissions=frozenset({"labops.assets.view"}),
                     )
                 )
+
+
+def test_m45_f02_f03_purchase_and_adjustment_idempotency() -> None:
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    sup_id = generate_uuid7()
+    cons_id = generate_uuid7()
+    loc_id = generate_uuid7()
+    inv_id = generate_uuid7()
+
+    factory = APIRequestFactory()
+    verified_ctx = VerifiedRequestTenantContext(
+        tenant_id=tid,
+        user=SimpleNamespace(id=uid),  # type: ignore[arg-type]
+        membership=SimpleNamespace(id=mid, scope_level=ScopeLevel.TENANT),  # type: ignore[arg-type]
+    )
+
+    po_payload = {
+        "supplier_id": str(sup_id),
+        "consumable_id": str(cons_id),
+        "location_id": str(loc_id),
+        "invoice_reference": "  PO-2026-F02  ",
+        "purchase_date": "2026-12-03",
+        "quantity": "4.5",
+        "total_cost_paise": 25000,
+        "invoice_file_id": str(inv_id),
+    }
+    po_drf = factory.post(
+        "/api/v1/labops/purchase-records/",
+        po_payload,
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="m45-f02-key",
+    )
+    po_req = SimpleNamespace(
+        _request=po_drf,
+        headers={"Idempotency-Key": "m45-f02-key", "User-Agent": "pytest"},
+        data=po_payload,
+        user=SimpleNamespace(id=uid),
+    )
+
+    adj_payload = {
+        "consumable_id": str(cons_id),
+        "location_id": str(loc_id),
+        "adjustment_quantity": "-1.5",
+        "reason_code": "count",
+        "justification": "  Shelf recount discrepancy  ",
+    }
+    adj_drf = factory.post(
+        "/api/v1/labops/stock-adjustments/",
+        adj_payload,
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="m45-f03-key",
+    )
+    adj_req = SimpleNamespace(
+        _request=adj_drf,
+        headers={"Idempotency-Key": "m45-f03-key", "User-Agent": "pytest"},
+        data=adj_payload,
+        user=SimpleNamespace(id=uid),
+    )
+
+    with patch(
+        "apps.permissions.org_views.get_verified_request_context",
+        return_value=verified_ctx,
+    ):
+        with patch(
+            "apps.labops.views.execute_idempotent_operation",
+            return_value=(201, {"id": str(generate_uuid7())}, True),
+        ) as m_po_idem:
+            resp_po = PurchaseRecordListCreateView().post(po_req)  # type: ignore[arg-type]
+            assert resp_po.status_code == 201
+            assert resp_po["X-Idempotent-Replay"] == "true"
+            assert m_po_idem.call_args.kwargs["endpoint"] == (
+                "POST:/api/v1/labops/purchase-records/"
+            )
+            assert m_po_idem.call_args.kwargs["idempotency_key"] == "m45-f02-key"
+            assert m_po_idem.call_args.kwargs["request_payload"] == {
+                "supplier_id": str(sup_id),
+                "consumable_id": str(cons_id),
+                "asset_id": None,
+                "location_id": str(loc_id),
+                "invoice_reference": "PO-2026-F02",
+                "purchase_date": "2026-12-03",
+                "quantity": "4.500",
+                "total_cost_paise": 25000,
+                "invoice_file_id": str(inv_id),
+            }
+
+        with patch(
+            "apps.labops.views.execute_idempotent_operation",
+            return_value=(201, {"id": str(generate_uuid7())}, True),
+        ) as m_adj_idem:
+            resp_adj = StockAdjustmentListCreateView().post(adj_req)  # type: ignore[arg-type]
+            assert resp_adj.status_code == 201
+            assert resp_adj["X-Idempotent-Replay"] == "true"
+            assert m_adj_idem.call_args.kwargs["endpoint"] == (
+                "POST:/api/v1/labops/stock-adjustments/"
+            )
+            assert m_adj_idem.call_args.kwargs["idempotency_key"] == "m45-f03-key"
+            assert m_adj_idem.call_args.kwargs["request_payload"] == {
+                "consumable_id": str(cons_id),
+                "location_id": str(loc_id),
+                "adjustment_quantity": "-1.500",
+                "reason_code": "COUNT",
+                "justification": "Shelf recount discrepancy",
+            }

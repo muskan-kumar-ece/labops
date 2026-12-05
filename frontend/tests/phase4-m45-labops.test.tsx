@@ -693,7 +693,8 @@ describe("LabOps M4.5 Inventory, Adjustments, Suppliers & Purchases UI", () => {
           total_cost_paise: 125050,
           invoice_file_id: "file-new-pdf",
           invoice_reference: "PO-2026-888",
-        })
+        }),
+        { idempotencyKey: expect.any(String) }
       );
     });
 
@@ -815,10 +816,41 @@ describe("LabOps M4.5 Inventory, Adjustments, Suppliers & Purchases UI", () => {
       permissions: ["labops.inventory.view", "labops.inventory.adjust"],
     });
     mockNavState.searchParams = new URLSearchParams("tab=consumables");
-    renderWithAuth(<InventoryPage />, adjustOnlyAuth);
+    const adjOnlyRender = renderWithAuth(<InventoryPage />, adjustOnlyAuth);
     expect(
       await screen.findByRole("button", { name: /Request Adjustment/i })
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Record Stock Movement/i })).toBeNull();
+    adjOnlyRender.unmount();
+
+    // Verify Idempotency-Key forwarding, retry reuse, and field-change rotation on M45-F02 / M45-F03 forms
+    const adjSpy = vi
+      .spyOn(labopsApi, "requestStockAdjustment")
+      .mockRejectedValueOnce(new Error("Temporary network timeout"))
+      .mockResolvedValue({
+        ...SAMPLE_ADJUSTMENT,
+        id: "adj-new",
+      });
+
+    mockNavState.searchParams = new URLSearchParams("tab=adjustments");
+    const mAdjIdem = renderWithAuth(<InventoryPage />, buildAuth());
+    fireEvent.click(await screen.findByRole("button", { name: /Request Adjustment/i }));
+    fireEvent.change(await screen.findByLabelText(/Signed Variance Quantity/i), {
+      target: { value: "-2.000" },
+    });
+    fireEvent.change(screen.getByLabelText(/Mandatory Justification/i), {
+      target: { value: "Cracked flask verified" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Submit Adjustment Request/i }));
+    expect(await screen.findByText(/Temporary network timeout/i)).toBeInTheDocument();
+
+    // Retry without changing inputs preserves the same Idempotency-Key
+    fireEvent.click(screen.getByRole("button", { name: /Submit Adjustment Request/i }));
+    await waitFor(() => expect(adjSpy).toHaveBeenCalledTimes(2));
+    const firstAdjKey = adjSpy.mock.calls[0]?.[1]?.idempotencyKey;
+    const secondAdjKey = adjSpy.mock.calls[1]?.[1]?.idempotencyKey;
+    expect(firstAdjKey).toEqual(expect.any(String));
+    expect(secondAdjKey).toBe(firstAdjKey);
+    mAdjIdem.unmount();
   });
 });

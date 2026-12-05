@@ -12,6 +12,7 @@ import { Select } from "@/components/ui/select";
 import { LabOpsClientError } from "@/lib/api/errors";
 import {
   createStockTransaction,
+  createSubmissionIdempotencyKey,
   decideStockAdjustment,
   listLinkableResearchProjects,
   listPurchaseRecords,
@@ -31,13 +32,6 @@ function toFormError(err: unknown, fallback: string) {
     return { message: err.message, requestId: err.requestId };
   }
   return { message: err instanceof Error ? err.message : fallback };
-}
-
-function createSubmissionIdempotencyKey(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return `idem-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 }
 
 const VALID_3DP_POS_RE = /^\d+(\.\d{1,3})?$/;
@@ -439,19 +433,27 @@ function StockAdjustmentRequestForm({
   const [varianceInput, setVarianceInput] = useState("-1.000");
   const [reasonCode, setReasonCode] = useState("AUDIT_VARIANCE");
   const [justification, setJustification] = useState("");
+  const [idempotencyKey, setIdempotencyKey] = useState(createSubmissionIdempotencyKey);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(
     null
   );
 
+  function resetKey() {
+    setIdempotencyKey(createSubmissionIdempotencyKey());
+  }
+
   const mutation = useMutation({
     mutationFn: () =>
-      requestStockAdjustment({
-        consumable_id: consumableId,
-        location_id: locationId,
-        adjustment_quantity: varianceInput.trim(),
-        reason_code: reasonCode,
-        justification: justification.trim(),
-      }),
+      requestStockAdjustment(
+        {
+          consumable_id: consumableId,
+          location_id: locationId,
+          adjustment_quantity: varianceInput.trim(),
+          reason_code: reasonCode,
+          justification: justification.trim(),
+        },
+        { idempotencyKey }
+      ),
     onSuccess: (saved) => {
       onSuccess(saved);
       onClose();
@@ -502,7 +504,10 @@ function StockAdjustmentRequestForm({
           <Select
             id="adj-consumable"
             value={consumableId}
-            onChange={(e) => setConsumableId(e.target.value)}
+            onChange={(e) => {
+              setConsumableId(e.target.value);
+              resetKey();
+            }}
             required
           >
             <option value="">Select consumable...</option>
@@ -524,7 +529,10 @@ function StockAdjustmentRequestForm({
           <Select
             id="adj-location"
             value={locationId}
-            onChange={(e) => setLocationId(e.target.value)}
+            onChange={(e) => {
+              setLocationId(e.target.value);
+              resetKey();
+            }}
             required
           >
             <option value="">Select store...</option>
@@ -548,7 +556,10 @@ function StockAdjustmentRequestForm({
           <Input
             id="adj-qty"
             value={varianceInput}
-            onChange={(e) => setVarianceInput(e.target.value)}
+            onChange={(e) => {
+              setVarianceInput(e.target.value);
+              resetKey();
+            }}
             placeholder="-2.000 or 3.500"
             required
           />
@@ -567,7 +578,10 @@ function StockAdjustmentRequestForm({
           <Select
             id="adj-reason"
             value={reasonCode}
-            onChange={(e) => setReasonCode(e.target.value)}
+            onChange={(e) => {
+              setReasonCode(e.target.value);
+              resetKey();
+            }}
           >
             <option value="AUDIT_VARIANCE">Audit Count Variance</option>
             <option value="DAMAGED">Damaged / Breakage</option>
@@ -589,7 +603,10 @@ function StockAdjustmentRequestForm({
           id="adj-justification"
           rows={3}
           value={justification}
-          onChange={(e) => setJustification(e.target.value)}
+          onChange={(e) => {
+            setJustification(e.target.value);
+            resetKey();
+          }}
           placeholder="Physical stock audit discrepancy verified against shelf bin label."
           required
           className="w-full rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-[13px] text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)]"
@@ -660,7 +677,7 @@ export function StockAdjustmentDecisionDialog({
   onSuccess: (updated: StockAdjustmentRecord) => void;
 }) {
   const [reviewNote, setReviewNote] = useState("");
-  const [idempotencyKey] = useState(createSubmissionIdempotencyKey);
+  const [idempotencyKey, setIdempotencyKey] = useState(createSubmissionIdempotencyKey);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(
     null
   );
@@ -742,7 +759,10 @@ export function StockAdjustmentDecisionDialog({
           <Input
             id="adj-decision-note"
             value={reviewNote}
-            onChange={(e) => setReviewNote(e.target.value)}
+            onChange={(e) => {
+              setReviewNote(e.target.value);
+              setIdempotencyKey(createSubmissionIdempotencyKey());
+            }}
             maxLength={255}
             placeholder={
               isApprove ? "Audit variance verified." : "Insufficient supporting evidence."

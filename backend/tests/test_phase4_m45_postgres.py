@@ -952,6 +952,51 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 consumable_id=cons_id, location_id=loc_1_id
             ).current_quantity == Decimal("6.000")
 
+        # M45-F03: Stock adjustment request supports Idempotency-Key replay & 422
+        r_adj_idem_1 = c_tech_d1.post(
+            "/api/v1/labops/stock-adjustments/",
+            {
+                "consumable_id": cons_id,
+                "location_id": loc_1_id,
+                "adjustment_quantity": "-1.000",
+                "reason_code": "COUNT",
+                "justification": "Retry safe count",
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-adj-req-key-1",
+        )
+        assert r_adj_idem_1.status_code == 201, r_adj_idem_1.json()
+        r_adj_idem_2 = c_tech_d1.post(
+            "/api/v1/labops/stock-adjustments/",
+            {
+                "consumable_id": cons_id,
+                "location_id": loc_1_id,
+                "adjustment_quantity": "-1.000",
+                "reason_code": "COUNT",
+                "justification": "Retry safe count",
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-adj-req-key-1",
+        )
+        assert r_adj_idem_2.status_code == 201
+        assert r_adj_idem_2.get("X-Idempotent-Replay") == "true"
+        assert r_adj_idem_2.json()["id"] == r_adj_idem_1.json()["id"]
+        assert (
+            c_tech_d1.post(
+                "/api/v1/labops/stock-adjustments/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "adjustment_quantity": "-2.000",
+                    "reason_code": "COUNT",
+                    "justification": "Retry safe count",
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-adj-req-key-1",
+            ).status_code
+            == 422
+        )
+
         # ------------------------------------------------------------------
         # 7. AC-LAB-07 Suppliers, Purchases, Atomic Receipt & Invoice Bills
         # ------------------------------------------------------------------
@@ -1027,6 +1072,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             )
 
             # Atomic consumable purchase + loc_1_id receipt (6.000 + 8.000 = 14.000)
+            # M45-F02: supports Idempotency-Key replay & 422 payload mismatch
             r_po_cons = c_inv_mgr.post(
                 "/api/v1/labops/purchase-records/",
                 {
@@ -1040,12 +1086,50 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "invoice_file_id": inv_file_id,
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-po-create-key-1",
             )
             assert r_po_cons.status_code == 201, r_po_cons.json()
             po_cons_data = r_po_cons.json()
             po_cons_id = po_cons_data["id"]
             assert po_cons_data["is_stock_received"] is True
             assert po_cons_data["total_cost_paise"] == 125050
+
+            r_po_replay = c_inv_mgr.post(
+                "/api/v1/labops/purchase-records/",
+                {
+                    "supplier_id": sup_id,
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "invoice_reference": "INV-2026-099",
+                    "purchase_date": "2026-12-03",
+                    "quantity": "8.000",
+                    "total_cost_paise": 125050,
+                    "invoice_file_id": inv_file_id,
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-po-create-key-1",
+            )
+            assert r_po_replay.status_code == 201
+            assert r_po_replay.get("X-Idempotent-Replay") == "true"
+            assert r_po_replay.json()["id"] == po_cons_id
+            assert (
+                c_inv_mgr.post(
+                    "/api/v1/labops/purchase-records/",
+                    {
+                        "supplier_id": sup_id,
+                        "consumable_id": cons_id,
+                        "location_id": loc_1_id,
+                        "invoice_reference": "INV-2026-099",
+                        "purchase_date": "2026-12-03",
+                        "quantity": "8.000",
+                        "total_cost_paise": 999999,
+                        "invoice_file_id": inv_file_id,
+                    },
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY="m45-po-create-key-1",
+                ).status_code
+                == 422
+            )
 
             # Duplicate receipt for same purchase_record_id blocked -> 409
             assert (
