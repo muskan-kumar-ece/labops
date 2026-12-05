@@ -1,0 +1,1848 @@
+"""Real PostgreSQL 16 integration, concurrency, RLS & immutability tests for M4.5."""
+
+from __future__ import annotations
+
+import io
+import uuid
+from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from decimal import Decimal
+from threading import Barrier
+from typing import Any, cast
+from unittest.mock import MagicMock, patch
+
+import pytest
+from django.db import DatabaseError, connections, transaction
+from django.db.models import Sum
+from django.test import TransactionTestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.accounts.models import User, UserSession, UserStatus
+from apps.audit.models import AppendOnlyViolationError, AuditLog
+from apps.core.models import generate_uuid7
+from apps.core.storage import ObjectStorageConfig
+from apps.core.tenancy import tenant_context
+from apps.documents.models import FileRecord
+from apps.labops.enums import (
+    AssetOperationalStatus,
+    StockAdjustmentStatus,
+    StockTransactionType,
+)
+from apps.labops.models import (
+    Asset,
+    AssetCategory,
+    InventoryBalance,
+    Laboratory,
+    LaboratoryType,
+    PurchaseRecord,
+    StockAdjustment,
+    StockTransaction,
+)
+from apps.notifications.models import Notification
+from apps.organizations.auth import ACCESS_COOKIE_NAME
+from apps.organizations.models import (
+    Campus,
+    Department,
+    InstitutionType,
+    Membership,
+    MembershipStatus,
+    ScopeLevel,
+    Tenant,
+    TenantStatus,
+)
+from apps.outbox.models import OutboxEvent, OutboxProcessingStatus
+from apps.outbox.services import dispatch_outbox_batch
+from apps.permissions.auth_services import _create_session_for_user
+from apps.permissions.models import (
+    MembershipPermission,
+    MembershipRole,
+    Permission,
+    PermissionOverrideEffect,
+)
+from apps.permissions.role_services import seed_tenant_default_roles
+from apps.researchops.models import (
+    ResearchProject,
+    ResearchProjectStatus,
+    ResearchProjectType,
+)
+from apps.subscriptions.models import (
+    BillingInterval,
+    EntitlementKey,
+    Subscription,
+    SubscriptionEntitlement,
+    SubscriptionPlan,
+    SubscriptionStatus,
+)
+from config.db_routers import platform_admin_db_context
+from tests.db_safety import (
+    assert_disposable_postgres_test_environment,
+    assert_live_connections_are_disposable_test_db,
+)
+
+
+def _s3_test_cfg() -> ObjectStorageConfig:
+    return ObjectStorageConfig(
+        bucket_name="labops-m45-pg-test",
+        region="ap-south-1",
+        endpoint_url="",
+        access_key_id="AKIA_PG_M45",
+        secret_access_key="SECRET_PG_M45",
+    )
+
+
+def _auth_client_for_member(
+    *,
+    user: User,
+    tenant_id: uuid.UUID,
+    membership: Membership,
+) -> APIClient:
+    with tenant_context(tenant_id):
+        tokens = _create_session_for_user(
+            user=user,
+            tenant_id=tenant_id,
+            membership=membership,
+            mfa_verified_at=timezone.now(),
+            ip_address="127.0.0.1",
+            user_agent="pytest-m45-pg16",
+        )
+    client = APIClient()
+    client.cookies[ACCESS_COOKIE_NAME] = tokens.access_jwt
+    return client
+
+
+@pytest.mark.postgres_rls
+class TestPhase4M45PostgresIntegration(TransactionTestCase):
+    """Verify M4.5 atomic stock ledger, concurrency, adjustments, procurement & RLS."""
+
+    databases = {"default", "platform_admin"}
+
+    def _fixture_teardown(self) -> None:
+        assert_disposable_postgres_test_environment(check_live_db_name=True)
+        tenant_ids = getattr(self, "_cleanup_tenants", [])
+        user_ids = getattr(self, "_cleanup_users", [])
+        if tenant_ids:
+            with platform_admin_db_context():
+                Tenant.objects.filter(id__in=tenant_ids).update(
+                    status=TenantStatus.TERMINATED
+                )
+        if user_ids:
+            with platform_admin_db_context():
+                UserSession.objects.filter(user_id__in=user_ids).delete()
+        for conn in connections.all():
+            conn.close()
+
+    def test_m45_end_to_end_ledger_concurrency_adjustments_procurement_and_rls(
+        self,
+    ) -> None:
+        expected_db = assert_disposable_postgres_test_environment(
+            check_live_db_name=True
+        )
+        assert_live_connections_are_disposable_test_db(
+            cast(Mapping[str, Any], connections),
+            expected_test_db_name=expected_db,
+        )
+        self._cleanup_tenants: list[uuid.UUID] = []
+        self._cleanup_users: list[uuid.UUID] = []
+
+        tag = generate_uuid7().hex[-10:]
+        now = timezone.now()
+
+        with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+            OutboxEvent.objects.using("platform_admin").filter(
+                processing_status__in=(
+                    OutboxProcessingStatus.PENDING,
+                    OutboxProcessingStatus.FAILED,
+                )
+            ).update(
+                processing_status=OutboxProcessingStatus.PROCESSED,
+                processed_at=timezone.now(),
+            )
+            plan = SubscriptionPlan.objects.create(
+                code=f"M45P-{tag}",
+                name="M45 Test Plan",
+                billing_interval=BillingInterval.ANNUAL,
+                base_price_paise=100000,
+                default_limits={
+                    EntitlementKey.MAX_LABORATORIES: 20,
+                    EntitlementKey.MAX_ASSETS: 50,
+                    EntitlementKey.MAX_STORAGE_BYTES: 100 * 1024 * 1024,
+                },
+            )
+            tenant_a = Tenant.objects.create(
+                name=f"M45 Alpha {tag}",
+                slug=f"m45-alpha-{tag}",
+                institution_type=InstitutionType.PRIVATE_UNIVERSITY,
+                legal_name="M45 Alpha Foundation",
+                billing_email=f"m45-a-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            tenant_b = Tenant.objects.create(
+                name=f"M45 Beta {tag}",
+                slug=f"m45-beta-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="M45 Beta Trust",
+                billing_email=f"m45-b-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            for ten in (tenant_a, tenant_b):
+                sub = Subscription.objects.create(
+                    tenant_id=ten.id,
+                    plan=plan,
+                    status=SubscriptionStatus.ACTIVE,
+                    starts_at=now - timedelta(days=1),
+                    expires_at=now + timedelta(days=30),
+                )
+                for key, limit_val in (
+                    (EntitlementKey.MAX_CAMPUSES, 5),
+                    (EntitlementKey.MAX_LABORATORIES, 20),
+                    (EntitlementKey.MAX_ASSETS, 50),
+                    (EntitlementKey.MAX_STORAGE_BYTES, 100 * 1024 * 1024),
+                ):
+                    SubscriptionEntitlement.objects.create(
+                        tenant_id=ten.id,
+                        subscription=sub,
+                        entitlement_key=key,
+                        limit_value=limit_val,
+                        is_unlimited=False,
+                    )
+
+            inv_mgr_u = User.objects.create_user(
+                email=f"m45-invmgr-{tag}@labops.internal",
+                password="StrongPass!4509",
+                full_name="Inventory Manager A",
+                status=UserStatus.ACTIVE,
+                mfa_enabled=True,
+            )
+            mgr_d1_u = User.objects.create_user(
+                email=f"m45-mgr-d1-{tag}@labops.internal",
+                password="StrongPass!4509",
+                full_name="Dept1 Manager",
+                status=UserStatus.ACTIVE,
+                mfa_enabled=True,
+            )
+            tech_d1_u = User.objects.create_user(
+                email=f"m45-tech-d1-{tag}@labops.internal",
+                password="StrongPass!4509",
+                full_name="Dept1 Technician",
+                status=UserStatus.ACTIVE,
+                mfa_enabled=True,
+            )
+            mgr_d2_u = User.objects.create_user(
+                email=f"m45-mgr-d2-{tag}@labops.internal",
+                password="StrongPass!4509",
+                full_name="Dept2 Manager",
+                status=UserStatus.ACTIVE,
+                mfa_enabled=True,
+            )
+            owner_b_u = User.objects.create_user(
+                email=f"m45-owner-b-{tag}@labops.internal",
+                password="StrongPass!4509",
+                full_name="Owner B",
+                status=UserStatus.ACTIVE,
+                mfa_enabled=True,
+            )
+
+        self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
+        self._cleanup_users.extend(
+            [inv_mgr_u.id, mgr_d1_u.id, tech_d1_u.id, mgr_d2_u.id, owner_b_u.id]
+        )
+
+        with tenant_context(tenant_a.id):
+            seeded_a = seed_tenant_default_roles(tenant_a.id)
+            campus_a = Campus.objects.create(
+                tenant_id=tenant_a.id, name="Main Campus", code="MAIN", is_default=True
+            )
+            dept_1 = Department.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_a.id,
+                name="Chemistry",
+                code="CHM",
+            )
+            dept_2 = Department.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_a.id,
+                name="Biology",
+                code="BIO",
+            )
+            m_inv_mgr = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=inv_mgr_u,
+                scope_level=ScopeLevel.TENANT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=campus_a.id,
+                primary_department_id=dept_1.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_inv_mgr.id,
+                role_id=seeded_a.roles_by_slug["inventory_manager"].id,
+            )
+            m_mgr_d1 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=mgr_d1_u,
+                scope_level=ScopeLevel.DEPARTMENT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=campus_a.id,
+                primary_department_id=dept_1.id,
+                scoped_department_ids=[str(dept_1.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_mgr_d1.id,
+                role_id=seeded_a.roles_by_slug["lab_manager"].id,
+            )
+            m_tech_d1 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=tech_d1_u,
+                scope_level=ScopeLevel.DEPARTMENT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=campus_a.id,
+                primary_department_id=dept_1.id,
+                scoped_department_ids=[str(dept_1.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_tech_d1.id,
+                role_id=seeded_a.roles_by_slug["lab_technician"].id,
+            )
+            # Ensure M4.3 supplier selector check has explicit assets.view
+            view_perm = Permission.objects.get(code="labops.assets.view")
+            MembershipPermission.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_tech_d1.id,
+                permission=view_perm,
+                effect=PermissionOverrideEffect.GRANT,
+            )
+            m_mgr_d2 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=mgr_d2_u,
+                scope_level=ScopeLevel.DEPARTMENT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=campus_a.id,
+                primary_department_id=dept_2.id,
+                scoped_department_ids=[str(dept_2.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_mgr_d2.id,
+                role_id=seeded_a.roles_by_slug["lab_manager"].id,
+            )
+
+            lab_type = LaboratoryType.objects.create(
+                tenant_id=tenant_a.id, code="CHEML", name="Analytical Chemistry"
+            )
+            asset_cat = AssetCategory.objects.create(
+                tenant_id=tenant_a.id, code="SPEC", name="Spectrometers"
+            )
+            lab_1 = Laboratory.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_a.id,
+                department_id=dept_1.id,
+                laboratory_type_id=lab_type.id,
+                name="Chromatography Lab 1",
+                code="CHM-L1",
+                incharge_membership_id=m_mgr_d1.id,
+            )
+            asset_1 = Asset.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_a.id,
+                department_id=dept_1.id,
+                laboratory_id=lab_1.id,
+                category_id=asset_cat.id,
+                asset_code="CHM-HPLC-01",
+                name="HPLC Chromatograph",
+                operational_status=AssetOperationalStatus.ACTIVE,
+                qr_identifier=f"LABOPS-QR-M45-{tag}",
+                created_by_membership_id=m_mgr_d1.id,
+            )
+            proj_a = ResearchProject.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_a.id,
+                department_id=dept_1.id,
+                project_code="RP-2026-CHEM-01",
+                title="Solvent Catalysis Assay",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                status=ResearchProjectStatus.IN_PROGRESS,
+                created_by_membership_id=m_mgr_d1.id,
+            )
+
+        with tenant_context(tenant_b.id):
+            seeded_b = seed_tenant_default_roles(tenant_b.id)
+            campus_b = Campus.objects.create(
+                tenant_id=tenant_b.id, name="B Campus", code="BCAMP", is_default=True
+            )
+            dept_b = Department.objects.create(
+                tenant_id=tenant_b.id, campus_id=campus_b.id, name="Physics", code="PH"
+            )
+            m_owner_b = Membership.objects.create(
+                tenant_id=tenant_b.id,
+                user=owner_b_u,
+                scope_level=ScopeLevel.TENANT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=campus_b.id,
+                primary_department_id=dept_b.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_b.id,
+                membership_id=m_owner_b.id,
+                role_id=seeded_b.roles_by_slug["institution_owner"].id,
+            )
+            proj_b = ResearchProject.objects.create(
+                tenant_id=tenant_b.id,
+                campus_id=campus_b.id,
+                department_id=dept_b.id,
+                project_code="RP-B-01",
+                title="Tenant B Research",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                status=ResearchProjectStatus.IN_PROGRESS,
+                created_by_membership_id=m_owner_b.id,
+            )
+
+        c_inv_mgr = _auth_client_for_member(
+            user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+        )
+        c_mgr_d1 = _auth_client_for_member(
+            user=mgr_d1_u, tenant_id=tenant_a.id, membership=m_mgr_d1
+        )
+        c_tech_d1 = _auth_client_for_member(
+            user=tech_d1_u, tenant_id=tenant_a.id, membership=m_tech_d1
+        )
+        c_mgr_d2 = _auth_client_for_member(
+            user=mgr_d2_u, tenant_id=tenant_a.id, membership=m_mgr_d2
+        )
+        c_owner_b = _auth_client_for_member(
+            user=owner_b_u, tenant_id=tenant_b.id, membership=m_owner_b
+        )
+
+        # ------------------------------------------------------------------
+        # 1. Catalog Setup: Category, Locations & Consumable
+        # ------------------------------------------------------------------
+        r_cat = c_inv_mgr.post(
+            "/api/v1/labops/inventory-categories/",
+            {"code": "REAG", "name": "Analytical Reagents"},
+            format="json",
+        )
+        assert r_cat.status_code == 201, r_cat.json()
+        cat_id = r_cat.json()["id"]
+
+        r_loc_1 = c_inv_mgr.post(
+            "/api/v1/labops/inventory-locations/",
+            {
+                "campus_id": str(campus_a.id),
+                "department_id": str(dept_1.id),
+                "laboratory_id": str(lab_1.id),
+                "code": "CHEM-S1",
+                "name": "Chemistry Solvent Cabinet",
+            },
+            format="json",
+        )
+        assert r_loc_1.status_code == 201, r_loc_1.json()
+        loc_1_id = r_loc_1.json()["id"]
+
+        r_loc_1b = c_inv_mgr.post(
+            "/api/v1/labops/inventory-locations/",
+            {
+                "campus_id": str(campus_a.id),
+                "department_id": str(dept_1.id),
+                "code": "CHEM-S1B",
+                "name": "Chemistry Reserve Shelf",
+            },
+            format="json",
+        )
+        assert r_loc_1b.status_code == 201
+        loc_1b_id = r_loc_1b.json()["id"]
+
+        r_cons = c_inv_mgr.post(
+            "/api/v1/labops/consumables/",
+            {
+                "category_id": cat_id,
+                "sku": "RG-ACET-99",
+                "name": "Acetone HPLC Grade",
+                "unit_of_measure": "LITRE",
+                "minimum_threshold": "5.000",
+            },
+            format="json",
+        )
+        assert r_cons.status_code == 201, r_cons.json()
+        cons_id = r_cons.json()["id"]
+
+        # Linkable project selector returns Tenant A active project only
+        r_proj_list = c_tech_d1.get("/api/v1/labops/inventory/linkable-projects/")
+        assert r_proj_list.status_code == 200
+        assert [p["id"] for p in r_proj_list.json()["results"]] == [str(proj_a.id)]
+
+        # ------------------------------------------------------------------
+        # 2. AC-LAB-06 Low-Stock Outbox Dispatch, Dedup & Project Attribution
+        # ------------------------------------------------------------------
+        assert (
+            c_tech_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "transaction_type": StockTransactionType.OPENING,
+                    "delta_quantity": "20.000",
+                    "reference_note": "Initial count",
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+
+        # Reject P1 transfer & direct adjustment via HTTP
+        assert (
+            c_tech_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "transaction_type": StockTransactionType.TRANSFER_OUT,
+                    "delta_quantity": "-1.000",
+                },
+                format="json",
+            ).status_code
+            == 400
+        )
+        assert (
+            c_inv_mgr.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "transaction_type": StockTransactionType.ADJUSTMENT_OUT,
+                    "delta_quantity": "-1.000",
+                },
+                format="json",
+            ).status_code
+            == 400
+        )
+
+        # Out-of-scope dept 2 manager blocked on dept 1 location; tenant B -> 404
+        assert (
+            c_mgr_d2.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-1.000",
+                },
+                format="json",
+            ).status_code
+            == 403
+        )
+        assert (
+            c_owner_b.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-1.000",
+                },
+                format="json",
+            ).status_code
+            == 404
+        )
+        # Cross-tenant ResearchProject attribution is rejected
+        assert (
+            c_tech_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-1.000",
+                    "research_project_id": str(proj_b.id),
+                },
+                format="json",
+            ).status_code
+            == 404
+        )
+
+        # Issue -16.000 attributed to proj_a -> drops to 4.000 <= threshold 5.000
+        r_issue = c_tech_d1.post(
+            "/api/v1/labops/stock-transactions/",
+            {
+                "consumable_id": cons_id,
+                "location_id": loc_1_id,
+                "transaction_type": StockTransactionType.ISSUE,
+                "delta_quantity": "-16.000",
+                "research_project_id": str(proj_a.id),
+                "reference_note": "HPLC gradient wash",
+            },
+            format="json",
+        )
+        assert r_issue.status_code == 201, r_issue.json()
+        assert r_issue.json()["balance_after"] == "4.000"
+        assert r_issue.json()["research_project_code"] == "RP-2026-CHEM-01"
+
+        r_cons_detail = c_tech_d1.get(f"/api/v1/labops/consumables/{cons_id}/")
+        assert r_cons_detail.status_code == 200
+        assert r_cons_detail.json()["current_quantity"] == "4.000"
+        assert r_cons_detail.json()["is_low_stock"] is True
+
+        # Second issue same day (4.000 -> 3.000) deduplicates low-stock OutboxEvent
+        assert (
+            c_tech_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-1.000",
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+        date_bucket = timezone.localdate().isoformat()
+        expected_idem = f"inv_low:{cons_id}:{date_bucket}"
+        with platform_admin_db_context():
+            assert (
+                OutboxEvent.objects.filter(
+                    tenant_id=tenant_a.id,
+                    event_type="labops.inventory.low_stock",
+                    idempotency_key=expected_idem,
+                ).count()
+                == 1
+            )
+
+        for _ in range(5):
+            batch_res = dispatch_outbox_batch(limit=50, jitter=False)
+            if batch_res.claimed == 0:
+                break
+
+        with tenant_context(tenant_a.id):
+            assert Notification.objects.filter(
+                recipient_membership_id=m_inv_mgr.id,
+                event_type="labops.inventory.low_stock",
+            ).exists()
+
+        # ------------------------------------------------------------------
+        # 3. Idempotency-Key Replay & 422 Payload Mismatch
+        # ------------------------------------------------------------------
+        r_ret_1 = c_tech_d1.post(
+            "/api/v1/labops/stock-transactions/",
+            {
+                "consumable_id": cons_id,
+                "location_id": loc_1_id,
+                "transaction_type": StockTransactionType.RETURN,
+                "delta_quantity": "2.000",
+                "reference_note": "Unused aliquot",
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-ret-idem-001",
+        )
+        assert r_ret_1.status_code == 201
+        assert r_ret_1.json()["balance_after"] == "5.000"
+
+        r_ret_replay = c_tech_d1.post(
+            "/api/v1/labops/stock-transactions/",
+            {
+                "consumable_id": cons_id,
+                "location_id": loc_1_id,
+                "transaction_type": StockTransactionType.RETURN,
+                "delta_quantity": "2.000",
+                "reference_note": "Unused aliquot",
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-ret-idem-001",
+        )
+        assert r_ret_replay.status_code == 201
+        assert r_ret_replay.get("X-Idempotent-Replay") == "true"
+        assert r_ret_replay.json()["id"] == r_ret_1.json()["id"]
+
+        r_ret_mismatch = c_tech_d1.post(
+            "/api/v1/labops/stock-transactions/",
+            {
+                "consumable_id": cons_id,
+                "location_id": loc_1_id,
+                "transaction_type": StockTransactionType.RETURN,
+                "delta_quantity": "3.000",
+                "reference_note": "Unused aliquot",
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-ret-idem-001",
+        )
+        assert r_ret_mismatch.status_code == 422
+
+        # ------------------------------------------------------------------
+        # 4. 10-Worker Barrier Race Condition + Simultaneous New Balance Create
+        # ------------------------------------------------------------------
+        assert (
+            c_inv_mgr.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "15.000",
+                },
+                format="json",
+            ).status_code
+            == 201
+        )  # Current balance at loc_1 is now exactly 20.000
+
+        race_barrier = Barrier(10)
+
+        def _concurrent_issue(worker_idx: int) -> tuple[int, Any]:
+            try:
+                race_barrier.wait(timeout=15)
+                cli = _auth_client_for_member(
+                    user=inv_mgr_u if worker_idx % 2 == 0 else tech_d1_u,
+                    tenant_id=tenant_a.id,
+                    membership=m_inv_mgr if worker_idx % 2 == 0 else m_tech_d1,
+                )
+                resp = cli.post(
+                    "/api/v1/labops/stock-transactions/",
+                    {
+                        "consumable_id": cons_id,
+                        "location_id": loc_1_id,
+                        "transaction_type": StockTransactionType.ISSUE,
+                        "delta_quantity": "-5.000",
+                        "reference_note": f"Concurrent draw {worker_idx}",
+                    },
+                    format="json",
+                )
+                return resp.status_code, resp.json()
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            race_futures = [pool.submit(_concurrent_issue, i) for i in range(10)]
+            race_results: list[tuple[int, Any]] = []
+            race_errors: list[BaseException] = []
+            for fut in race_futures:
+                try:
+                    race_results.append(fut.result())
+                except BaseException as exc:
+                    race_errors.append(exc)
+        if race_errors:
+            raise AssertionError(
+                f"Concurrent issue race failed: {race_errors!r}"
+            ) from race_errors[0]
+
+        race_statuses = sorted(st for st, _ in race_results)
+        assert race_statuses == [201, 201, 201, 201, 409, 409, 409, 409, 409, 409]
+        for st, body in race_results:
+            if st == 409:
+                assert body["error"]["code"] == "INSUFFICIENT_STOCK"
+
+        # Simultaneous creation of first InventoryBalance row on loc_1b
+        create_barrier = Barrier(4)
+
+        def _concurrent_first_receipt(worker_idx: int) -> int:
+            try:
+                create_barrier.wait(timeout=15)
+                cli = _auth_client_for_member(
+                    user=inv_mgr_u,
+                    tenant_id=tenant_a.id,
+                    membership=m_inv_mgr,
+                )
+                resp = cli.post(
+                    "/api/v1/labops/stock-transactions/",
+                    {
+                        "consumable_id": cons_id,
+                        "location_id": loc_1b_id,
+                        "transaction_type": StockTransactionType.RECEIPT,
+                        "delta_quantity": "3.000",
+                        "reference_note": f"First shelf drop {worker_idx}",
+                    },
+                    format="json",
+                )
+                return resp.status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            cfuts = [pool.submit(_concurrent_first_receipt, i) for i in range(4)]
+            cstatuses: list[int] = []
+            cerrors: list[BaseException] = []
+            for fut in cfuts:
+                try:
+                    cstatuses.append(fut.result())
+                except BaseException as exc:
+                    cerrors.append(exc)
+        if cerrors:
+            raise AssertionError(
+                f"Concurrent balance create failed: {cerrors!r}"
+            ) from cerrors[0]
+        assert cstatuses == [201, 201, 201, 201]
+
+        with tenant_context(tenant_a.id):
+            bal_1 = InventoryBalance.objects.for_tenant(tenant_a.id).get(
+                consumable_id=cons_id, location_id=loc_1_id
+            )
+            assert bal_1.current_quantity == Decimal("0.000")
+            ledger_sum_1 = (
+                StockTransaction.objects.for_tenant(tenant_a.id)
+                .filter(consumable_id=cons_id, location_id=loc_1_id)
+                .aggregate(s=Sum("delta_quantity"))["s"]
+            )
+            assert ledger_sum_1 == Decimal("0.000")
+
+            bal_1b = InventoryBalance.objects.for_tenant(tenant_a.id).get(
+                consumable_id=cons_id, location_id=loc_1b_id
+            )
+            assert bal_1b.current_quantity == Decimal("12.000")
+
+        # ------------------------------------------------------------------
+        # 5. Ledger Immutability Under labops_app Role (ORM + SQL Trigger)
+        # ------------------------------------------------------------------
+        with tenant_context(tenant_a.id):
+            sample_tx = (
+                StockTransaction.objects.for_tenant(tenant_a.id)
+                .order_by("created_at")
+                .first()
+            )
+            assert sample_tx is not None
+            assert (
+                c_inv_mgr.patch(
+                    f"/api/v1/labops/stock-transactions/{sample_tx.id}/",
+                    {"reference_note": "Tamper"},
+                    format="json",
+                ).status_code
+                == 405
+            )
+            assert (
+                c_inv_mgr.delete(
+                    f"/api/v1/labops/stock-transactions/{sample_tx.id}/"
+                ).status_code
+                == 405
+            )
+            with pytest.raises(AppendOnlyViolationError):
+                sample_tx.reference_note = "Bypass ORM"
+                sample_tx.save(update_fields=["reference_note"])
+            with pytest.raises(AppendOnlyViolationError):
+                sample_tx.delete()
+            with (
+                connections["default"].cursor() as cur,
+                pytest.raises(DatabaseError),
+            ):
+                cur.execute(
+                    "UPDATE stock_transactions SET reference_note = 'hack' "
+                    "WHERE id = %s",
+                    [str(sample_tx.id)],
+                )
+            with (
+                connections["default"].cursor() as cur,
+                pytest.raises(DatabaseError),
+            ):
+                cur.execute(
+                    "DELETE FROM stock_transactions WHERE id = %s",
+                    [str(sample_tx.id)],
+                )
+
+        # ------------------------------------------------------------------
+        # 6. Approval-Gated Stock Adjustments
+        # ------------------------------------------------------------------
+        assert (
+            c_tech_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "10.000",
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+
+        r_adj_1 = c_tech_d1.post(
+            "/api/v1/labops/stock-adjustments/",
+            {
+                "consumable_id": cons_id,
+                "location_id": loc_1_id,
+                "adjustment_quantity": "-4.000",
+                "reason_code": "SPILLAGE",
+                "justification": "Bottle cracked during transfer",
+            },
+            format="json",
+        )
+        assert r_adj_1.status_code == 201, r_adj_1.json()
+        adj_1_id = r_adj_1.json()["id"]
+        assert r_adj_1.json()["status"] == StockAdjustmentStatus.PENDING
+
+        # Lab technician lacks labops.inventory.adjust -> 403; Dept 2 manager -> 403
+        assert (
+            c_tech_d1.post(
+                f"/api/v1/labops/stock-adjustments/{adj_1_id}/decide/",
+                {"decision": "APPROVED"},
+                format="json",
+            ).status_code
+            == 403
+        )
+        assert (
+            c_mgr_d2.post(
+                f"/api/v1/labops/stock-adjustments/{adj_1_id}/decide/",
+                {"decision": "APPROVED"},
+                format="json",
+            ).status_code
+            == 403
+        )
+
+        # Excessive negative adjustment rejected on approval without balance mutation
+        r_adj_bad = c_tech_d1.post(
+            "/api/v1/labops/stock-adjustments/",
+            {
+                "consumable_id": cons_id,
+                "location_id": loc_1_id,
+                "adjustment_quantity": "-50.000",
+                "reason_code": "COUNT",
+                "justification": "Physical recount discrepancy",
+            },
+            format="json",
+        )
+        assert r_adj_bad.status_code == 201
+        adj_bad_id = r_adj_bad.json()["id"]
+        assert (
+            c_inv_mgr.post(
+                f"/api/v1/labops/stock-adjustments/{adj_bad_id}/decide/",
+                {"decision": "APPROVED"},
+                format="json",
+            ).status_code
+            == 409
+        )
+        assert (
+            c_mgr_d1.post(
+                f"/api/v1/labops/stock-adjustments/{adj_bad_id}/decide/",
+                {"decision": "REJECTED", "review_note": "Typo in count"},
+                format="json",
+            ).status_code
+            == 200
+        )
+
+        # Valid approval posts ADJUSTMENT_OUT once & supports Idempotency-Key replay
+        r_dec_1 = c_inv_mgr.post(
+            f"/api/v1/labops/stock-adjustments/{adj_1_id}/decide/",
+            {"decision": "APPROVED", "review_note": "Verified incident log"},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-adj-decide-1",
+        )
+        assert r_dec_1.status_code == 200
+        assert r_dec_1.json()["status"] == StockAdjustmentStatus.APPROVED
+        assert r_dec_1.json()["stock_transaction_id"] is not None
+
+        r_dec_replay = c_inv_mgr.post(
+            f"/api/v1/labops/stock-adjustments/{adj_1_id}/decide/",
+            {"decision": "APPROVED", "review_note": "Verified incident log"},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-adj-decide-1",
+        )
+        assert r_dec_replay.status_code == 200
+        assert r_dec_replay.get("X-Idempotent-Replay") == "true"
+
+        assert (
+            c_mgr_d1.post(
+                f"/api/v1/labops/stock-adjustments/{adj_1_id}/decide/",
+                {"decision": "REJECTED"},
+                format="json",
+            ).status_code
+            == 409
+        )
+
+        with tenant_context(tenant_a.id):
+            assert InventoryBalance.objects.for_tenant(tenant_a.id).get(
+                consumable_id=cons_id, location_id=loc_1_id
+            ).current_quantity == Decimal("6.000")
+
+        # ------------------------------------------------------------------
+        # 7. AC-LAB-07 Suppliers, Purchases, Atomic Receipt & Invoice Bills
+        # ------------------------------------------------------------------
+        # M4.3 backward compatibility: labops.assets.view allowed on GET /suppliers/
+        assert c_tech_d1.get("/api/v1/labops/suppliers/").status_code == 200
+        assert (
+            c_tech_d1.post(
+                "/api/v1/labops/suppliers/",
+                {"name": "Blocked Tech Vendor"},
+                format="json",
+            ).status_code
+            == 403
+        )
+
+        r_sup = c_inv_mgr.post(
+            "/api/v1/labops/suppliers/",
+            {
+                "name": "Merck Life Science India",
+                "gstin": "27AAACM1234F1Z5",
+                "contact_name": "Anita Rao",
+                "email": "orders@merck.example",
+            },
+            format="json",
+        )
+        assert r_sup.status_code == 201, r_sup.json()
+        sup_id = r_sup.json()["id"]
+
+        assert (
+            c_inv_mgr.post(
+                "/api/v1/labops/purchase-records/",
+                {
+                    "supplier_id": sup_id,
+                    "consumable_id": cons_id,
+                    "purchase_date": "2026-12-03",
+                    "quantity": "2.000",
+                    "total_cost_paise": -100,
+                },
+                format="json",
+            ).status_code
+            == 400
+        )
+
+        s3_mock = MagicMock()
+        s3_mock.generate_presigned_url.return_value = "https://s3.test.local/signed-po"
+        s3_mock.head_object.return_value = {"ContentLength": 24}
+        s3_mock.get_object.side_effect = lambda **_kwargs: {
+            "Body": io.BytesIO(b"%PDF-1.7 Purchase Bill")
+        }
+        with (
+            override_settings(MALWARE_SCAN_ENABLED=False),
+            patch(
+                "apps.documents.services.get_object_storage_config",
+                return_value=_s3_test_cfg(),
+            ),
+            patch("apps.documents.services.create_s3_client", return_value=s3_mock),
+        ):
+            r_inv_up = c_inv_mgr.post(
+                "/api/v1/labops/purchase-records/invoices/upload-url/",
+                {
+                    "original_filename": "merck-inv-099.pdf",
+                    "mime_type": "application/pdf",
+                    "size_bytes": 24,
+                },
+                format="json",
+            )
+            assert r_inv_up.status_code == 201, r_inv_up.json()
+            inv_file_id = r_inv_up.json()["file_record_id"]
+            assert (
+                c_inv_mgr.post(
+                    f"/api/v1/documents/{inv_file_id}/confirm/", {}, format="json"
+                ).status_code
+                == 200
+            )
+
+            # Atomic consumable purchase + loc_1_id receipt (6.000 + 8.000 = 14.000)
+            r_po_cons = c_inv_mgr.post(
+                "/api/v1/labops/purchase-records/",
+                {
+                    "supplier_id": sup_id,
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "invoice_reference": "INV-2026-099",
+                    "purchase_date": "2026-12-03",
+                    "quantity": "8.000",
+                    "total_cost_paise": 125050,
+                    "invoice_file_id": inv_file_id,
+                },
+                format="json",
+            )
+            assert r_po_cons.status_code == 201, r_po_cons.json()
+            po_cons_data = r_po_cons.json()
+            po_cons_id = po_cons_data["id"]
+            assert po_cons_data["is_stock_received"] is True
+            assert po_cons_data["total_cost_paise"] == 125050
+
+            # Duplicate receipt for same purchase_record_id blocked -> 409
+            assert (
+                c_inv_mgr.post(
+                    "/api/v1/labops/stock-transactions/",
+                    {
+                        "consumable_id": cons_id,
+                        "location_id": loc_1_id,
+                        "transaction_type": StockTransactionType.RECEIPT,
+                        "delta_quantity": "8.000",
+                        "purchase_record_id": po_cons_id,
+                    },
+                    format="json",
+                ).status_code
+                == 409
+            )
+
+            # Equipment purchase in Dept 1 + attach bill later + scoped download check
+            r_po_asset = c_inv_mgr.post(
+                "/api/v1/labops/purchase-records/",
+                {
+                    "supplier_id": sup_id,
+                    "asset_id": str(asset_1.id),
+                    "invoice_reference": "INV-EQ-404",
+                    "purchase_date": "2026-12-03",
+                    "quantity": "1.000",
+                    "total_cost_paise": 950000,
+                },
+                format="json",
+            )
+            assert r_po_asset.status_code == 201
+            po_asset_id = r_po_asset.json()["id"]
+
+            r_inv_up_2 = c_inv_mgr.post(
+                "/api/v1/labops/purchase-records/invoices/upload-url/",
+                {
+                    "purchase_id": po_asset_id,
+                    "original_filename": "hplc-po-bill.pdf",
+                    "mime_type": "application/pdf",
+                    "size_bytes": 24,
+                },
+                format="json",
+            )
+            assert r_inv_up_2.status_code == 201
+            inv_file_2 = r_inv_up_2.json()["file_record_id"]
+            assert (
+                c_inv_mgr.post(
+                    f"/api/v1/documents/{inv_file_2}/confirm/", {}, format="json"
+                ).status_code
+                == 200
+            )
+            assert (
+                c_inv_mgr.post(
+                    f"/api/v1/labops/purchase-records/{po_asset_id}/invoice/",
+                    {"file_record_id": inv_file_2},
+                    format="json",
+                ).status_code
+                == 200
+            )
+
+            assert (
+                c_tech_d1.get(
+                    f"/api/v1/labops/purchase-records/{po_cons_id}/invoice/download-url/"
+                ).status_code
+                == 200
+            )
+            assert (
+                c_mgr_d2.get(
+                    f"/api/v1/labops/purchase-records/{po_asset_id}/invoice/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_owner_b.get(
+                    f"/api/v1/labops/purchase-records/{po_cons_id}/invoice/download-url/"
+                ).status_code
+                == 404
+            )
+
+        # Referenced supplier deletion is blocked (409)
+        assert (
+            c_inv_mgr.delete(f"/api/v1/labops/suppliers/{sup_id}/").status_code == 409
+        )
+
+        # Cross-tenant RLS verification
+        with tenant_context(tenant_b.id):
+            assert StockTransaction.objects.for_tenant(tenant_b.id).count() == 0
+            assert PurchaseRecord.objects.for_tenant(tenant_b.id).count() == 0
+            assert StockAdjustment.objects.for_tenant(tenant_b.id).count() == 0
+
+        with tenant_context(tenant_a.id):
+            assert FileRecord.objects.filter(tenant_id=tenant_a.id).count() >= 2
+            assert AuditLog.objects.filter(
+                action="labops.stock_transaction.recorded"
+            ).exists()
+            assert AuditLog.objects.filter(
+                action="labops.purchase_record_created"
+            ).exists()
+
+    def test_m45_scope_isolation_permissions_and_invoice_locking(self) -> None:
+        """Verify M4.5 scope isolation, split catalog perms, and invoice race lock."""
+        expected_db = assert_disposable_postgres_test_environment(
+            check_live_db_name=True
+        )
+        assert_live_connections_are_disposable_test_db(
+            cast(Mapping[str, Any], connections),
+            expected_test_db_name=expected_db,
+        )
+        self._cleanup_tenants = []
+        self._cleanup_users = []
+
+        tag = generate_uuid7().hex[-10:]
+        now = timezone.now()
+
+        with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+            plan = SubscriptionPlan.objects.create(
+                code=f"M45S-{tag}",
+                name="M45 Scope Plan",
+                billing_interval=BillingInterval.ANNUAL,
+                base_price_paise=100000,
+                default_limits={
+                    EntitlementKey.MAX_CAMPUSES: 5,
+                    EntitlementKey.MAX_LABORATORIES: 20,
+                    EntitlementKey.MAX_ASSETS: 50,
+                    EntitlementKey.MAX_STORAGE_BYTES: 100 * 1024 * 1024,
+                },
+            )
+            tenant_a = Tenant.objects.create(
+                name=f"M45 Scope Alpha {tag}",
+                slug=f"m45-scope-a-{tag}",
+                institution_type=InstitutionType.PRIVATE_UNIVERSITY,
+                legal_name="M45 Scope Alpha",
+                billing_email=f"m45-scope-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            sub = Subscription.objects.create(
+                tenant_id=tenant_a.id,
+                plan=plan,
+                status=SubscriptionStatus.ACTIVE,
+                starts_at=now - timedelta(days=1),
+                expires_at=now + timedelta(days=30),
+            )
+            for key, limit_val in (
+                (EntitlementKey.MAX_CAMPUSES, 5),
+                (EntitlementKey.MAX_LABORATORIES, 20),
+                (EntitlementKey.MAX_ASSETS, 50),
+                (EntitlementKey.MAX_STORAGE_BYTES, 100 * 1024 * 1024),
+            ):
+                SubscriptionEntitlement.objects.create(
+                    tenant_id=tenant_a.id,
+                    subscription=sub,
+                    entitlement_key=key,
+                    limit_value=limit_val,
+                    is_unlimited=False,
+                )
+
+            def _u(prefix: str) -> User:
+                return User.objects.create_user(
+                    email=f"{prefix}-{tag}@labops.internal",
+                    password="StrongPass!4509",
+                    full_name=f"{prefix} User",
+                    status=UserStatus.ACTIVE,
+                    mfa_enabled=True,
+                )
+
+            inv_mgr_u = _u("s-invmgr")
+            camp1_u = _u("s-camp1")
+            mgr_d1_u = _u("s-mgrd1")
+            mgr_d2_u = _u("s-mgrd2")
+            tech_d1_u = _u("s-techd1")
+            owner_d1_u = _u("s-ownerd1")
+
+        self._cleanup_tenants.append(tenant_a.id)
+        self._cleanup_users.extend(
+            [
+                inv_mgr_u.id,
+                camp1_u.id,
+                mgr_d1_u.id,
+                mgr_d2_u.id,
+                tech_d1_u.id,
+                owner_d1_u.id,
+            ]
+        )
+
+        with tenant_context(tenant_a.id):
+            seeded = seed_tenant_default_roles(tenant_a.id)
+            campus_1 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="Campus One", code="C1", is_default=True
+            )
+            campus_2 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="Campus Two", code="C2"
+            )
+            dept_1 = Department.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_1.id,
+                name="Chemistry",
+                code="CHM",
+            )
+            dept_2 = Department.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_1.id,
+                name="Biology",
+                code="BIO",
+            )
+            dept_3 = Department.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_2.id,
+                name="Materials",
+                code="MAT",
+            )
+
+            m_inv_mgr = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=inv_mgr_u,
+                scope_level=ScopeLevel.TENANT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=campus_1.id,
+                primary_department_id=dept_1.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_inv_mgr.id,
+                role_id=seeded.roles_by_slug["inventory_manager"].id,
+            )
+            m_camp1 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=camp1_u,
+                scope_level=ScopeLevel.CAMPUS,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=campus_1.id,
+                primary_department_id=dept_1.id,
+                scoped_campus_ids=[str(campus_1.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_camp1.id,
+                role_id=seeded.roles_by_slug["campus_admin"].id,
+            )
+            m_mgr_d1 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=mgr_d1_u,
+                scope_level=ScopeLevel.DEPARTMENT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=campus_1.id,
+                primary_department_id=dept_1.id,
+                scoped_department_ids=[str(dept_1.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_mgr_d1.id,
+                role_id=seeded.roles_by_slug["lab_manager"].id,
+            )
+            sup_perm = Permission.objects.get(code="labops.suppliers.manage")
+            MembershipPermission.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_mgr_d1.id,
+                permission=sup_perm,
+                effect=PermissionOverrideEffect.GRANT,
+            )
+            m_mgr_d2 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=mgr_d2_u,
+                scope_level=ScopeLevel.DEPARTMENT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=campus_1.id,
+                primary_department_id=dept_2.id,
+                scoped_department_ids=[str(dept_2.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_mgr_d2.id,
+                role_id=seeded.roles_by_slug["lab_manager"].id,
+            )
+            MembershipPermission.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_mgr_d2.id,
+                permission=sup_perm,
+                effect=PermissionOverrideEffect.GRANT,
+            )
+            m_tech_d1 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=tech_d1_u,
+                scope_level=ScopeLevel.DEPARTMENT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=campus_1.id,
+                primary_department_id=dept_1.id,
+                scoped_department_ids=[str(dept_1.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_tech_d1.id,
+                role_id=seeded.roles_by_slug["lab_technician"].id,
+            )
+            MembershipPermission.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_tech_d1.id,
+                permission=Permission.objects.get(code="labops.assets.view"),
+                effect=PermissionOverrideEffect.GRANT,
+            )
+            m_owner_d1 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=owner_d1_u,
+                scope_level=ScopeLevel.OWNED_ONLY,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=campus_1.id,
+                primary_department_id=dept_1.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_owner_d1.id,
+                role_id=seeded.roles_by_slug["read_only_user"].id,
+            )
+            MembershipPermission.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_owner_d1.id,
+                permission=Permission.objects.get(code="labops.inventory.transact"),
+                effect=PermissionOverrideEffect.GRANT,
+            )
+
+            lab_type = LaboratoryType.objects.create(
+                tenant_id=tenant_a.id, code="RESL", name="Research Lab"
+            )
+            asset_cat = AssetCategory.objects.create(
+                tenant_id=tenant_a.id, code="ANLY", name="Analyzers"
+            )
+            lab_d1 = Laboratory.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_1.id,
+                department_id=dept_1.id,
+                laboratory_type_id=lab_type.id,
+                name="Chem Lab",
+                code="CHML1",
+                incharge_membership_id=m_mgr_d1.id,
+            )
+            asset_owned_d1 = Asset.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_1.id,
+                department_id=dept_1.id,
+                laboratory_id=lab_d1.id,
+                category_id=asset_cat.id,
+                asset_code="CHM-A-01",
+                name="Owned Titration Rig",
+                operational_status=AssetOperationalStatus.ACTIVE,
+                qr_identifier=f"LABOPS-QR-SCOPE-{tag}",
+                created_by_membership_id=m_owner_d1.id,
+            )
+            proj_d1 = ResearchProject.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_1.id,
+                department_id=dept_1.id,
+                project_code="RP-D1-01",
+                title="Dept 1 Catalysis",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                status=ResearchProjectStatus.IN_PROGRESS,
+                principal_investigator_id=m_owner_d1.id,
+                created_by_membership_id=m_mgr_d1.id,
+            )
+            proj_d2 = ResearchProject.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_1.id,
+                department_id=dept_2.id,
+                project_code="RP-D2-01",
+                title="Dept 2 Bio",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                status=ResearchProjectStatus.IN_PROGRESS,
+                created_by_membership_id=m_mgr_d2.id,
+            )
+            proj_c2 = ResearchProject.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=campus_2.id,
+                department_id=dept_3.id,
+                project_code="RP-C2-01",
+                title="Campus 2 Materials",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                status=ResearchProjectStatus.IN_PROGRESS,
+                created_by_membership_id=m_inv_mgr.id,
+            )
+
+        c_inv_mgr = _auth_client_for_member(
+            user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+        )
+        c_camp1 = _auth_client_for_member(
+            user=camp1_u, tenant_id=tenant_a.id, membership=m_camp1
+        )
+        c_mgr_d1 = _auth_client_for_member(
+            user=mgr_d1_u, tenant_id=tenant_a.id, membership=m_mgr_d1
+        )
+        c_mgr_d2 = _auth_client_for_member(
+            user=mgr_d2_u, tenant_id=tenant_a.id, membership=m_mgr_d2
+        )
+        c_tech_d1 = _auth_client_for_member(
+            user=tech_d1_u, tenant_id=tenant_a.id, membership=m_tech_d1
+        )
+        c_owner_d1 = _auth_client_for_member(
+            user=owner_d1_u, tenant_id=tenant_a.id, membership=m_owner_d1
+        )
+
+        # Catalog & location creation
+        cat_id = c_inv_mgr.post(
+            "/api/v1/labops/inventory-categories/",
+            {"code": "SOLV", "name": "Solvents"},
+            format="json",
+        ).json()["id"]
+        cons_id = c_inv_mgr.post(
+            "/api/v1/labops/consumables/",
+            {
+                "category_id": cat_id,
+                "sku": "SOLV-MEOH",
+                "name": "Methanol",
+                "unit_of_measure": "LITRE",
+                "minimum_threshold": "5.000",
+            },
+            format="json",
+        ).json()["id"]
+        loc_d1_id = c_mgr_d1.post(
+            "/api/v1/labops/inventory-locations/",
+            {
+                "campus_id": str(campus_1.id),
+                "department_id": str(dept_1.id),
+                "code": "S-D1",
+                "name": "Dept 1 Store",
+            },
+            format="json",
+        ).json()["id"]
+        loc_d2_id = c_mgr_d2.post(
+            "/api/v1/labops/inventory-locations/",
+            {
+                "campus_id": str(campus_1.id),
+                "department_id": str(dept_2.id),
+                "code": "S-D2",
+                "name": "Dept 2 Store",
+            },
+            format="json",
+        ).json()["id"]
+        loc_c2_id = c_inv_mgr.post(
+            "/api/v1/labops/inventory-locations/",
+            {
+                "campus_id": str(campus_2.id),
+                "department_id": str(dept_3.id),
+                "code": "S-C2",
+                "name": "Campus 2 Store",
+            },
+            format="json",
+        ).json()["id"]
+
+        # Permissions split: technician blocked from catalog/locations, CAN request adj
+        assert (
+            c_tech_d1.post(
+                "/api/v1/labops/inventory-categories/",
+                {"code": "BLK", "name": "Blocked"},
+                format="json",
+            ).status_code
+            == 403
+        )
+        assert (
+            c_tech_d1.post(
+                "/api/v1/labops/consumables/",
+                {
+                    "category_id": cat_id,
+                    "sku": "BLK-1",
+                    "name": "Blocked",
+                    "minimum_threshold": "1.000",
+                },
+                format="json",
+            ).status_code
+            == 403
+        )
+        assert (
+            c_tech_d1.post(
+                "/api/v1/labops/inventory-locations/",
+                {
+                    "campus_id": str(campus_1.id),
+                    "department_id": str(dept_1.id),
+                    "code": "BLK-S",
+                    "name": "Blocked",
+                },
+                format="json",
+            ).status_code
+            == 403
+        )
+        # DEPARTMENT / CAMPUS .adjust still cannot mutate tenant-shared catalog
+        assert (
+            c_mgr_d1.post(
+                "/api/v1/labops/consumables/",
+                {
+                    "category_id": cat_id,
+                    "sku": "D1-BLK",
+                    "name": "Dept Blocked",
+                    "minimum_threshold": "1.000",
+                },
+                format="json",
+            ).status_code
+            == 403
+        )
+        assert (
+            c_camp1.patch(
+                f"/api/v1/labops/consumables/{cons_id}/",
+                {"name": "Campus Hack"},
+                format="json",
+            ).status_code
+            == 403
+        )
+        assert c_tech_d1.get("/api/v1/labops/suppliers/selector/").status_code == 200
+
+        # Seed stock across D1 (3), D2 (20), C2 (50) -> total 73 across tenant
+        for loc_id, qty in (
+            (loc_d1_id, "3.000"),
+            (loc_d2_id, "20.000"),
+            (loc_c2_id, "50.000"),
+        ):
+            assert (
+                c_inv_mgr.post(
+                    "/api/v1/labops/stock-transactions/",
+                    {
+                        "consumable_id": cons_id,
+                        "location_id": loc_id,
+                        "transaction_type": StockTransactionType.OPENING,
+                        "delta_quantity": qty,
+                    },
+                    format="json",
+                ).status_code
+                == 201
+            )
+
+        # Technician CAN submit stock adjustment request -> 201, decision -> 403
+        r_adj = c_tech_d1.post(
+            "/api/v1/labops/stock-adjustments/",
+            {
+                "consumable_id": cons_id,
+                "location_id": loc_d1_id,
+                "adjustment_quantity": "-1.000",
+                "reason_code": "SPILLAGE",
+                "justification": "Bench spill",
+            },
+            format="json",
+        )
+        assert r_adj.status_code == 201
+        assert (
+            c_tech_d1.post(
+                f"/api/v1/labops/stock-adjustments/{r_adj.json()['id']}/decide/",
+                {"decision": "APPROVED"},
+                format="json",
+            ).status_code
+            == 403
+        )
+
+        # Consumable scope isolation (TENANT vs CAMPUS vs DEPARTMENT vs OWNED_ONLY)
+        t_row = c_inv_mgr.get(f"/api/v1/labops/consumables/{cons_id}/").json()
+        assert t_row["current_quantity"] == "73.000"
+        assert t_row["is_low_stock"] is False
+
+        c1_row = c_camp1.get(f"/api/v1/labops/consumables/{cons_id}/").json()
+        assert c1_row["current_quantity"] == "23.000"
+        assert c1_row["scoped_quantity"] == "23.000"
+        assert c1_row["is_low_stock"] is False
+
+        d1_row = c_mgr_d1.get(f"/api/v1/labops/consumables/{cons_id}/").json()
+        assert d1_row["current_quantity"] == "3.000"
+        assert d1_row["scoped_quantity"] == "3.000"
+        assert d1_row["is_low_stock"] is True
+
+        own_row = c_owner_d1.get(f"/api/v1/labops/consumables/{cons_id}/").json()
+        assert own_row["current_quantity"] == "0.000"
+        assert own_row["is_low_stock"] is True
+
+        assert (
+            len(
+                c_mgr_d1.get("/api/v1/labops/consumables/?low_stock=true").json()[
+                    "results"
+                ]
+            )
+            == 1
+        )
+        assert (
+            len(
+                c_mgr_d1.get(
+                    f"/api/v1/labops/consumables/?location_id={loc_d2_id}"
+                ).json()["results"]
+            )
+            == 0
+        )
+
+        # ResearchProject scope on selector and ISSUE
+        assert [
+            p["id"]
+            for p in c_tech_d1.get(
+                "/api/v1/labops/inventory/linkable-projects/"
+            ).json()["results"]
+        ] == [str(proj_d1.id)]
+        assert (
+            c_tech_d1.get(
+                f"/api/v1/labops/inventory/linkable-projects/?department_id={dept_2.id}"
+            ).json()["results"]
+            == []
+        )
+        assert {
+            p["id"]
+            for p in c_camp1.get("/api/v1/labops/inventory/linkable-projects/").json()[
+                "results"
+            ]
+        } == {str(proj_d1.id), str(proj_d2.id)}
+        assert {
+            p["id"]
+            for p in c_inv_mgr.get(
+                "/api/v1/labops/inventory/linkable-projects/"
+            ).json()["results"]
+        } == {str(proj_d1.id), str(proj_d2.id), str(proj_c2.id)}
+        assert [
+            p["id"]
+            for p in c_owner_d1.get(
+                "/api/v1/labops/inventory/linkable-projects/"
+            ).json()["results"]
+        ] == [str(proj_d1.id)]
+        assert (
+            c_tech_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-1.000",
+                    "research_project_id": str(proj_d2.id),
+                },
+                format="json",
+            ).status_code
+            == 403
+        )
+
+        # PurchaseRecord scope parity + filters + concurrent invoice reuse serialization
+        sup_id = c_inv_mgr.post(
+            "/api/v1/labops/suppliers/",
+            {"name": "Sigma Chem"},
+            format="json",
+        ).json()["id"]
+        po_tenant_unrec = c_inv_mgr.post(
+            "/api/v1/labops/purchase-records/",
+            {
+                "supplier_id": sup_id,
+                "consumable_id": cons_id,
+                "purchase_date": "2026-12-03",
+                "quantity": "2.000",
+                "total_cost_paise": 5000,
+            },
+            format="json",
+        ).json()["id"]
+        po_d1_then_d2 = c_mgr_d1.post(
+            "/api/v1/labops/purchase-records/",
+            {
+                "supplier_id": sup_id,
+                "consumable_id": cons_id,
+                "purchase_date": "2026-12-03",
+                "quantity": "4.000",
+                "total_cost_paise": 9000,
+            },
+            format="json",
+        ).json()["id"]
+        # TENANT unreceived PO never leaks via primary_department_id
+        d1_list = [
+            p["id"]
+            for p in c_mgr_d1.get("/api/v1/labops/purchase-records/").json()["results"]
+        ]
+        assert po_tenant_unrec not in d1_list
+        assert po_d1_then_d2 in d1_list
+        assert (
+            c_mgr_d1.get(
+                f"/api/v1/labops/purchase-records/{po_tenant_unrec}/"
+            ).status_code
+            == 403
+        )
+        # Once received into dept_2 store, dept_1 loses list & detail visibility
+        assert (
+            c_inv_mgr.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d2_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "4.000",
+                    "purchase_record_id": po_d1_then_d2,
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+        assert po_d1_then_d2 not in [
+            p["id"]
+            for p in c_mgr_d1.get("/api/v1/labops/purchase-records/").json()["results"]
+        ]
+        assert (
+            c_mgr_d1.get(
+                f"/api/v1/labops/purchase-records/{po_d1_then_d2}/"
+            ).status_code
+            == 403
+        )
+        assert (
+            c_mgr_d2.get(
+                f"/api/v1/labops/purchase-records/{po_d1_then_d2}/"
+            ).status_code
+            == 200
+        )
+
+        # OWNED_ONLY asset purchase matches list and detail
+        po_asset_owned = c_inv_mgr.post(
+            "/api/v1/labops/purchase-records/",
+            {
+                "supplier_id": sup_id,
+                "asset_id": str(asset_owned_d1.id),
+                "purchase_date": "2026-12-03",
+                "quantity": "1.000",
+                "total_cost_paise": 75000,
+            },
+            format="json",
+        ).json()["id"]
+        assert [
+            p["id"]
+            for p in c_owner_d1.get("/api/v1/labops/purchase-records/").json()[
+                "results"
+            ]
+        ] == [po_asset_owned]
+        assert (
+            c_owner_d1.get(
+                f"/api/v1/labops/purchase-records/{po_asset_owned}/"
+            ).status_code
+            == 200
+        )
+        # Campus/department narrowing on list_purchase_records
+        assert {
+            p["id"]
+            for p in c_inv_mgr.get(
+                f"/api/v1/labops/purchase-records/?department_id={dept_1.id}"
+            ).json()["results"]
+        } == {po_asset_owned}
+        assert (
+            c_mgr_d1.get(
+                f"/api/v1/labops/purchase-records/?department_id={dept_2.id}"
+            ).json()["results"]
+            == []
+        )
+
+        # Concurrent invoice_file_id reuse serialized via FileRecord select_for_update()
+        s3_mock = MagicMock()
+        s3_mock.generate_presigned_url.return_value = "https://s3.test.local/signed-po"
+        s3_mock.head_object.return_value = {"ContentLength": 24}
+        s3_mock.get_object.side_effect = lambda **_kwargs: {
+            "Body": io.BytesIO(b"%PDF-1.7 Race Invoice")
+        }
+        with (
+            override_settings(MALWARE_SCAN_ENABLED=False),
+            patch(
+                "apps.documents.services.get_object_storage_config",
+                return_value=_s3_test_cfg(),
+            ),
+            patch("apps.documents.services.create_s3_client", return_value=s3_mock),
+        ):
+            r_up = c_inv_mgr.post(
+                "/api/v1/labops/purchase-records/invoices/upload-url/",
+                {
+                    "original_filename": "race-inv.pdf",
+                    "mime_type": "application/pdf",
+                    "size_bytes": 24,
+                },
+                format="json",
+            )
+            assert r_up.status_code == 201
+            race_file_id = r_up.json()["file_record_id"]
+            assert (
+                c_inv_mgr.post(
+                    f"/api/v1/documents/{race_file_id}/confirm/", {}, format="json"
+                ).status_code
+                == 200
+            )
+
+        barrier = Barrier(2)
+
+        def _race_create(idx: int) -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            barrier.wait()
+            try:
+                resp = cli.post(
+                    "/api/v1/labops/purchase-records/",
+                    {
+                        "supplier_id": sup_id,
+                        "consumable_id": cons_id,
+                        "invoice_reference": f"RACE-{idx}",
+                        "purchase_date": "2026-12-03",
+                        "quantity": "1.000",
+                        "total_cost_paise": 1000,
+                        "invoice_file_id": race_file_id,
+                    },
+                    format="json",
+                )
+                return resp.status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futs = [pool.submit(_race_create, i) for i in range(2)]
+            race_statuses = sorted(fut.result() for fut in futs)
+        assert race_statuses == [201, 409]

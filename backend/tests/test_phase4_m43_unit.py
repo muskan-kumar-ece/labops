@@ -3894,6 +3894,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
                 "apps.labops.services.documents.MaintenanceAttachment.objects"
             ) as m_matt,
             patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
+            patch("apps.labops.services.documents.PurchaseRecord.objects") as m_po,
         ):
             m_adoc.for_tenant.return_value.filter.return_value.values_list.return_value = (  # noqa: E501
                 []
@@ -3904,6 +3905,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
             m_cal.for_tenant.return_value.filter.return_value.values_list.return_value = (  # noqa: E501
                 []
             )
+            m_po.for_tenant.return_value.filter.return_value = []
             authorize_labops_document_access(
                 DocumentAuthorizationContext(
                     tenant_id=tid,
