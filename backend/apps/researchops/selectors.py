@@ -197,3 +197,30 @@ def list_linkable_research_projects(
         "status",
     ).order_by("project_code", "id")
     return tuple(_to_summary(row) for row in rows)
+
+
+def get_research_project_summaries_by_ids(
+    *,
+    tenant_id: uuid.UUID | str,
+    project_ids: Collection[uuid.UUID],
+) -> dict[uuid.UUID, ResearchProjectSummary]:
+    """Return read-only summaries indexed by ID scoped strictly inside tenant."""
+    ids = list({pid for pid in project_ids if pid is not None})
+    if not ids:
+        return {}
+    validated_tenant = _require_matching_tenant(tenant_id)
+    rows = (
+        ResearchProject.objects.for_tenant(validated_tenant)
+        .filter(id__in=ids)
+        .only(
+            "id",
+            "tenant_id",
+            "campus_id",
+            "department_id",
+            "project_code",
+            "title",
+            "project_type",
+            "status",
+        )
+    )
+    return {row.id: _to_summary(row) for row in rows}

@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 
 from apps.audit.services import AuditService
 from apps.core.exceptions import (
@@ -38,6 +39,7 @@ from apps.labops.models import (
     Asset,
     AssetDocument,
     CalibrationRecord,
+    ImportJob,
     InventoryLocation,
     Laboratory,
     MaintenanceAssignment,
@@ -49,6 +51,7 @@ from apps.labops.models import (
 )
 from apps.labops.selectors import (
     get_asset_for_scope,
+    import_job_allowed_in_scope,
     resolve_unreceived_purchase_recorder_ids,
 )
 from apps.organizations.models import ScopeLevel
@@ -97,6 +100,16 @@ class PurchaseInvoiceDownloadResult:
 PURCHASE_INVOICE_ALLOWED_EXTENSIONS: frozenset[str] = frozenset(
     {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
 )
+
+ASSET_IMPORT_ALLOWED_EXTENSIONS: frozenset[str] = frozenset({".csv", ".xlsx"})
+
+
+@dataclass(frozen=True, slots=True)
+class ImportErrorReportDownloadResult:
+    """Scoped ImportJob metadata paired with short-lived error CSV download URL."""
+
+    job: ImportJob
+    download: PresignedDownloadResult
 
 
 def purchase_allowed_in_scope(
@@ -198,12 +211,16 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
                     "purchase_records",
                     "purchase_invoice",
                     "purchase_invoices",
+                    "asset_import",
+                    "asset_imports",
+                    "import_job",
+                    "import_jobs",
                 }
                 and scope.scope_level == ScopeLevel.OWNED_ONLY
             ):
                 raise PermissionDeniedDomainError(
-                    "Uploading purchase invoices requires department, campus, or "
-                    "tenant scope."
+                    "Uploading purchase invoices or bulk imports requires department, "
+                    "campus, or tenant scope."
                 )
             return
         if rtype in {
@@ -283,6 +300,28 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
             if not scope.allows_object(lab, owner_attrs=("incharge_membership_id",)):
                 raise PermissionDeniedDomainError(
                     "Uploading documents for this laboratory lies outside your scope."
+                )
+            return
+        if rtype in {"asset_import", "asset_imports", "import_job", "import_jobs"}:
+            if scope.scope_level == ScopeLevel.OWNED_ONLY:
+                raise PermissionDeniedDomainError(
+                    "Uploading bulk import files requires department, campus, "
+                    "or tenant scope."
+                )
+            job = (
+                ImportJob.objects.for_tenant(auth_ctx.tenant_id)
+                .filter(id=auth_ctx.resource_id)
+                .first()
+            )
+            if job is None:
+                raise ResourceNotFoundDomainError(
+                    "Referenced import job was not found."
+                )
+            if not import_job_allowed_in_scope(
+                tenant_id=auth_ctx.tenant_id, job=job, scope=scope
+            ):
+                raise PermissionDeniedDomainError(
+                    "Uploading files for this bulk import job lies outside your scope."
                 )
             return
         return
@@ -391,6 +430,22 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
             ):
                 raise PermissionDeniedDomainError(
                     "Access to this purchase invoice lies outside your "
+                    "institutional scope."
+                )
+        return
+
+    import_links = list(
+        ImportJob.objects.for_tenant(auth_ctx.tenant_id).filter(
+            Q(source_file_id=record.id) | Q(error_report_file_id=record.id)
+        )
+    )
+    if import_links:
+        for job in import_links:
+            if not import_job_allowed_in_scope(
+                tenant_id=auth_ctx.tenant_id, job=job, scope=scope
+            ):
+                raise PermissionDeniedDomainError(
+                    "Access to this bulk import file lies outside your "
                     "institutional scope."
                 )
         return
@@ -665,6 +720,7 @@ def validate_labops_file_for_linking(
     actor_membership_id: uuid.UUID | None,
     exclude_ticket_id: uuid.UUID | None = None,
     exclude_purchase_id: uuid.UUID | None = None,
+    exclude_import_job_id: uuid.UUID | None = None,
     allowed_extensions: frozenset[str] | None = None,
     lock_file_record: bool = False,
 ) -> FileRecord:
@@ -740,6 +796,16 @@ def validate_labops_file_for_linking(
     if purch_qs.exists():
         raise DuplicateResourceError(
             "File record is already linked to another purchase record."
+        )
+
+    imp_qs = ImportJob.objects.for_tenant(tenant_id).filter(
+        Q(source_file_id=file_record.id) | Q(error_report_file_id=file_record.id)
+    )
+    if exclude_import_job_id is not None:
+        imp_qs = imp_qs.exclude(id=exclude_import_job_id)
+    if imp_qs.exists():
+        raise DuplicateResourceError(
+            "File record is already linked to another bulk import job."
         )
 
     if (
@@ -1221,3 +1287,76 @@ def create_purchase_invoice_download_url(
         required_module=DocumentModule.LABOPS,
     )
     return PurchaseInvoiceDownloadResult(purchase=purchase, download=dl)
+
+
+def create_asset_import_upload_url(
+    *,
+    tenant_id: uuid.UUID,
+    original_filename: str,
+    mime_type: str,
+    size_bytes: int,
+    uploaded_by_membership_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    actor_user_id: uuid.UUID | None = None,
+    ip_address: str | None = None,
+    user_agent: str = "",
+) -> PresignedUploadResult:
+    """Issue private S3 presigned upload URL for bulk asset CSV/XLSX files."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    _, ext = posixpath.splitext((original_filename or "").strip().lower())
+    if ext not in ASSET_IMPORT_ALLOWED_EXTENSIONS:
+        raise UnsupportedFileTypeError(
+            "Bulk asset imports support only CSV (.csv) and Excel (.xlsx) files."
+        )
+
+    return create_presigned_upload(
+        tenant_id=validated_tenant,
+        module=DocumentModule.LABOPS,
+        resource_type="asset_imports",
+        original_filename=original_filename,
+        mime_type=mime_type,
+        size_bytes=size_bytes,
+        uploaded_by_membership_id=uploaded_by_membership_id,
+        resource_id=None,
+        caller_scope=scope,
+        actor_user_id=actor_user_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+    )
+
+
+def create_asset_import_error_download_url(
+    *,
+    tenant_id: uuid.UUID,
+    job_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: frozenset[str] | set[str],
+    expires_in: int = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
+) -> ImportErrorReportDownloadResult:
+    """Issue short-lived download URL for an ImportJob's sanitized error CSV."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    job = cast(
+        ImportJob | None,
+        ImportJob.objects.for_tenant(validated_tenant).filter(id=job_id).first(),
+    )
+    if job is None:
+        raise ResourceNotFoundDomainError("Import job was not found.")
+    if not import_job_allowed_in_scope(
+        tenant_id=validated_tenant, job=job, scope=scope
+    ):
+        raise PermissionDeniedDomainError(
+            "Access to this import error report lies outside your institutional scope."
+        )
+    if job.error_report_file_id is None:
+        raise ResourceNotFoundDomainError(
+            "This import job does not have an error report CSV."
+        )
+    dl = create_download_url(
+        tenant_id=validated_tenant,
+        file_record_id=job.error_report_file_id,
+        caller_permissions=caller_permissions,
+        expires_in=expires_in,
+        skip_permission_check=True,
+        required_module=DocumentModule.LABOPS,
+    )
+    return ImportErrorReportDownloadResult(job=job, download=dl)

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Cpu, Edit3, Plus } from "lucide-react";
+import { ArrowLeft, CalendarDays, Cpu, Edit3, Plus } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
@@ -136,6 +136,18 @@ export default function LaboratoryDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {lab &&
+          lab.status === "ACTIVE" &&
+          lab.is_bookable &&
+          can("labops.bookings.request") ? (
+            <Link
+              href={`/labops/bookings?new=1&resource_type=LABORATORY&laboratory_id=${lab.id}`}
+              className="inline-flex h-10 items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3.5 text-[13px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+            >
+              <CalendarDays className="size-4" aria-hidden="true" />
+              <span>Book Laboratory</span>
+            </Link>
+          ) : null}
           {canManageLab && lab ? (
             <Button type="button" variant="outline" onClick={() => setEditOpen(true)}>
               <Edit3 className="size-4" aria-hidden="true" />

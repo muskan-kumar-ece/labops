@@ -95,7 +95,7 @@ def flag_impacted_bookings_and_notify(
             ends_at__gt=now,
             status__in=target_statuses,
         )
-        .order_by("starts_at")
+        .order_by("id")
     )
     if skip_already_flagged:
         affected = [b for b in affected if not b.impact_flagged]

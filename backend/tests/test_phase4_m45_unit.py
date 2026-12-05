@@ -1894,6 +1894,7 @@ def test_purchase_scope_parity_filters_and_invoice_locking() -> None:
         patch("apps.labops.services.documents.AssetDocument.objects") as m_ad,
         patch("apps.labops.services.documents.MaintenanceAttachment.objects") as m_ma,
         patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
+        patch("apps.labops.services.documents.ImportJob.objects") as m_imp,
     ):
         m_sup.for_tenant.return_value.filter.return_value.first.return_value = sup
         m_con.for_tenant.return_value.filter.return_value.first.return_value = cons
@@ -1909,6 +1910,10 @@ def test_purchase_scope_parity_filters_and_invoice_locking() -> None:
         m_cal.for_tenant.return_value.filter.return_value.exists.return_value = False
         m_po.for_tenant.return_value.filter.return_value.exists.return_value = False
         m_po.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
+            False
+        )
+        m_imp.for_tenant.return_value.filter.return_value.exists.return_value = False
+        m_imp.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
             False
         )
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
@@ -23,6 +23,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.accounts.models import UserStatus
+from apps.audit.models import AuditLog
 from apps.core.exceptions import (
     PermissionDeniedDomainError,
     ResourceNotFoundDomainError,
@@ -33,7 +34,10 @@ from apps.labops.concurrency import require_matching_tenant
 from apps.labops.enums import (
     AssetBookingMode,
     AssetOperationalStatus,
+    BookingResourceType,
+    BookingStatus,
     CalibrationResult,
+    ImportJobStatus,
     LaboratoryStatus,
     MaintenancePriority,
     MaintenanceTicketStatus,
@@ -47,9 +51,12 @@ from apps.labops.models import (
     AssetDocument,
     AssetStatusHistory,
     AssetTransfer,
+    Booking,
+    BookingApproval,
     CalibrationProvider,
     CalibrationRecord,
     Consumable,
+    ImportJob,
     InventoryBalance,
     InventoryCategory,
     InventoryLocation,
@@ -80,6 +87,10 @@ from apps.permissions.models import (
     RolePermission,
 )
 from apps.researchops.models import ResearchProject
+from apps.researchops.selectors import (
+    ResearchProjectSummary,
+    get_research_project_summaries_by_ids,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -2277,3 +2288,404 @@ def build_purchase_record_context(
         "linked_transactions": linked_transactions,
         "locations": locations,
     }
+
+
+# ---------------------------------------------------------------------------
+# M4.6 Bookings & Bulk Imports Selectors
+# ---------------------------------------------------------------------------
+
+
+def _scoped_laboratories_for_scope(
+    *, tenant_id: uuid.UUID, scope: ScopeResolver | None
+) -> QuerySet[Laboratory, Laboratory]:
+    qs = cast(
+        QuerySet[Laboratory, Laboratory], Laboratory.objects.for_tenant(tenant_id)
+    )
+    if scope is not None:
+        qs = cast(QuerySet[Laboratory, Laboratory], scope.filter_queryset(qs))
+    return qs
+
+
+def _scoped_bookings_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+) -> QuerySet[Booking, Booking]:
+    qs = cast(QuerySet[Booking, Booking], Booking.objects.for_tenant(tenant_id))
+    if scope is None or scope.scope_level == ScopeLevel.TENANT:
+        return qs
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        return qs.filter(requested_by_membership_id=scope.membership.id)
+    scoped_lab_ids = _scoped_laboratories_for_scope(
+        tenant_id=tenant_id, scope=scope
+    ).values_list("id", flat=True)
+    scoped_asset_ids = _scoped_assets_queryset(
+        tenant_id=tenant_id, scope=scope
+    ).values_list("id", flat=True)
+    return qs.filter(
+        Q(
+            resource_type=BookingResourceType.LABORATORY,
+            laboratory_id__in=scoped_lab_ids,
+        )
+        | Q(
+            resource_type=BookingResourceType.ASSET,
+            asset_id__in=scoped_asset_ids,
+        )
+    )
+
+
+def booking_allowed_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    booking: Booking,
+    scope: ScopeResolver | None,
+) -> bool:
+    """Return True when booking falls cleanly inside caller institutional scope."""
+    validated = require_matching_tenant(tenant_id)
+    if scope is None or scope.scope_level == ScopeLevel.TENANT:
+        return True
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        return bool(booking.requested_by_membership_id == scope.membership.id)
+    return (
+        _scoped_bookings_queryset(tenant_id=validated, scope=scope)
+        .filter(id=booking.id)
+        .exists()
+    )
+
+
+def list_bookings(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None = None,
+    resource_type: str | None = None,
+    status: str | None = None,
+    laboratory_id: uuid.UUID | None = None,
+    asset_id: uuid.UUID | None = None,
+    research_project_id: uuid.UUID | None = None,
+    requested_by_membership_id: uuid.UUID | None = None,
+    starts_after: datetime | None = None,
+    ends_before: datetime | None = None,
+    impact_flagged: bool | None = None,
+    search: str = "",
+) -> QuerySet[Booking, Booking]:
+    """Return tenant- & scope-isolated bookings ordered cleanly for schedules."""
+    validated = require_matching_tenant(tenant_id)
+    qs = _scoped_bookings_queryset(tenant_id=validated, scope=scope)
+
+    if resource_type:
+        r_clean = resource_type.strip().upper()
+        if r_clean not in BookingResourceType.values:
+            raise ValidationDomainError(
+                f"Invalid booking resource_type filter '{resource_type}'."
+            )
+        qs = qs.filter(resource_type=r_clean)
+
+    if status:
+        s_clean = status.strip().upper()
+        if s_clean not in BookingStatus.values:
+            raise ValidationDomainError(f"Invalid booking status filter '{status}'.")
+        qs = qs.filter(status=s_clean)
+
+    if laboratory_id is not None:
+        if (
+            resource_type
+            and resource_type.strip().upper() == BookingResourceType.LABORATORY
+        ):
+            qs = qs.filter(laboratory_id=laboratory_id)
+        else:
+            lab_asset_ids = (
+                Asset.objects.for_tenant(validated)
+                .filter(laboratory_id=laboratory_id)
+                .values_list("id", flat=True)
+            )
+            qs = qs.filter(
+                Q(laboratory_id=laboratory_id) | Q(asset_id__in=lab_asset_ids)
+            )
+
+    if asset_id is not None:
+        qs = qs.filter(asset_id=asset_id)
+
+    if research_project_id is not None:
+        qs = qs.filter(research_project_id=research_project_id)
+
+    if requested_by_membership_id is not None:
+        qs = qs.filter(requested_by_membership_id=requested_by_membership_id)
+
+    if starts_after is not None:
+        qs = qs.filter(ends_at__gt=starts_after)
+
+    if ends_before is not None:
+        qs = qs.filter(starts_at__lt=ends_before)
+
+    if impact_flagged is not None:
+        qs = qs.filter(impact_flagged=impact_flagged)
+
+    clean_search = search.strip()
+    if clean_search:
+        lab_ids = (
+            Laboratory.objects.for_tenant(validated)
+            .filter(Q(code__icontains=clean_search) | Q(name__icontains=clean_search))
+            .values_list("id", flat=True)
+        )
+        asset_ids = (
+            Asset.objects.for_tenant(validated)
+            .filter(
+                Q(asset_code__icontains=clean_search) | Q(name__icontains=clean_search)
+            )
+            .values_list("id", flat=True)
+        )
+        qs = qs.filter(
+            Q(purpose__icontains=clean_search)
+            | Q(laboratory_id__in=lab_ids)
+            | Q(asset_id__in=asset_ids)
+        )
+
+    return qs.order_by("-starts_at", "-created_at", "-id")
+
+
+def get_booking_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    booking_id: uuid.UUID,
+    scope: ScopeResolver | None,
+) -> Booking:
+    """Fetch single Booking enforcing tenant existence and institutional scope."""
+    validated = require_matching_tenant(tenant_id)
+    booking = cast(
+        Booking | None,
+        Booking.objects.for_tenant(validated).filter(id=booking_id).first(),
+    )
+    if booking is None:
+        raise ResourceNotFoundDomainError("Booking was not found.")
+    if not booking_allowed_in_scope(tenant_id=validated, booking=booking, scope=scope):
+        raise PermissionDeniedDomainError(
+            "Requested booking lies outside your institutional scope."
+        )
+    return booking
+
+
+def build_booking_context(
+    *,
+    tenant_id: uuid.UUID,
+    bookings: list[Booking],
+) -> dict[str, Any]:
+    """Hydrate related labs, assets, approvers, timeline events, & linked projects."""
+    validated = require_matching_tenant(tenant_id)
+    if not bookings:
+        return {
+            "laboratories": {},
+            "assets": {},
+            "memberships": {},
+            "approvals": {},
+            "audit_events": {},
+            "research_projects": {},
+        }
+
+    booking_ids = [b.id for b in bookings]
+    asset_ids = {b.asset_id for b in bookings if b.asset_id is not None}
+    assets: dict[uuid.UUID, Asset] = {}
+    if asset_ids:
+        assets = {
+            a.id: a
+            for a in Asset.objects.for_tenant(validated).filter(id__in=asset_ids)
+        }
+
+    lab_ids = {b.laboratory_id for b in bookings if b.laboratory_id is not None}
+    for asset in assets.values():
+        lab_ids.add(asset.laboratory_id)
+    laboratories: dict[uuid.UUID, Laboratory] = {}
+    if lab_ids:
+        laboratories = {
+            lab.id: lab
+            for lab in Laboratory.objects.for_tenant(validated).filter(id__in=lab_ids)
+        }
+
+    approvals_by_booking: dict[uuid.UUID, list[BookingApproval]] = {
+        bid: [] for bid in booking_ids
+    }
+    membership_ids: set[uuid.UUID] = {
+        b.requested_by_membership_id for b in bookings if b.requested_by_membership_id
+    }
+    for appr in (
+        BookingApproval.objects.for_tenant(validated)
+        .filter(booking_id__in=booking_ids)
+        .order_by("decided_at", "id")
+    ):
+        approvals_by_booking.setdefault(appr.booking_id, []).append(appr)
+        membership_ids.add(appr.decided_by_membership_id)
+
+    audit_events_by_booking: dict[uuid.UUID, list[AuditLog]] = {
+        bid: [] for bid in booking_ids
+    }
+    for evt in (
+        AuditLog.objects.for_tenant(validated)
+        .filter(resource_type="booking", resource_id__in=booking_ids)
+        .order_by("created_at", "id")
+    ):
+        if evt.resource_id is not None:
+            audit_events_by_booking.setdefault(evt.resource_id, []).append(evt)
+        if evt.actor_membership_id is not None:
+            membership_ids.add(evt.actor_membership_id)
+
+    memberships: dict[uuid.UUID, Membership] = {}
+    if membership_ids:
+        memberships = {
+            m.id: m
+            for m in Membership.objects.for_tenant(validated)
+            .select_related("user")
+            .filter(id__in=membership_ids)
+        }
+
+    project_ids = {b.research_project_id for b in bookings if b.research_project_id}
+    research_projects: dict[uuid.UUID, ResearchProjectSummary] = (
+        get_research_project_summaries_by_ids(
+            tenant_id=validated,
+            project_ids=project_ids,
+        )
+    )
+
+    return {
+        "laboratories": laboratories,
+        "assets": assets,
+        "memberships": memberships,
+        "approvals": approvals_by_booking,
+        "audit_events": audit_events_by_booking,
+        "research_projects": research_projects,
+    }
+
+
+def _extract_import_scope_targets(
+    job: ImportJob,
+) -> list[tuple[uuid.UUID | None, uuid.UUID | None]]:
+    summary = job.error_summary if isinstance(job.error_summary, dict) else {}
+    raw_targets = summary.get("scope_targets")
+    if not isinstance(raw_targets, list):
+        return []
+    targets: list[tuple[uuid.UUID | None, uuid.UUID | None]] = []
+    for entry in raw_targets:
+        if not isinstance(entry, dict):
+            continue
+        raw_campus = entry.get("campus_id")
+        raw_dept = entry.get("department_id")
+        try:
+            c_id = uuid.UUID(str(raw_campus)) if raw_campus else None
+            d_id = uuid.UUID(str(raw_dept)) if raw_dept else None
+        except ValueError:
+            continue
+        targets.append((c_id, d_id))
+    return targets
+
+
+def import_job_allowed_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    job: ImportJob,
+    scope: ScopeResolver | None,
+) -> bool:
+    """Enforce tenant, owner, and target-unit scope isolation on ImportJob."""
+    validated = require_matching_tenant(tenant_id)
+    if scope is None or scope.scope_level == ScopeLevel.TENANT:
+        return True
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        return bool(job.initiated_by_membership_id == scope.membership.id)
+
+    targets = _extract_import_scope_targets(job)
+    if targets:
+        return all(
+            c_id is not None
+            and scope.allows_location(campus_id=c_id, department_id=d_id)
+            for c_id, d_id in targets
+        )
+
+    if job.initiated_by_membership_id == scope.membership.id:
+        return True
+
+    allowed_mids = resolve_unreceived_purchase_recorder_ids(
+        tenant_id=validated, scope=scope
+    )
+    return job.initiated_by_membership_id in allowed_mids
+
+
+def list_import_jobs(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None = None,
+    import_type: str | None = None,
+    status: str | None = None,
+) -> list[ImportJob]:
+    """List ImportJobs isolated cleanly by tenant and caller institutional scope."""
+    validated = require_matching_tenant(tenant_id)
+    qs = cast(QuerySet[ImportJob, ImportJob], ImportJob.objects.for_tenant(validated))
+    if import_type:
+        qs = qs.filter(import_type=import_type.strip().upper())
+    if status:
+        s_clean = status.strip().upper()
+        if s_clean not in ImportJobStatus.values:
+            raise ValidationDomainError(f"Invalid import job status '{status}'.")
+        qs = qs.filter(status=s_clean)
+    rows = list(qs.order_by("-created_at", "-id"))
+    if scope is None or scope.scope_level == ScopeLevel.TENANT:
+        return rows
+    return [
+        job
+        for job in rows
+        if import_job_allowed_in_scope(tenant_id=validated, job=job, scope=scope)
+    ]
+
+
+def get_import_job_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    job_id: uuid.UUID,
+    scope: ScopeResolver | None,
+) -> ImportJob:
+    """Fetch single ImportJob enforcing tenant existence and institutional scope."""
+    validated = require_matching_tenant(tenant_id)
+    job = cast(
+        ImportJob | None,
+        ImportJob.objects.for_tenant(validated).filter(id=job_id).first(),
+    )
+    if job is None:
+        raise ResourceNotFoundDomainError("Import job was not found.")
+    if not import_job_allowed_in_scope(tenant_id=validated, job=job, scope=scope):
+        raise PermissionDeniedDomainError(
+            "Requested import job lies outside your institutional scope."
+        )
+    return job
+
+
+def build_import_job_context(
+    *,
+    tenant_id: uuid.UUID,
+    jobs: list[ImportJob],
+) -> dict[str, Any]:
+    """Hydrate source/error FileRecords and initiating Memberships without N+1."""
+    validated = require_matching_tenant(tenant_id)
+    if not jobs:
+        return {"files": {}, "memberships": {}}
+
+    file_ids: set[uuid.UUID] = set()
+    membership_ids: set[uuid.UUID] = set()
+    for job in jobs:
+        file_ids.add(job.source_file_id)
+        if job.error_report_file_id is not None:
+            file_ids.add(job.error_report_file_id)
+        membership_ids.add(job.initiated_by_membership_id)
+
+    files: dict[uuid.UUID, FileRecord] = {}
+    if file_ids:
+        files = {
+            f.id: f
+            for f in FileRecord.objects.for_tenant(validated).filter(id__in=file_ids)
+        }
+
+    memberships: dict[uuid.UUID, Membership] = {}
+    if membership_ids:
+        memberships = {
+            m.id: m
+            for m in Membership.objects.for_tenant(validated)
+            .select_related("user")
+            .filter(id__in=membership_ids)
+        }
+
+    return {"files": files, "memberships": memberships}

@@ -47,6 +47,7 @@ _EVENT_CATEGORY_MAP: tuple[tuple[str, str], ...] = (
     ("labops.calibration.", NotificationCategory.CALIBRATION),
     ("labops.inventory.", NotificationCategory.INVENTORY),
     ("labops.booking.", NotificationCategory.BOOKINGS),
+    ("labops.import.", NotificationCategory.ORGANIZATION),
     ("labops.asset.", NotificationCategory.ORGANIZATION),
     ("labops.laboratory.", NotificationCategory.ORGANIZATION),
     ("researchops.milestone.", NotificationCategory.RESEARCH_MILESTONES),
@@ -488,6 +489,78 @@ def _format_event_copy(event: OutboxEvent) -> tuple[str, str, str, str]:
                 if reason
                 else f"An upcoming reservation on {label} was flagged for review."
             ),
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "labops.booking.requested":
+        code = str(data.get("resource_code", "")).strip()
+        name = str(data.get("resource_name", "")).strip()
+        label = name or code or "resource"
+        starts_at = str(data.get("starts_at", "")).strip()
+        ends_at = str(data.get("ends_at", "")).strip()
+        window_text = f" ({starts_at} to {ends_at})" if starts_at and ends_at else ""
+        action_url = str(data.get("action_url", "") or "/labops/bookings").strip()
+        return (
+            f"Booking Approval Requested: {label}",
+            f"A reservation request for {label}{window_text} is awaiting approval.",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "labops.booking.approved":
+        label = str(
+            data.get("resource_name", "") or data.get("resource_code", "") or "resource"
+        ).strip()
+        starts_at = str(data.get("starts_at", "")).strip()
+        ends_at = str(data.get("ends_at", "")).strip()
+        window_text = f" ({starts_at} to {ends_at})" if starts_at and ends_at else ""
+        action_url = str(data.get("action_url", "") or "/labops/bookings").strip()
+        return (
+            f"Booking Approved: {label}",
+            f"Your reservation request for {label}{window_text} has been approved.",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "labops.booking.rejected":
+        label = str(
+            data.get("resource_name", "") or data.get("resource_code", "") or "resource"
+        ).strip()
+        remarks = str(data.get("remarks", "")).strip()
+        action_url = str(data.get("action_url", "") or "/labops/bookings").strip()
+        return (
+            f"Booking Rejected: {label}",
+            (
+                f"Your reservation request for {label} was rejected ({remarks})."
+                if remarks
+                else f"Your reservation request for {label} was rejected."
+            ),
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "labops.booking.cancelled":
+        label = str(
+            data.get("resource_name", "") or data.get("resource_code", "") or "resource"
+        ).strip()
+        remarks = str(data.get("remarks", "")).strip()
+        action_url = str(data.get("action_url", "") or "/labops/bookings").strip()
+        return (
+            f"Booking Cancelled: {label}",
+            (
+                f"A reservation for {label} was cancelled ({remarks})."
+                if remarks
+                else f"A reservation for {label} was cancelled."
+            ),
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "labops.import.completed":
+        imp_type = str(data.get("import_type", "") or "ASSETS").strip().upper()
+        imported = int(data.get("imported_rows", 0) or 0)
+        failed = int(data.get("failed_rows", 0) or 0)
+        action_url = str(data.get("action_url", "") or "/labops/assets/import").strip()
+        suffix = f" ({failed} row(s) skipped)" if failed else ""
+        return (
+            f"Bulk {imp_type.title()} Import Completed",
+            f"Successfully imported {imported} {imp_type.lower()} record(s){suffix}.",
             action_url,
             str(event.idempotency_key),
         )

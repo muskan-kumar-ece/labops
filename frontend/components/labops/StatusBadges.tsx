@@ -4,8 +4,10 @@ import { Badge } from "@/components/ui/badge";
 import {
   AssetCondition,
   AssetOperationalStatus,
+  BookingStatus,
   CalibrationDueStatus,
   CalibrationResult,
+  ImportJobStatus,
   LaboratoryStatus,
   MaintenancePriority,
   MaintenanceTicketStatus,
@@ -219,6 +221,37 @@ export function StockAdjustmentStatusBadge({
     PENDING: { label: "Pending Approval", variant: "warning" },
     APPROVED: { label: "Approved", variant: "success" },
     REJECTED: { label: "Rejected", variant: "destructive" },
+  };
+  const cfg = map[status] ?? { label: status, variant: "neutral" as const };
+  return <Badge variant={cfg.variant}>{cfg.label}</Badge>;
+}
+
+export function BookingStatusBadge({ status }: { status: BookingStatus }) {
+  const map: Record<
+    BookingStatus,
+    { label: string; variant: React.ComponentProps<typeof Badge>["variant"] }
+  > = {
+    PENDING: { label: "Pending Approval", variant: "warning" },
+    APPROVED: { label: "Approved", variant: "success" },
+    CHECKED_IN: { label: "Checked In", variant: "info" },
+    COMPLETED: { label: "Completed", variant: "labops" },
+    REJECTED: { label: "Rejected", variant: "destructive" },
+    CANCELLED: { label: "Cancelled", variant: "neutral" },
+  };
+  const cfg = map[status] ?? { label: status, variant: "neutral" as const };
+  return <Badge variant={cfg.variant}>{cfg.label}</Badge>;
+}
+
+export function ImportJobStatusBadge({ status }: { status: ImportJobStatus }) {
+  const map: Record<
+    ImportJobStatus,
+    { label: string; variant: React.ComponentProps<typeof Badge>["variant"] }
+  > = {
+    VALIDATING: { label: "Validating", variant: "info" },
+    PREVIEW_READY: { label: "Preview Ready", variant: "warning" },
+    IMPORTING: { label: "Importing", variant: "info" },
+    COMPLETED: { label: "Completed", variant: "success" },
+    FAILED: { label: "Failed", variant: "destructive" },
   };
   const cfg = map[status] ?? { label: status, variant: "neutral" as const };
   return <Badge variant={cfg.variant}>{cfg.label}</Badge>;

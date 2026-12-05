@@ -276,6 +276,7 @@ CELERY_TASK_ROUTES = {
     "subscriptions.*": {"queue": "scheduled"},
     "billing.*": {"queue": "scheduled"},
     "labops.run_daily_calibration_alert_sweep": {"queue": "scheduled"},
+    "labops.*": {"queue": "imports_exports"},
 }
 CELERY_BEAT_SCHEDULE = {
     "outbox-fallback-sweep": {
@@ -426,6 +427,12 @@ SPECTACULAR_SETTINGS = {
             "apps.labops.enums.MaintenanceTicketStatus.choices"
         ),
         "CalibrationResultEnum": "apps.labops.enums.CalibrationResult.choices",
+        "BookingResourceTypeEnum": "apps.labops.enums.BookingResourceType.choices",
+        "BookingStatusEnum": "apps.labops.enums.BookingStatus.choices",
+        "BookingApprovalDecisionEnum": (
+            "apps.labops.enums.BookingApprovalDecision.choices"
+        ),
+        "ImportJobStatusEnum": "apps.labops.enums.ImportJobStatus.choices",
     },
 }
 
