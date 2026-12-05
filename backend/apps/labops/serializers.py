@@ -10,16 +10,6 @@ import segno
 from rest_framework import serializers
 
 from apps.core.exceptions import ValidationDomainError
-from apps.labops.enums import StockAdjustmentStatus, StockTransactionType
-from apps.labops.models import (
-    Consumable,
-    InventoryBalance,
-    InventoryCategory,
-    InventoryLocation,
-    PurchaseRecord,
-    StockAdjustment,
-    StockTransaction,
-)
 from apps.labops.enums import (
     AssetBookingMode,
     AssetCondition,
