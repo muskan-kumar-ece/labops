@@ -58,7 +58,7 @@ describe("E2E Auth & TOTP Isolation Helper", () => {
     const provisioner = vi.fn((input) => ({
       email: input.email,
       password: input.password,
-      secret: "FRESHSECRET234567",
+      secret: "AAAAAAAAAAAAAAAA",
     }));
     const env: Record<string, string | undefined> = {
       DATABASE_HOST: "localhost",
@@ -66,7 +66,7 @@ describe("E2E Auth & TOTP Isolation Helper", () => {
       PLAYWRIGHT_E2E_TENANT_SLUG: "e2e-ci-workspace",
       PLAYWRIGHT_E2E_ADMIN_PASSWORD: "E2EAdminPass!2026",
       PLAYWRIGHT_E2E_ADMIN_M46_DESKTOP_EMAIL: "e2e-admin-m46-desktop@labops.internal",
-      PLAYWRIGHT_E2E_ADMIN_M46_DESKTOP_SECRET: "STATICSECRET23456",
+      PLAYWRIGHT_E2E_ADMIN_M46_DESKTOP_SECRET: "BBBBBBBBBBBBBBBB",
       PLAYWRIGHT_E2E_OWNER_DESKTOP_EMAIL: "e2e-owner-desktop@labops.internal",
       PLAYWRIGHT_E2E_OWNER_PASSWORD: "E2EOwnerPass!2026",
     };
@@ -78,7 +78,7 @@ describe("E2E Auth & TOTP Isolation Helper", () => {
     );
     expect(repeatCreds.source).toBe("dynamic-db");
     expect(repeatCreds.email).toMatch(/^e2e-admin-m46-desktop-r1-t0-/);
-    expect(repeatCreds.secret).toBe("FRESHSECRET234567");
+    expect(repeatCreds.secret).toBe("AAAAAAAAAAAAAAAA");
     expect(provisioner).toHaveBeenCalledWith(
       expect.objectContaining({
         roleSlug: "institution_admin",
@@ -105,7 +105,7 @@ describe("E2E Auth & TOTP Isolation Helper", () => {
     const env: Record<string, string | undefined> = {
       PLAYWRIGHT_E2E_ADMIN_PASSWORD: "E2EAdminPass!2026",
       PLAYWRIGHT_E2E_ADMIN_M46_DESKTOP_EMAIL: "e2e-admin-m46-desktop@labops.internal",
-      PLAYWRIGHT_E2E_ADMIN_M46_DESKTOP_SECRET: "STATICSECRET23456",
+      PLAYWRIGHT_E2E_ADMIN_M46_DESKTOP_SECRET: "BBBBBBBBBBBBBBBB",
     };
 
     const repeatAttempt = resolveE2EAdminCredentials(
@@ -122,7 +122,7 @@ describe("E2E Auth & TOTP Isolation Helper", () => {
         env: {
           PLAYWRIGHT_E2E_ADMIN_PASSWORD: "E2EAdminPass!2026",
           PLAYWRIGHT_E2E_ADMIN_DESKTOP_EMAIL: "legacy@labops.internal",
-          PLAYWRIGHT_E2E_ADMIN_DESKTOP_SECRET: "LEGACYSECRET23456",
+          PLAYWRIGHT_E2E_ADMIN_DESKTOP_SECRET: "CCCCCCCCCCCCCCCC",
         },
       }
     );

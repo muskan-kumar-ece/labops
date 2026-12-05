@@ -4,3 +4,5 @@ c7b4b38f3a6069213f227f6a68d3ae1909f149d8:docs/11-project-management/EPICS_USER_S
 79d99740caacfb7eca76e5ad566215766f66fdd5:.gitleaksignore:generic-api-key:2
 79d99740caacfb7eca76e5ad566215766f66fdd5:.gitleaksignore:generic-api-key:4
 7100b5897170b2313db93b54b3e9f612aa2d82c1:backend/tests/test_phase3_final_remediation_unit.py:generic-api-key:355
+7157f7753f7aa40197ea31698eb820f947fcb2fa:frontend/tests/e2e-auth-helper.test.ts:generic-api-key:61
+7157f7753f7aa40197ea31698eb820f947fcb2fa:frontend/tests/e2e-auth-helper.test.ts:generic-api-key:125
