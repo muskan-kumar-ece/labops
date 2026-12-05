@@ -1359,8 +1359,16 @@ class ConsumableSerializer(serializers.ModelSerializer[Consumable]):
     class Meta:
         model = Consumable
         fields = (
-            "id", "category_id", "sku", "name", "unit_of_measure",
-            "minimum_threshold", "description", "is_active", "created_at", "updated_at",
+            "id",
+            "category_id",
+            "sku",
+            "name",
+            "unit_of_measure",
+            "minimum_threshold",
+            "description",
+            "is_active",
+            "created_at",
+            "updated_at",
         )
         read_only_fields = ("id", "created_at", "updated_at")
 
@@ -1374,8 +1382,15 @@ class InventoryLocationSerializer(serializers.ModelSerializer[InventoryLocation]
     class Meta:
         model = InventoryLocation
         fields = (
-            "id", "campus_id", "department_id", "laboratory_id",
-            "name", "code", "is_active", "created_at", "updated_at",
+            "id",
+            "campus_id",
+            "department_id",
+            "laboratory_id",
+            "name",
+            "code",
+            "is_active",
+            "created_at",
+            "updated_at",
         )
         read_only_fields = ("id", "created_at", "updated_at")
 
@@ -1385,23 +1400,41 @@ class InventoryBalanceSerializer(serializers.ModelSerializer[InventoryBalance]):
 
     class Meta:
         model = InventoryBalance
-        fields = ("id", "consumable_id", "consumable", "location_id", "current_quantity", "updated_at")
+        fields = (
+            "id",
+            "consumable_id",
+            "consumable",
+            "location_id",
+            "current_quantity",
+            "updated_at",
+        )
         read_only_fields = fields
 
     def get_consumable(self, obj: InventoryBalance) -> dict[str, str] | None:
         item = self.context.get("consumables", {}).get(obj.consumable_id)
         if item is None:
             return None
-        return {"sku": item.sku, "name": item.name, "unit_of_measure": item.unit_of_measure}
+        return {
+            "sku": item.sku,
+            "name": item.name,
+            "unit_of_measure": item.unit_of_measure,
+        }
 
 
 class StockTransactionSerializer(serializers.ModelSerializer[StockTransaction]):
     class Meta:
         model = StockTransaction
         fields = (
-            "id", "consumable_id", "location_id", "transaction_type",
-            "delta_quantity", "balance_after", "research_project_id",
-            "purchase_record_id", "performed_by_membership_id", "reference_note",
+            "id",
+            "consumable_id",
+            "location_id",
+            "transaction_type",
+            "delta_quantity",
+            "balance_after",
+            "research_project_id",
+            "purchase_record_id",
+            "performed_by_membership_id",
+            "reference_note",
             "created_at",
         )
         read_only_fields = fields
@@ -1414,20 +1447,36 @@ class StockTransactionCreateSerializer(serializers.Serializer[dict[str, Any]]):
     delta_quantity = serializers.DecimalField(max_digits=14, decimal_places=3)
     research_project_id = serializers.UUIDField(required=False, allow_null=True)
     purchase_record_id = serializers.UUIDField(required=False, allow_null=True)
-    reference_note = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    reference_note = serializers.CharField(
+        required=False, allow_blank=True, max_length=255
+    )
 
 
 class StockAdjustmentSerializer(serializers.ModelSerializer[StockAdjustment]):
     class Meta:
         model = StockAdjustment
         fields = (
-            "id", "consumable_id", "location_id", "adjustment_quantity",
-            "reason_code", "justification", "status", "requested_by_membership_id",
-            "approved_by_membership_id", "stock_transaction_id", "decided_at", "created_at",
+            "id",
+            "consumable_id",
+            "location_id",
+            "adjustment_quantity",
+            "reason_code",
+            "justification",
+            "status",
+            "requested_by_membership_id",
+            "approved_by_membership_id",
+            "stock_transaction_id",
+            "decided_at",
+            "created_at",
         )
         read_only_fields = (
-            "id", "status", "requested_by_membership_id", "approved_by_membership_id",
-            "stock_transaction_id", "decided_at", "created_at",
+            "id",
+            "status",
+            "requested_by_membership_id",
+            "approved_by_membership_id",
+            "stock_transaction_id",
+            "decided_at",
+            "created_at",
         )
 
 
