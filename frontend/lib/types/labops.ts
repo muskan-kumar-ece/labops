@@ -406,3 +406,194 @@ export interface CalibrationProviderFilters {
   is_active?: boolean;
   search?: string;
 }
+
+// ---------------------------------------------------------------------------
+// M4.5 Atomic Inventory Ledger, Adjustments, Suppliers & Purchases Types
+// ---------------------------------------------------------------------------
+
+export type StockTransactionType =
+  | "OPENING"
+  | "RECEIPT"
+  | "ISSUE"
+  | "RETURN"
+  | "ADJUSTMENT_IN"
+  | "ADJUSTMENT_OUT"
+  | "TRANSFER_IN"
+  | "TRANSFER_OUT";
+
+export type P0PublicMovementType = "OPENING" | "RECEIPT" | "ISSUE" | "RETURN";
+
+export type StockAdjustmentStatus = "PENDING" | "APPROVED" | "REJECTED";
+
+export interface InventoryCategoryRecord {
+  id: string;
+  tenant_id: string;
+  code: string;
+  name: string;
+  is_active: boolean;
+}
+
+export interface InventoryLocationRecord {
+  id: string;
+  tenant_id: string;
+  campus_id: string;
+  department_id: string | null;
+  laboratory_id: string | null;
+  code: string;
+  name: string;
+  is_active: boolean;
+  campus_name: string;
+  department_name: string;
+  laboratory_code: string;
+  laboratory_name: string;
+}
+
+export interface ConsumableLocationBalance {
+  id: string;
+  location_id: string;
+  location_code: string;
+  location_name: string;
+  is_active_location: boolean;
+  current_quantity: string;
+  updated_at: string;
+}
+
+export interface ConsumableRecord {
+  id: string;
+  tenant_id: string;
+  category_id: string;
+  sku: string;
+  name: string;
+  unit_of_measure: string;
+  minimum_threshold: string;
+  description: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+  category_code: string;
+  category_name: string;
+  current_quantity: string;
+  scoped_quantity: string;
+  is_low_stock: boolean;
+  location_balances: ConsumableLocationBalance[];
+}
+
+export interface InventoryBalanceRecord {
+  id: string;
+  tenant_id: string;
+  consumable_id: string;
+  location_id: string;
+  current_quantity: string;
+  updated_at: string;
+  consumable_sku: string;
+  consumable_name: string;
+  unit_of_measure: string;
+  minimum_threshold: string;
+  location_code: string;
+  location_name: string;
+  campus_id: string | null;
+  department_id: string | null;
+  is_active_location: boolean;
+}
+
+export interface LinkableResearchProjectRecord {
+  id: string;
+  project_code: string;
+  title: string;
+  project_type: string;
+  status: string;
+  campus_id: string;
+  department_id: string;
+}
+
+export interface StockTransactionRecord {
+  id: string;
+  tenant_id: string;
+  consumable_id: string;
+  location_id: string;
+  transaction_type: StockTransactionType;
+  delta_quantity: string;
+  balance_after: string;
+  research_project_id: string | null;
+  purchase_record_id: string | null;
+  performed_by_membership_id: string;
+  reference_note: string;
+  created_at: string;
+  consumable_sku: string;
+  consumable_name: string;
+  unit_of_measure: string;
+  location_code: string;
+  location_name: string;
+  performed_by_name: string;
+  research_project_code: string;
+  research_project_title: string;
+  purchase_invoice_reference: string;
+}
+
+export interface StockAdjustmentRecord {
+  id: string;
+  tenant_id: string;
+  consumable_id: string;
+  location_id: string;
+  adjustment_quantity: string;
+  reason_code: string;
+  justification: string;
+  status: StockAdjustmentStatus;
+  requested_by_membership_id: string;
+  approved_by_membership_id: string | null;
+  stock_transaction_id: string | null;
+  created_at: string;
+  decided_at: string | null;
+  consumable_sku: string;
+  consumable_name: string;
+  unit_of_measure: string;
+  location_code: string;
+  location_name: string;
+  requested_by_name: string;
+  approved_by_name: string;
+}
+
+export interface SupplierRecord extends SupplierSummaryRecord {
+  address: string;
+  created_at: string;
+}
+
+export interface PurchaseRecordItem {
+  id: string;
+  tenant_id: string;
+  supplier_id: string;
+  consumable_id: string | null;
+  asset_id: string | null;
+  invoice_reference: string;
+  purchase_date: string;
+  quantity: string;
+  total_cost_paise: number;
+  invoice_file_id: string | null;
+  recorded_by_membership_id: string;
+  created_at: string;
+  supplier_name: string;
+  consumable_sku: string;
+  consumable_name: string;
+  consumable_uom: string;
+  asset_code: string;
+  asset_name: string;
+  item_kind: "CONSUMABLE" | "ASSET";
+  invoice_filename: string;
+  invoice_mime_type: string;
+  recorded_by_name: string;
+  linked_stock_transaction_id: string | null;
+  linked_location_id: string | null;
+  linked_location_code: string;
+  linked_location_name: string;
+  is_stock_received: boolean;
+}
+
+export interface PurchaseInvoiceDownloadResponse {
+  purchase_id: string;
+  file_record_id: string;
+  original_filename: string;
+  mime_type: string;
+  size_bytes: number;
+  download_url: string;
+  expires_in: number;
+}
