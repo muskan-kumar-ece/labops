@@ -29,11 +29,15 @@ pytestmark = pytest.mark.unit
         ("-0.125", Decimal("-0.125")),
     ],
 )
-def test_inventory_quantity_accepts_three_decimal_places(raw: str, expected: Decimal) -> None:
+def test_inventory_quantity_accepts_three_decimal_places(
+    raw: str, expected: Decimal
+) -> None:
     assert _quantity(raw) == expected
 
 
-@pytest.mark.parametrize("raw", ["0", "0.000", "1.0001", "NaN", "Infinity", "not-a-number"])
+@pytest.mark.parametrize(
+    "raw", ["0", "0.000", "1.0001", "NaN", "Infinity", "not-a-number"]
+)
 def test_inventory_quantity_rejects_invalid_values(raw: str) -> None:
     with pytest.raises(ValidationDomainError):
         _quantity(raw)
@@ -51,8 +55,13 @@ def test_inventory_stock_movement_rejects_sign_mismatch_before_database_write() 
     item_id = uuid.uuid4()
     location_id = uuid.uuid4()
     with (
-        patch("apps.labops.services.inventory.active_tenant_id", return_value=tenant_id),
-        patch("apps.labops.services.inventory._get_item_location", return_value=(MagicMock(), MagicMock())),
+        patch(
+            "apps.labops.services.inventory.active_tenant_id", return_value=tenant_id
+        ),
+        patch(
+            "apps.labops.services.inventory._get_item_location",
+            return_value=(MagicMock(), MagicMock()),
+        ),
         patch("apps.labops.services.inventory.transaction.atomic"),
         pytest.raises(ValidationDomainError),
     ):
