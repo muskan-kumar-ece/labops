@@ -1300,7 +1300,23 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
         )
         assert r_bal.status_code == 200
         assert len(r_bal.json()["results"]) == 1
-        assert r_bal.json()["results"][0]["current_quantity"] == "6.000"
+        assert r_bal.json()["results"][0]["current_quantity"] == "14.000"
+        with tenant_context(tenant_a.id):
+            ledger_sum = (
+                StockTransaction.objects.for_tenant(tenant_a.id)
+                .filter(consumable_id=cons_id, location_id=loc_1_id)
+                .aggregate(total=Sum("delta_quantity"))["total"]
+            )
+            assert ledger_sum == Decimal("14.000")
+            assert f"{ledger_sum:.3f}" == r_bal.json()["results"][0]["current_quantity"]
+            receipt_qs = StockTransaction.objects.for_tenant(tenant_a.id).filter(
+                purchase_record_id=po_cons_id,
+                transaction_type=StockTransactionType.RECEIPT,
+            )
+            assert receipt_qs.count() == 1
+            receipt_tx = receipt_qs.get()
+            assert receipt_tx.location_id == uuid.UUID(loc_1_id)
+            assert receipt_tx.delta_quantity == Decimal("8.000")
         assert (
             c_mgr_d2.get(
                 f"/api/v1/labops/inventory-balances/?location_id={loc_1_id}"
