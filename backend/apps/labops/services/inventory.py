@@ -723,13 +723,25 @@ def update_consumable(
         if expected_updated_at is not None:
             from datetime import datetime
 
+            from django.utils.dateparse import parse_datetime
+
+            parsed_expected: datetime | None
             if isinstance(expected_updated_at, datetime):
-                assert_expected_updated_at(
-                    current_updated_at=consumable.updated_at,
-                    expected_updated_at=expected_updated_at,
-                    resource_type="Consumable",
-                    resource_id=consumable.id,
+                parsed_expected = expected_updated_at
+            elif isinstance(expected_updated_at, str):
+                parsed_expected = parse_datetime(expected_updated_at.strip())
+            else:
+                parsed_expected = None
+            if parsed_expected is None:
+                raise ValidationDomainError(
+                    "expected_updated_at must be a valid ISO-8601 datetime."
                 )
+            assert_expected_updated_at(
+                current_updated_at=consumable.updated_at,
+                expected_updated_at=parsed_expected,
+                resource_type="Consumable",
+                resource_id=consumable.id,
+            )
 
         changes: dict[str, object] = {}
         if category_id is not None and category_id != consumable.category_id:

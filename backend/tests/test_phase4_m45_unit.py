@@ -3600,3 +3600,206 @@ def test_m45_f07_f08_multi_dept_low_stock_cycles_and_self_approval_policy() -> N
         assert decided.adjustment.status == StockAdjustmentStatus.APPROVED
         assert decided.adjustment.requested_by_membership_id == mgr_d1
         assert decided.adjustment.approved_by_membership_id == mgr_d1
+
+
+def test_m45_phase5_selector_sql_pushdown_and_consumable_optimistic_lock_type() -> None:
+    """Verify selector SQL pushdown & strict expected_updated_at validation."""
+    from pathlib import Path
+
+    import yaml
+
+    tid = generate_uuid7()
+    c1 = generate_uuid7()
+    d1 = generate_uuid7()
+    m_id = generate_uuid7()
+
+    owned_scope = _scope(ScopeLevel.OWNED_ONLY, member_id=m_id)
+    dept_scope = _scope(
+        ScopeLevel.DEPARTMENT,
+        campus_ids=[str(c1)],
+        dept_ids=[str(d1)],
+        member_id=m_id,
+    )
+    campus_scope = _scope(
+        ScopeLevel.CAMPUS,
+        campus_ids=[str(c1)],
+        member_id=m_id,
+    )
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.selectors.Department.objects") as m_dept,
+        patch("apps.labops.selectors.Membership.objects") as m_mem,
+    ):
+        assert resolve_unreceived_purchase_recorder_ids(
+            tenant_id=tid, scope=owned_scope
+        ) == {m_id}
+        assert (
+            resolve_unreceived_purchase_recorder_ids(
+                tenant_id=tid, scope=owned_scope, campus_id=c1
+            )
+            == set()
+        )
+        m_dept.for_tenant.assert_not_called()
+        m_mem.filter.assert_not_called()
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.selectors.Department.objects") as m_dept,
+        patch("apps.labops.selectors.Membership.objects") as m_mem,
+    ):
+        m_mem.filter.return_value.only.return_value = []
+        assert (
+            resolve_unreceived_purchase_recorder_ids(tenant_id=tid, scope=dept_scope)
+            == set()
+        )
+        m_dept.for_tenant.assert_not_called()
+        m_mem.filter.assert_called_once_with(
+            tenant_id=tid, scope_level__in=(ScopeLevel.DEPARTMENT,)
+        )
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.selectors.Department.objects") as m_dept,
+        patch("apps.labops.selectors.Membership.objects") as m_mem,
+    ):
+        m_dept.for_tenant.return_value.values_list.return_value = [(d1, c1)]
+        m_mem.filter.return_value.only.return_value = []
+        assert (
+            resolve_unreceived_purchase_recorder_ids(tenant_id=tid, scope=campus_scope)
+            == set()
+        )
+        m_dept.for_tenant.assert_called_once()
+        m_mem.filter.assert_called_once_with(
+            tenant_id=tid,
+            scope_level__in=(ScopeLevel.CAMPUS, ScopeLevel.DEPARTMENT),
+        )
+
+    cons = _make_consumable(tid)
+    cons.updated_at = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+    tenant_scope = _scope(ScopeLevel.TENANT, member_id=m_id)
+    uid = generate_uuid7()
+    for bad_ts in ("not-a-timestamp", 12345):
+        with (
+            _fake_tenant_ctx(tid),
+            patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+            patch("apps.labops.services.inventory.Consumable.objects") as m_cons,
+        ):
+            m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+                cons
+            )
+            with pytest.raises(
+                ValidationDomainError, match="expected_updated_at must be a valid"
+            ):
+                update_consumable(
+                    tenant_id=tid,
+                    consumable_id=cons.id,
+                    expected_updated_at=bad_ts,
+                    name="New Name",
+                    scope=tenant_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=m_id,
+                )
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.inventory.Consumable.objects") as m_cons,
+    ):
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            cons
+        )
+        with pytest.raises(ConcurrentModificationError):
+            update_consumable(
+                tenant_id=tid,
+                consumable_id=cons.id,
+                expected_updated_at="2026-12-05T09:00:00Z",
+                name="New Name",
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=m_id,
+            )
+
+    schema_path = Path(__file__).resolve().parents[1] / "schema" / "openapi-v1.yaml"
+    doc = yaml.safe_load(schema_path.read_text(encoding="utf-8"))
+    expected_params: dict[str, set[str]] = {
+        "/api/v1/labops/suppliers/": {"is_active", "include_inactive", "search"},
+        "/api/v1/labops/inventory-categories/": {"is_active", "search"},
+        "/api/v1/labops/inventory-locations/": {
+            "campus_id",
+            "department_id",
+            "laboratory_id",
+            "is_active",
+            "search",
+        },
+        "/api/v1/labops/consumables/": {
+            "category_id",
+            "is_active",
+            "low_stock",
+            "location_id",
+            "search",
+        },
+        "/api/v1/labops/inventory-balances/": {
+            "consumable_id",
+            "location_id",
+            "campus_id",
+            "department_id",
+            "non_zero_only",
+            "search",
+        },
+        "/api/v1/labops/inventory/linkable-projects/": {"campus_id", "department_id"},
+        "/api/v1/labops/stock-transactions/": {
+            "consumable_id",
+            "location_id",
+            "transaction_type",
+            "research_project_id",
+            "purchase_record_id",
+            "search",
+        },
+        "/api/v1/labops/stock-adjustments/": {
+            "status",
+            "consumable_id",
+            "location_id",
+            "reason_code",
+            "search",
+        },
+        "/api/v1/labops/purchase-records/": {
+            "supplier_id",
+            "consumable_id",
+            "asset_id",
+            "campus_id",
+            "department_id",
+            "item_kind",
+            "date_from",
+            "date_to",
+            "search",
+        },
+    }
+    for path_key, required_names in expected_params.items():
+        op_params = {
+            p["name"] for p in doc["paths"][path_key]["get"].get("parameters", [])
+        }
+        assert required_names <= op_params
+
+    assert (
+        "409"
+        in doc["paths"]["/api/v1/labops/consumables/{consumable_id}/"]["patch"][
+            "responses"
+        ]
+    )
+    assert (
+        "409"
+        in doc["paths"]["/api/v1/labops/suppliers/{supplier_id}/"]["patch"]["responses"]
+    )
+    assert (
+        "409"
+        in doc["paths"]["/api/v1/labops/suppliers/{supplier_id}/"]["delete"][
+            "responses"
+        ]
+    )
+    assert (
+        "409"
+        in doc["paths"]["/api/v1/labops/purchase-records/{purchase_id}/invoice/"][
+            "post"
+        ]["responses"]
+    )

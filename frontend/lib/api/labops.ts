@@ -589,12 +589,30 @@ export async function fetchAllPages<T>(
 }
 
 export function rupeesInputToPaise(rawValue: string | number): number {
-  const normalized =
-    typeof rawValue === "number" ? rawValue : Number(String(rawValue || "0").trim());
-  if (!Number.isFinite(normalized) || normalized < 0) {
-    throw new Error("Amount in INR must be a non-negative number.");
+  if (typeof rawValue === "number") {
+    if (!Number.isFinite(rawValue) || rawValue < 0) {
+      throw new Error("Amount in INR must be a non-negative number.");
+    }
   }
-  return Math.round(normalized * 100);
+  const trimmed = String(rawValue ?? "").trim();
+  if (!trimmed) {
+    return 0;
+  }
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(trimmed)) {
+    if (/^-\d/.test(trimmed)) {
+      throw new Error("Amount in INR must be a non-negative number.");
+    }
+    throw new Error("Amount in INR must be a valid decimal number.");
+  }
+  const [wholePart = "0", fracPart = ""] = trimmed.split(".");
+  if (fracPart.length > 2) {
+    throw new Error("Amount in INR cannot exceed 2 decimal places (paise).");
+  }
+  const total = Number(wholePart) * 100 + Number((fracPart + "00").slice(0, 2));
+  if (!Number.isSafeInteger(total)) {
+    throw new Error("Amount in INR exceeds supported range.");
+  }
+  return total;
 }
 
 export function paiseToRupeesInput(paise: number | null | undefined): string {

@@ -853,4 +853,123 @@ describe("LabOps M4.5 Inventory, Adjustments, Suppliers & Purchases UI", () => {
     expect(secondAdjKey).toBe(firstAdjKey);
     mAdjIdem.unmount();
   });
+
+  it("gates inactive tab/dialog queries on inventory & suppliers pages and rejects >2 decimal INR", async () => {
+    vi.spyOn(labopsApi, "listInventoryCategories").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_CATEGORY],
+    });
+    const locSpy = vi.spyOn(labopsApi, "listInventoryLocations").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_LOCATION],
+    });
+    const consSpy = vi.spyOn(labopsApi, "listConsumables").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_CONSUMABLE],
+    });
+    const balSpy = vi.spyOn(labopsApi, "listInventoryBalances").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_BALANCE],
+    });
+    const txSpy = vi.spyOn(labopsApi, "listStockTransactions").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_TX],
+    });
+    vi.spyOn(labopsApi, "listStockAdjustments").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_ADJUSTMENT],
+    });
+
+    const invView = renderWithAuth(<InventoryPage />);
+    expect(await screen.findByText("RG-ACET-99")).toBeInTheDocument();
+    expect(consSpy).toHaveBeenCalled();
+    expect(balSpy).not.toHaveBeenCalled();
+    expect(txSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("tab", { name: /Store Balances/i }));
+    await waitFor(() => expect(balSpy).toHaveBeenCalled());
+    expect(txSpy).not.toHaveBeenCalled();
+    invView.unmount();
+
+    mockNavState.pathname = "/labops/suppliers";
+    mockNavState.searchParams = new URLSearchParams();
+    consSpy.mockClear();
+    locSpy.mockClear();
+    const supSpy = vi.spyOn(labopsApi, "listSuppliers").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_SUPPLIER],
+    });
+    const poListSpy = vi.spyOn(labopsApi, "listPurchaseRecords").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_PURCHASE],
+    });
+    const assetSpy = vi.spyOn(labopsApi, "listAssets").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_ASSET],
+    });
+    const createPoSpy = vi.spyOn(labopsApi, "createPurchaseRecord");
+
+    const supView = renderWithAuth(<SuppliersPage />);
+    expect(await screen.findByText("INV-2026-099")).toBeInTheDocument();
+    expect(poListSpy).toHaveBeenCalled();
+    expect(consSpy).not.toHaveBeenCalled();
+    expect(assetSpy).not.toHaveBeenCalled();
+    expect(locSpy).not.toHaveBeenCalled();
+    // Only the paginated allSuppliers dropdown fetch (page_size 100) runs initially; directory page waits for Suppliers tab
+    expect(supSpy).toHaveBeenCalledTimes(1);
+
+    // Strictly validate INR currency input to <= 2 decimal places
+    expect(labopsApi.rupeesInputToPaise("19.99")).toBe(1999);
+    expect(labopsApi.rupeesInputToPaise("12.5")).toBe(1250);
+    expect(labopsApi.rupeesInputToPaise(".50")).toBe(50);
+    expect(labopsApi.rupeesInputToPaise("")).toBe(0);
+    expect(() => labopsApi.rupeesInputToPaise("12.345")).toThrow(
+      /cannot exceed 2 decimal places/i
+    );
+    expect(() => labopsApi.rupeesInputToPaise("-5")).toThrow(/non-negative/i);
+    expect(() => labopsApi.rupeesInputToPaise("1e5")).toThrow(/valid decimal/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Record Purchase/i }));
+    await waitFor(() => expect(consSpy).toHaveBeenCalled());
+    await waitFor(() => expect(locSpy).toHaveBeenCalled());
+    expect(
+      await screen.findByRole("option", { name: /RG-ACET-99/i })
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/^Supplier$/i), {
+      target: { value: "sup-1" },
+    });
+    fireEvent.change(screen.getByLabelText(/Consumable Item/i), {
+      target: { value: "cons-1" },
+    });
+    fireEvent.change(screen.getByLabelText(/^Quantity$/i), {
+      target: { value: "2.000" },
+    });
+    fireEvent.change(screen.getByLabelText(/Total Cost \(INR\)/i), {
+      target: { value: "12.345" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Save Purchase Record/i }));
+    expect(
+      await screen.findByText(/cannot exceed 2 decimal places/i)
+    ).toBeInTheDocument();
+    expect(createPoSpy).not.toHaveBeenCalled();
+    supView.unmount();
+  });
 });

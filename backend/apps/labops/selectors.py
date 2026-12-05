@@ -1942,12 +1942,9 @@ def resolve_unreceived_purchase_recorder_ids(
     ):
         return {scope.membership.id}
 
-    dept_campus_ids: dict[str, str] = {
-        str(did): str(cid)
-        for did, cid in Department.objects.for_tenant(tenant_id).values_list(
-            "id", "campus_id"
-        )
-    }
+    if scope is not None and scope.scope_level == ScopeLevel.OWNED_ONLY:
+        return set()
+
     allowed_campuses: set[str] | None = (
         {str(cid) for cid in scope.campus_ids}
         if scope is not None and scope.scope_level == ScopeLevel.CAMPUS
@@ -1958,8 +1955,6 @@ def resolve_unreceived_purchase_recorder_ids(
         if scope is not None and scope.scope_level == ScopeLevel.DEPARTMENT
         else None
     )
-    if scope is not None and scope.scope_level == ScopeLevel.OWNED_ONLY:
-        return set()
 
     if campus_id is not None:
         c_set = {str(campus_id)}
@@ -1970,9 +1965,33 @@ def resolve_unreceived_purchase_recorder_ids(
         d_set = {str(department_id)}
         allowed_depts = d_set if allowed_depts is None else (allowed_depts & d_set)
 
+    if (allowed_campuses is not None and not allowed_campuses) or (
+        allowed_depts is not None and not allowed_depts
+    ):
+        return set()
+
     need_dept_only = allowed_depts is not None
+    # Skip Department query unless campus-level department parent resolution is needed.
+    dept_campus_ids: dict[str, str] = (
+        {
+            str(did): str(cid)
+            for did, cid in Department.objects.for_tenant(tenant_id).values_list(
+                "id", "campus_id"
+            )
+        }
+        if allowed_campuses is not None
+        else {}
+    )
+    # Push scope_level filtering into SQL so TENANT and OWNED_ONLY members are skipped.
+    target_scopes = (
+        (ScopeLevel.DEPARTMENT,)
+        if need_dept_only
+        else (ScopeLevel.CAMPUS, ScopeLevel.DEPARTMENT)
+    )
     matched: set[uuid.UUID] = set()
-    for member in Membership.objects.filter(tenant_id=tenant_id).only(
+    for member in Membership.objects.filter(
+        tenant_id=tenant_id, scope_level__in=target_scopes
+    ).only(
         "id",
         "scope_level",
         "primary_campus_id",

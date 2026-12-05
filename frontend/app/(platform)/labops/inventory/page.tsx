@@ -215,7 +215,10 @@ function InventoryContent() {
     queryKey: tenantQueryKey(tenantId, "labops-inv-categories-all"),
     queryFn: () =>
       fetchAllPages((page) => listInventoryCategories({ page, page_size: 100 })),
-    enabled: Boolean(tenantId) && canView,
+    enabled:
+      Boolean(tenantId) &&
+      canView &&
+      (activeTab === "consumables" || activeTab === "categories" || consumableDialogOpen),
   });
 
   const allLocationsQuery = useQuery({
@@ -263,7 +266,7 @@ function InventoryContent() {
         low_stock: lowStockOnly ? true : undefined,
         is_active: includeInactiveConsumables ? undefined : true,
       }),
-    enabled: Boolean(tenantId) && canView,
+    enabled: Boolean(tenantId) && canView && activeTab === "consumables",
   });
 
   const balancesQuery = useQuery({
@@ -284,7 +287,7 @@ function InventoryContent() {
         location_id: balanceLocationFilter || undefined,
         non_zero_only: nonZeroOnly ? true : undefined,
       }),
-    enabled: Boolean(tenantId) && canView,
+    enabled: Boolean(tenantId) && canView && activeTab === "balances",
   });
 
   const ledgerQuery = useQuery({
@@ -305,7 +308,7 @@ function InventoryContent() {
         transaction_type: ledgerTypeFilter || undefined,
         location_id: ledgerLocationFilter || undefined,
       }),
-    enabled: Boolean(tenantId) && canView,
+    enabled: Boolean(tenantId) && canView && activeTab === "ledger",
   });
 
   const adjustmentsQuery = useQuery({
@@ -326,7 +329,7 @@ function InventoryContent() {
         status: adjustmentStatusFilter || undefined,
         location_id: adjustmentLocationFilter || undefined,
       }),
-    enabled: Boolean(tenantId) && canView,
+    enabled: Boolean(tenantId) && canView && activeTab === "adjustments",
   });
 
   const locationsQuery = useQuery({
@@ -344,7 +347,7 @@ function InventoryContent() {
         is_active:
           locationActiveFilter === "" ? undefined : locationActiveFilter === "true",
       }),
-    enabled: Boolean(tenantId) && canView,
+    enabled: Boolean(tenantId) && canView && activeTab === "locations",
   });
 
   const categoriesQuery = useQuery({
@@ -362,7 +365,7 @@ function InventoryContent() {
         is_active:
           categoryActiveFilter === "" ? undefined : categoryActiveFilter === "true",
       }),
-    enabled: Boolean(tenantId) && canView,
+    enabled: Boolean(tenantId) && canView && activeTab === "categories",
   });
 
   function refreshInventory(msg?: string) {
@@ -1118,16 +1121,38 @@ function InventoryContent() {
 
       <Tabs
         tabs={[
-          { id: "consumables", label: "Consumables Register", count: consumablesTotal },
-          { id: "balances", label: "Store Balances", count: balancesTotal },
-          { id: "ledger", label: "Stock Ledger", count: ledgerTotal },
+          {
+            id: "consumables",
+            label: "Consumables Register",
+            count: consumablesQuery.data?.count,
+          },
+          {
+            id: "balances",
+            label: "Store Balances",
+            count: balancesQuery.data?.count,
+          },
+          {
+            id: "ledger",
+            label: "Stock Ledger",
+            count: ledgerQuery.data?.count,
+          },
           {
             id: "adjustments",
             label: "Adjustments",
-            count: pendingAdjustmentsCount || adjustmentsTotal,
+            count:
+              adjustmentsQuery.data?.count ??
+              (pendingAdjustmentsCount > 0 ? pendingAdjustmentsCount : undefined),
           },
-          { id: "locations", label: "Storage Locations", count: locationsTotal },
-          { id: "categories", label: "Categories", count: categoriesTotal },
+          {
+            id: "locations",
+            label: "Storage Locations",
+            count: locationsQuery.data?.count,
+          },
+          {
+            id: "categories",
+            label: "Categories",
+            count: categoriesQuery.data?.count,
+          },
         ]}
         activeTab={activeTab}
         onChange={(id) => setActiveTab(id as InventoryTab)}

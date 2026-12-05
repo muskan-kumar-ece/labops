@@ -4205,7 +4205,10 @@ export interface components {
         };
         /** @description Input payload for patching a Consumable. */
         PatchedConsumableUpdateRequest: {
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description Optional ISO-8601 timestamp from the last read for optimistic locking; returns 409 CONFLICT if modified concurrently.
+             */
             expected_updated_at?: string;
             /** Format: uuid */
             category_id?: string;
@@ -6661,10 +6664,20 @@ export interface operations {
     api_v1_labops_consumables_list: {
         parameters: {
             query?: {
+                /** @description Filter consumables by category. */
+                category_id?: string;
+                /** @description Filter active/inactive consumables. */
+                is_active?: boolean;
+                /** @description Scope stock totals to a single store location UUID. */
+                location_id?: string;
+                /** @description When true, return only consumables at or below minimum_threshold. */
+                low_stock?: boolean;
                 /** @description A page number within the paginated result set. */
                 page?: number;
                 /** @description Number of results to return per page. */
                 page_size?: number;
+                /** @description Search SKU, name, or description. */
+                search?: string;
             };
             header?: never;
             path?: never;
@@ -6704,6 +6717,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Consumable"];
                 };
+            };
+            /** @description Duplicate consumable SKU */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -6753,15 +6773,34 @@ export interface operations {
                     "application/json": components["schemas"]["Consumable"];
                 };
             };
+            /** @description Duplicate SKU or optimistic locking expected_updated_at conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     api_v1_labops_inventory_balances_list: {
         parameters: {
             query?: {
+                /** @description Filter balances by campus UUID. */
+                campus_id?: string;
+                /** @description Filter balances by consumable UUID. */
+                consumable_id?: string;
+                /** @description Filter balances by department UUID. */
+                department_id?: string;
+                /** @description Filter balances by store UUID. */
+                location_id?: string;
+                /** @description Exclude zero-quantity store balances when true. */
+                non_zero_only?: boolean;
                 /** @description A page number within the paginated result set. */
                 page?: number;
                 /** @description Number of results to return per page. */
                 page_size?: number;
+                /** @description Search consumable SKU/name or location. */
+                search?: string;
             };
             header?: never;
             path?: never;
@@ -6782,10 +6821,14 @@ export interface operations {
     api_v1_labops_inventory_categories_list: {
         parameters: {
             query?: {
+                /** @description Filter active/inactive categories. */
+                is_active?: boolean;
                 /** @description A page number within the paginated result set. */
                 page?: number;
                 /** @description Number of results to return per page. */
                 page_size?: number;
+                /** @description Search category code or name. */
+                search?: string;
             };
             header?: never;
             path?: never;
@@ -6825,6 +6868,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InventoryCategory"];
                 };
+            };
+            /** @description Duplicate inventory category code */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -6867,6 +6917,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Inventory category is referenced by consumables */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     api_v1_labops_inventory_categories_partial_update: {
@@ -6894,15 +6951,32 @@ export interface operations {
                     "application/json": components["schemas"]["InventoryCategory"];
                 };
             };
+            /** @description Duplicate inventory category code */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     api_v1_labops_inventory_locations_list: {
         parameters: {
             query?: {
+                /** @description Filter stores by campus UUID. */
+                campus_id?: string;
+                /** @description Filter stores by department UUID. */
+                department_id?: string;
+                /** @description Filter active/inactive store locations. */
+                is_active?: boolean;
+                /** @description Filter stores by laboratory UUID. */
+                laboratory_id?: string;
                 /** @description A page number within the paginated result set. */
                 page?: number;
                 /** @description Number of results to return per page. */
                 page_size?: number;
+                /** @description Search location code or name. */
+                search?: string;
             };
             header?: never;
             path?: never;
@@ -6942,6 +7016,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InventoryLocation"];
                 };
+            };
+            /** @description Duplicate inventory location code */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -6984,6 +7065,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Location has stock balances, ledger entries, or adjustments */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     api_v1_labops_inventory_locations_partial_update: {
@@ -7011,11 +7099,22 @@ export interface operations {
                     "application/json": components["schemas"]["InventoryLocation"];
                 };
             };
+            /** @description Duplicate inventory location code */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     api_v1_labops_inventory_linkable_projects_list: {
         parameters: {
             query?: {
+                /** @description Filter projects by campus UUID. */
+                campus_id?: string;
+                /** @description Filter projects by department UUID. */
+                department_id?: string;
                 /** @description A page number within the paginated result set. */
                 page?: number;
                 /** @description Number of results to return per page. */
@@ -7686,10 +7785,28 @@ export interface operations {
     api_v1_labops_purchase_records_list: {
         parameters: {
             query?: {
+                /** @description Filter purchases by asset UUID. */
+                asset_id?: string;
+                /** @description Filter purchases by campus UUID. */
+                campus_id?: string;
+                /** @description Filter purchases by consumable UUID. */
+                consumable_id?: string;
+                /** @description Include purchases on or after YYYY-MM-DD. */
+                date_from?: string;
+                /** @description Include purchases on or before YYYY-MM-DD. */
+                date_to?: string;
+                /** @description Filter purchases by department UUID. */
+                department_id?: string;
+                /** @description Filter by item kind (CONSUMABLE or ASSET). */
+                item_kind?: string;
                 /** @description A page number within the paginated result set. */
                 page?: number;
                 /** @description Number of results to return per page. */
                 page_size?: number;
+                /** @description Search invoice reference, supplier name, SKU, or asset code. */
+                search?: string;
+                /** @description Filter purchases by supplier UUID. */
+                supplier_id?: string;
             };
             header?: never;
             path?: never;
@@ -7710,7 +7827,10 @@ export interface operations {
     api_v1_labops_purchase_records_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional key preventing duplicate purchase records on retry. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -7729,6 +7849,20 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PurchaseRecord"];
                 };
+            };
+            /** @description Reused invoice file or insufficient store stock */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -7777,6 +7911,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PurchaseRecord"];
                 };
+            };
+            /** @description Invoice file already attached or invalid file state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -7829,10 +7970,20 @@ export interface operations {
     api_v1_labops_stock_adjustments_list: {
         parameters: {
             query?: {
+                /** @description Filter adjustments by consumable UUID. */
+                consumable_id?: string;
+                /** @description Filter adjustments by store UUID. */
+                location_id?: string;
                 /** @description A page number within the paginated result set. */
                 page?: number;
                 /** @description Number of results to return per page. */
                 page_size?: number;
+                /** @description Filter adjustments by reason code. */
+                reason_code?: string;
+                /** @description Search SKU, store code, or reason note. */
+                search?: string;
+                /** @description Filter adjustments by status (PENDING, APPROVED, REJECTED). */
+                status?: string;
             };
             header?: never;
             path?: never;
@@ -7853,7 +8004,10 @@ export interface operations {
     api_v1_labops_stock_adjustments_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional key preventing duplicate adjustment requests on retry. */
+                "Idempotency-Key"?: string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -7872,6 +8026,20 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StockAdjustment"];
                 };
+            };
+            /** @description Conflicting state transition */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -7950,10 +8118,22 @@ export interface operations {
     api_v1_labops_stock_transactions_list: {
         parameters: {
             query?: {
+                /** @description Filter ledger entries by consumable UUID. */
+                consumable_id?: string;
+                /** @description Filter ledger entries by store UUID. */
+                location_id?: string;
                 /** @description A page number within the paginated result set. */
                 page?: number;
                 /** @description Number of results to return per page. */
                 page_size?: number;
+                /** @description Filter RECEIPT transactions by linked PurchaseRecord UUID. */
+                purchase_record_id?: string;
+                /** @description Filter ISSUE transactions by linked ResearchProject UUID. */
+                research_project_id?: string;
+                /** @description Search SKU, store code, or reference note. */
+                search?: string;
+                /** @description Filter by transaction type (RECEIPT, ISSUE, RETURN, ADJUSTMENT_IN, ADJUSTMENT_OUT). */
+                transaction_type?: string;
             };
             header?: never;
             path?: never;
@@ -8037,10 +8217,16 @@ export interface operations {
     api_v1_labops_suppliers_list: {
         parameters: {
             query?: {
+                /** @description Include inactive suppliers when true. */
+                include_inactive?: boolean;
+                /** @description Filter active/inactive suppliers. */
+                is_active?: boolean;
                 /** @description A page number within the paginated result set. */
                 page?: number;
                 /** @description Number of results to return per page. */
                 page_size?: number;
+                /** @description Search supplier name, GSTIN, or contact. */
+                search?: string;
             };
             header?: never;
             path?: never;
@@ -8080,6 +8266,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Supplier"];
                 };
+            };
+            /** @description Duplicate supplier name or GSTIN */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -8122,6 +8315,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Supplier is referenced by assets or purchase records */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     api_v1_labops_suppliers_partial_update: {
@@ -8148,6 +8348,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Supplier"];
                 };
+            };
+            /** @description Duplicate supplier name or GSTIN */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

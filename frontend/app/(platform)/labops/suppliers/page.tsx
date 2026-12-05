@@ -129,13 +129,13 @@ function SuppliersProcurementContent() {
     queryKey: tenantQueryKey(tenantId, "labops-inv-consumables-for-po"),
     queryFn: () =>
       fetchAllPages((page) => listConsumables({ page, page_size: 100, is_active: true })),
-    enabled: Boolean(tenantId) && canManage,
+    enabled: Boolean(tenantId) && canManage && purchaseDialogOpen,
   });
 
   const allAssetsQuery = useQuery({
     queryKey: tenantQueryKey(tenantId, "labops-assets-for-po"),
     queryFn: () => fetchAllPages((page) => listAssets({ page, page_size: 100 })),
-    enabled: Boolean(tenantId) && canManage,
+    enabled: Boolean(tenantId) && canManage && purchaseDialogOpen,
   });
 
   const allLocationsQuery = useQuery({
@@ -144,7 +144,7 @@ function SuppliersProcurementContent() {
       fetchAllPages((page) =>
         listInventoryLocations({ page, page_size: 100, is_active: true })
       ),
-    enabled: Boolean(tenantId) && canManage,
+    enabled: Boolean(tenantId) && canManage && purchaseDialogOpen,
   });
 
   // Tab queries
@@ -168,7 +168,7 @@ function SuppliersProcurementContent() {
         date_from: purchaseDateFrom || undefined,
         date_to: purchaseDateTo || undefined,
       }),
-    enabled: Boolean(tenantId) && canViewPurchases,
+    enabled: Boolean(tenantId) && canViewPurchases && activeTab === "purchases",
   });
 
   const suppliersQuery = useQuery({
@@ -186,7 +186,7 @@ function SuppliersProcurementContent() {
         include_inactive: includeInactiveSuppliers ? true : undefined,
         is_active: includeInactiveSuppliers ? undefined : true,
       }),
-    enabled: Boolean(tenantId) && canViewSuppliers,
+    enabled: Boolean(tenantId) && canViewSuppliers && activeTab === "suppliers",
   });
 
   function refreshProcurement(msg?: string) {
@@ -565,14 +565,16 @@ function SuppliersProcurementContent() {
                 {
                   id: "purchases",
                   label: "Purchase History",
-                  count: purchasesTotal,
+                  count: purchasesQuery.data?.count,
                 },
               ]
             : []),
           {
             id: "suppliers",
             label: "Suppliers Directory",
-            count: suppliersTotal,
+            count:
+              suppliersQuery.data?.count ??
+              (allSuppliersQuery.data ? allSuppliers.length : undefined),
           },
         ]}
         activeTab={activeTab}

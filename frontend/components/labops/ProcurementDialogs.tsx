@@ -289,6 +289,9 @@ function PurchaseRecordForm({
   const [supplierId, setSupplierId] = useState(activeSuppliers[0]?.id ?? "");
   const [consumableId, setConsumableId] = useState(activeConsumables[0]?.id ?? "");
   const [assetId, setAssetId] = useState(assets[0]?.id ?? "");
+  const effectiveSupplierId = supplierId || activeSuppliers[0]?.id || "";
+  const effectiveConsumableId = consumableId || activeConsumables[0]?.id || "";
+  const effectiveAssetId = assetId || assets[0]?.id || "";
   const [locationId, setLocationId] = useState("");
   const [invoiceRef, setInvoiceRef] = useState("");
   const [purchaseDate, setPurchaseDate] = useState(() =>
@@ -333,9 +336,9 @@ function PurchaseRecordForm({
       const totalPaise = rupeesInputToPaise(costRupees);
       return createPurchaseRecord(
         {
-          supplier_id: supplierId,
-          consumable_id: itemKind === "CONSUMABLE" ? consumableId : null,
-          asset_id: itemKind === "ASSET" ? assetId : null,
+          supplier_id: effectiveSupplierId,
+          consumable_id: itemKind === "CONSUMABLE" ? effectiveConsumableId : null,
+          asset_id: itemKind === "ASSET" ? effectiveAssetId : null,
           location_id: itemKind === "CONSUMABLE" && locationId ? locationId : null,
           invoice_reference: invoiceRef.trim(),
           purchase_date: purchaseDate,
@@ -356,15 +359,15 @@ function PurchaseRecordForm({
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!supplierId || !purchaseDate) {
+    if (!effectiveSupplierId || !purchaseDate) {
       setError({ message: "Supplier and purchase date are required." });
       return;
     }
-    if (itemKind === "CONSUMABLE" && !consumableId) {
+    if (itemKind === "CONSUMABLE" && !effectiveConsumableId) {
       setError({ message: "Select a consumable item." });
       return;
     }
-    if (itemKind === "ASSET" && !assetId) {
+    if (itemKind === "ASSET" && !effectiveAssetId) {
       setError({ message: "Select an equipment asset." });
       return;
     }
@@ -375,9 +378,15 @@ function PurchaseRecordForm({
       });
       return;
     }
-    const parsedCost = Number(costRupees.trim() || "0");
-    if (!Number.isFinite(parsedCost) || parsedCost < 0) {
-      setError({ message: "Total cost cannot be negative." });
+    try {
+      rupeesInputToPaise(costRupees);
+    } catch (err) {
+      setError({
+        message:
+          err instanceof Error
+            ? err.message
+            : "Total cost in INR must be a valid non-negative amount.",
+      });
       return;
     }
     mutation.mutate();
@@ -424,7 +433,7 @@ function PurchaseRecordForm({
           </label>
           <Select
             id="po-supplier"
-            value={supplierId}
+            value={effectiveSupplierId}
             onChange={(e) => {
               setSupplierId(e.target.value);
               resetKey();
@@ -452,7 +461,7 @@ function PurchaseRecordForm({
             </label>
             <Select
               id="po-consumable"
-              value={consumableId}
+              value={effectiveConsumableId}
               onChange={(e) => {
                 setConsumableId(e.target.value);
                 resetKey();
@@ -501,7 +510,7 @@ function PurchaseRecordForm({
           </label>
           <Select
             id="po-asset"
-            value={assetId}
+            value={effectiveAssetId}
             onChange={(e) => {
               setAssetId(e.target.value);
               resetKey();

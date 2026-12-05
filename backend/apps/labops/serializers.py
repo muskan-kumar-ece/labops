@@ -1543,7 +1543,13 @@ class ConsumableCreateSerializer(serializers.Serializer[dict[str, Any]]):
 class ConsumableUpdateSerializer(serializers.Serializer[dict[str, Any]]):
     """Input payload for patching a Consumable."""
 
-    expected_updated_at = serializers.DateTimeField(required=False)
+    expected_updated_at = serializers.DateTimeField(
+        required=False,
+        help_text=(
+            "Optional ISO-8601 timestamp from the last read for optimistic locking; "
+            "returns 409 CONFLICT if modified concurrently."
+        ),
+    )
     category_id = serializers.UUIDField(required=False)
     sku = serializers.CharField(max_length=64, required=False)
     name = serializers.CharField(max_length=180, required=False)
