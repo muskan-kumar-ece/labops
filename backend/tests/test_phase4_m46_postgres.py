@@ -13,8 +13,9 @@ from unittest.mock import MagicMock, patch
 
 import openpyxl
 import pytest
+from django.conf import settings
 from django.db import connections, transaction
-from django.test import TransactionTestCase, override_settings
+from django.test import TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -252,6 +253,13 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 status=UserStatus.ACTIVE,
                 mfa_enabled=True,
             )
+            no_bk_u = User.objects.create_user(
+                email=f"m46-nobk-{tag}@labops.internal",
+                password="StrongPass!4609",
+                full_name="No Booking Access User",
+                status=UserStatus.ACTIVE,
+                mfa_enabled=True,
+            )
             mgr_d2_u = User.objects.create_user(
                 email=f"m46-mgr-d2-{tag}@labops.internal",
                 password="StrongPass!4609",
@@ -269,7 +277,14 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
 
         self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
         self._cleanup_users.extend(
-            [mgr_d1_u.id, fac_d1_u.id, viewer_u.id, mgr_d2_u.id, owner_b_u.id]
+            [
+                mgr_d1_u.id,
+                fac_d1_u.id,
+                viewer_u.id,
+                no_bk_u.id,
+                mgr_d2_u.id,
+                owner_b_u.id,
+            ]
         )
 
         with tenant_context(tenant_a.id):
@@ -311,22 +326,21 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 membership_id=m_fac_d1.id,
                 role_id=seeded_a.roles_by_slug["faculty_member"].id,
             )
-            # Custom role testing GOV-015 staged labops.bookings.view toggle
-            bk_view_perm = Permission.objects.filter(
-                code="labops.bookings.view"
-            ).first()
-            assert bk_view_perm is not None
+            # GOV-015 staged view permission remains unapproved & unseeded
+            assert not settings.LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS
+            assert not Permission.objects.filter(code="labops.bookings.view").exists()
+            assets_view_perm = Permission.objects.get(code="labops.assets.view")
             custom_view_role = Role.objects.create(
                 tenant_id=tenant_a.id,
                 name="Custom Booking Viewer",
                 slug="custom_booking_viewer",
-                is_system=False,
-                scope_level=ScopeLevel.DEPARTMENT,
+                is_system_role=False,
+                default_scope=ScopeLevel.DEPARTMENT,
             )
             RolePermission.objects.create(
                 tenant_id=tenant_a.id,
                 role_id=custom_view_role.id,
-                permission_id=bk_view_perm.id,
+                permission=assets_view_perm,
             )
             m_viewer = Membership.objects.create(
                 tenant_id=tenant_a.id,
@@ -341,6 +355,20 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_a.id,
                 membership_id=m_viewer.id,
                 role_id=custom_view_role.id,
+            )
+            m_no_bk = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=no_bk_u,
+                scope_level=ScopeLevel.DEPARTMENT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=campus_a.id,
+                primary_department_id=dept_1.id,
+                scoped_department_ids=[str(dept_1.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_no_bk.id,
+                role_id=seeded_a.roles_by_slug["placement_officer"].id,
             )
             m_mgr_d2 = Membership.objects.create(
                 tenant_id=tenant_a.id,
@@ -413,7 +441,7 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
             MembershipRole.objects.create(
                 tenant_id=tenant_b.id,
                 membership_id=m_owner_b.id,
-                role_id=seeded_b.roles_by_slug["org_admin"].id,
+                role_id=seeded_b.roles_by_slug["institution_owner"].id,
             )
 
         c_mgr = _auth_client_for_member(
@@ -425,6 +453,9 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
         c_view = _auth_client_for_member(
             user=viewer_u, tenant_id=tenant_a.id, membership=m_viewer
         )
+        c_no_bk = _auth_client_for_member(
+            user=no_bk_u, tenant_id=tenant_a.id, membership=m_no_bk
+        )
         c_d2 = _auth_client_for_member(
             user=mgr_d2_u, tenant_id=tenant_a.id, membership=m_mgr_d2
         )
@@ -432,15 +463,27 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
             user=owner_b_u, tenant_id=tenant_b.id, membership=m_owner_b
         )
 
-        # GOV-015 staged view permission check against real PostgreSQL RBAC
-        with override_settings(LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS=False):
-            assert c_view.get("/api/v1/labops/bookings/").status_code == 403
-        with override_settings(LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS=True):
-            assert c_view.get("/api/v1/labops/bookings/").status_code == 200
-
-        # Request overlapping PENDING bookings (one by fac, one self-requested by mgr)
+        # Canonical approved RBAC checks against real PG16
+        # (GOV-015 disabled by policy)
         s1 = (now + timedelta(days=2)).replace(microsecond=0)
         e1 = s1 + timedelta(hours=3)
+        assert not settings.LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS
+        assert c_no_bk.get("/api/v1/labops/bookings/").status_code == 403
+        assert c_view.get("/api/v1/labops/bookings/").status_code == 200
+        r_view_post = c_view.post(
+            "/api/v1/labops/bookings/",
+            {
+                "resource_type": BookingResourceType.ASSET,
+                "asset_id": str(asset_follow.id),
+                "starts_at": s1.isoformat(),
+                "ends_at": e1.isoformat(),
+                "purpose": "Unauthorized viewer create",
+            },
+            format="json",
+        )
+        assert r_view_post.status_code == 403
+
+        # Request overlapping PENDING bookings (one by fac, one self-requested by mgr)
         r_fac = c_fac.post(
             "/api/v1/labops/bookings/",
             {
@@ -455,6 +498,12 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
         )
         assert r_fac.status_code == 201
         bk_fac_id = r_fac.json()["id"]
+        r_fac_app = c_fac.post(
+            f"/api/v1/labops/bookings/{bk_fac_id}/approve/",
+            {"remarks": "Faculty lacks approve perm"},
+            format="json",
+        )
+        assert r_fac_app.status_code == 403
 
         # Replay Idempotency-Key returns same ID + X-Idempotent-Replay
         r_fac_replay = c_fac.post(
@@ -512,6 +561,12 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
 
         # Cross-dept & Cross-tenant RLS isolation checks
         assert c_d2.get(f"/api/v1/labops/bookings/{bk_fac_id}/").status_code == 403
+        r_d2_app = c_d2.post(
+            f"/api/v1/labops/bookings/{bk_fac_id}/approve/",
+            {"remarks": "Cross-dept approve denied"},
+            format="json",
+        )
+        assert r_d2_app.status_code == 403
         assert c_b.get(f"/api/v1/labops/bookings/{bk_fac_id}/").status_code == 404
 
         # Availability preview confirms FOLLOW_LAB_LOCK & EXCLUSIVE_INDEPENDENT behavior
@@ -571,6 +626,7 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
         assert cross_statuses == [200, 409]
 
         # Verify asset_follow unavailable vs asset_excl available when lab_1 wins
+        # (and symmetric lab_1 FOLLOW_LAB_LOCK block if asset_follow won instead)
         winner_detail = c_mgr.get(f"/api/v1/labops/bookings/{lab_bk_id}/").json()
         if winner_detail["status"] == BookingStatus.APPROVED:
             av_follow = c_fac.get(
@@ -584,17 +640,29 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
             ).json()
             assert av_follow["available"] is False
             assert av_follow["conflicts"][0]["conflict_source"] == "FOLLOW_LAB_LOCK"
-
-            av_excl = c_fac.get(
+        else:
+            av_lab = c_fac.get(
                 "/api/v1/labops/bookings/availability/",
                 {
-                    "resource_type": BookingResourceType.ASSET,
-                    "asset_id": str(asset_excl.id),
+                    "resource_type": BookingResourceType.LABORATORY,
+                    "laboratory_id": str(lab_1.id),
                     "starts_at": s2.isoformat(),
                     "ends_at": e2.isoformat(),
                 },
             ).json()
-            assert av_excl["available"] is True
+            assert av_lab["available"] is False
+            assert av_lab["conflicts"][0]["conflict_source"] == "FOLLOW_LAB_LOCK"
+
+        av_excl = c_fac.get(
+            "/api/v1/labops/bookings/availability/",
+            {
+                "resource_type": BookingResourceType.ASSET,
+                "asset_id": str(asset_excl.id),
+                "starts_at": s2.isoformat(),
+                "ends_at": e2.isoformat(),
+            },
+        ).json()
+        assert av_excl["available"] is True
 
         # Self-approval + Check-in + Complete lifecycle on a dedicated slot
         s3 = (now + timedelta(days=7)).replace(microsecond=0)
@@ -780,8 +848,13 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
             MembershipRole.objects.create(
                 tenant_id=tenant_a.id,
                 membership_id=m_admin.id,
-                role_id=seeded_a.roles_by_slug["org_admin"].id,
+                role_id=seeded_a.roles_by_slug["institution_admin"].id,
             )
+            assert RolePermission.objects.filter(
+                tenant_id=tenant_a.id,
+                role_id=seeded_a.roles_by_slug["institution_admin"].id,
+                permission__code="labops.assets.import",
+            ).exists()
             ltype = LaboratoryType.objects.create(
                 tenant_id=tenant_a.id, code="LABT", name="General Lab"
             )
@@ -821,7 +894,7 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
             MembershipRole.objects.create(
                 tenant_id=tenant_b.id,
                 membership_id=mb.id,
-                role_id=seeded_b.roles_by_slug["org_admin"].id,
+                role_id=seeded_b.roles_by_slug["institution_owner"].id,
             )
 
         c_a = _auth_client_for_member(
@@ -855,7 +928,7 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 b"IMP-01,Asset 1,CORE-101,INST,MAIN,Fluke India,ACTIVE\n"
                 b"IMP-02,Asset 2,CORE-101,INST,SOUTH,,ACTIVE\n"
                 b"IMP-03,Asset 3,CORE-101,INST,MAIN,,ACTIVE\n"
-                b"=CMD|bad,BadRow,CORE-101,INST,MAIN,,ACTIVE\n"
+                b"=CMD|bad,BadRow,CORE-101,MISSING_CAT,MAIN,,ACTIVE\n"
             )
             r_up1 = c_a.post(
                 "/api/v1/labops/assets/imports/upload-url/",
@@ -889,9 +962,10 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
             assert j1["error_report_file_id"] is not None
 
             # Verify stored error CSV is CWE-1236 neutralized in S3
-            err_rec = FileRecord.objects.using("platform_admin").get(
-                id=j1["error_report_file_id"]
-            )
+            with tenant_context(tenant_a.id):
+                err_rec = FileRecord.objects.for_tenant(tenant_a.id).get(
+                    id=j1["error_report_file_id"]
+                )
             err_csv = s3_store[err_rec.s3_key].decode("utf-8")
             assert "'=CMD|BAD" in err_csv
 
