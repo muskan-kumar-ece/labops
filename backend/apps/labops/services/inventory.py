@@ -89,12 +89,16 @@ def _quantity(value: Decimal | str | int) -> Decimal:
 def _get_item_location(
     *, tenant_id: uuid.UUID, consumable_id: uuid.UUID, location_id: uuid.UUID
 ) -> tuple[Consumable, InventoryLocation]:
-    item = Consumable.objects.for_tenant(tenant_id).filter(
-        id=consumable_id, is_active=True
-    ).first()
-    location = InventoryLocation.objects.for_tenant(tenant_id).filter(
-        id=location_id, is_active=True
-    ).first()
+    item = (
+        Consumable.objects.for_tenant(tenant_id)
+        .filter(id=consumable_id, is_active=True)
+        .first()
+    )
+    location = (
+        InventoryLocation.objects.for_tenant(tenant_id)
+        .filter(id=location_id, is_active=True)
+        .first()
+    )
     if item is None:
         raise ResourceNotFoundDomainError("Active consumable was not found.")
     if location is None:
@@ -137,9 +141,12 @@ def record_stock_transaction(
             tenant_id=tenant, project_id=research_project_id
         )
     purchase_id = coerce_uuid(purchase_record_id) if purchase_record_id else None
-    if purchase_id and not PurchaseRecord.objects.for_tenant(tenant).filter(
-        id=purchase_id
-    ).exists():
+    if (
+        purchase_id
+        and not PurchaseRecord.objects.for_tenant(tenant)
+        .filter(id=purchase_id)
+        .exists()
+    ):
         raise ResourceNotFoundDomainError("Purchase record was not found.")
 
     with transaction.atomic():
@@ -261,7 +268,9 @@ def decide_stock_adjustment(
         if adjustment is None:
             raise ResourceNotFoundDomainError("Stock adjustment was not found.")
         if adjustment.status != StockAdjustmentStatus.PENDING:
-            raise InvalidStateTransitionError("This stock adjustment was already decided.")
+            raise InvalidStateTransitionError(
+                "This stock adjustment was already decided."
+            )
         adjustment.status = decision
         adjustment.approved_by_membership_id = coerce_uuid(decided_by_membership_id)
         adjustment.decided_at = timezone.now()
@@ -343,13 +352,17 @@ def create_purchase_record(
 ) -> PurchaseRecord:
     """Record a purchase; consumable receipts and procurement record commit atomically."""
     tenant = _tenant(tenant_id)
-    supplier = Supplier.objects.for_tenant(tenant).filter(
-        id=coerce_uuid(supplier_id), is_active=True
-    ).first()
+    supplier = (
+        Supplier.objects.for_tenant(tenant)
+        .filter(id=coerce_uuid(supplier_id), is_active=True)
+        .first()
+    )
     if supplier is None:
         raise ResourceNotFoundDomainError("Active supplier was not found.")
     if (consumable_id is None) == (asset_id is None):
-        raise ValidationDomainError("Exactly one of consumable_id or asset_id is required.")
+        raise ValidationDomainError(
+            "Exactly one of consumable_id or asset_id is required."
+        )
     qty = _quantity(quantity)
     if qty <= 0 or int(total_cost_paise) < 0:
         raise ValidationDomainError("Purchase quantity and total cost are invalid.")
@@ -374,7 +387,9 @@ def create_purchase_record(
         )
         if item_id is not None:
             if location_id is None:
-                raise ValidationDomainError("location_id is required for consumable purchases.")
+                raise ValidationDomainError(
+                    "location_id is required for consumable purchases."
+                )
             record_stock_transaction(
                 tenant_id=tenant,
                 consumable_id=item_id,
