@@ -816,6 +816,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/labops/consumables/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List consumables with active stock & low-stock flags, or create an item. */
+        get: operations["api_v1_labops_consumables_list"];
+        put?: never;
+        /** @description List consumables with active stock & low-stock flags, or create an item. */
+        post: operations["api_v1_labops_consumables_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/consumables/{consumable_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update a consumable item and its scoped stock balances. */
+        get: operations["api_v1_labops_consumables_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update a consumable item and its scoped stock balances. */
+        patch: operations["api_v1_labops_consumables_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/labops/inventory-balances/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped current per-location inventory stock balances. */
+        get: operations["api_v1_labops_inventory_balances_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/inventory-categories/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or create consumable inventory categories. */
+        get: operations["api_v1_labops_inventory_categories_list"];
+        put?: never;
+        /** @description List or create consumable inventory categories. */
+        post: operations["api_v1_labops_inventory_categories_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/inventory-categories/{category_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve, update, or delete an unused consumable category. */
+        get: operations["api_v1_labops_inventory_categories_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description Retrieve, update, or delete an unused consumable category. */
+        delete: operations["api_v1_labops_inventory_categories_destroy"];
+        options?: never;
+        head?: never;
+        /** @description Retrieve, update, or delete an unused consumable category. */
+        patch: operations["api_v1_labops_inventory_categories_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/labops/inventory-locations/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped stock stores or create a campus/dept/lab store location. */
+        get: operations["api_v1_labops_inventory_locations_list"];
+        put?: never;
+        /** @description List scoped stock stores or create a campus/dept/lab store location. */
+        post: operations["api_v1_labops_inventory_locations_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/inventory-locations/{location_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve, update, or delete an unused scoped inventory location. */
+        get: operations["api_v1_labops_inventory_locations_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description Retrieve, update, or delete an unused scoped inventory location. */
+        delete: operations["api_v1_labops_inventory_locations_destroy"];
+        options?: never;
+        head?: never;
+        /** @description Retrieve, update, or delete an unused scoped inventory location. */
+        patch: operations["api_v1_labops_inventory_locations_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/labops/inventory/linkable-projects/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read-only selector exposing active linkable ResearchProjects for ISSUE. */
+        get: operations["api_v1_labops_inventory_linkable_projects_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/labops/laboratories/": {
         parameters: {
             query?: never;
@@ -1114,6 +1258,179 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/labops/purchase-records/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped purchase records or record consumable/equipment purchases. */
+        get: operations["api_v1_labops_purchase_records_list"];
+        put?: never;
+        /** @description List scoped purchase records or record consumable/equipment purchases. */
+        post: operations["api_v1_labops_purchase_records_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/purchase-records/{purchase_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve a single scoped PurchaseRecord. */
+        get: operations["api_v1_labops_purchase_records_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/purchase-records/{purchase_id}/invoice/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Attach a confirmed private bill FileRecord to a PurchaseRecord. */
+        post: operations["api_v1_labops_purchase_records_invoice_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/purchase-records/{purchase_id}/invoice/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue a short-lived download URL for a PurchaseRecord invoice PDF/file. */
+        get: operations["api_v1_labops_purchase_records_invoice_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/purchase-records/invoices/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue a scoped presigned upload URL for a purchase bill PDF/image. */
+        post: operations["api_v1_labops_purchase_records_invoices_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/stock-adjustments/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped adjustment requests or submit a PENDING variance correction. */
+        get: operations["api_v1_labops_stock_adjustments_list"];
+        put?: never;
+        /** @description List scoped adjustment requests or submit a PENDING variance correction. */
+        post: operations["api_v1_labops_stock_adjustments_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/stock-adjustments/{adjustment_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve a single scoped StockAdjustment request. */
+        get: operations["api_v1_labops_stock_adjustments_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/stock-adjustments/{adjustment_id}/decide/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Approve or reject a PENDING adjustment (labops.inventory.adjust only). */
+        post: operations["api_v1_labops_stock_adjustments_decide_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/stock-transactions/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List immutable stock ledger or execute an atomic movement (Idempotency-Key). */
+        get: operations["api_v1_labops_stock_transactions_list"];
+        put?: never;
+        /** @description List immutable stock ledger or execute an atomic movement (Idempotency-Key). */
+        post: operations["api_v1_labops_stock_transactions_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/stock-transactions/{transaction_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Immutable read-only detail view for a single StockTransaction. */
+        get: operations["api_v1_labops_stock_transactions_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/labops/suppliers/": {
         parameters: {
             query?: never;
@@ -1121,14 +1438,34 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Read-only active tenant supplier selector for M4.3 asset forms. */
+        /** @description List tenant suppliers (active default for asset selector) or create vendor. */
         get: operations["api_v1_labops_suppliers_list"];
         put?: never;
-        post?: never;
+        /** @description List tenant suppliers (active default for asset selector) or create vendor. */
+        post: operations["api_v1_labops_suppliers_create"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/suppliers/{supplier_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve, update, or delete an unused tenant supplier. */
+        get: operations["api_v1_labops_suppliers_retrieve"];
+        put?: never;
+        post?: never;
+        /** @description Retrieve, update, or delete an unused tenant supplier. */
+        delete: operations["api_v1_labops_suppliers_destroy"];
+        options?: never;
+        head?: never;
+        /** @description Retrieve, update, or delete an unused tenant supplier. */
+        patch: operations["api_v1_labops_suppliers_partial_update"];
         trace?: never;
     };
     "/api/v1/notifications/": {
@@ -2353,6 +2690,62 @@ export interface components {
             is_default?: boolean;
             status?: components["schemas"]["OrgUnitStatusEnum"];
         };
+        /** @description Master consumable catalog item enriched with current stock totals & alerts. */
+        Consumable: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly category_id: string;
+            readonly sku: string;
+            readonly name: string;
+            readonly unit_of_measure: string;
+            /** Format: decimal */
+            readonly minimum_threshold: string;
+            readonly description: string;
+            readonly is_active: boolean;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly category_code: string;
+            readonly category_name: string;
+            readonly current_quantity: string;
+            readonly scoped_quantity: string;
+            readonly is_low_stock: boolean;
+            readonly location_balances: components["schemas"]["ConsumableLocationBalance"][];
+        };
+        /** @description Input payload for creating a Consumable. */
+        ConsumableCreateRequest: {
+            /** Format: uuid */
+            category_id: string;
+            sku: string;
+            name: string;
+            /** @default UNITS */
+            unit_of_measure: string;
+            /**
+             * Format: decimal
+             * @default 0.000
+             */
+            minimum_threshold: string;
+            /** @default  */
+            description: string;
+            /** @default true */
+            is_active: boolean;
+        };
+        /** @description Per-location balance summary nested inside ConsumableSerializer. */
+        ConsumableLocationBalance: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            location_id: string;
+            location_code: string;
+            location_name: string;
+            is_active_location: boolean;
+            current_quantity: string;
+            updated_at: string;
+        };
         /** @description Institutional data export job representation. */
         DataExport: {
             /** Format: uuid */
@@ -2393,12 +2786,6 @@ export interface components {
             download_url: string;
             expires_in: number;
         };
-        /**
-         * @description * `VERIFIED` - Verified
-         *     * `REJECTED` - Rejected
-         * @enum {string}
-         */
-        DecisionEnum: "VERIFIED" | "REJECTED";
         /** @description Campus-bound department read representation. */
         Department: {
             /** Format: uuid */
@@ -2583,6 +2970,82 @@ export interface components {
          * @enum {string}
          */
         InstitutionTypeEnum: "ENGINEERING_COLLEGE" | "POLYTECHNIC" | "SCIENCE_COLLEGE" | "PRIVATE_UNIVERSITY" | "DEEMED_UNIVERSITY" | "MULTI_CAMPUS_UNIVERSITY" | "RESEARCH_INSTITUTE" | "OTHER";
+        /** @description Scoped per-location stock balance projection. */
+        InventoryBalance: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly consumable_id: string;
+            /** Format: uuid */
+            readonly location_id: string;
+            /** Format: decimal */
+            readonly current_quantity: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly consumable_sku: string;
+            readonly consumable_name: string;
+            readonly unit_of_measure: string;
+            readonly minimum_threshold: string;
+            readonly location_code: string;
+            readonly location_name: string;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            readonly is_active_location: boolean;
+        };
+        /** @description Tenant consumable inventory category serializer. */
+        InventoryCategory: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            readonly code: string;
+            readonly name: string;
+            readonly is_active: boolean;
+        };
+        /** @description Input payload for creating or updating an InventoryCategory. */
+        InventoryCategoryWriteRequest: {
+            code: string;
+            name: string;
+            /** @default true */
+            is_active: boolean;
+        };
+        /** @description Physical inventory store/cabinet projection with campus/dept/lab names. */
+        InventoryLocation: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            /** Format: uuid */
+            readonly laboratory_id: string | null;
+            readonly code: string;
+            readonly name: string;
+            readonly is_active: boolean;
+            readonly campus_name: string;
+            readonly department_name: string;
+            readonly laboratory_code: string;
+            readonly laboratory_name: string;
+        };
+        /** @description Input payload for creating an InventoryLocation. */
+        InventoryLocationCreateRequest: {
+            /** Format: uuid */
+            campus_id: string;
+            /** Format: uuid */
+            department_id?: string | null;
+            /** Format: uuid */
+            laboratory_id?: string | null;
+            code: string;
+            name: string;
+            /** @default true */
+            is_active: boolean;
+        };
         /** @description Tenant staff invitation summary (never exposes token_hash). */
         Invitation: {
             /** Format: uuid */
@@ -2725,6 +3188,19 @@ export interface components {
             description: string;
             /** @default true */
             is_active: boolean;
+        };
+        /** @description Read-only projection of linkable ResearchProject rows for LabOps issues. */
+        LinkableResearchProject: {
+            /** Format: uuid */
+            id: string;
+            project_code: string;
+            title: string;
+            project_type: string;
+            status: string;
+            /** Format: uuid */
+            campus_id: string;
+            /** Format: uuid */
+            department_id: string;
         };
         /** @description Email/password authentication request. */
         LoginRequestRequest: {
@@ -3244,6 +3720,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["Campus"][];
         };
+        PaginatedConsumableList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Consumable"][];
+        };
         PaginatedDataExportList: {
             /** @example 123 */
             count: number;
@@ -3289,6 +3780,51 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["InstitutionRelationship"][];
         };
+        PaginatedInventoryBalanceList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["InventoryBalance"][];
+        };
+        PaginatedInventoryCategoryList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["InventoryCategory"][];
+        };
+        PaginatedInventoryLocationList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["InventoryLocation"][];
+        };
         PaginatedInvitationList: {
             /** @example 123 */
             count: number;
@@ -3333,6 +3869,21 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["LaboratoryType"][];
+        };
+        PaginatedLinkableResearchProjectList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["LinkableResearchProject"][];
         };
         PaginatedMaintenanceAttachmentList: {
             /** @example 123 */
@@ -3464,6 +4015,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["PlatformTenant"][];
         };
+        PaginatedPurchaseRecordList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["PurchaseRecord"][];
+        };
         PaginatedRoleDetailList: {
             /** @example 123 */
             count: number;
@@ -3478,6 +4044,36 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["RoleDetail"][];
+        };
+        PaginatedStockAdjustmentList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["StockAdjustment"][];
+        };
+        PaginatedStockTransactionList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["StockTransaction"][];
         };
         PaginatedSubscriptionPlanList: {
             /** @example 123 */
@@ -3494,7 +4090,7 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["SubscriptionPlan"][];
         };
-        PaginatedSupplierSummaryList: {
+        PaginatedSupplierList: {
             /** @example 123 */
             count: number;
             /**
@@ -3507,7 +4103,7 @@ export interface components {
              * @example http://api.example.org/accounts/?page=2
              */
             previous?: string | null;
-            results: components["schemas"]["SupplierSummary"][];
+            results: components["schemas"]["Supplier"][];
         };
         PaginatedSupportTicketList: {
             /** @example 123 */
@@ -3607,6 +4203,20 @@ export interface components {
             is_default?: boolean;
             status?: components["schemas"]["OrgUnitStatusEnum"];
         };
+        /** @description Input payload for patching a Consumable. */
+        PatchedConsumableUpdateRequest: {
+            /** Format: date-time */
+            expected_updated_at?: string;
+            /** Format: uuid */
+            category_id?: string;
+            sku?: string;
+            name?: string;
+            unit_of_measure?: string;
+            /** Format: decimal */
+            minimum_threshold?: string;
+            description?: string;
+            is_active?: boolean;
+        };
         /** @description Partial update department payload. */
         PatchedDepartmentUpdateRequest: {
             name?: string;
@@ -3614,6 +4224,23 @@ export interface components {
             /** Format: uuid */
             head_membership_id?: string | null;
             status?: components["schemas"]["OrgUnitStatusEnum"];
+        };
+        /** @description Input payload for creating or updating an InventoryCategory. */
+        PatchedInventoryCategoryWriteRequest: {
+            code?: string;
+            name?: string;
+            /** @default true */
+            is_active: boolean;
+        };
+        /** @description Input payload for patching an InventoryLocation. */
+        PatchedInventoryLocationUpdateRequest: {
+            /** Format: uuid */
+            department_id?: string | null;
+            /** Format: uuid */
+            laboratory_id?: string | null;
+            code?: string;
+            name?: string;
+            is_active?: boolean;
         };
         /** @description Create/update serializer for TENANT-scoped laboratory types. */
         PatchedLaboratoryTypeWriteRequest: {
@@ -3718,6 +4345,16 @@ export interface components {
             is_active?: boolean;
             sort_order?: number;
             reason?: string;
+        };
+        /** @description Input payload for updating a supplier vendor. */
+        PatchedSupplierUpdateRequest: {
+            name?: string;
+            gstin?: string | null;
+            contact_name?: string;
+            email?: string;
+            phone?: string;
+            address?: string;
+            is_active?: boolean;
         };
         /** @description Safe institutional profile representation. */
         PatchedTenantProfileRequest: {
@@ -3843,9 +4480,15 @@ export interface components {
             /** Format: uuid */
             target_tenant_id?: string | null;
         };
+        /**
+         * @description * `VERIFIED` - Verified
+         *     * `REJECTED` - Rejected
+         * @enum {string}
+         */
+        PlatformPaymentVerifyDecisionEnum: "VERIFIED" | "REJECTED";
         /** @description Platform Admin payment verification/rejection payload. */
         PlatformPaymentVerifyRequest: {
-            decision: components["schemas"]["DecisionEnum"];
+            decision: components["schemas"]["PlatformPaymentVerifyDecisionEnum"];
             reason: string;
             /** @default  */
             notes: string;
@@ -3957,6 +4600,97 @@ export interface components {
             expires_at: string;
             accept_path?: string;
         };
+        /** @description Input payload for binding a confirmed invoice FileRecord to a purchase. */
+        PurchaseInvoiceAttachRequest: {
+            /** Format: uuid */
+            file_record_id: string;
+        };
+        /** @description Scoped short-lived download URL response for purchase bill files. */
+        PurchaseInvoiceDownloadUrlResponse: {
+            /** Format: uuid */
+            purchase_id: string;
+            /** Format: uuid */
+            file_record_id: string;
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+            /** Format: uri */
+            download_url: string;
+            expires_in: number;
+        };
+        /** @description Input request for a scoped purchase bill PDF/image presigned upload URL. */
+        PurchaseInvoiceUploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+            /** Format: uuid */
+            purchase_id?: string | null;
+        };
+        /** @description Scoped procurement purchase record serializer with linked receipt & invoice. */
+        PurchaseRecord: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly supplier_id: string;
+            /** Format: uuid */
+            readonly consumable_id: string | null;
+            /** Format: uuid */
+            readonly asset_id: string | null;
+            readonly invoice_reference: string;
+            /** Format: date */
+            readonly purchase_date: string;
+            /** Format: decimal */
+            readonly quantity: string;
+            readonly total_cost_paise: number;
+            /** Format: uuid */
+            readonly invoice_file_id: string | null;
+            /** Format: uuid */
+            readonly recorded_by_membership_id: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly supplier_name: string;
+            readonly consumable_sku: string;
+            readonly consumable_name: string;
+            readonly consumable_uom: string;
+            readonly asset_code: string;
+            readonly asset_name: string;
+            readonly item_kind: string;
+            readonly invoice_filename: string;
+            readonly invoice_mime_type: string;
+            readonly recorded_by_name: string;
+            /** Format: uuid */
+            readonly linked_stock_transaction_id: string | null;
+            /** Format: uuid */
+            readonly linked_location_id: string | null;
+            readonly linked_location_code: string;
+            readonly linked_location_name: string;
+            readonly is_stock_received: boolean;
+        };
+        /** @description Input payload for recording a consumable or equipment purchase record. */
+        PurchaseRecordCreateRequest: {
+            /** Format: uuid */
+            supplier_id: string;
+            /** Format: uuid */
+            consumable_id?: string | null;
+            /** Format: uuid */
+            asset_id?: string | null;
+            /** Format: uuid */
+            location_id?: string | null;
+            /** @default  */
+            invoice_reference: string;
+            /** Format: date */
+            purchase_date: string;
+            /**
+             * Format: decimal
+             * @default 1.000
+             */
+            quantity: string;
+            total_cost_paise: number;
+            /** Format: uuid */
+            invoice_file_id?: string | null;
+        };
         /**
          * @description * `AFFILIATING_UNIVERSITY` - Affiliating University
          *     * `AFFILIATED_COLLEGE` - Affiliated College
@@ -4007,6 +4741,140 @@ export interface components {
          * @enum {string}
          */
         ScopeLevelEnum: "TENANT" | "CAMPUS" | "DEPARTMENT" | "OWNED_ONLY";
+        /** @description Approval-gated stock variance adjustment request projection. */
+        StockAdjustment: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly consumable_id: string;
+            /** Format: uuid */
+            readonly location_id: string;
+            /** Format: decimal */
+            readonly adjustment_quantity: string;
+            readonly reason_code: string;
+            readonly justification: string;
+            readonly status: components["schemas"]["StockAdjustmentStatusEnum"];
+            /** Format: uuid */
+            readonly requested_by_membership_id: string;
+            /** Format: uuid */
+            readonly approved_by_membership_id: string | null;
+            /** Format: uuid */
+            readonly stock_transaction_id: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly decided_at: string | null;
+            readonly consumable_sku: string;
+            readonly consumable_name: string;
+            readonly unit_of_measure: string;
+            readonly location_code: string;
+            readonly location_name: string;
+            readonly requested_by_name: string;
+            readonly approved_by_name: string;
+        };
+        /** @description Input payload for submitting a PENDING variance adjustment request. */
+        StockAdjustmentCreateRequest: {
+            /** Format: uuid */
+            consumable_id: string;
+            /** Format: uuid */
+            location_id: string;
+            /** Format: decimal */
+            adjustment_quantity: string;
+            /** @default AUDIT_VARIANCE */
+            reason_code: string;
+            justification: string;
+        };
+        /**
+         * @description * `APPROVED` - Approved
+         *     * `REJECTED` - Rejected
+         * @enum {string}
+         */
+        StockAdjustmentDecideDecisionEnum: "APPROVED" | "REJECTED";
+        /** @description Input payload for approving or rejecting a PENDING stock adjustment. */
+        StockAdjustmentDecideRequest: {
+            decision: components["schemas"]["StockAdjustmentDecideDecisionEnum"];
+            /** @default  */
+            review_note: string;
+        };
+        /**
+         * @description * `PENDING` - Pending
+         *     * `APPROVED` - Approved
+         *     * `REJECTED` - Rejected
+         * @enum {string}
+         */
+        StockAdjustmentStatusEnum: "PENDING" | "APPROVED" | "REJECTED";
+        /** @description Immutable stock movement ledger serializer (API_SPECIFICATION §8.8). */
+        StockTransaction: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly consumable_id: string;
+            /** Format: uuid */
+            readonly location_id: string;
+            readonly transaction_type: components["schemas"]["StockTransactionTransactionTypeEnum"];
+            /** Format: decimal */
+            readonly delta_quantity: string;
+            /** Format: decimal */
+            readonly balance_after: string;
+            /** Format: uuid */
+            readonly research_project_id: string | null;
+            /** Format: uuid */
+            readonly purchase_record_id: string | null;
+            /** Format: uuid */
+            readonly performed_by_membership_id: string;
+            readonly reference_note: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly consumable_sku: string;
+            readonly consumable_name: string;
+            readonly unit_of_measure: string;
+            readonly location_code: string;
+            readonly location_name: string;
+            readonly performed_by_name: string;
+            readonly research_project_code: string;
+            readonly research_project_title: string;
+            readonly purchase_invoice_reference: string;
+        };
+        /** @description Input payload for posting P0 stock ledger movements. */
+        StockTransactionCreateRequest: {
+            /** Format: uuid */
+            consumable_id: string;
+            /** Format: uuid */
+            location_id: string;
+            transaction_type: components["schemas"]["StockTransactionCreateTransactionTypeEnum"];
+            /** Format: decimal */
+            delta_quantity: string;
+            /** Format: uuid */
+            research_project_id?: string | null;
+            /** Format: uuid */
+            purchase_record_id?: string | null;
+            /** @default  */
+            reference_note: string;
+        };
+        /**
+         * @description * `OPENING` - Opening Balance
+         *     * `RECEIPT` - Receipt
+         *     * `ISSUE` - Issue
+         *     * `RETURN` - Return
+         * @enum {string}
+         */
+        StockTransactionCreateTransactionTypeEnum: "OPENING" | "RECEIPT" | "ISSUE" | "RETURN";
+        /**
+         * @description * `OPENING` - Opening Balance
+         *     * `RECEIPT` - Receipt
+         *     * `ISSUE` - Issue
+         *     * `RETURN` - Return
+         *     * `ADJUSTMENT_IN` - Adjustment (+)
+         *     * `ADJUSTMENT_OUT` - Adjustment (-)
+         *     * `TRANSFER_IN` - Transfer In
+         *     * `TRANSFER_OUT` - Transfer Out
+         * @enum {string}
+         */
+        StockTransactionTransactionTypeEnum: "OPENING" | "RECEIPT" | "ISSUE" | "RETURN" | "ADJUSTMENT_IN" | "ADJUSTMENT_OUT" | "TRANSFER_IN" | "TRANSFER_OUT";
         /** @description Institutional subscription detail including plan summary. */
         Subscription: {
             /** Format: uuid */
@@ -4101,8 +4969,8 @@ export interface components {
          * @enum {string}
          */
         SubscriptionStatusEnum: "PENDING_ACTIVATION" | "PILOT" | "ACTIVE" | "GRACE_PERIOD" | "EXPIRED_RESTRICTED" | "CANCELLED";
-        /** @description Read-only supplier selector representation for M4.3 asset forms. */
-        SupplierSummary: {
+        /** @description Full tenant supplier CRUD projection preserving SupplierSummary fields. */
+        Supplier: {
             /** Format: uuid */
             readonly id: string;
             readonly name: string;
@@ -4111,6 +4979,24 @@ export interface components {
             readonly email: string;
             readonly phone: string;
             readonly is_active: boolean;
+            readonly address: string;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /** @description Input payload for registering a supplier vendor. */
+        SupplierCreateRequest: {
+            name: string;
+            gstin?: string | null;
+            /** @default  */
+            contact_name: string;
+            /** @default  */
+            email: string;
+            /** @default  */
+            phone: string;
+            /** @default  */
+            address: string;
+            /** @default true */
+            is_active: boolean;
         };
         /** @description Institutional support ticket representation. */
         SupportTicket: {
@@ -5772,6 +6658,385 @@ export interface operations {
             };
         };
     };
+    api_v1_labops_consumables_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedConsumableList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_consumables_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsumableCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ConsumableCreateRequest"];
+                "multipart/form-data": components["schemas"]["ConsumableCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Consumable"];
+                };
+            };
+        };
+    };
+    api_v1_labops_consumables_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                consumable_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Consumable"];
+                };
+            };
+        };
+    };
+    api_v1_labops_consumables_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                consumable_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedConsumableUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedConsumableUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedConsumableUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Consumable"];
+                };
+            };
+        };
+    };
+    api_v1_labops_inventory_balances_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedInventoryBalanceList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_inventory_categories_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedInventoryCategoryList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_inventory_categories_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InventoryCategoryWriteRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["InventoryCategoryWriteRequest"];
+                "multipart/form-data": components["schemas"]["InventoryCategoryWriteRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryCategory"];
+                };
+            };
+        };
+    };
+    api_v1_labops_inventory_categories_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                category_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryCategory"];
+                };
+            };
+        };
+    };
+    api_v1_labops_inventory_categories_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                category_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_labops_inventory_categories_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                category_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedInventoryCategoryWriteRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedInventoryCategoryWriteRequest"];
+                "multipart/form-data": components["schemas"]["PatchedInventoryCategoryWriteRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryCategory"];
+                };
+            };
+        };
+    };
+    api_v1_labops_inventory_locations_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedInventoryLocationList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_inventory_locations_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InventoryLocationCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["InventoryLocationCreateRequest"];
+                "multipart/form-data": components["schemas"]["InventoryLocationCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryLocation"];
+                };
+            };
+        };
+    };
+    api_v1_labops_inventory_locations_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                location_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryLocation"];
+                };
+            };
+        };
+    };
+    api_v1_labops_inventory_locations_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                location_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_labops_inventory_locations_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                location_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedInventoryLocationUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedInventoryLocationUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedInventoryLocationUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InventoryLocation"];
+                };
+            };
+        };
+    };
+    api_v1_labops_inventory_linkable_projects_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedLinkableResearchProjectList"];
+                };
+            };
+        };
+    };
     api_v1_labops_laboratories_list: {
         parameters: {
             query?: {
@@ -6418,6 +7683,357 @@ export interface operations {
             };
         };
     };
+    api_v1_labops_purchase_records_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedPurchaseRecordList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_purchase_records_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PurchaseRecordCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PurchaseRecordCreateRequest"];
+                "multipart/form-data": components["schemas"]["PurchaseRecordCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseRecord"];
+                };
+            };
+        };
+    };
+    api_v1_labops_purchase_records_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                purchase_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseRecord"];
+                };
+            };
+        };
+    };
+    api_v1_labops_purchase_records_invoice_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                purchase_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PurchaseInvoiceAttachRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PurchaseInvoiceAttachRequest"];
+                "multipart/form-data": components["schemas"]["PurchaseInvoiceAttachRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseRecord"];
+                };
+            };
+        };
+    };
+    api_v1_labops_purchase_records_invoice_download_url_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                purchase_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurchaseInvoiceDownloadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_purchase_records_invoices_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PurchaseInvoiceUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PurchaseInvoiceUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["PurchaseInvoiceUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetDocumentUploadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_stock_adjustments_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedStockAdjustmentList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_stock_adjustments_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockAdjustmentCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["StockAdjustmentCreateRequest"];
+                "multipart/form-data": components["schemas"]["StockAdjustmentCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockAdjustment"];
+                };
+            };
+        };
+    };
+    api_v1_labops_stock_adjustments_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                adjustment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockAdjustment"];
+                };
+            };
+        };
+    };
+    api_v1_labops_stock_adjustments_decide_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional key preventing duplicate adjustment approval. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                adjustment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockAdjustmentDecideRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["StockAdjustmentDecideRequest"];
+                "multipart/form-data": components["schemas"]["StockAdjustmentDecideRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockAdjustment"];
+                };
+            };
+            /** @description Requires labops.inventory.adjust */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient stock or already decided */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_labops_stock_transactions_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedStockTransactionList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_stock_transactions_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional key preventing duplicate stock movements on retry. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StockTransactionCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["StockTransactionCreateRequest"];
+                "multipart/form-data": components["schemas"]["StockTransactionCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockTransaction"];
+                };
+            };
+            /** @description Insufficient stock or duplicate receipt */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_labops_stock_transactions_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                transaction_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StockTransaction"];
+                };
+            };
+        };
+    };
     api_v1_labops_suppliers_list: {
         parameters: {
             query?: {
@@ -6437,7 +8053,100 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedSupplierSummaryList"];
+                    "application/json": components["schemas"]["PaginatedSupplierList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_suppliers_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupplierCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["SupplierCreateRequest"];
+                "multipart/form-data": components["schemas"]["SupplierCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Supplier"];
+                };
+            };
+        };
+    };
+    api_v1_labops_suppliers_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supplier_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Supplier"];
+                };
+            };
+        };
+    };
+    api_v1_labops_suppliers_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supplier_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_labops_suppliers_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                supplier_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedSupplierUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedSupplierUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedSupplierUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Supplier"];
                 };
             };
         };
