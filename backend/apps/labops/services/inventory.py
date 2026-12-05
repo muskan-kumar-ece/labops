@@ -3,6 +3,7 @@
 M4.5 services are tenant-context-only. Balances are mutable projections; the
 stock transaction ledger is append-only and is the source of movement history.
 """
+
 from __future__ import annotations
 
 import uuid

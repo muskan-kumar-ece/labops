@@ -78,8 +78,13 @@ def test_inventory_stock_movement_rejects_sign_mismatch_before_database_write() 
 def test_inventory_stock_movement_rejects_unknown_transaction_type() -> None:
     tenant_id = uuid.uuid4()
     with (
-        patch("apps.labops.services.inventory.active_tenant_id", return_value=tenant_id),
-        patch("apps.labops.services.inventory._get_item_location", return_value=(MagicMock(), MagicMock())),
+        patch(
+            "apps.labops.services.inventory.active_tenant_id", return_value=tenant_id
+        ),
+        patch(
+            "apps.labops.services.inventory._get_item_location",
+            return_value=(MagicMock(), MagicMock()),
+        ),
         pytest.raises(ValidationDomainError),
     ):
         record_stock_transaction(

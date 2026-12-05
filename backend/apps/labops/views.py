@@ -77,7 +77,6 @@ from apps.labops.serializers import (
     StockTransactionSerializer,
     SupplierCreateSerializer,
     SupplierSerializer,
-
     AssetAssignmentSerializer,
     AssetAssignSerializer,
     AssetCategorySerializer,
@@ -2657,6 +2656,7 @@ class CalibrationCertificateDownloadUrlView(TenantBoundAPIView):
 # M4.5 Inventory, Stock Ledger & Procurement APIs
 # ---------------------------------------------------------------------------
 
+
 class InventoryCategoryListCreateView(TenantBoundAPIView):
     serializer_class = InventoryCategorySerializer
 
@@ -2674,7 +2674,9 @@ class InventoryCategoryListCreateView(TenantBoundAPIView):
         tenant_id, _, _ = _ctx_ids(request)
         serializer = InventoryCategorySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        obj = InventoryCategory.objects.create(tenant_id=tenant_id, **serializer.validated_data)
+        obj = InventoryCategory.objects.create(
+            tenant_id=tenant_id, **serializer.validated_data
+        )
         return Response(InventoryCategorySerializer(obj).data, status=201)
 
 
@@ -2691,7 +2693,11 @@ class InventoryLocationListCreateView(TenantBoundAPIView):
         qs = InventoryLocation.objects.for_tenant(tenant_id).order_by("name")
         scope = _scope(request)
         if scope is not None and scope.scope_level != "TENANT":
-            qs = qs.filter(campus_id__in=scope.campus_ids) if scope.campus_ids else qs.none()
+            qs = (
+                qs.filter(campus_id__in=scope.campus_ids)
+                if scope.campus_ids
+                else qs.none()
+            )
         return Response({"results": InventoryLocationSerializer(qs, many=True).data})
 
     def post(self, request: Request) -> Response:
@@ -2700,9 +2706,16 @@ class InventoryLocationListCreateView(TenantBoundAPIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         scope = _scope(request)
-        if scope is not None and scope.scope_level != "TENANT" and str(data["campus_id"]) not in scope.campus_ids:
+        if (
+            scope is not None
+            and scope.scope_level != "TENANT"
+            and str(data["campus_id"]) not in scope.campus_ids
+        ):
             from apps.core.exceptions import PermissionDeniedDomainError
-            raise PermissionDeniedDomainError("Inventory location campus lies outside your scope.")
+
+            raise PermissionDeniedDomainError(
+                "Inventory location campus lies outside your scope."
+            )
         obj = InventoryLocation.objects.create(tenant_id=tenant_id, **data)
         return Response(InventoryLocationSerializer(obj).data, status=201)
 
@@ -2718,7 +2731,9 @@ class ConsumableListCreateView(TenantBoundAPIView):
     def get(self, request: Request) -> Response:
         tenant_id, _, _ = _ctx_ids(request)
         qs = Consumable.objects.for_tenant(tenant_id).order_by("name")
-        category_id = _coerce_optional_uuid(request.query_params.get("category_id"), param_name="category_id")
+        category_id = _coerce_optional_uuid(
+            request.query_params.get("category_id"), param_name="category_id"
+        )
         if category_id:
             qs = qs.filter(category_id=category_id)
         return Response({"results": ConsumableSerializer(qs, many=True).data})
@@ -2728,8 +2743,14 @@ class ConsumableListCreateView(TenantBoundAPIView):
         serializer = ConsumableSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        if not InventoryCategory.objects.for_tenant(tenant_id).filter(id=data["category_id"], is_active=True).exists():
-            raise ValidationDomainError("An active inventory category from this institution is required.")
+        if (
+            not InventoryCategory.objects.for_tenant(tenant_id)
+            .filter(id=data["category_id"], is_active=True)
+            .exists()
+        ):
+            raise ValidationDomainError(
+                "An active inventory category from this institution is required."
+            )
         obj = Consumable.objects.create(tenant_id=tenant_id, **data)
         return Response(ConsumableSerializer(obj).data, status=201)
 
@@ -2740,19 +2761,40 @@ class InventoryBalanceListView(TenantBoundAPIView):
 
     def get(self, request: Request) -> Response:
         tenant_id, _, _ = _ctx_ids(request)
-        qs = InventoryBalance.objects.for_tenant(tenant_id).order_by("location_id", "consumable_id")
-        item_id = _coerce_optional_uuid(request.query_params.get("consumable_id"), param_name="consumable_id")
-        location_id = _coerce_optional_uuid(request.query_params.get("location_id"), param_name="location_id")
+        qs = InventoryBalance.objects.for_tenant(tenant_id).order_by(
+            "location_id", "consumable_id"
+        )
+        item_id = _coerce_optional_uuid(
+            request.query_params.get("consumable_id"), param_name="consumable_id"
+        )
+        location_id = _coerce_optional_uuid(
+            request.query_params.get("location_id"), param_name="location_id"
+        )
         if item_id:
             qs = qs.filter(consumable_id=item_id)
         if location_id:
             qs = qs.filter(location_id=location_id)
         scope = _scope(request)
         if scope is not None and scope.scope_level != "TENANT":
-            location_ids = InventoryLocation.objects.for_tenant(tenant_id).filter(campus_id__in=scope.campus_ids).values("id")
+            location_ids = (
+                InventoryLocation.objects.for_tenant(tenant_id)
+                .filter(campus_id__in=scope.campus_ids)
+                .values("id")
+            )
             qs = qs.filter(location_id__in=location_ids)
-        consumables = {x.id: x for x in Consumable.objects.for_tenant(tenant_id).filter(id__in=qs.values("consumable_id"))}
-        return Response({"results": InventoryBalanceSerializer(qs, many=True, context={"consumables": consumables}).data})
+        consumables = {
+            x.id: x
+            for x in Consumable.objects.for_tenant(tenant_id).filter(
+                id__in=qs.values("consumable_id")
+            )
+        }
+        return Response(
+            {
+                "results": InventoryBalanceSerializer(
+                    qs, many=True, context={"consumables": consumables}
+                ).data
+            }
+        )
 
 
 class StockTransactionListCreateView(TenantBoundAPIView):
@@ -2767,36 +2809,62 @@ class StockTransactionListCreateView(TenantBoundAPIView):
         tenant_id, _, _ = _ctx_ids(request)
         qs = StockTransaction.objects.for_tenant(tenant_id).order_by("-created_at")
         for field in ("consumable_id", "location_id", "research_project_id"):
-            value = _coerce_optional_uuid(request.query_params.get(field), param_name=field)
+            value = _coerce_optional_uuid(
+                request.query_params.get(field), param_name=field
+            )
             if value:
                 qs = qs.filter(**{field: value})
         scope = _scope(request)
         if scope is not None and scope.scope_level != "TENANT":
-            location_ids = InventoryLocation.objects.for_tenant(tenant_id).filter(campus_id__in=scope.campus_ids).values("id")
+            location_ids = (
+                InventoryLocation.objects.for_tenant(tenant_id)
+                .filter(campus_id__in=scope.campus_ids)
+                .values("id")
+            )
             qs = qs.filter(location_id__in=location_ids)
         page = self.paginate_queryset(qs)
         if page is not None:
-            return self.get_paginated_response(StockTransactionSerializer(page, many=True).data)
+            return self.get_paginated_response(
+                StockTransactionSerializer(page, many=True).data
+            )
         return Response({"results": StockTransactionSerializer(qs, many=True).data})
 
-    @extend_schema(parameters=[OpenApiParameter(name="Idempotency-Key", type=str, location=OpenApiParameter.HEADER, required=True)])
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="Idempotency-Key",
+                type=str,
+                location=OpenApiParameter.HEADER,
+                required=True,
+            )
+        ]
+    )
     def post(self, request: Request) -> Response:
         tenant_id, user_id, member_id = _ctx_ids(request)
         if member_id is None:
-            raise ValidationDomainError("An active membership is required for stock transactions.")
+            raise ValidationDomainError(
+                "An active membership is required for stock transactions."
+            )
         serializer = StockTransactionCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         idem = str(request.headers.get("Idempotency-Key", "")).strip()
+
         def handler() -> tuple[int, dict[str, Any]]:
             result = record_stock_transaction(
-                tenant_id=tenant_id, performed_by_membership_id=member_id,
-                actor_user_id=user_id, **data,
+                tenant_id=tenant_id,
+                performed_by_membership_id=member_id,
+                actor_user_id=user_id,
+                **data,
             )
             return 201, StockTransactionSerializer(result.transaction).data
+
         status_code, body, replayed = execute_idempotent_operation(
-            tenant_id=tenant_id, endpoint="POST:/api/v1/labops/stock-transactions/",
-            idempotency_key=idem, request_payload=data, handler=handler,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/stock-transactions/",
+            idempotency_key=idem,
+            request_payload=data,
+            handler=handler,
         )
         response = Response(body, status=status_code)
         if replayed:
@@ -2820,10 +2888,21 @@ class StockAdjustmentListCreateView(TenantBoundAPIView):
             qs = qs.filter(status=status_filter.upper())
         page = self.paginate_queryset(qs)
         if page is not None:
-            return self.get_paginated_response(StockAdjustmentSerializer(page, many=True).data)
+            return self.get_paginated_response(
+                StockAdjustmentSerializer(page, many=True).data
+            )
         return Response({"results": StockAdjustmentSerializer(qs, many=True).data})
 
-    @extend_schema(parameters=[OpenApiParameter(name="Idempotency-Key", type=str, location=OpenApiParameter.HEADER, required=True)])
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="Idempotency-Key",
+                type=str,
+                location=OpenApiParameter.HEADER,
+                required=True,
+            )
+        ]
+    )
     def post(self, request: Request) -> Response:
         tenant_id, _, member_id = _ctx_ids(request)
         if member_id is None:
@@ -2831,24 +2910,42 @@ class StockAdjustmentListCreateView(TenantBoundAPIView):
         serializer = StockAdjustmentCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+
         def handler() -> tuple[int, dict[str, Any]]:
-            obj = request_stock_adjustment(tenant_id=tenant_id, requested_by_membership_id=member_id, **data)
+            obj = request_stock_adjustment(
+                tenant_id=tenant_id, requested_by_membership_id=member_id, **data
+            )
             return 201, StockAdjustmentSerializer(obj).data
+
         code, body, replayed = execute_idempotent_operation(
-            tenant_id=tenant_id, endpoint="POST:/api/v1/labops/stock-adjustments/",
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/stock-adjustments/",
             idempotency_key=str(request.headers.get("Idempotency-Key", "")),
-            request_payload=data, handler=handler,
+            request_payload=data,
+            handler=handler,
         )
         response = Response(body, status=code)
-        if replayed: response["Idempotency-Replayed"] = "true"
+        if replayed:
+            response["Idempotency-Replayed"] = "true"
         return response
 
 
 class StockAdjustmentDecisionView(TenantBoundAPIView):
     serializer_class = StockAdjustmentDecisionSerializer
-    permission_classes = [require_tenant_permissions(write=("labops.inventory.adjust",))]
+    permission_classes = [
+        require_tenant_permissions(write=("labops.inventory.adjust",))
+    ]
 
-    @extend_schema(parameters=[OpenApiParameter(name="Idempotency-Key", type=str, location=OpenApiParameter.HEADER, required=True)])
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="Idempotency-Key",
+                type=str,
+                location=OpenApiParameter.HEADER,
+                required=True,
+            )
+        ]
+    )
     def post(self, request: Request, adjustment_id: uuid.UUID) -> Response:
         tenant_id, user_id, member_id = _ctx_ids(request)
         if member_id is None:
@@ -2856,19 +2953,27 @@ class StockAdjustmentDecisionView(TenantBoundAPIView):
         serializer = StockAdjustmentDecisionSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+
         def handler() -> tuple[int, dict[str, Any]]:
             obj = decide_stock_adjustment(
-                tenant_id=tenant_id, adjustment_id=adjustment_id,
-                decided_by_membership_id=member_id, actor_user_id=user_id, **data,
+                tenant_id=tenant_id,
+                adjustment_id=adjustment_id,
+                decided_by_membership_id=member_id,
+                actor_user_id=user_id,
+                **data,
             )
             return 200, StockAdjustmentSerializer(obj).data
+
         code, body, replayed = execute_idempotent_operation(
-            tenant_id=tenant_id, endpoint=f"POST:/api/v1/labops/stock-adjustments/{adjustment_id}/decide/",
+            tenant_id=tenant_id,
+            endpoint=f"POST:/api/v1/labops/stock-adjustments/{adjustment_id}/decide/",
             idempotency_key=str(request.headers.get("Idempotency-Key", "")),
-            request_payload={**data, "adjustment_id": str(adjustment_id)}, handler=handler,
+            request_payload={**data, "adjustment_id": str(adjustment_id)},
+            handler=handler,
         )
         response = Response(body, status=code)
-        if replayed: response["Idempotency-Replayed"] = "true"
+        if replayed:
+            response["Idempotency-Replayed"] = "true"
         return response
 
 
@@ -2877,7 +2982,11 @@ class SupplierListCreateView(TenantBoundAPIView):
 
     def get_permissions(self) -> list[Any]:
         if self.request.method == "GET":
-            return [require_tenant_permissions(read=("labops.inventory.view", "labops.suppliers.manage"))()]
+            return [
+                require_tenant_permissions(
+                    read=("labops.inventory.view", "labops.suppliers.manage")
+                )()
+            ]
         return [require_tenant_permissions(write=("labops.suppliers.manage",))()]
 
     def get(self, request: Request) -> Response:
@@ -2900,17 +3009,35 @@ class PurchaseRecordListCreateView(TenantBoundAPIView):
 
     def get_permissions(self) -> list[Any]:
         if self.request.method == "GET":
-            return [require_tenant_permissions(read=("labops.inventory.view", "labops.suppliers.manage"))()]
+            return [
+                require_tenant_permissions(
+                    read=("labops.inventory.view", "labops.suppliers.manage")
+                )()
+            ]
         return [require_tenant_permissions(write=("labops.suppliers.manage",))()]
 
     def get(self, request: Request) -> Response:
         tenant_id, _, _ = _ctx_ids(request)
-        qs = PurchaseRecord.objects.for_tenant(tenant_id).order_by("-purchase_date", "-created_at")
-        supplier_id = _coerce_optional_uuid(request.query_params.get("supplier_id"), param_name="supplier_id")
-        if supplier_id: qs = qs.filter(supplier_id=supplier_id)
+        qs = PurchaseRecord.objects.for_tenant(tenant_id).order_by(
+            "-purchase_date", "-created_at"
+        )
+        supplier_id = _coerce_optional_uuid(
+            request.query_params.get("supplier_id"), param_name="supplier_id"
+        )
+        if supplier_id:
+            qs = qs.filter(supplier_id=supplier_id)
         return Response({"results": PurchaseRecordSerializer(qs, many=True).data})
 
-    @extend_schema(parameters=[OpenApiParameter(name="Idempotency-Key", type=str, location=OpenApiParameter.HEADER, required=True)])
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="Idempotency-Key",
+                type=str,
+                location=OpenApiParameter.HEADER,
+                required=True,
+            )
+        ]
+    )
     def post(self, request: Request) -> Response:
         tenant_id, _, member_id = _ctx_ids(request)
         if member_id is None:
@@ -2918,16 +3045,23 @@ class PurchaseRecordListCreateView(TenantBoundAPIView):
         serializer = PurchaseRecordCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+
         def handler() -> tuple[int, dict[str, Any]]:
             obj = create_purchase_record(
-                tenant_id=tenant_id, recorded_by_membership_id=member_id, **data,
+                tenant_id=tenant_id,
+                recorded_by_membership_id=member_id,
+                **data,
             )
             return 201, PurchaseRecordSerializer(obj).data
+
         code, body, replayed = execute_idempotent_operation(
-            tenant_id=tenant_id, endpoint="POST:/api/v1/labops/purchase-records/",
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/purchase-records/",
             idempotency_key=str(request.headers.get("Idempotency-Key", "")),
-            request_payload=data, handler=handler,
+            request_payload=data,
+            handler=handler,
         )
         response = Response(body, status=code)
-        if replayed: response["Idempotency-Replayed"] = "true"
+        if replayed:
+            response["Idempotency-Replayed"] = "true"
         return response

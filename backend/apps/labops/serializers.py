@@ -1348,6 +1348,7 @@ class CalibrationAlertsResponseSerializer(serializers.Serializer[dict[str, Any]]
 # M4.5 Inventory, Stock Ledger & Procurement
 # ---------------------------------------------------------------------------
 
+
 class InventoryCategorySerializer(serializers.ModelSerializer[InventoryCategory]):
     class Meta:
         model = InventoryCategory
@@ -1498,8 +1499,15 @@ class SupplierSerializer(serializers.ModelSerializer[Supplier]):
     class Meta:
         model = Supplier
         fields = (
-            "id", "name", "gstin", "contact_name", "email", "phone",
-            "address", "is_active", "created_at",
+            "id",
+            "name",
+            "gstin",
+            "contact_name",
+            "email",
+            "phone",
+            "address",
+            "is_active",
+            "created_at",
         )
         read_only_fields = ("id", "created_at")
 
@@ -1507,7 +1515,9 @@ class SupplierSerializer(serializers.ModelSerializer[Supplier]):
 class SupplierCreateSerializer(serializers.Serializer[dict[str, Any]]):
     name = serializers.CharField(max_length=180)
     gstin = serializers.CharField(max_length=15, required=False, allow_blank=True)
-    contact_name = serializers.CharField(max_length=120, required=False, allow_blank=True)
+    contact_name = serializers.CharField(
+        max_length=120, required=False, allow_blank=True
+    )
     email = serializers.EmailField(required=False, allow_blank=True)
     phone = serializers.CharField(max_length=24, required=False, allow_blank=True)
     address = serializers.CharField(required=False, allow_blank=True)
@@ -1517,9 +1527,17 @@ class PurchaseRecordSerializer(serializers.ModelSerializer[PurchaseRecord]):
     class Meta:
         model = PurchaseRecord
         fields = (
-            "id", "supplier_id", "consumable_id", "asset_id", "invoice_reference",
-            "purchase_date", "quantity", "total_cost_paise", "invoice_file_id",
-            "recorded_by_membership_id", "created_at",
+            "id",
+            "supplier_id",
+            "consumable_id",
+            "asset_id",
+            "invoice_reference",
+            "purchase_date",
+            "quantity",
+            "total_cost_paise",
+            "invoice_file_id",
+            "recorded_by_membership_id",
+            "created_at",
         )
         read_only_fields = fields
 
@@ -1528,7 +1546,9 @@ class PurchaseRecordCreateSerializer(serializers.Serializer[dict[str, Any]]):
     supplier_id = serializers.UUIDField()
     consumable_id = serializers.UUIDField(required=False)
     asset_id = serializers.UUIDField(required=False)
-    invoice_reference = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    invoice_reference = serializers.CharField(
+        max_length=100, required=False, allow_blank=True
+    )
     purchase_date = serializers.DateField()
     quantity = serializers.DecimalField(max_digits=14, decimal_places=3)
     total_cost_paise = serializers.IntegerField(min_value=0)
@@ -1545,5 +1565,7 @@ class PurchaseRecordCreateSerializer(serializers.Serializer[dict[str, Any]]):
                 {"location_id": "Required for consumable purchases."}
             )
         if attrs["quantity"] <= 0:
-            raise serializers.ValidationError({"quantity": "Quantity must be positive."})
+            raise serializers.ValidationError(
+                {"quantity": "Quantity must be positive."}
+            )
         return attrs
