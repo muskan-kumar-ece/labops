@@ -59,15 +59,43 @@ from apps.labops.views import (
 )
 
 urlpatterns = [
-    path("inventory-categories/", InventoryCategoryListCreateView.as_view(), name="labops-inventory-categories"),
-    path("inventory-locations/", InventoryLocationListCreateView.as_view(), name="labops-inventory-locations"),
+    path(
+        "inventory-categories/",
+        InventoryCategoryListCreateView.as_view(),
+        name="labops-inventory-categories",
+    ),
+    path(
+        "inventory-locations/",
+        InventoryLocationListCreateView.as_view(),
+        name="labops-inventory-locations",
+    ),
     path("consumables/", ConsumableListCreateView.as_view(), name="labops-consumables"),
-    path("inventory-balances/", InventoryBalanceListView.as_view(), name="labops-inventory-balances"),
-    path("stock-transactions/", StockTransactionListCreateView.as_view(), name="labops-stock-transactions"),
-    path("stock-adjustments/", StockAdjustmentListCreateView.as_view(), name="labops-stock-adjustments"),
-    path("stock-adjustments/<uuid:adjustment_id>/decide/", StockAdjustmentDecisionView.as_view(), name="labops-stock-adjustment-decide"),
+    path(
+        "inventory-balances/",
+        InventoryBalanceListView.as_view(),
+        name="labops-inventory-balances",
+    ),
+    path(
+        "stock-transactions/",
+        StockTransactionListCreateView.as_view(),
+        name="labops-stock-transactions",
+    ),
+    path(
+        "stock-adjustments/",
+        StockAdjustmentListCreateView.as_view(),
+        name="labops-stock-adjustments",
+    ),
+    path(
+        "stock-adjustments/<uuid:adjustment_id>/decide/",
+        StockAdjustmentDecisionView.as_view(),
+        name="labops-stock-adjustment-decide",
+    ),
     path("suppliers/", SupplierListCreateView.as_view(), name="labops-suppliers"),
-    path("purchase-records/", PurchaseRecordListCreateView.as_view(), name="labops-purchase-records"),
+    path(
+        "purchase-records/",
+        PurchaseRecordListCreateView.as_view(),
+        name="labops-purchase-records",
+    ),
     path(
         "laboratory-types/",
         LaboratoryTypeListCreateView.as_view(),
