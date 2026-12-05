@@ -466,6 +466,9 @@ def test_record_stock_movement_rules_atomic_balances_and_insufficient_stock() ->
                 recorded_by_membership_id=mid,
             )
             m_tx.for_tenant.return_value.filter.return_value.exists.return_value = True
+            m_tx.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+                None
+            )
             with pytest.raises(DuplicateResourceError, match="already been recorded"):
                 record_stock_movement(
                     tenant_id=tid,
@@ -3008,4 +3011,171 @@ def test_supplier_update_delete_and_selector_edge_guards() -> None:
             with pytest.raises(PermissionDeniedDomainError):
                 get_stock_adjustment_for_scope(
                     tenant_id=tid, adjustment_id=adj_other.id, scope=other_dept_scope
+                )
+
+
+def test_m45_f01_purchase_link_requires_procurement_perm_and_scope() -> None:
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    dept1_id = generate_uuid7()
+    dept2_id = generate_uuid7()
+    campus_id = generate_uuid7()
+
+    dept2_scope = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(dept2_id)], member_id=mid)
+    tenant_scope = _scope(ScopeLevel.TENANT, member_id=mid)
+    consumable = Consumable(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        category_id=generate_uuid7(),
+        sku="REAG-F01",
+        name="Acetonitrile",
+        is_active=True,
+    )
+    loc_d2 = InventoryLocation(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=campus_id,
+        department_id=dept2_id,
+        name="Dept 2 Store",
+        code="D2-STR",
+        is_active=True,
+    )
+    po_d1 = PurchaseRecord(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        supplier_id=generate_uuid7(),
+        consumable_id=consumable.id,
+        purchase_date=date(2026, 12, 3),
+        quantity=Decimal("5.000"),
+        total_cost_paise=50000,
+        invoice_file_id=generate_uuid7(),
+        recorded_by_membership_id=generate_uuid7(),
+    )
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.inventory.Consumable.objects") as m_cons,
+        patch("apps.labops.services.inventory.PurchaseRecord.objects") as m_po,
+        patch(
+            "apps.labops.services.inventory.purchase_allowed_in_scope",
+            return_value=False,
+        ) as m_po_scope,
+    ):
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            consumable
+        )
+        m_po.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            po_d1
+        )
+
+        # 1. Technician without labops.suppliers.manage cannot link purchase_record_id
+        with pytest.raises(PermissionDeniedDomainError, match="suppliers\\.manage"):
+            record_stock_movement(
+                tenant_id=tid,
+                consumable_id=consumable.id,
+                location_id=loc_d2.id,
+                transaction_type=StockTransactionType.RECEIPT,
+                delta_quantity="5.000",
+                purchase_record_id=po_d1.id,
+                scope=dept2_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+                caller_permissions=frozenset(
+                    {"labops.inventory.view", "labops.inventory.transact"}
+                ),
+            )
+
+        # 2. Dept 2 manager holding suppliers.manage still blocked on Dept 1 PO
+        with pytest.raises(PermissionDeniedDomainError, match="institutional scope"):
+            record_stock_movement(
+                tenant_id=tid,
+                consumable_id=consumable.id,
+                location_id=loc_d2.id,
+                transaction_type=StockTransactionType.RECEIPT,
+                delta_quantity="5.000",
+                purchase_record_id=po_d1.id,
+                scope=dept2_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+                caller_permissions=frozenset(
+                    {"labops.inventory.transact", "labops.suppliers.manage"}
+                ),
+            )
+        m_po_scope.assert_called_once()
+
+    # 3. Generic /documents/ access to private invoice requires purchase view perms
+    inv_file = FileRecord(
+        id=po_d1.invoice_file_id,
+        tenant_id=tid,
+        module=DocumentModule.LABOPS,
+        original_filename="secret-invoice.pdf",
+        s3_key="tenants/t/labops/secret-invoice.pdf",
+        mime_type="application/pdf",
+        size_bytes=512,
+        upload_status=FileUploadStatus.AVAILABLE,
+        uploaded_by_membership_id=generate_uuid7(),
+    )
+    with patch("apps.labops.services.documents.PurchaseRecord.objects") as m_doc_po:
+        m_doc_po.for_tenant.return_value.filter.return_value.exists.return_value = True
+        with pytest.raises(
+            PermissionDeniedDomainError, match="labops\\.inventory\\.view"
+        ):
+            authorize_labops_document_access(
+                DocumentAuthorizationContext(
+                    tenant_id=tid,
+                    module=DocumentModule.LABOPS,
+                    caller_membership_id=mid,
+                    caller_scope=tenant_scope,
+                    write=False,
+                    file_record=inv_file,
+                    caller_permissions=frozenset({"labops.assets.view"}),
+                )
+            )
+        with pytest.raises(PermissionDeniedDomainError, match="suppliers\\.manage"):
+            authorize_labops_document_access(
+                DocumentAuthorizationContext(
+                    tenant_id=tid,
+                    module=DocumentModule.LABOPS,
+                    caller_membership_id=mid,
+                    caller_scope=tenant_scope,
+                    write=True,
+                    resource_type="purchase_invoices",
+                    caller_permissions=frozenset({"labops.assets.create"}),
+                )
+            )
+        # Department scope without purchase view permissions also blocked
+        po_qs = MagicMock()
+        po_qs.__iter__.side_effect = lambda: iter([po_d1])
+        m_doc_po.for_tenant.return_value.filter.return_value = po_qs
+        with (
+            patch("apps.labops.services.documents.AssetDocument.objects") as m_ad,
+            patch(
+                "apps.labops.services.documents.MaintenanceAttachment.objects"
+            ) as m_ma,
+            patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
+        ):
+            m_ad.for_tenant.return_value.filter.return_value.values_list.return_value = (  # noqa: E501
+                []
+            )
+            m_ma.for_tenant.return_value.filter.return_value.values_list.return_value = (  # noqa: E501
+                []
+            )
+            m_cal.for_tenant.return_value.filter.return_value.values_list.return_value = (  # noqa: E501
+                []
+            )
+            with pytest.raises(
+                PermissionDeniedDomainError, match="labops\\.inventory\\.view"
+            ):
+                authorize_labops_document_access(
+                    DocumentAuthorizationContext(
+                        tenant_id=tid,
+                        module=DocumentModule.LABOPS,
+                        caller_membership_id=dept1_id,
+                        caller_scope=dept2_scope,
+                        write=False,
+                        file_record=inv_file,
+                        caller_permissions=frozenset({"labops.assets.view"}),
+                    )
                 )

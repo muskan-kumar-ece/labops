@@ -3401,6 +3401,7 @@ class StockTransactionListCreateView(TenantBoundAPIView):
                 actor_membership_id=member_id,
                 ip_address=ip_addr,
                 user_agent=ua,
+                caller_permissions=_caller_permissions(request),
             )
             ctx = build_stock_transaction_context(
                 tenant_id=tenant_id, transactions=[res.transaction]

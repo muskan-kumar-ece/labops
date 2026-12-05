@@ -454,6 +454,7 @@ def create_purchase_record(
                 actor_membership_id=actor_membership_id,
                 ip_address=ip_address,
                 user_agent=user_agent,
+                caller_permissions=("labops.suppliers.manage",),
             )
 
         AuditService.log_tenant_event(

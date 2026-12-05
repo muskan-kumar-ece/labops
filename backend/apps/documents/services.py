@@ -148,6 +148,7 @@ class DocumentAuthorizationContext:
     file_record: FileRecord | None = None
     resource_type: str = ""
     resource_id: uuid.UUID | None = None
+    caller_permissions: frozenset[str] | None = None
 
 
 DocumentScopeAuthorizerFn = Callable[[DocumentAuthorizationContext], None]
@@ -236,6 +237,7 @@ def create_presigned_upload(
     uploaded_by_membership_id: uuid.UUID,
     resource_id: uuid.UUID | None = None,
     caller_scope: Any | None = None,
+    caller_permissions: frozenset[str] | set[str] | None = None,
     actor_user_id: uuid.UUID | None = None,
     ip_address: str | None = None,
     user_agent: str = "",
@@ -260,6 +262,11 @@ def create_presigned_upload(
                 write=True,
                 resource_type=clean_resource,
                 resource_id=resource_id,
+                caller_permissions=(
+                    frozenset(caller_permissions)
+                    if caller_permissions is not None
+                    else None
+                ),
             )
         )
     safe_name, normalized_mime, _ = validate_upload_metadata(
@@ -598,6 +605,7 @@ def create_download_url(
                     caller_scope=caller_scope,
                     write=False,
                     file_record=record,
+                    caller_permissions=frozenset(caller_permissions),
                 )
             )
 

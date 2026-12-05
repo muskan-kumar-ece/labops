@@ -35,6 +35,7 @@ from apps.labops.models import (
     StockTransaction,
 )
 from apps.labops.selectors import resolve_members_with_any_permission
+from apps.labops.services.documents import purchase_allowed_in_scope
 from apps.labops.services.maintenance import resolve_scoped_lab_recipients
 from apps.labops.services.taxonomy import assert_tenant_admin_scope
 from apps.organizations.models import (
@@ -1102,6 +1103,7 @@ def record_stock_movement(
     ip_address: str | None = None,
     user_agent: str = "",
     allow_adjustment_types: bool = False,
+    caller_permissions: Iterable[str] | None = None,
 ) -> StockMovementResult:
     """Atomically lock balance, validate non-negative stock, append ledger & alert."""
     validated_tenant = require_matching_tenant(tenant_id)
@@ -1153,6 +1155,15 @@ def record_stock_movement(
         raise ValidationDomainError(
             "purchase_record_id linkage is only supported on RECEIPT transactions."
         )
+    if (
+        purchase_record_id is not None
+        and caller_permissions is not None
+        and "labops.suppliers.manage" not in set(caller_permissions)
+    ):
+        raise PermissionDeniedDomainError(
+            "Linking a purchase record to a stock receipt requires "
+            "labops.suppliers.manage permission."
+        )
 
     clean_note = (reference_note or "").strip()[:255]
 
@@ -1182,6 +1193,15 @@ def record_stock_movement(
             if purchase is None:
                 raise ResourceNotFoundDomainError(
                     "Referenced purchase record was not found."
+                )
+            if scope is not None and not purchase_allowed_in_scope(
+                tenant_id=validated_tenant,
+                purchase=purchase,
+                scope=scope,
+            ):
+                raise PermissionDeniedDomainError(
+                    "Linking this purchase record lies outside your "
+                    "institutional scope."
                 )
             if purchase.consumable_id != consumable.id:
                 raise ValidationDomainError(

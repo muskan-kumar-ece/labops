@@ -2187,3 +2187,120 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             futs = [pool.submit(_race_create, i) for i in range(2)]
             race_statuses = sorted(fut.result() for fut in futs)
         assert race_statuses == [201, 409]
+
+        # ------------------------------------------------------------------
+        # M45-F01 Regression: Cross-dept PO hijack & private invoice leak blocked
+        # ------------------------------------------------------------------
+        with (
+            override_settings(MALWARE_SCAN_ENABLED=False),
+            patch(
+                "apps.documents.services.get_object_storage_config",
+                return_value=_s3_test_cfg(),
+            ),
+            patch("apps.documents.services.create_s3_client", return_value=s3_mock),
+        ):
+            r_priv_up = c_mgr_d1.post(
+                "/api/v1/labops/purchase-records/invoices/upload-url/",
+                {
+                    "original_filename": "dept1-private-bill.pdf",
+                    "mime_type": "application/pdf",
+                    "size_bytes": 24,
+                },
+                format="json",
+            )
+            assert r_priv_up.status_code == 201, r_priv_up.json()
+            priv_file_id = r_priv_up.json()["file_record_id"]
+            assert (
+                c_mgr_d1.post(
+                    f"/api/v1/documents/{priv_file_id}/confirm/", {}, format="json"
+                ).status_code
+                == 200
+            )
+            r_po_priv = c_mgr_d1.post(
+                "/api/v1/labops/purchase-records/",
+                {
+                    "supplier_id": sup_id,
+                    "consumable_id": cons_id,
+                    "invoice_reference": "D1-PRIVATE-PO",
+                    "purchase_date": "2026-12-03",
+                    "quantity": "3.000",
+                    "total_cost_paise": 33000,
+                    "invoice_file_id": priv_file_id,
+                },
+                format="json",
+            )
+            assert r_po_priv.status_code == 201, r_po_priv.json()
+            po_d1_priv_id = r_po_priv.json()["id"]
+
+            # Dept 2 manager (has suppliers.manage & transact) tries to hijack D1 PO
+            r_hijack = c_mgr_d2.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d2_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "3.000",
+                    "purchase_record_id": po_d1_priv_id,
+                },
+                format="json",
+            )
+            assert r_hijack.status_code == 403
+
+            # Same-dept lab technician without labops.suppliers.manage also blocked
+            r_tech_link = c_tech_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "3.000",
+                    "purchase_record_id": po_d1_priv_id,
+                },
+                format="json",
+            )
+            assert r_tech_link.status_code == 403
+
+            # Private invoice download remains accessible ONLY to Dept 1 / TENANT,
+            # never leaked to Dept 2 or unauthorized caller
+            assert (
+                c_mgr_d2.get(
+                    f"/api/v1/labops/purchase-records/{po_d1_priv_id}/"
+                    "invoice/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_mgr_d2.get(
+                    f"/api/v1/documents/{priv_file_id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_mgr_d1.get(
+                    f"/api/v1/labops/purchase-records/{po_d1_priv_id}/"
+                    "invoice/download-url/"
+                ).status_code
+                == 200
+            )
+            assert (
+                c_mgr_d1.get(
+                    f"/api/v1/documents/{priv_file_id}/download-url/"
+                ).status_code
+                == 200
+            )
+
+        # In-scope Dept 1 manager WITH labops.suppliers.manage succeeds cleanly
+        assert (
+            c_mgr_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "3.000",
+                    "purchase_record_id": po_d1_priv_id,
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
