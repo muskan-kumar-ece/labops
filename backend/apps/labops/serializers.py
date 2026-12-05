@@ -19,6 +19,8 @@ from apps.labops.enums import (
     LaboratoryStatus,
     MaintenancePriority,
     MaintenanceTicketStatus,
+    StockAdjustmentStatus,
+    StockTransactionType,
 )
 from apps.labops.models import (
     Asset,
