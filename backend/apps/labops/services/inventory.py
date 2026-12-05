@@ -14,6 +14,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.core.exceptions import (
+    InsufficientStockError,
     ResourceNotFoundDomainError,
     ValidationDomainError,
 )
@@ -72,9 +73,12 @@ def _tenant(tenant_id: uuid.UUID | str) -> uuid.UUID:
 
 def _quantity(value: Decimal | str | int) -> Decimal:
     try:
-        amount = Decimal(str(value)).quantize(Decimal("0.001"))
+        raw = Decimal(str(value))
+        amount = raw.quantize(Decimal("0.001"))
     except (InvalidOperation, ValueError) as exc:
         raise ValidationDomainError("Quantity must be a valid decimal.") from exc
+    if not raw.is_finite() or raw != amount:
+        raise ValidationDomainError("Quantity supports at most three decimal places.")
     if not amount.is_finite() or amount == Decimal("0.000"):
         raise ValidationDomainError("Quantity must be finite and non-zero.")
     if abs(amount) > Decimal("99999999999.999"):
@@ -159,8 +163,6 @@ def record_stock_transaction(
         before = balance.current_quantity
         after = before + delta
         if after < Decimal("0.000"):
-            from apps.labops.exceptions import InsufficientStockError
-
             raise InsufficientStockError(
                 f"Insufficient stock: available {before}, requested {abs(delta)}."
             )
