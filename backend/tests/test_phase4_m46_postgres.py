@@ -409,7 +409,7 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 category_id=cat.id,
                 asset_code="EQP-FOLLOW-1",
                 name="Spectrum Analyzer",
-                qr_identifier=f"QR-{generate_uuid7().hex[:10]}",
+                qr_identifier=f"QR-F-{tag}",
                 is_bookable=True,
                 booking_mode=AssetBookingMode.FOLLOW_LAB_LOCK,
             )
@@ -421,7 +421,7 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 category_id=cat.id,
                 asset_code="EQP-EXCL-1",
                 name="Isolated Probe Station",
-                qr_identifier=f"QR-{generate_uuid7().hex[:10]}",
+                qr_identifier=f"QR-E-{tag}",
                 is_bookable=True,
                 booking_mode=AssetBookingMode.EXCLUSIVE_INDEPENDENT,
             )
