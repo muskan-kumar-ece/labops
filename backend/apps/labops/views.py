@@ -37,17 +37,6 @@ from apps.labops.models import (
     StockTransaction,
     Supplier,
 )
-from apps.labops.models import (
-    Asset,
-    AssetAssignment,
-    AssetCategory,
-    CalibrationProvider,
-    CalibrationRecord,
-    Laboratory,
-    LaboratoryType,
-    MaintenanceTicket,
-    Supplier,
-)
 from apps.labops.selectors import (
     build_calibration_record_context,
     build_maintenance_ticket_context,
