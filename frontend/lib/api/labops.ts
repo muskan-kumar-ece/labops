@@ -23,10 +23,15 @@ import {
   CalibrationProviderRecord,
   CalibrationRecordItem,
   CalibrationResult,
+  ConsumableRecord,
+  InventoryBalanceRecord,
+  InventoryCategoryRecord,
+  InventoryLocationRecord,
   LaboratoryMutationResponse,
   LaboratoryRecord,
   LaboratoryStatus,
   LaboratoryTypeRecord,
+  LinkableResearchProjectRecord,
   MaintenanceAttachmentDownloadResponse,
   MaintenanceAttachmentRecord,
   MaintenanceListFilters,
@@ -37,6 +42,14 @@ import {
   MaintenanceTicketRecord,
   MaintenanceTicketStatus,
   MaintenanceWorklogRecord,
+  P0PublicMovementType,
+  PurchaseInvoiceDownloadResponse,
+  PurchaseRecordItem,
+  StockAdjustmentRecord,
+  StockAdjustmentStatus,
+  StockTransactionRecord,
+  StockTransactionType,
+  SupplierRecord,
   SupplierSummaryRecord,
 } from "@/lib/types/labops";
 import { FileRecordItem, UploadUrlResponse } from "@/lib/types/phase3";
@@ -978,5 +991,406 @@ export async function uploadCalibrationCertificate(params: {
 export function getCalibrationCertificateDownloadUrl(calibrationId: string) {
   return apiFetch<CalibrationCertificateDownloadResponse>(
     `/labops/calibration/${calibrationId}/certificate/download-url/`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// M4.5 Atomic Inventory Ledger, Adjustments, Suppliers & Purchases APIs
+// ---------------------------------------------------------------------------
+
+export const LABOPS_PURCHASE_INVOICE_ALLOWED_EXTENSIONS = [
+  ".pdf",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".webp",
+] as const;
+
+export function listInventoryCategories(params?: {
+  page?: number;
+  page_size?: number;
+  is_active?: boolean;
+  search?: string;
+}) {
+  return apiFetch<PaginatedResponse<InventoryCategoryRecord>>(
+    `/labops/inventory-categories/${buildQuery(params ?? {})}`
+  );
+}
+
+export function createInventoryCategory(body: {
+  code: string;
+  name: string;
+  is_active?: boolean;
+}) {
+  return apiFetch<InventoryCategoryRecord>("/labops/inventory-categories/", {
+    method: "POST",
+    body,
+  });
+}
+
+export function updateInventoryCategory(
+  id: string,
+  body: Partial<{
+    code: string;
+    name: string;
+    is_active: boolean;
+  }>
+) {
+  return apiFetch<InventoryCategoryRecord>(`/labops/inventory-categories/${id}/`, {
+    method: "PATCH",
+    body,
+  });
+}
+
+export function deleteInventoryCategory(id: string) {
+  return apiFetch<void>(`/labops/inventory-categories/${id}/`, {
+    method: "DELETE",
+  });
+}
+
+export function listInventoryLocations(params?: {
+  page?: number;
+  page_size?: number;
+  campus_id?: string;
+  department_id?: string;
+  laboratory_id?: string;
+  is_active?: boolean;
+  search?: string;
+}) {
+  return apiFetch<PaginatedResponse<InventoryLocationRecord>>(
+    `/labops/inventory-locations/${buildQuery(params ?? {})}`
+  );
+}
+
+export function createInventoryLocation(body: {
+  campus_id: string;
+  department_id?: string | null;
+  laboratory_id?: string | null;
+  code: string;
+  name: string;
+  is_active?: boolean;
+}) {
+  return apiFetch<InventoryLocationRecord>("/labops/inventory-locations/", {
+    method: "POST",
+    body,
+  });
+}
+
+export function updateInventoryLocation(
+  id: string,
+  body: Partial<{
+    department_id: string | null;
+    laboratory_id: string | null;
+    code: string;
+    name: string;
+    is_active: boolean;
+  }>
+) {
+  return apiFetch<InventoryLocationRecord>(`/labops/inventory-locations/${id}/`, {
+    method: "PATCH",
+    body,
+  });
+}
+
+export function deleteInventoryLocation(id: string) {
+  return apiFetch<void>(`/labops/inventory-locations/${id}/`, {
+    method: "DELETE",
+  });
+}
+
+export function listConsumables(params?: {
+  page?: number;
+  page_size?: number;
+  category_id?: string;
+  is_active?: boolean;
+  low_stock?: boolean;
+  location_id?: string;
+  search?: string;
+}) {
+  return apiFetch<PaginatedResponse<ConsumableRecord>>(
+    `/labops/consumables/${buildQuery(params ?? {})}`
+  );
+}
+
+export function getConsumable(id: string) {
+  return apiFetch<ConsumableRecord>(`/labops/consumables/${id}/`);
+}
+
+export function createConsumable(body: {
+  category_id: string;
+  sku: string;
+  name: string;
+  unit_of_measure?: string;
+  minimum_threshold?: string | number;
+  description?: string;
+  is_active?: boolean;
+}) {
+  return apiFetch<ConsumableRecord>("/labops/consumables/", {
+    method: "POST",
+    body,
+  });
+}
+
+export function updateConsumable(
+  id: string,
+  body: {
+    expected_updated_at?: string;
+    category_id?: string;
+    sku?: string;
+    name?: string;
+    unit_of_measure?: string;
+    minimum_threshold?: string | number;
+    description?: string;
+    is_active?: boolean;
+  }
+) {
+  return apiFetch<ConsumableRecord>(`/labops/consumables/${id}/`, {
+    method: "PATCH",
+    body,
+  });
+}
+
+export function listInventoryBalances(params?: {
+  page?: number;
+  page_size?: number;
+  consumable_id?: string;
+  location_id?: string;
+  campus_id?: string;
+  department_id?: string;
+  non_zero_only?: boolean;
+  search?: string;
+}) {
+  return apiFetch<PaginatedResponse<InventoryBalanceRecord>>(
+    `/labops/inventory-balances/${buildQuery(params ?? {})}`
+  );
+}
+
+export function listLinkableResearchProjects(params?: {
+  campus_id?: string;
+  department_id?: string;
+}) {
+  return apiFetch<{ results: LinkableResearchProjectRecord[] }>(
+    `/labops/inventory/linkable-projects/${buildQuery(params ?? {})}`
+  );
+}
+
+export function listStockTransactions(params?: {
+  page?: number;
+  page_size?: number;
+  consumable_id?: string;
+  location_id?: string;
+  transaction_type?: StockTransactionType;
+  research_project_id?: string;
+  purchase_record_id?: string;
+  search?: string;
+}) {
+  return apiFetch<PaginatedResponse<StockTransactionRecord>>(
+    `/labops/stock-transactions/${buildQuery(params ?? {})}`
+  );
+}
+
+export function createStockTransaction(
+  body: {
+    consumable_id: string;
+    location_id: string;
+    transaction_type: P0PublicMovementType;
+    delta_quantity: string;
+    research_project_id?: string | null;
+    purchase_record_id?: string | null;
+    reference_note?: string;
+  },
+  options?: { idempotencyKey?: string }
+) {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+  return apiFetch<StockTransactionRecord>("/labops/stock-transactions/", {
+    method: "POST",
+    body,
+    headers,
+  });
+}
+
+export function listStockAdjustments(params?: {
+  page?: number;
+  page_size?: number;
+  status?: StockAdjustmentStatus;
+  consumable_id?: string;
+  location_id?: string;
+  reason_code?: string;
+  search?: string;
+}) {
+  return apiFetch<PaginatedResponse<StockAdjustmentRecord>>(
+    `/labops/stock-adjustments/${buildQuery(params ?? {})}`
+  );
+}
+
+export function requestStockAdjustment(body: {
+  consumable_id: string;
+  location_id: string;
+  adjustment_quantity: string;
+  reason_code?: string;
+  justification: string;
+}) {
+  return apiFetch<StockAdjustmentRecord>("/labops/stock-adjustments/", {
+    method: "POST",
+    body,
+  });
+}
+
+export function decideStockAdjustment(
+  adjustmentId: string,
+  body: {
+    decision: "APPROVED" | "REJECTED";
+    review_note?: string;
+  },
+  options?: { idempotencyKey?: string }
+) {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+  return apiFetch<StockAdjustmentRecord>(
+    `/labops/stock-adjustments/${adjustmentId}/decide/`,
+    {
+      method: "POST",
+      body,
+      headers,
+    }
+  );
+}
+
+export function listSuppliers(params?: {
+  page?: number;
+  page_size?: number;
+  is_active?: boolean;
+  include_inactive?: boolean;
+  search?: string;
+}) {
+  return apiFetch<PaginatedResponse<SupplierRecord>>(
+    `/labops/suppliers/${buildQuery(params ?? {})}`
+  );
+}
+
+export function createSupplier(body: {
+  name: string;
+  gstin?: string | null;
+  contact_name?: string;
+  email?: string;
+  phone?: string;
+  address?: string;
+  is_active?: boolean;
+}) {
+  return apiFetch<SupplierRecord>("/labops/suppliers/", {
+    method: "POST",
+    body,
+  });
+}
+
+export function updateSupplier(
+  supplierId: string,
+  body: Partial<{
+    name: string;
+    gstin: string | null;
+    contact_name: string;
+    email: string;
+    phone: string;
+    address: string;
+    is_active: boolean;
+  }>
+) {
+  return apiFetch<SupplierRecord>(`/labops/suppliers/${supplierId}/`, {
+    method: "PATCH",
+    body,
+  });
+}
+
+export function deleteSupplier(supplierId: string) {
+  return apiFetch<void>(`/labops/suppliers/${supplierId}/`, {
+    method: "DELETE",
+  });
+}
+
+export function listPurchaseRecords(params?: {
+  page?: number;
+  page_size?: number;
+  supplier_id?: string;
+  consumable_id?: string;
+  asset_id?: string;
+  campus_id?: string;
+  department_id?: string;
+  item_kind?: "CONSUMABLE" | "ASSET";
+  date_from?: string;
+  date_to?: string;
+  search?: string;
+}) {
+  return apiFetch<PaginatedResponse<PurchaseRecordItem>>(
+    `/labops/purchase-records/${buildQuery(params ?? {})}`
+  );
+}
+
+export function createPurchaseRecord(body: {
+  supplier_id: string;
+  consumable_id?: string | null;
+  asset_id?: string | null;
+  location_id?: string | null;
+  invoice_reference?: string;
+  purchase_date: string;
+  quantity: string;
+  total_cost_paise: number;
+  invoice_file_id?: string | null;
+}) {
+  return apiFetch<PurchaseRecordItem>("/labops/purchase-records/", {
+    method: "POST",
+    body,
+  });
+}
+
+export async function uploadPurchaseInvoice(params: {
+  file: File;
+  mimeType?: string;
+  purchaseId?: string | null;
+}): Promise<FileRecordItem> {
+  const validated = validateLabopsUploadFile(
+    params.file,
+    LABOPS_PURCHASE_INVOICE_ALLOWED_EXTENSIONS
+  );
+  const resolvedMime = params.mimeType?.trim() || validated.mimeType;
+  const presigned = await apiFetch<UploadUrlResponse>(
+    "/labops/purchase-records/invoices/upload-url/",
+    {
+      method: "POST",
+      body: {
+        original_filename: params.file.name,
+        mime_type: resolvedMime,
+        size_bytes: params.file.size,
+        purchase_id: params.purchaseId ?? null,
+      },
+    }
+  );
+  const putRes = await fetch(presigned.upload_url, {
+    method: "PUT",
+    headers: presigned.headers,
+    body: params.file,
+  });
+  if (!putRes.ok) {
+    throw new Error(`Object storage upload failed (${putRes.status}).`);
+  }
+  return apiFetch<FileRecordItem>(`/documents/${presigned.file_record_id}/confirm/`, {
+    method: "POST",
+  });
+}
+
+export function attachPurchaseInvoice(purchaseId: string, fileRecordId: string) {
+  return apiFetch<PurchaseRecordItem>(`/labops/purchase-records/${purchaseId}/invoice/`, {
+    method: "POST",
+    body: { file_record_id: fileRecordId },
+  });
+}
+
+export function getPurchaseInvoiceDownloadUrl(purchaseId: string) {
+  return apiFetch<PurchaseInvoiceDownloadResponse>(
+    `/labops/purchase-records/${purchaseId}/invoice/download-url/`
   );
 }

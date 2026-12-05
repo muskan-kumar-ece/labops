@@ -9,6 +9,8 @@ import {
   LaboratoryStatus,
   MaintenancePriority,
   MaintenanceTicketStatus,
+  StockAdjustmentStatus,
+  StockTransactionType,
 } from "@/lib/types/labops";
 
 const LAB_STATUS_CONFIG: Record<
@@ -177,4 +179,47 @@ export function CalibrationDueBadge({
     return <Badge variant="success">Compliant</Badge>;
   }
   return <Badge variant="neutral">No Due Date</Badge>;
+}
+
+export function LowStockBadge({ isLowStock }: { isLowStock: boolean }) {
+  return isLowStock ? (
+    <Badge variant="destructive">Low Stock</Badge>
+  ) : (
+    <Badge variant="success">Healthy</Badge>
+  );
+}
+
+export function StockTransactionTypeBadge({ type }: { type: StockTransactionType }) {
+  const map: Record<
+    StockTransactionType,
+    { label: string; variant: React.ComponentProps<typeof Badge>["variant"] }
+  > = {
+    OPENING: { label: "Opening", variant: "info" },
+    RECEIPT: { label: "Receipt", variant: "success" },
+    ISSUE: { label: "Issue", variant: "warning" },
+    RETURN: { label: "Return", variant: "labops" },
+    ADJUSTMENT_IN: { label: "Adj (+)", variant: "success" },
+    ADJUSTMENT_OUT: { label: "Adj (-)", variant: "destructive" },
+    TRANSFER_IN: { label: "Transfer In", variant: "info" },
+    TRANSFER_OUT: { label: "Transfer Out", variant: "neutral" },
+  };
+  const cfg = map[type] ?? { label: type, variant: "neutral" as const };
+  return <Badge variant={cfg.variant}>{cfg.label}</Badge>;
+}
+
+export function StockAdjustmentStatusBadge({
+  status,
+}: {
+  status: StockAdjustmentStatus;
+}) {
+  const map: Record<
+    StockAdjustmentStatus,
+    { label: string; variant: React.ComponentProps<typeof Badge>["variant"] }
+  > = {
+    PENDING: { label: "Pending Approval", variant: "warning" },
+    APPROVED: { label: "Approved", variant: "success" },
+    REJECTED: { label: "Rejected", variant: "destructive" },
+  };
+  const cfg = map[status] ?? { label: status, variant: "neutral" as const };
+  return <Badge variant={cfg.variant}>{cfg.label}</Badge>;
 }
