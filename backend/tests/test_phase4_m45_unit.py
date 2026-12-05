@@ -38,7 +38,11 @@ from apps.documents.services import (
     PresignedUploadResult,
 )
 from apps.labops.enums import StockAdjustmentStatus, StockTransactionType
-from apps.labops.exceptions import DuplicateResourceError, InvalidStateTransitionError
+from apps.labops.exceptions import (
+    ConcurrentModificationError,
+    DuplicateResourceError,
+    InvalidStateTransitionError,
+)
 from apps.labops.models import (
     Asset,
     Consumable,
@@ -53,8 +57,14 @@ from apps.labops.models import (
 from apps.labops.selectors import (
     _scoped_purchase_records_queryset,
     build_consumable_context,
+    build_inventory_balance_context,
+    get_inventory_location_for_scope,
+    get_stock_adjustment_for_scope,
+    get_stock_transaction_for_scope,
     list_consumables,
     list_purchase_records,
+    list_stock_adjustments,
+    list_stock_transactions,
     resolve_unreceived_purchase_recorder_ids,
 )
 from apps.labops.serializers import (
@@ -69,11 +79,13 @@ from apps.labops.services.documents import (
     purchase_allowed_in_scope,
 )
 from apps.labops.services.inventory import (
+    _resolve_low_stock_recipients,
     create_consumable,
     create_inventory_category,
     create_inventory_location,
     decide_stock_adjustment,
     delete_inventory_category,
+    delete_inventory_location,
     parse_stock_decimal,
     record_stock_movement,
     request_stock_adjustment,
@@ -86,6 +98,7 @@ from apps.labops.services.procurement import (
     create_purchase_record,
     create_supplier,
     delete_supplier,
+    update_supplier,
 )
 from apps.labops.views import (
     ConsumableDetailView,
@@ -2359,3 +2372,640 @@ def test_purchase_record_serializer_and_api_strict_cost_validation() -> None:
 
         m_po.create.assert_not_called()
         m_move.assert_not_called()
+
+
+def test_inventory_catalog_and_location_crud_validations() -> None:
+    """Cover category, consumable & location update/delete checks & conflicts."""
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    cid = generate_uuid7()
+    did = generate_uuid7()
+    other_did = generate_uuid7()
+
+    tenant_scope = _scope(ScopeLevel.TENANT, member_id=mid)
+    dept_scope = _scope(
+        ScopeLevel.DEPARTMENT,
+        campus_ids=[str(cid)],
+        dept_ids=[str(did)],
+        member_id=mid,
+    )
+    other_dept_scope = _scope(
+        ScopeLevel.DEPARTMENT,
+        campus_ids=[str(cid)],
+        dept_ids=[str(other_did)],
+        member_id=mid,
+    )
+
+    cat = InventoryCategory(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        code="SOLV",
+        name="Solvents",
+        is_active=True,
+    )
+    cat.full_clean = MagicMock()  # type: ignore[method-assign]
+    cat.save = MagicMock()  # type: ignore[method-assign]
+    cat.delete = MagicMock()  # type: ignore[method-assign]
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.inventory.InventoryCategory.objects") as m_cat,
+        patch("apps.labops.services.inventory.Consumable.objects") as m_cons,
+        patch(
+            "apps.labops.services.inventory.AuditService.log_tenant_event"
+        ) as m_audit,
+    ):
+        cat_locked = m_cat.for_tenant.return_value.select_for_update.return_value
+        cat_locked.filter.return_value.first.return_value = None
+        with pytest.raises(ResourceNotFoundDomainError, match="category"):
+            update_inventory_category(
+                tenant_id=tid,
+                category_id=cat.id,
+                name="Renamed",
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        cat_locked.filter.return_value.first.return_value = cat
+        dup_q = m_cat.for_tenant.return_value.filter.return_value
+        dup_q.exclude.return_value.exists.return_value = True
+        with pytest.raises(DuplicateResourceError, match="already exists"):
+            update_inventory_category(
+                tenant_id=tid,
+                category_id=cat.id,
+                code="acids",
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        dup_q.exclude.return_value.exists.return_value = False
+        updated_cat = update_inventory_category(
+            tenant_id=tid,
+            category_id=cat.id,
+            code="acids",
+            name="Mineral Acids",
+            is_active=False,
+            scope=tenant_scope,
+            actor_user_id=uid,
+            actor_membership_id=mid,
+        )
+        assert updated_cat.code == "ACIDS"
+        assert updated_cat.name == "Mineral Acids"
+        assert updated_cat.is_active is False
+        assert m_audit.call_args.kwargs["action"] == "labops.inventory_category_updated"
+
+        # delete_inventory_category: 404, 409 referenced, and 204 unused
+        cat_locked.filter.return_value.first.return_value = None
+        with pytest.raises(ResourceNotFoundDomainError):
+            delete_inventory_category(
+                tenant_id=tid,
+                category_id=cat.id,
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        cat_locked.filter.return_value.first.return_value = cat
+        m_cons.for_tenant.return_value.filter.return_value.exists.return_value = True
+        with pytest.raises(InvalidStateTransitionError, match="referenced"):
+            delete_inventory_category(
+                tenant_id=tid,
+                category_id=cat.id,
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_cons.for_tenant.return_value.filter.return_value.exists.return_value = False
+        delete_inventory_category(
+            tenant_id=tid,
+            category_id=cat.id,
+            scope=tenant_scope,
+            actor_user_id=uid,
+            actor_membership_id=mid,
+        )
+        cat.delete.assert_called_once()
+        assert m_audit.call_args.kwargs["action"] == "labops.inventory_category_deleted"
+
+    # update_consumable paths: 404, optimistic lock 409, inactive cat, dup SKU, happy
+    ts_now = datetime(2026, 12, 3, 12, 0, tzinfo=UTC)
+    consumable = _make_consumable(tid)
+    consumable.updated_at = ts_now
+    consumable.full_clean = MagicMock()  # type: ignore[method-assign]
+    consumable.save = MagicMock()  # type: ignore[method-assign]
+    inactive_cat = InventoryCategory(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        code="OLD",
+        name="Inactive",
+        is_active=False,
+    )
+    active_cat = InventoryCategory(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        code="NEW",
+        name="New Cat",
+        is_active=True,
+    )
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.inventory.Consumable.objects") as m_cons,
+        patch("apps.labops.services.inventory.InventoryCategory.objects") as m_cat,
+        patch(
+            "apps.labops.services.inventory.AuditService.log_tenant_event"
+        ) as m_audit,
+    ):
+        cons_locked = m_cons.for_tenant.return_value.select_for_update.return_value
+        cons_locked.filter.return_value.first.return_value = None
+        with pytest.raises(ResourceNotFoundDomainError, match="Consumable"):
+            update_consumable(
+                tenant_id=tid,
+                consumable_id=consumable.id,
+                name="X",
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        cons_locked.filter.return_value.first.return_value = consumable
+        with pytest.raises(ConcurrentModificationError):
+            update_consumable(
+                tenant_id=tid,
+                consumable_id=consumable.id,
+                expected_updated_at=datetime(2026, 12, 3, 11, 59, tzinfo=UTC),
+                name="Stale",
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_cat.for_tenant.return_value.filter.return_value.first.return_value = None
+        with pytest.raises(ResourceNotFoundDomainError, match="category"):
+            update_consumable(
+                tenant_id=tid,
+                consumable_id=consumable.id,
+                category_id=active_cat.id,
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_cat.for_tenant.return_value.filter.return_value.first.return_value = (
+            inactive_cat
+        )
+        with pytest.raises(ValidationDomainError, match="inactive"):
+            update_consumable(
+                tenant_id=tid,
+                consumable_id=consumable.id,
+                category_id=inactive_cat.id,
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_cat.for_tenant.return_value.filter.return_value.first.return_value = (
+            active_cat
+        )
+        sku_dup = m_cons.for_tenant.return_value.filter.return_value
+        sku_dup.exclude.return_value.exists.return_value = True
+        with pytest.raises(DuplicateResourceError, match="SKU"):
+            update_consumable(
+                tenant_id=tid,
+                consumable_id=consumable.id,
+                sku="rg-dup",
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        sku_dup.exclude.return_value.exists.return_value = False
+        saved_cons = update_consumable(
+            tenant_id=tid,
+            consumable_id=consumable.id,
+            expected_updated_at=ts_now,
+            category_id=active_cat.id,
+            sku="rg-meoh-99",
+            name="Methanol AR",
+            unit_of_measure="ml",
+            minimum_threshold="10.5",
+            description="  HPLC solvent  ",
+            is_active=False,
+            scope=tenant_scope,
+            actor_user_id=uid,
+            actor_membership_id=mid,
+        )
+        assert saved_cons.sku == "RG-MEOH-99"
+        assert saved_cons.unit_of_measure == "ML"
+        assert saved_cons.minimum_threshold == Decimal("10.500")
+        assert saved_cons.description == "HPLC solvent"
+        assert saved_cons.is_active is False
+        assert m_audit.call_args.kwargs["action"] == "labops.consumable_updated"
+
+    # delete_inventory_location paths: 404, 403 out-of-scope, 409 history, 204
+    loc = _make_location(tid, cid, did)
+    loc.delete = MagicMock()  # type: ignore[method-assign]
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.inventory.InventoryLocation.objects") as m_loc,
+        patch("apps.labops.services.inventory._location_has_stock_history") as m_hist,
+        patch(
+            "apps.labops.services.inventory.AuditService.log_tenant_event"
+        ) as m_audit,
+    ):
+        loc_locked = m_loc.for_tenant.return_value.select_for_update.return_value
+        loc_locked.filter.return_value.first.return_value = None
+        with pytest.raises(ResourceNotFoundDomainError, match="location"):
+            delete_inventory_location(
+                tenant_id=tid,
+                location_id=loc.id,
+                scope=dept_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        loc_locked.filter.return_value.first.return_value = loc
+        with pytest.raises(PermissionDeniedDomainError):
+            delete_inventory_location(
+                tenant_id=tid,
+                location_id=loc.id,
+                scope=other_dept_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_hist.return_value = True
+        with pytest.raises(InvalidStateTransitionError, match="history"):
+            delete_inventory_location(
+                tenant_id=tid,
+                location_id=loc.id,
+                scope=dept_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_hist.return_value = False
+        delete_inventory_location(
+            tenant_id=tid,
+            location_id=loc.id,
+            scope=dept_scope,
+            actor_user_id=uid,
+            actor_membership_id=mid,
+        )
+        loc.delete.assert_called_once()
+        assert m_audit.call_args.kwargs["action"] == "labops.inventory_location_deleted"
+
+
+def test_resolve_low_stock_recipients_department_and_central_store_branches() -> None:
+    """Verify dept delegation vs central campus store recipient filtering."""
+    tid = generate_uuid7()
+    c1, c2 = generate_uuid7(), generate_uuid7()
+    d1, lab_id = generate_uuid7(), generate_uuid7()
+    incharge_id = generate_uuid7()
+    tenant_mgr_id = generate_uuid7()
+    c1_mgr_id = generate_uuid7()
+    c2_mgr_id = generate_uuid7()
+    d1_mgr_id = generate_uuid7()
+
+    dept_loc = _make_location(tid, c1, d1, code="DEPT-L")
+    dept_loc.laboratory_id = lab_id
+
+    central_loc = _make_location(tid, c1, None, code="CENT-L")
+    central_loc.laboratory_id = lab_id
+
+    members = [
+        SimpleNamespace(
+            id=incharge_id,
+            scope_level=ScopeLevel.DEPARTMENT,
+            primary_campus_id=c1,
+            primary_department_id=d1,
+            scoped_campus_ids=[],
+            scoped_department_ids=[],
+        ),
+        SimpleNamespace(
+            id=tenant_mgr_id,
+            scope_level=ScopeLevel.TENANT,
+            primary_campus_id=None,
+            primary_department_id=None,
+            scoped_campus_ids=[],
+            scoped_department_ids=[],
+        ),
+        SimpleNamespace(
+            id=c1_mgr_id,
+            scope_level=ScopeLevel.CAMPUS,
+            primary_campus_id=c1,
+            primary_department_id=None,
+            scoped_campus_ids=[],
+            scoped_department_ids=[],
+        ),
+        SimpleNamespace(
+            id=c2_mgr_id,
+            scope_level=ScopeLevel.CAMPUS,
+            primary_campus_id=c2,
+            primary_department_id=None,
+            scoped_campus_ids=[],
+            scoped_department_ids=[],
+        ),
+        SimpleNamespace(
+            id=d1_mgr_id,
+            scope_level=ScopeLevel.DEPARTMENT,
+            primary_campus_id=c1,
+            primary_department_id=d1,
+            scoped_campus_ids=[],
+            scoped_department_ids=[],
+        ),
+    ]
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.Laboratory.objects") as m_lab,
+        patch(
+            "apps.labops.services.inventory.resolve_scoped_lab_recipients",
+            return_value=[incharge_id],
+        ) as m_dept_rec,
+        patch("apps.labops.services.inventory.Membership.objects") as m_mem,
+        patch(
+            "apps.labops.services.inventory.resolve_members_with_any_permission",
+            return_value={tenant_mgr_id, c1_mgr_id, c2_mgr_id, d1_mgr_id},
+        ),
+    ):
+        m_lab.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = SimpleNamespace(  # noqa: E501
+            incharge_membership_id=incharge_id
+        )
+        dept_res = _resolve_low_stock_recipients(tenant_id=tid, location=dept_loc)
+        assert dept_res == [incharge_id]
+        assert m_dept_rec.call_args.kwargs["explicit_membership_ids"] == (incharge_id,)
+
+        m_mem.filter.return_value.only.return_value = []
+        assert _resolve_low_stock_recipients(tenant_id=tid, location=central_loc) == []
+
+        m_mem.filter.return_value.only.return_value = members
+        central_res = _resolve_low_stock_recipients(tenant_id=tid, location=central_loc)
+        assert set(central_res) == {incharge_id, tenant_mgr_id, c1_mgr_id}
+
+
+def test_supplier_update_delete_and_selector_edge_guards() -> None:
+    """Cover supplier update/delete validations & M4.5 selector scope guards."""
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    cid = generate_uuid7()
+    did = generate_uuid7()
+
+    tenant_scope = _scope(ScopeLevel.TENANT, member_id=mid)
+    owned_scope = _scope(ScopeLevel.OWNED_ONLY, member_id=mid)
+    other_dept_scope = _scope(
+        ScopeLevel.DEPARTMENT,
+        campus_ids=[str(cid)],
+        dept_ids=[str(generate_uuid7())],
+        member_id=mid,
+    )
+
+    sup = Supplier(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        name="Sigma Aldrich",
+        gstin="27AAACS1234A1Z5",
+        contact_name="A. Sen",
+        email="orders@sigma.example",
+        phone="022-4000",
+        address="Mumbai",
+        is_active=True,
+    )
+    sup.full_clean = MagicMock()  # type: ignore[method-assign]
+    sup.save = MagicMock()  # type: ignore[method-assign]
+    sup.delete = MagicMock()  # type: ignore[method-assign]
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.procurement.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.procurement.Supplier.objects") as m_sup,
+        patch("apps.labops.services.procurement.Asset.objects") as m_asset,
+        patch("apps.labops.services.procurement.PurchaseRecord.objects") as m_po,
+        patch(
+            "apps.labops.services.procurement.AuditService.log_tenant_event"
+        ) as m_audit,
+    ):
+        with pytest.raises(PermissionDeniedDomainError, match="scope"):
+            update_supplier(
+                tenant_id=tid,
+                supplier_id=sup.id,
+                name="Blocked",
+                scope=owned_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        sup_locked = m_sup.for_tenant.return_value.select_for_update.return_value
+        sup_locked.filter.return_value.first.return_value = None
+        with pytest.raises(ResourceNotFoundDomainError, match="Supplier"):
+            update_supplier(
+                tenant_id=tid,
+                supplier_id=sup.id,
+                name="Missing",
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        sup_locked.filter.return_value.first.return_value = sup
+        with pytest.raises(ValidationDomainError, match="1-180"):
+            update_supplier(
+                tenant_id=tid,
+                supplier_id=sup.id,
+                name="   ",
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        dup_sup = m_sup.for_tenant.return_value.filter.return_value
+        dup_sup.exclude.return_value.exists.return_value = True
+        with pytest.raises(DuplicateResourceError, match="already exists"):
+            update_supplier(
+                tenant_id=tid,
+                supplier_id=sup.id,
+                name="Merck India",
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        dup_sup.exclude.return_value.exists.return_value = False
+        for bad_gst in ("BAD-GST!", "A" * 16):
+            with pytest.raises(ValidationDomainError, match="GSTIN"):
+                update_supplier(
+                    tenant_id=tid,
+                    supplier_id=sup.id,
+                    gstin=bad_gst,
+                    scope=tenant_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+        with pytest.raises(ValidationDomainError, match="email"):
+            update_supplier(
+                tenant_id=tid,
+                supplier_id=sup.id,
+                email="not-an-email",
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        updated = update_supplier(
+            tenant_id=tid,
+            supplier_id=sup.id,
+            name="Sigma Scientific",
+            gstin="29bbbbb1111b1z2",
+            contact_name="  B. Rao  ",
+            email="sales@sigma.example",
+            phone="022-5000",
+            address="  Pune  ",
+            is_active=False,
+            scope=tenant_scope,
+            actor_user_id=uid,
+            actor_membership_id=mid,
+        )
+        assert updated.name == "Sigma Scientific"
+        assert updated.gstin == "29BBBBB1111B1Z2"
+        assert updated.contact_name == "B. Rao"
+        assert updated.is_active is False
+        assert m_audit.call_args.kwargs["action"] == "labops.supplier_updated"
+
+        cleared = update_supplier(
+            tenant_id=tid,
+            supplier_id=sup.id,
+            clear_gstin=True,
+            scope=tenant_scope,
+            actor_user_id=uid,
+            actor_membership_id=mid,
+        )
+        assert cleared.gstin is None
+
+        # delete_supplier: 404, 409 Asset ref, and 204 unused
+        sup_locked.filter.return_value.first.return_value = None
+        with pytest.raises(ResourceNotFoundDomainError):
+            delete_supplier(
+                tenant_id=tid,
+                supplier_id=sup.id,
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        sup_locked.filter.return_value.first.return_value = sup
+        m_asset.for_tenant.return_value.filter.return_value.exists.return_value = True
+        with pytest.raises(InvalidStateTransitionError, match="referenced"):
+            delete_supplier(
+                tenant_id=tid,
+                supplier_id=sup.id,
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_asset.for_tenant.return_value.filter.return_value.exists.return_value = False
+        m_po.for_tenant.return_value.filter.return_value.exists.return_value = False
+        delete_supplier(
+            tenant_id=tid,
+            supplier_id=sup.id,
+            scope=tenant_scope,
+            actor_user_id=uid,
+            actor_membership_id=mid,
+        )
+        sup.delete.assert_called_once()
+        assert m_audit.call_args.kwargs["action"] == "labops.supplier_deleted"
+
+    # Selector edge guards (offline)
+    assert build_inventory_balance_context(tenant_id=tid, balances=[]) == {
+        "consumables": {},
+        "locations": {},
+    }
+    loc = _make_location(tid, cid, did)
+    tx_other = StockTransaction(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        consumable_id=generate_uuid7(),
+        location_id=loc.id,
+        transaction_type=StockTransactionType.OPENING,
+        delta_quantity=Decimal("1.000"),
+        balance_after=Decimal("1.000"),
+        performed_by_membership_id=generate_uuid7(),
+    )
+    adj_other = StockAdjustment(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        consumable_id=generate_uuid7(),
+        location_id=loc.id,
+        adjustment_quantity=Decimal("-1.000"),
+        reason_code="SPILL",
+        justification="Test",
+        requested_by_membership_id=generate_uuid7(),
+    )
+    with _fake_tenant_ctx(tid):
+        with (
+            patch("apps.labops.selectors.InventoryLocation.objects") as m_loc,
+            pytest.raises(PermissionDeniedDomainError),
+        ):
+            m_loc.for_tenant.return_value.filter.return_value.first.return_value = loc
+            get_inventory_location_for_scope(
+                tenant_id=tid, location_id=loc.id, scope=owned_scope
+            )
+        with (
+            patch("apps.labops.selectors.StockTransaction.objects") as m_tx,
+            pytest.raises(ValidationDomainError, match="transaction_type"),
+        ):
+            m_tx.for_tenant.return_value.filter.return_value = (
+                m_tx.for_tenant.return_value
+            )
+            list_stock_transactions(
+                tenant_id=tid, scope=tenant_scope, transaction_type="BOGUS"
+            )
+        with (
+            patch("apps.labops.selectors.StockTransaction.objects") as m_tx,
+            patch("apps.labops.selectors.InventoryLocation.objects") as m_loc,
+        ):
+            m_tx.for_tenant.return_value.filter.return_value.first.return_value = (
+                tx_other
+            )
+            with pytest.raises(PermissionDeniedDomainError):
+                get_stock_transaction_for_scope(
+                    tenant_id=tid, transaction_id=tx_other.id, scope=owned_scope
+                )
+            m_loc.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = loc  # noqa: E501
+            with pytest.raises(PermissionDeniedDomainError):
+                get_stock_transaction_for_scope(
+                    tenant_id=tid, transaction_id=tx_other.id, scope=other_dept_scope
+                )
+        with (
+            patch("apps.labops.selectors.StockAdjustment.objects") as m_adj,
+            pytest.raises(ValidationDomainError, match="status"),
+        ):
+            m_adj.for_tenant.return_value.filter.return_value = (
+                m_adj.for_tenant.return_value
+            )
+            list_stock_adjustments(
+                tenant_id=tid, scope=tenant_scope, status_value="INVALID"
+            )
+        with (
+            patch("apps.labops.selectors.StockAdjustment.objects") as m_adj,
+            patch("apps.labops.selectors.InventoryLocation.objects") as m_loc,
+        ):
+            m_adj.for_tenant.return_value.filter.return_value.first.return_value = (
+                adj_other
+            )
+            with pytest.raises(PermissionDeniedDomainError):
+                get_stock_adjustment_for_scope(
+                    tenant_id=tid, adjustment_id=adj_other.id, scope=owned_scope
+                )
+            m_loc.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = loc  # noqa: E501
+            with pytest.raises(PermissionDeniedDomainError):
+                get_stock_adjustment_for_scope(
+                    tenant_id=tid, adjustment_id=adj_other.id, scope=other_dept_scope
+                )

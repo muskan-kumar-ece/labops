@@ -75,6 +75,7 @@ from apps.subscriptions.models import (
     SubscriptionPlan,
     SubscriptionStatus,
 )
+from apps.subscriptions.services import invalidate_subscription_cache
 from config.db_routers import platform_admin_db_context
 from tests.db_safety import (
     assert_disposable_postgres_test_environment,
@@ -1144,6 +1145,326 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 action="labops.purchase_record_created"
             ).exists()
 
+        # ------------------------------------------------------------------
+        # 8. M4.5 CRUD, Scoped List/Detail Query, Filters & Sub Guard
+        # ------------------------------------------------------------------
+        r_cats = c_inv_mgr.get(
+            "/api/v1/labops/inventory-categories/?is_active=true&search=REAG"
+        )
+        assert r_cats.status_code == 200
+        assert any(row["id"] == cat_id for row in r_cats.json()["results"])
+        assert (
+            c_inv_mgr.get(f"/api/v1/labops/inventory-categories/{cat_id}/").json()[
+                "code"
+            ]
+            == "REAG"
+        )
+        assert (
+            c_owner_b.get(f"/api/v1/labops/inventory-categories/{cat_id}/").status_code
+            == 404
+        )
+        assert (
+            c_inv_mgr.delete(
+                f"/api/v1/labops/inventory-categories/{cat_id}/"
+            ).status_code
+            == 409
+        )
+
+        r_tmp_cat = c_inv_mgr.post(
+            "/api/v1/labops/inventory-categories/",
+            {"code": "TMP_CAT", "name": "Temp Category"},
+            format="json",
+        )
+        assert r_tmp_cat.status_code == 201
+        tmp_cat_id = r_tmp_cat.json()["id"]
+        r_tmp_cat_patch = c_inv_mgr.patch(
+            f"/api/v1/labops/inventory-categories/{tmp_cat_id}/",
+            {"code": "TMP_REN", "name": "Renamed Temp", "is_active": False},
+            format="json",
+        )
+        assert r_tmp_cat_patch.status_code == 200
+        assert r_tmp_cat_patch.json()["code"] == "TMP_REN"
+        assert r_tmp_cat_patch.json()["is_active"] is False
+        assert (
+            c_inv_mgr.delete(
+                f"/api/v1/labops/inventory-categories/{tmp_cat_id}/"
+            ).status_code
+            == 204
+        )
+
+        r_cons_list = c_inv_mgr.get(
+            f"/api/v1/labops/consumables/?category_id={cat_id}&is_active=true&search=ACET"
+        )
+        assert r_cons_list.status_code == 200
+        cons_row = next(
+            row for row in r_cons_list.json()["results"] if row["id"] == cons_id
+        )
+        r_cons_patch = c_inv_mgr.patch(
+            f"/api/v1/labops/consumables/{cons_id}/",
+            {
+                "expected_updated_at": cons_row["updated_at"],
+                "minimum_threshold": "5.500",
+                "description": "Updated spec threshold",
+            },
+            format="json",
+        )
+        assert r_cons_patch.status_code == 200
+        assert r_cons_patch.json()["minimum_threshold"] == "5.500"
+        assert (
+            c_inv_mgr.patch(
+                f"/api/v1/labops/consumables/{cons_id}/",
+                {
+                    "expected_updated_at": cons_row["updated_at"],
+                    "description": "Stale timestamp conflict",
+                },
+                format="json",
+            ).status_code
+            == 409
+        )
+        assert (
+            c_inv_mgr.patch(
+                f"/api/v1/labops/consumables/{cons_id}/",
+                {"minimum_threshold": "5.000", "description": ""},
+                format="json",
+            ).status_code
+            == 200
+        )
+
+        # Locations list/detail scope, patch, referenced delete 409 & unused 204
+        r_locs_d1 = c_mgr_d1.get(
+            f"/api/v1/labops/inventory-locations/?campus_id={campus_a.id}"
+            f"&department_id={dept_1.id}&is_active=true&search=CHEM"
+        )
+        assert r_locs_d1.status_code == 200
+        assert {row["id"] for row in r_locs_d1.json()["results"]} >= {
+            loc_1_id,
+            loc_1b_id,
+        }
+        assert (
+            c_mgr_d2.get(
+                f"/api/v1/labops/inventory-locations/?department_id={dept_1.id}"
+            ).json()["results"]
+            == []
+        )
+        assert (
+            c_mgr_d1.get(f"/api/v1/labops/inventory-locations/{loc_1_id}/").status_code
+            == 200
+        )
+        assert (
+            c_mgr_d2.get(f"/api/v1/labops/inventory-locations/{loc_1_id}/").status_code
+            == 403
+        )
+        assert (
+            c_owner_b.get(f"/api/v1/labops/inventory-locations/{loc_1_id}/").status_code
+            == 404
+        )
+        assert (
+            c_inv_mgr.delete(
+                f"/api/v1/labops/inventory-locations/{loc_1_id}/"
+            ).status_code
+            == 409
+        )
+
+        r_tmp_loc = c_inv_mgr.post(
+            "/api/v1/labops/inventory-locations/",
+            {
+                "campus_id": str(campus_a.id),
+                "department_id": str(dept_1.id),
+                "code": "TMP-LOC",
+                "name": "Temp Cabinet",
+            },
+            format="json",
+        )
+        assert r_tmp_loc.status_code == 201
+        tmp_loc_id = r_tmp_loc.json()["id"]
+        assert (
+            c_mgr_d1.patch(
+                f"/api/v1/labops/inventory-locations/{tmp_loc_id}/",
+                {"name": "Temp Cabinet Renamed"},
+                format="json",
+            ).status_code
+            == 200
+        )
+        assert (
+            c_mgr_d1.delete(
+                f"/api/v1/labops/inventory-locations/{tmp_loc_id}/"
+            ).status_code
+            == 204
+        )
+
+        # Inventory balances, transactions & adjustments list/detail + filters
+        r_bal = c_mgr_d1.get(
+            f"/api/v1/labops/inventory-balances/?non_zero_only=true"
+            f"&consumable_id={cons_id}&location_id={loc_1_id}"
+            f"&department_id={dept_1.id}&search=ACET"
+        )
+        assert r_bal.status_code == 200
+        assert len(r_bal.json()["results"]) == 1
+        assert r_bal.json()["results"][0]["current_quantity"] == "6.000"
+        assert (
+            c_mgr_d2.get(
+                f"/api/v1/labops/inventory-balances/?location_id={loc_1_id}"
+            ).json()["results"]
+            == []
+        )
+        assert (
+            c_owner_b.get("/api/v1/labops/inventory-balances/").json()["results"] == []
+        )
+
+        r_txs = c_mgr_d1.get(
+            f"/api/v1/labops/stock-transactions/?consumable_id={cons_id}"
+            f"&location_id={loc_1_id}&transaction_type=ISSUE"
+            f"&research_project_id={proj_a.id}&search=HPLC"
+        )
+        assert r_txs.status_code == 200
+        assert len(r_txs.json()["results"]) >= 1
+        assert (
+            c_mgr_d1.get(
+                "/api/v1/labops/stock-transactions/?transaction_type=INVALID"
+            ).status_code
+            == 400
+        )
+        assert (
+            c_mgr_d1.get(
+                f"/api/v1/labops/stock-transactions/{sample_tx.id}/"
+            ).status_code
+            == 200
+        )
+        assert (
+            c_mgr_d2.get(
+                f"/api/v1/labops/stock-transactions/{sample_tx.id}/"
+            ).status_code
+            == 403
+        )
+        assert (
+            c_owner_b.get(
+                f"/api/v1/labops/stock-transactions/{sample_tx.id}/"
+            ).status_code
+            == 404
+        )
+
+        r_adjs = c_mgr_d1.get(
+            f"/api/v1/labops/stock-adjustments/?status=APPROVED"
+            f"&consumable_id={cons_id}&location_id={loc_1_id}"
+            f"&reason_code=SPILLAGE&search=Bottle"
+        )
+        assert r_adjs.status_code == 200
+        assert [row["id"] for row in r_adjs.json()["results"]] == [adj_1_id]
+        assert (
+            c_mgr_d1.get("/api/v1/labops/stock-adjustments/?status=INVALID").status_code
+            == 400
+        )
+        assert (
+            c_mgr_d1.get(f"/api/v1/labops/stock-adjustments/{adj_1_id}/").status_code
+            == 200
+        )
+        assert (
+            c_mgr_d2.get(f"/api/v1/labops/stock-adjustments/{adj_1_id}/").status_code
+            == 403
+        )
+        assert (
+            c_owner_b.get(f"/api/v1/labops/stock-adjustments/{adj_1_id}/").status_code
+            == 404
+        )
+
+        # Suppliers list filter, detail GET/PATCH (GSTIN normalize/clear), unused DELETE
+        r_sup_list = c_inv_mgr.get(
+            "/api/v1/labops/suppliers/?is_active=true&search=Merck"
+        )
+        assert r_sup_list.status_code == 200
+        assert any(row["id"] == sup_id for row in r_sup_list.json()["results"])
+        r_tmp_sup = c_inv_mgr.post(
+            "/api/v1/labops/suppliers/",
+            {"name": "Temp Vendor Co", "gstin": "27aaacb1234c1z5"},
+            format="json",
+        )
+        assert r_tmp_sup.status_code == 201
+        tmp_sup_id = r_tmp_sup.json()["id"]
+        assert (
+            c_inv_mgr.get(f"/api/v1/labops/suppliers/{tmp_sup_id}/").json()["gstin"]
+            == "27AAACB1234C1Z5"
+        )
+        assert (
+            c_owner_b.get(f"/api/v1/labops/suppliers/{tmp_sup_id}/").status_code == 404
+        )
+        r_sup_patch = c_inv_mgr.patch(
+            f"/api/v1/labops/suppliers/{tmp_sup_id}/",
+            {
+                "gstin": "29bbbbb1111b1z2",
+                "contact_name": "Updated Lead",
+                "email": "vendor@example.org",
+                "is_active": False,
+            },
+            format="json",
+        )
+        assert r_sup_patch.status_code == 200
+        assert r_sup_patch.json()["gstin"] == "29BBBBB1111B1Z2"
+        assert r_sup_patch.json()["is_active"] is False
+        assert (
+            c_inv_mgr.patch(
+                f"/api/v1/labops/suppliers/{tmp_sup_id}/",
+                {"name": "merck life science india"},
+                format="json",
+            ).status_code
+            == 409
+        )
+        r_sup_clr = c_inv_mgr.patch(
+            f"/api/v1/labops/suppliers/{tmp_sup_id}/",
+            {"gstin": ""},
+            format="json",
+        )
+        assert r_sup_clr.status_code == 200
+        assert r_sup_clr.json()["gstin"] is None
+        assert (
+            c_inv_mgr.delete(f"/api/v1/labops/suppliers/{tmp_sup_id}/").status_code
+            == 204
+        )
+
+        # Purchase detail & filters
+        assert (
+            c_inv_mgr.get(f"/api/v1/labops/purchase-records/{po_cons_id}/").status_code
+            == 200
+        )
+        assert (
+            c_mgr_d2.get(f"/api/v1/labops/purchase-records/{po_cons_id}/").status_code
+            == 403
+        )
+        assert (
+            c_owner_b.get(f"/api/v1/labops/purchase-records/{po_cons_id}/").status_code
+            == 404
+        )
+        r_po_list = c_inv_mgr.get(
+            f"/api/v1/labops/purchase-records/?supplier_id={sup_id}"
+            f"&consumable_id={cons_id}&search=INV-2026"
+        )
+        assert r_po_list.status_code == 200
+        assert [row["id"] for row in r_po_list.json()["results"]] == [po_cons_id]
+
+        # Subscription write restriction enforced on M4.5 mutations while GET stays 200
+        with platform_admin_db_context():
+            sub_a = Subscription.objects.for_tenant(tenant_a.id).first()
+            assert sub_a is not None
+            sub_a.status = SubscriptionStatus.EXPIRED_RESTRICTED
+            sub_a.save(update_fields=["status", "updated_at"])
+            invalidate_subscription_cache(tenant_a.id)
+        try:
+            assert (
+                c_inv_mgr.post(
+                    "/api/v1/labops/suppliers/",
+                    {"name": "Blocked Expired Sub"},
+                    format="json",
+                ).status_code
+                == 403
+            )
+            assert c_inv_mgr.get("/api/v1/labops/suppliers/").status_code == 200
+        finally:
+            with platform_admin_db_context():
+                sub_a = Subscription.objects.for_tenant(tenant_a.id).first()
+                if sub_a is not None:
+                    sub_a.status = SubscriptionStatus.ACTIVE
+                    sub_a.save(update_fields=["status", "updated_at"])
+                    invalidate_subscription_cache(tenant_a.id)
+
     def test_m45_scope_isolation_permissions_and_invoice_locking(self) -> None:
         """Verify M4.5 scope isolation, split catalog perms, and invoice race lock."""
         expected_db = assert_disposable_postgres_test_environment(
@@ -1547,7 +1868,11 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             ).status_code
             == 403
         )
-        assert c_tech_d1.get("/api/v1/labops/suppliers/selector/").status_code == 200
+        r_sup_sel = c_tech_d1.get("/api/v1/labops/suppliers/")
+        assert r_sup_sel.status_code == 200
+        assert "results" in r_sup_sel.json()
+        # Legacy /suppliers/selector/ returns 404 (not 500 UUID error)
+        assert c_tech_d1.get("/api/v1/labops/suppliers/selector/").status_code == 404
 
         # Seed stock across D1 (3), D2 (20), C2 (50) -> total 73 across tenant
         for loc_id, qty in (
