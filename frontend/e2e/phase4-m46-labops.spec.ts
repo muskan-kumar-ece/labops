@@ -104,19 +104,21 @@ test.describe("M4.6 Bookings & Bulk Asset Imports E2E & Accessibility", () => {
     // 2. Approve, Check In, and Complete via BookingActionDialog + verify Detail Timeline
     const bookingRow = page.locator("tr", { hasText: `E2E Optical Bench ${tag}` });
     await expect(bookingRow).toBeVisible();
+    const actionDialog = page.getByRole("dialog");
+
     await bookingRow.getByRole("button", { name: /^Approve$/i }).click();
-    await page.getByRole("button", { name: /Confirm Approval/i }).click();
-    await expect(page.getByRole("dialog")).toBeHidden();
+    await actionDialog.getByRole("button", { name: /^Confirm Approval$/i }).click();
+    await expect(actionDialog).toBeHidden();
 
-    await expect(bookingRow.getByRole("button", { name: /Check In/i })).toBeVisible();
-    await bookingRow.getByRole("button", { name: /Check In/i }).click();
-    await page.getByRole("button", { name: /Confirm Check-In/i }).click();
-    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(bookingRow.getByRole("button", { name: /^Check In$/i })).toBeVisible();
+    await bookingRow.getByRole("button", { name: /^Check In$/i }).click();
+    await actionDialog.getByRole("button", { name: /^Check In$/i }).click();
+    await expect(actionDialog).toBeHidden();
 
-    await expect(bookingRow.getByRole("button", { name: /Complete/i })).toBeVisible();
+    await expect(bookingRow.getByRole("button", { name: /^Complete$/i })).toBeVisible();
     await bookingRow.getByRole("button", { name: /^Complete$/i }).click();
-    await page.getByRole("button", { name: /Mark Completed/i }).click();
-    await expect(page.getByRole("dialog")).toBeHidden();
+    await actionDialog.getByRole("button", { name: /^Mark Completed$/i }).click();
+    await expect(actionDialog).toBeHidden();
 
     await bookingRow.getByRole("link", { name: /Details/i }).click();
     await page.waitForURL(/\/labops\/bookings\/[^/]+$/);
