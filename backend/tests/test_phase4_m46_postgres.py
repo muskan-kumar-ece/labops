@@ -1248,10 +1248,10 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 default_scope=ScopeLevel.DEPARTMENT,
             )
             RolePermission.objects.create(
-                tenant_id=tenant_a.id, role=role_imp, permission=perm_import
+                tenant_id=tenant_a.id, role_id=role_imp.id, permission=perm_import
             )
             RolePermission.objects.create(
-                tenant_id=tenant_a.id, role=role_imp, permission=perm_view
+                tenant_id=tenant_a.id, role_id=role_imp.id, permission=perm_view
             )
 
             m_a = Membership.objects.create(
@@ -1734,20 +1734,22 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_a.id, name="View Create", slug="view_create"
             )
             RolePermission.objects.create(
-                tenant_id=tenant_a.id, role=role_view_only, permission=perm_view
+                tenant_id=tenant_a.id, role_id=role_view_only.id, permission=perm_view
             )
             RolePermission.objects.create(
-                tenant_id=tenant_a.id, role=role_view_only, permission=perm_create
+                tenant_id=tenant_a.id,
+                role_id=role_view_only.id,
+                permission=perm_create,
             )
 
             role_importer = Role.objects.create(
                 tenant_id=tenant_a.id, name="Importer", slug="importer_role"
             )
             RolePermission.objects.create(
-                tenant_id=tenant_a.id, role=role_importer, permission=perm_view
+                tenant_id=tenant_a.id, role_id=role_importer.id, permission=perm_view
             )
             RolePermission.objects.create(
-                tenant_id=tenant_a.id, role=role_importer, permission=perm_import
+                tenant_id=tenant_a.id, role_id=role_importer.id, permission=perm_import
             )
 
             m_imp_ten = Membership.objects.create(
@@ -1759,7 +1761,9 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 primary_department_id=d1.id,
             )
             MembershipRole.objects.create(
-                tenant_id=tenant_a.id, membership_id=m_imp_ten.id, role=role_importer
+                tenant_id=tenant_a.id,
+                membership_id=m_imp_ten.id,
+                role_id=role_importer.id,
             )
 
             m_view_ten = Membership.objects.create(
@@ -1771,7 +1775,9 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 primary_department_id=d1.id,
             )
             MembershipRole.objects.create(
-                tenant_id=tenant_a.id, membership_id=m_view_ten.id, role=role_view_only
+                tenant_id=tenant_a.id,
+                membership_id=m_view_ten.id,
+                role_id=role_view_only.id,
             )
 
             m_imp_d1 = Membership.objects.create(
@@ -1784,7 +1790,9 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 scoped_department_ids=[str(d1.id)],
             )
             MembershipRole.objects.create(
-                tenant_id=tenant_a.id, membership_id=m_imp_d1.id, role=role_importer
+                tenant_id=tenant_a.id,
+                membership_id=m_imp_d1.id,
+                role_id=role_importer.id,
             )
 
             m_view_d1 = Membership.objects.create(
@@ -1797,7 +1805,9 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 scoped_department_ids=[str(d1.id)],
             )
             MembershipRole.objects.create(
-                tenant_id=tenant_a.id, membership_id=m_view_d1.id, role=role_view_only
+                tenant_id=tenant_a.id,
+                membership_id=m_view_d1.id,
+                role_id=role_view_only.id,
             )
 
             m_owned = Membership.objects.create(
@@ -1809,7 +1819,9 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 primary_department_id=d1.id,
             )
             MembershipRole.objects.create(
-                tenant_id=tenant_a.id, membership_id=m_owned.id, role=role_importer
+                tenant_id=tenant_a.id,
+                membership_id=m_owned.id,
+                role_id=role_importer.id,
             )
 
         with tenant_context(tenant_b.id):
