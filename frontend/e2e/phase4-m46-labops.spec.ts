@@ -5,6 +5,8 @@ import { assertAccessible } from "./helpers/accessibility";
 import {
   completePasswordAndMfaSignIn,
   getEnrolledAdminCredentials,
+  isDynamicProvisioningAvailable,
+  provisionIsolatedUser,
   readCsrfCookie,
 } from "./helpers/auth";
 
@@ -142,6 +144,142 @@ test.describe("M4.6 Bookings & Bulk Asset Imports E2E & Accessibility", () => {
     const tplText = await tplRes.text();
     expect(tplText).toContain("asset_code");
     expect(tplText).toContain("laboratory_code");
+
+    // 3b. XLSX template download (200 + PK zip signature)
+    const xlsxRes = await page.request.get(
+      "/api/v1/labops/assets/imports/template/?file_format=xlsx"
+    );
+    expect(xlsxRes.status()).toBe(200);
+    expect(xlsxRes.headers()["content-type"] ?? "").toContain("spreadsheetml");
+    const xlsxBytes = await xlsxRes.body();
+    expect(xlsxBytes.subarray(0, 2).toString("latin1")).toBe("PK");
+
+    // 3c. Client-side .txt rejection & live upload error handling on /labops/assets/import
+    const fileInput = page.getByLabel("Spreadsheet File");
+    await fileInput.setInputFiles({
+      name: "invalid-notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("invalid\n"),
+    });
+    await expect(page.getByRole("alert")).toContainText(/csv|xlsx/i);
+    await expect(
+      page.getByRole("button", { name: /Upload & Validate Sheet/i })
+    ).toBeDisabled();
+
+    await fileInput.setInputFiles({
+      name: "probe-import.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from(
+        `asset_code,name,laboratory_code,category_code\nE2E-${tag},Probe,LAB-${tag},CAT1\n`
+      ),
+    });
+    const uploadBtn = page.getByRole("button", { name: /Upload & Validate Sheet/i });
+    await expect(uploadBtn).toBeEnabled();
+    await uploadBtn.click();
+    await expect(page.getByRole("alert")).toBeVisible({ timeout: 15_000 });
+    await assertAccessible(page);
+
+    // 4. Booking overlap availability warning & required rejection remarks workflow
+    await page.goto("/labops/bookings");
+    await expect(
+      page.getByRole("heading", { level: 1, name: /Bookings & Reservations/i })
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: /Request Booking/i }).click();
+    const apprDialog = page.getByRole("dialog");
+    await apprDialog.getByLabel(/^Laboratory$/i).selectOption(labId);
+    const winAStart = futureIsoOffset(72);
+    const winAEnd = futureIsoOffset(74);
+    await apprDialog.getByLabel(/Start Time/i).fill(winAStart.localInput);
+    await apprDialog.getByLabel(/End Time/i).fill(winAEnd.localInput);
+    await apprDialog.getByLabel(/Purpose/i).fill(`E2E Approved Slot ${tag}`);
+    await apprDialog.getByRole("button", { name: /Submit Booking Request/i }).click();
+    await expect(apprDialog).toBeHidden();
+
+    const searchBookings = page.getByLabel("Search bookings");
+    await searchBookings.fill(`E2E Approved Slot ${tag}`);
+    const approvedRow = page.locator("tr", { hasText: `E2E Approved Slot ${tag}` });
+    await expect(approvedRow).toBeVisible();
+    await approvedRow.getByRole("button", { name: /^Approve$/i }).click();
+    const approveConfirmDialog = page.getByRole("dialog");
+    await approveConfirmDialog
+      .getByRole("button", { name: /^Confirm Approval$/i })
+      .click();
+    await expect(approveConfirmDialog).toBeHidden();
+
+    // Verify overlap warning appears when checking overlapping slot
+    await page.getByRole("button", { name: /Request Booking/i }).click();
+    const overlapDialog = page.getByRole("dialog");
+    await overlapDialog.getByLabel(/^Laboratory$/i).selectOption(labId);
+    const winOverlapStart = futureIsoOffset(73);
+    const winOverlapEnd = futureIsoOffset(75);
+    await overlapDialog.getByLabel(/Start Time/i).fill(winOverlapStart.localInput);
+    await overlapDialog.getByLabel(/End Time/i).fill(winOverlapEnd.localInput);
+    await overlapDialog.getByLabel(/Purpose/i).fill(`E2E Reject Target ${tag}`);
+    await overlapDialog.getByRole("button", { name: /Check Availability/i }).click();
+    await expect(overlapDialog.getByRole("status")).toBeVisible();
+    await expect(overlapDialog.getByRole("status")).not.toContainText(
+      /Slot available for approval/i
+    );
+    await expect(overlapDialog.getByRole("status")).toContainText(/APPROVED/i);
+
+    // Move to clear window, submit, and enforce required rejection remarks
+    const winRejStart = futureIsoOffset(84);
+    const winRejEnd = futureIsoOffset(86);
+    await overlapDialog.getByLabel(/Start Time/i).fill(winRejStart.localInput);
+    await overlapDialog.getByLabel(/End Time/i).fill(winRejEnd.localInput);
+    await overlapDialog.getByRole("button", { name: /Submit Booking Request/i }).click();
+    await expect(overlapDialog).toBeHidden();
+
+    await searchBookings.fill(`E2E Reject Target ${tag}`);
+    const rejectRow = page.locator("tr", { hasText: `E2E Reject Target ${tag}` });
+    await expect(rejectRow).toBeVisible();
+    await rejectRow.getByRole("button", { name: /^Reject$/i }).click();
+    const rejectDialog = page.getByRole("dialog");
+    const rejectSubmit = rejectDialog.getByRole("button", { name: /^Reject Request$/i });
+    await expect(rejectSubmit).toBeDisabled();
+    await rejectDialog
+      .getByLabel(/Rejection Reason \(Required\)/i)
+      .fill("Scheduled preventive calibration window");
+    await expect(rejectSubmit).toBeEnabled();
+    await rejectSubmit.click();
+    await expect(rejectDialog).toBeHidden();
+    await expect(rejectRow.getByText("REJECTED", { exact: true })).toBeVisible();
+  });
+
+  test("provisioned lab_technician verifies booking & bulk-import RBAC UI gating", async ({
+    page,
+  }) => {
+    test.skip(
+      !isDynamicProvisioningAvailable(),
+      "Dynamic provisioning requires DATABASE_HOST and DATABASE_NAME"
+    );
+
+    const techCreds = provisionIsolatedUser({
+      role: "lab_technician",
+      prefix: "e2e-m46-tech",
+    });
+
+    await completePasswordAndMfaSignIn(page, techCreds, {
+      expectedUrl: /\/dashboard/,
+    });
+
+    await page.goto("/labops/bookings");
+    await expect(
+      page.getByRole("heading", { level: 1, name: /Bookings & Reservations/i })
+    ).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    await expect(page.getByRole("button", { name: /Request Booking/i })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Approve$/i })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Reject$/i })).toHaveCount(0);
+    await assertAccessible(page);
+
+    await page.goto("/labops/assets/import");
+    await expect(page.getByText(/Bulk Asset Import access restricted/i)).toBeVisible();
+    await expect(page.getByLabel("Spreadsheet File")).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: /Upload & Validate Sheet/i })
+    ).toHaveCount(0);
     await assertAccessible(page);
   });
 });

@@ -834,4 +834,27 @@ describe("M4.6 Bookings & Bulk Asset Imports Frontend", () => {
     expect(k2).toEqual(expect.any(String));
     expect(k2).not.toBe(k1);
   });
+
+  it("rejects non-CSV/XLSX files client-side before upload", async () => {
+    vi.spyOn(labopsApi, "listImportJobs").mockResolvedValue({
+      count: 0,
+      next: null,
+      previous: null,
+      results: [],
+    });
+    const uploadSpy = vi.spyOn(labopsApi, "uploadAssetImportFile");
+    renderWithAuth(<AssetBulkImportPage />);
+
+    const fileInput = screen.getByLabelText("Spreadsheet File");
+    const badFile = new File(["plain text"], "notes.txt", { type: "text/plain" });
+    fireEvent.change(fileInput, { target: { files: [badFile] } });
+
+    expect(
+      screen.getByText(/Only \.csv or \.xlsx spreadsheet files are supported\./)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Upload & Validate Sheet/i })
+    ).toBeDisabled();
+    expect(uploadSpy).not.toHaveBeenCalled();
+  });
 });

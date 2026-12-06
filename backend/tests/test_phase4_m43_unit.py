@@ -970,6 +970,7 @@ def test_booking_impact_notification_formatting_and_document_idor_guard() -> Non
                 caller_scope=dept2_scope,
                 write=False,
                 file_record=frec,
+                caller_permissions=frozenset({"labops.assets.view"}),
             )
         )
 
@@ -1554,6 +1555,12 @@ def test_selectors_services_and_lifecycle_coverage_units() -> None:
             patch("apps.labops.services.documents.Asset.objects") as m_ast,
             patch("apps.labops.services.documents.FileRecord.objects") as m_fr,
             patch("apps.labops.services.documents.AssetDocument.objects") as m_adoc,
+            patch(
+                "apps.labops.services.documents.MaintenanceAttachment.objects"
+            ) as m_matt,
+            patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
+            patch("apps.labops.services.documents.PurchaseRecord.objects") as m_po,
+            patch("apps.labops.services.documents.ImportJob.objects") as m_imp,
             patch("apps.labops.services.documents.create_presigned_upload") as m_req_up,
             patch(
                 "apps.labops.services.documents.create_download_url",
@@ -1565,6 +1572,16 @@ def test_selectors_services_and_lifecycle_coverage_units() -> None:
             ),
             patch("apps.labops.services.documents.AuditService.log_tenant_event"),
         ):
+            m_matt.for_tenant.return_value.filter.return_value.exists.return_value = (
+                False
+            )
+            m_cal.for_tenant.return_value.filter.return_value.exists.return_value = (
+                False
+            )
+            m_po.for_tenant.return_value.filter.return_value.exists.return_value = False
+            m_imp.for_tenant.return_value.filter.return_value.exists.return_value = (
+                False
+            )
             m_ast.for_tenant.return_value.filter.return_value.first.return_value = asset
             ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
             ast_lock.filter.return_value.first.return_value = asset
@@ -1582,16 +1599,18 @@ def test_selectors_services_and_lifecycle_coverage_units() -> None:
                 scope=tscope,
                 uploaded_by_membership_id=mid,
                 actor_user_id=uid,
+                caller_permissions=frozenset({"labops.assets.create"}),
             )
             assert (
                 up_res.upload_url.startswith("https://ul.example")
                 and up_res.file_record is file_rec
             )
 
-            m_fr.for_tenant.return_value.filter.return_value.first.return_value = (
+            m_fr.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 file_rec
             )
             adoc_flt = m_adoc.for_tenant.return_value.filter.return_value
+            adoc_flt.filter.return_value.exists.return_value = False
             adoc_flt.exclude.return_value.exists.return_value = False
             m_adoc.create.return_value = adoc_row
             with patch.object(asset, "save"):
@@ -3877,6 +3896,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
                 write=True,
                 resource_type="assets",
                 resource_id=active_asset.id,
+                caller_permissions=frozenset({"labops.assets.create"}),
             )
         )
         authorize_labops_document_access(
@@ -3888,6 +3908,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
                 write=True,
                 resource_type="assets",
                 resource_id=None,
+                caller_permissions=frozenset({"labops.assets.create"}),
             )
         )
         with (
@@ -3918,6 +3939,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
                     caller_scope=d1_scope_a,
                     write=False,
                     file_record=frec_ok,
+                    caller_permissions=frozenset({"labops.assets.view"}),
                 )
             )
 
@@ -3950,7 +3972,24 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
             patch("apps.labops.services.documents.Asset.objects") as m_ast,
             patch("apps.labops.services.documents.FileRecord.objects") as m_fr,
             patch("apps.labops.services.documents.AssetDocument.objects") as m_adoc,
+            patch(
+                "apps.labops.services.documents.MaintenanceAttachment.objects"
+            ) as m_matt,
+            patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
+            patch("apps.labops.services.documents.PurchaseRecord.objects") as m_po,
+            patch("apps.labops.services.documents.ImportJob.objects") as m_imp,
         ):
+            m_matt.for_tenant.return_value.filter.return_value.exists.return_value = (
+                False
+            )
+            m_cal.for_tenant.return_value.filter.return_value.exists.return_value = (
+                False
+            )
+            m_po.for_tenant.return_value.filter.return_value.exists.return_value = False
+            m_imp.for_tenant.return_value.filter.return_value.exists.return_value = (
+                False
+            )
+            m_fr_sel = m_fr.for_tenant.return_value.select_for_update.return_value
             m_ast.for_tenant.return_value.filter.return_value.first.return_value = (
                 disposed_asset
             )
@@ -3964,6 +4003,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
                     scope=tscope,
                     uploaded_by_membership_id=member_a,
                     actor_user_id=uid,
+                    caller_permissions=frozenset({"labops.assets.create"}),
                 )
 
             ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
@@ -4026,7 +4066,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
                 )
 
             # FileRecord validation, quarantine, pending, cross-asset & same-dept IDOR
-            m_fr.for_tenant.return_value.filter.return_value.first.return_value = None
+            m_fr_sel.filter.return_value.first.return_value = None
             with pytest.raises(ResourceNotFoundDomainError):
                 attach_asset_document(
                     tenant_id=tid,
@@ -4049,9 +4089,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
                 size_bytes=10,
                 upload_status=FileUploadStatus.AVAILABLE,
             )
-            m_fr.for_tenant.return_value.filter.return_value.first.return_value = (
-                wrong_mod
-            )
+            m_fr_sel.filter.return_value.first.return_value = wrong_mod
             with pytest.raises(ValidationDomainError, match="labops"):
                 attach_asset_document(
                     tenant_id=tid,
@@ -4074,9 +4112,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
                 size_bytes=10,
                 upload_status=FileUploadStatus.QUARANTINED,
             )
-            m_fr.for_tenant.return_value.filter.return_value.first.return_value = (
-                quarantined
-            )
+            m_fr_sel.filter.return_value.first.return_value = quarantined
             with pytest.raises(LabOpsAPIError) as exc_q:
                 attach_asset_document(
                     tenant_id=tid,
@@ -4101,9 +4137,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
                 size_bytes=10,
                 upload_status=FileUploadStatus.PENDING_UPLOAD,
             )
-            m_fr.for_tenant.return_value.filter.return_value.first.return_value = (
-                pending
-            )
+            m_fr_sel.filter.return_value.first.return_value = pending
             with pytest.raises(InvalidStateTransitionError, match="confirmed"):
                 attach_asset_document(
                     tenant_id=tid,
@@ -4116,10 +4150,9 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
                     actor_membership_id=member_a,
                 )
 
-            m_fr.for_tenant.return_value.filter.return_value.first.return_value = (
-                frec_ok
-            )
+            m_fr_sel.filter.return_value.first.return_value = frec_ok
             adoc_flt = m_adoc.for_tenant.return_value.filter.return_value
+            adoc_flt.filter.return_value.exists.return_value = False
             adoc_flt.exclude.return_value.exists.return_value = True
             with pytest.raises(DuplicateResourceError, match="another asset"):
                 attach_asset_document(

@@ -33,6 +33,7 @@ from apps.documents.models import (
 from apps.documents.services import store_generated_file
 from apps.labops.enums import (
     AssetBookingMode,
+    AssetDocumentType,
     AssetOperationalStatus,
     BookingApprovalDecision,
     BookingResourceType,
@@ -42,6 +43,7 @@ from apps.labops.enums import (
 from apps.labops.models import (
     Asset,
     AssetCategory,
+    AssetDocument,
     AssetStatusHistory,
     BookingApproval,
     ImportJob,
@@ -1626,6 +1628,70 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                     resource_id=job_val_deny.id,
                 ).exists()
                 assert Asset.objects.filter(tenant_id=tenant_a.id).count() == 1
+                Membership.objects.filter(tenant_id=tenant_a.id, id=m_b.id).update(
+                    status=MembershipStatus.ACTIVE,
+                    scope_level=ScopeLevel.DEPARTMENT,
+                    primary_campus_id=c1.id,
+                    primary_department_id=d1.id,
+                    scoped_department_ids=[str(d1.id)],
+                )
+
+            # 11 & 12: Distinct authorized confirmer (User B) on User A's job +
+            # retry / duplicate-delivery safety during IMPORTING & after COMPLETED
+            job_dup = _stage_job(code=f"CEDUP-{code_tag}", initiator=m_a)
+            res_dup_v1 = validate_import_job_task(str(tenant_a.id), str(job_dup.id))
+            assert res_dup_v1["status"] == ImportJobStatus.PREVIEW_READY
+            with tenant_context(tenant_a.id):
+                m_b.refresh_from_db()
+                queued_dup = confirm_import_job(
+                    tenant_id=tenant_a.id,
+                    job_id=job_dup.id,
+                    run_async=True,
+                    scope=ScopeResolver(m_b),
+                    actor_user_id=user_b.id,
+                    actor_membership_id=m_b.id,
+                )
+                assert queued_dup.status == ImportJobStatus.IMPORTING
+
+            # Stale validate task arrives while job is IMPORTING -> no clobber
+            res_stale_val = validate_import_job_task(str(tenant_a.id), str(job_dup.id))
+            assert res_stale_val["status"] == ImportJobStatus.IMPORTING
+            with tenant_context(tenant_a.id):
+                job_dup.refresh_from_db()
+                assert job_dup.status == ImportJobStatus.IMPORTING
+                assert job_dup.total_rows == 1
+                assert job_dup.valid_rows == 1
+
+            # Confirm execution succeeds cleanly for distinct confirmer User B
+            res_dup_e1 = execute_import_job_task(*queued_calls[-1][1])
+            assert res_dup_e1["status"] == ImportJobStatus.COMPLETED
+            with tenant_context(tenant_a.id):
+                assert (
+                    Asset.objects.filter(
+                        tenant_id=tenant_a.id, asset_code=f"CEDUP-{code_tag}"
+                    ).count()
+                    == 1
+                )
+
+            # Duplicate execute & stale validate after COMPLETED remain idempotent
+            res_dup_e2 = execute_import_job_task(*queued_calls[-1][1])
+            assert res_dup_e2["status"] == ImportJobStatus.COMPLETED
+            res_stale_val2 = validate_import_job_task(str(tenant_a.id), str(job_dup.id))
+            assert res_stale_val2["status"] == ImportJobStatus.COMPLETED
+            with platform_admin_db_context():
+                User.objects.filter(id=user_b.id).update(status=UserStatus.DISABLED)
+            res_dup_e3 = execute_import_job_task(*queued_calls[-1][1])
+            assert res_dup_e3["status"] == ImportJobStatus.COMPLETED
+            with platform_admin_db_context():
+                User.objects.filter(id=user_b.id).update(status=UserStatus.ACTIVE)
+            with tenant_context(tenant_a.id):
+                assert (
+                    Asset.objects.filter(
+                        tenant_id=tenant_a.id, asset_code=f"CEDUP-{code_tag}"
+                    ).count()
+                    == 1
+                )
+                assert Asset.objects.filter(tenant_id=tenant_a.id).count() == 2
 
     def test_m46_rev02_document_routes_import_permission_matrix_on_postgres(
         self,
@@ -2081,4 +2147,82 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
             assert (
                 c_tb.get(f"/api/v1/documents/{f_d1_err.id}/download-url/").status_code
                 == 404
+            )
+
+            # 11: M45-SEC-01/02 on PG16 — mixed AssetDocument(D1) + ImportJob(D2)
+            # and AssetImportUploadUrlView permission enforcement
+            with tenant_context(tenant_a.id):
+                ltype = LaboratoryType.objects.create(
+                    tenant_id=tenant_a.id, code=f"LTP-{tag[:6]}", name="Mixed Type"
+                )
+                cat = AssetCategory.objects.create(
+                    tenant_id=tenant_a.id, code=f"CAT-{tag[:6]}", name="Mixed Cat"
+                )
+                lab_d1 = Laboratory.objects.create(
+                    tenant_id=tenant_a.id,
+                    campus_id=c1.id,
+                    department_id=d1.id,
+                    laboratory_type_id=ltype.id,
+                    code=f"LD1-{tag[:6]}",
+                    name="Mixed D1 Lab",
+                )
+                ast_d1 = Asset.objects.create(
+                    tenant_id=tenant_a.id,
+                    campus_id=c1.id,
+                    department_id=d1.id,
+                    laboratory_id=lab_d1.id,
+                    category_id=cat.id,
+                    asset_code=f"MIX-{tag[:6]}",
+                    name="Mixed Asset",
+                    qr_identifier=f"qr-mix-{tag[:6]}",
+                    created_by_membership_id=m_imp_d1.id,
+                )
+                AssetDocument.objects.create(
+                    tenant_id=tenant_a.id,
+                    asset_id=ast_d1.id,
+                    file_record_id=f_d2_src.id,
+                    document_type=AssetDocumentType.OTHER,
+                    title="Cross-linked doc row",
+                )
+            assert (
+                c_view_d1.get(
+                    f"/api/v1/documents/{f_d2_src.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_imp_d1.get(
+                    f"/api/v1/documents/{f_d2_src.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_imp_ten.get(
+                    f"/api/v1/documents/{f_d2_src.id}/download-url/"
+                ).status_code
+                == 200
+            )
+            assert (
+                c_view_ten.post(
+                    "/api/v1/labops/assets/imports/upload-url/",
+                    {
+                        "original_filename": "blocked.csv",
+                        "mime_type": "text/csv",
+                        "size_bytes": 64,
+                    },
+                    format="json",
+                ).status_code
+                == 403
+            )
+            assert (
+                c_imp_d1.post(
+                    "/api/v1/labops/assets/imports/upload-url/",
+                    {
+                        "original_filename": "allowed.csv",
+                        "mime_type": "text/csv",
+                        "size_bytes": 64,
+                    },
+                    format="json",
+                ).status_code
+                == 201
             )

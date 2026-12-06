@@ -381,6 +381,8 @@ def _inspect_xlsx_zip_safety(raw_bytes: bytes) -> None:
                         "XLSX archive failed compression safety checks."
                     )
 
+                is_xml_entry = info.filename.lower().endswith((".xml", ".rels"))
+                xml_tail = b""
                 actual_member_bytes = 0
                 max_member_by_ratio = (
                     int(info.compress_size) * MAX_XLSX_COMPRESSION_RATIO
@@ -410,6 +412,19 @@ def _inspect_xlsx_zip_safety(raw_bytes: bytes) -> None:
                             raise ValidationDomainError(
                                 "XLSX workbook exceeds maximum safe uncompressed size."
                             )
+                        if is_xml_entry:
+                            normalized_xml = (
+                                xml_tail + chunk.replace(b"\x00", b"").lower()
+                            )
+                            if (
+                                b"<!doctype" in normalized_xml
+                                or b"<!entity" in normalized_xml
+                            ):
+                                raise ValidationDomainError(
+                                    "XLSX XML entries must not contain DOCTYPE or "
+                                    "ENTITY declarations."
+                                )
+                            xml_tail = normalized_xml[-16:]
                 if actual_member_bytes != int(info.file_size):
                     raise ValidationDomainError(
                         "XLSX archive metadata does not match decompressed entry size."
@@ -1093,12 +1108,15 @@ def mark_import_job_failed(
     message: str,
     existing_summary: dict[str, Any] | None = None,
     reset_counts: bool = False,
+    skip_statuses: frozenset[str] | set[str] | tuple[str, ...] = (
+        ImportJobStatus.COMPLETED,
+    ),
     audit_action: str | None = None,
     actor_user_id: uuid.UUID | None = None,
     actor_membership_id: uuid.UUID | None = None,
     audit_changes: dict[str, Any] | None = None,
 ) -> ImportJob | None:
-    """Safely transition non-completed ImportJob to FAILED with fatal_error."""
+    """Safely transition eligible ImportJob to FAILED unless protected by status."""
     validated_tenant = require_matching_tenant(tenant_id)
     with transaction.atomic():
         locked = cast(
@@ -1108,7 +1126,7 @@ def mark_import_job_failed(
             .filter(id=job_id)
             .first(),
         )
-        if locked is None or locked.status == ImportJobStatus.COMPLETED:
+        if locked is None or locked.status in skip_statuses:
             return locked
         summary = (
             dict(existing_summary)

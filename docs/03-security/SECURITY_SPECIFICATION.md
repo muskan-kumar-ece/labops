@@ -139,6 +139,7 @@ Enforced symmetrically across **6 layers**: signed server token claim → Django
 - Strict extension + MIME + **server-side magic-byte inspection** allowlist:
   - Documents: `.pdf`, `.docx`, `.xlsx`, `.csv`
   - Images: `.png`, `.jpg`, `.jpeg`, `.webp` (SVG uploads prohibited due to embedded script XSS risk)
+- **OOXML / `.xlsx` Structural & XML Safety:** Pre-flight ZIP inspection enforces entry-count (`<= 256`), path-traversal rejection, `<= 100:1` compression ratio, `compress_size <= archive_size` integrity, streaming `64 KiB` decompression capped at `50 MiB`, explicit XML/rels `<!DOCTYPE` & `<!ENTITY` declaration rejection (UTF-8 and UTF-16), and `defusedxml`-protected `openpyxl` streaming parse.
 - Configurable per-file size limits (e.g., 10 MB images, 25 MB PDFs, 20 MB CSV/XLSX imports) checked both in S3 presigned POST/PUT policy (`content-length-range`) and confirmation endpoint.
 - Filenames sanitized (`UUID + safe ASCII slug`), never trusting user paths.
 
@@ -154,6 +155,7 @@ Enforced symmetrically across **6 layers**: signed server token claim → Django
 ## 18. Signed URLs
 
 - Private S3 bucket with `BlockAllPublicAccess = True`.
+- Upload/download URL services (`create_presigned_upload`, `create_download_url`, and LabOps wrappers) **fail closed** when `caller_scope` or `caller_permissions` is absent unless explicitly invoked as `trusted_internal=True`, and `authorize_labops_document_access` evaluates **all** LabOps resource-link tables (`AssetDocument`, `MaintenanceAttachment`, `CalibrationRecord`, `PurchaseRecord`, `ImportJob`) without early return on mixed links.
 - Download URLs generated only after RLS + RBAC verification (`documents.services.create_download_url`), valid for **60–300 seconds**, forcing `ResponseContentDisposition: attachment; filename="..."` and `ResponseContentType`.
 
 ---

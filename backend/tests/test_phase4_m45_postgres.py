@@ -21,18 +21,32 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User, UserSession, UserStatus
 from apps.audit.models import AppendOnlyViolationError, AuditLog
+from apps.core.exceptions import PermissionDeniedDomainError
 from apps.core.models import generate_uuid7
 from apps.core.storage import ObjectStorageConfig
 from apps.core.tenancy import tenant_context
-from apps.documents.models import FileRecord
+from apps.documents.models import (
+    DocumentModule,
+    FileRecord,
+    FileScanStatus,
+    FileUploadStatus,
+)
+from apps.documents.services import (
+    DocumentAuthorizationContext,
+    create_download_url,
+    create_presigned_upload,
+)
 from apps.labops.enums import (
+    AssetDocumentType,
     AssetOperationalStatus,
     StockAdjustmentStatus,
     StockTransactionType,
 )
+from apps.labops.exceptions import DuplicateResourceError
 from apps.labops.models import (
     Asset,
     AssetCategory,
+    AssetDocument,
     InventoryBalance,
     Laboratory,
     LaboratoryType,
@@ -40,6 +54,10 @@ from apps.labops.models import (
     StockAdjustment,
     StockTransaction,
     Supplier,
+)
+from apps.labops.services.documents import (
+    attach_asset_document,
+    authorize_labops_document_access,
 )
 from apps.notifications.models import Notification
 from apps.organizations.auth import ACCESS_COOKIE_NAME
@@ -4132,3 +4150,257 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             assert InventoryBalance.objects.for_tenant(tenant_a.id).get(
                 consumable_id=a_cons_id, location_id=a_loc_id
             ).current_quantity == Decimal("18.000")
+
+    def test_m45_mixed_resource_filerecord_and_context_boundaries_on_postgres(
+        self,
+    ) -> None:
+        """Verify PG16 mixed-resource FileRecord & missing auth context fail closed."""
+        assert_live_connections_are_disposable_test_db()
+        tag = generate_uuid7().hex[:8]
+
+        with platform_admin_db_context():
+            tenant = Tenant.objects.create(
+                name=f"M45 Mixed File Tenant {tag}",
+                slug=f"m45-mix-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name=f"M45 Mix Legal {tag}",
+                billing_email=f"mix-{tag}@iit.edu",
+                status=TenantStatus.ACTIVE,
+            )
+
+        u_d1 = User.objects.create_user(
+            email=f"mix-d1-{tag}@iit.edu",
+            password="M45-MixPass!2026",
+            full_name="Dept 1 Asset User",
+        )
+        u_d2 = User.objects.create_user(
+            email=f"mix-d2-{tag}@iit.edu",
+            password="M45-MixPass!2026",
+            full_name="Dept 2 Procurement User",
+        )
+        u_ten = User.objects.create_user(
+            email=f"mix-ten-{tag}@iit.edu",
+            password="M45-MixPass!2026",
+            full_name="Tenant Admin User",
+        )
+
+        with tenant_context(tenant.id):
+            campus = Campus.objects.create(
+                tenant_id=tenant.id, name="Main", code="MAIN", is_default=True
+            )
+            dept1 = Department.objects.create(
+                tenant_id=tenant.id, campus_id=campus.id, name="Dept 1", code="D1"
+            )
+            dept2 = Department.objects.create(
+                tenant_id=tenant.id, campus_id=campus.id, name="Dept 2", code="D2"
+            )
+            roles = seed_tenant_default_roles(tenant.id).roles_by_slug
+            m_d1 = Membership.objects.create(
+                tenant_id=tenant.id,
+                user=u_d1,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=campus.id,
+                primary_department_id=dept1.id,
+                scoped_campus_ids=[str(campus.id)],
+                scoped_department_ids=[str(dept1.id)],
+            )
+            m_d2 = Membership.objects.create(
+                tenant_id=tenant.id,
+                user=u_d2,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=campus.id,
+                primary_department_id=dept2.id,
+                scoped_campus_ids=[str(campus.id)],
+                scoped_department_ids=[str(dept2.id)],
+            )
+            m_ten = Membership.objects.create(
+                tenant_id=tenant.id,
+                user=u_ten,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.TENANT,
+                primary_campus_id=campus.id,
+                primary_department_id=dept1.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant.id,
+                membership_id=m_d1.id,
+                role_id=roles["lab_incharge"].id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant.id,
+                membership_id=m_d2.id,
+                role_id=roles["inventory_manager"].id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant.id,
+                membership_id=m_ten.id,
+                role_id=roles["institution_admin"].id,
+            )
+            lt = LaboratoryType.objects.create(
+                tenant_id=tenant.id, code="LAB", name="General Lab"
+            )
+            lab1 = Laboratory.objects.create(
+                tenant_id=tenant.id,
+                campus_id=campus.id,
+                department_id=dept1.id,
+                laboratory_type_id=lt.id,
+                code="L1",
+                name="Dept 1 Lab",
+                is_bookable=True,
+            )
+            lab2 = Laboratory.objects.create(
+                tenant_id=tenant.id,
+                campus_id=campus.id,
+                department_id=dept2.id,
+                laboratory_type_id=lt.id,
+                code="L2",
+                name="Dept 2 Lab",
+                is_bookable=True,
+            )
+            cat = AssetCategory.objects.create(
+                tenant_id=tenant.id, code="CAT", name="Scopes"
+            )
+            asset_d1 = Asset.objects.create(
+                tenant_id=tenant.id,
+                campus_id=campus.id,
+                department_id=dept1.id,
+                laboratory_id=lab1.id,
+                category_id=cat.id,
+                asset_code="AST-D1",
+                name="Dept 1 Microscope",
+                qr_identifier=f"qr-d1-{tag}",
+                created_by_membership_id=m_d1.id,
+            )
+            asset_d2 = Asset.objects.create(
+                tenant_id=tenant.id,
+                campus_id=campus.id,
+                department_id=dept2.id,
+                laboratory_id=lab2.id,
+                category_id=cat.id,
+                asset_code="AST-D2",
+                name="Dept 2 Spectrometer",
+                qr_identifier=f"qr-d2-{tag}",
+                created_by_membership_id=m_d2.id,
+            )
+            sup = Supplier.objects.create(tenant_id=tenant.id, name=f"Vendor {tag}")
+            inv_file = FileRecord.objects.create(
+                tenant_id=tenant.id,
+                module=DocumentModule.LABOPS,
+                original_filename="d2-invoice.pdf",
+                s3_key=f"tenants/{tenant.id}/labops/purchase_invoices/{generate_uuid7()}_d2-invoice.pdf",  # noqa: E501
+                mime_type="application/pdf",
+                size_bytes=1024,
+                upload_status=FileUploadStatus.AVAILABLE,
+                scan_status=FileScanStatus.SKIPPED,
+                uploaded_by_membership_id=m_d1.id,
+            )
+            po_d2 = PurchaseRecord.objects.create(
+                tenant_id=tenant.id,
+                supplier_id=sup.id,
+                asset_id=asset_d2.id,
+                purchase_date=timezone.localdate(),
+                quantity=Decimal("1.000"),
+                total_cost_paise=500000,
+                invoice_file_id=inv_file.id,
+                recorded_by_membership_id=m_d2.id,
+            )
+            # Attaching an existing purchase invoice FileRecord to AssetDocument fails
+            from apps.permissions.evaluator import ScopeResolver
+
+            with pytest.raises(DuplicateResourceError, match="purchase record"):
+                attach_asset_document(
+                    tenant_id=tenant.id,
+                    asset_id=asset_d1.id,
+                    file_record_id=inv_file.id,
+                    document_type=AssetDocumentType.INVOICE,
+                    title="Attempted Cross-Link",
+                    scope=ScopeResolver(m_ten),
+                    actor_user_id=u_ten.id,
+                    actor_membership_id=m_ten.id,
+                )
+
+            # Even if legacy/direct DB row creates mixed links (in-scope AssetDocument +
+            # out-of-scope PurchaseRecord), generic /documents/ denies early return.
+            AssetDocument.objects.create(
+                tenant_id=tenant.id,
+                asset_id=asset_d1.id,
+                file_record_id=inv_file.id,
+                document_type=AssetDocumentType.INVOICE,
+                title="Direct Mixed Row",
+            )
+            with pytest.raises(PermissionDeniedDomainError):
+                authorize_labops_document_access(
+                    DocumentAuthorizationContext(
+                        tenant_id=tenant.id,
+                        module=DocumentModule.LABOPS,
+                        caller_membership_id=m_d1.id,
+                        caller_scope=ScopeResolver(m_d1),
+                        write=False,
+                        file_record=inv_file,
+                        caller_permissions=frozenset(
+                            {"labops.assets.view", "labops.inventory.view"}
+                        ),
+                    )
+                )
+
+        c_d1 = APIClient()
+        s_d1 = _create_session_for_user(
+            user=u_d1, tenant_id=tenant.id, mfa_verified=True
+        )
+        c_d1.cookies[ACCESS_COOKIE_NAME] = s_d1.access_token
+        r_dl = c_d1.get(f"/api/v1/documents/{inv_file.id}/download-url/")
+        assert r_dl.status_code == 403
+
+        # Missing context checks fail closed against real PG16
+        with tenant_context(tenant.id):
+            with pytest.raises(PermissionDeniedDomainError, match="workspace scope"):
+                create_presigned_upload(
+                    tenant_id=tenant.id,
+                    module=DocumentModule.LABOPS,
+                    resource_type="purchase_invoices",
+                    original_filename="unscoped.pdf",
+                    mime_type="application/pdf",
+                    size_bytes=512,
+                    uploaded_by_membership_id=m_d1.id,
+                    caller_scope=None,
+                    caller_permissions=frozenset({"labops.suppliers.manage"}),
+                )
+            with pytest.raises(PermissionDeniedDomainError, match="workspace scope"):
+                create_download_url(
+                    tenant_id=tenant.id,
+                    file_record_id=inv_file.id,
+                    caller_permissions=frozenset({"labops.inventory.view"}),
+                    caller_scope=None,
+                )
+            with pytest.raises(PermissionDeniedDomainError, match="RBAC permissions"):
+                create_presigned_upload(
+                    tenant_id=tenant.id,
+                    module=DocumentModule.LABOPS,
+                    resource_type="purchase_invoices",
+                    original_filename="noperms.pdf",
+                    mime_type="application/pdf",
+                    size_bytes=512,
+                    uploaded_by_membership_id=m_d1.id,
+                    caller_scope=ScopeResolver(m_ten),
+                    caller_permissions=None,
+                )
+            # Trusted internal call works cleanly
+            fake_s3 = MagicMock()
+            fake_s3.generate_presigned_url.return_value = "https://s3.example/trusted"
+            with (
+                patch(
+                    "apps.documents.services.get_object_storage_config",
+                    return_value=_s3_test_cfg(),
+                ),
+                patch("apps.documents.services.create_s3_client", return_value=fake_s3),
+            ):
+                dl_trusted = create_download_url(
+                    tenant_id=tenant.id,
+                    file_record_id=po_d2.invoice_file_id,
+                    caller_permissions=None,
+                    caller_scope=None,
+                    trusted_internal=True,
+                )
+                assert dl_trusted.download_url == "https://s3.example/trusted"

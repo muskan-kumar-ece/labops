@@ -1465,6 +1465,7 @@ class AssetDocumentUploadUrlView(TenantBoundAPIView):
             scope=_scope_obj(request),
             uploaded_by_membership_id=member_id,
             actor_user_id=user_id,
+            caller_permissions=_rbac(request).permissions,
             ip_address=extract_client_ip(request._request),
             user_agent=_ua(request),
         )
@@ -2349,6 +2350,7 @@ class MaintenanceAttachmentUploadUrlView(TenantBoundAPIView):
             scope=_scope_obj(request),
             uploaded_by_membership_id=member_id,
             actor_user_id=user_id,
+            caller_permissions=_rbac(request).permissions,
             ip_address=extract_client_ip(request._request),
             user_agent=_ua(request),
         )
@@ -2842,6 +2844,7 @@ class CalibrationCertificateUploadUrlView(TenantBoundAPIView):
             scope=_scope_obj(request),
             uploaded_by_membership_id=member_id,
             actor_user_id=user_id,
+            caller_permissions=_rbac(request).permissions,
             ip_address=extract_client_ip(request._request),
             user_agent=_ua(request),
         )
@@ -4240,6 +4243,7 @@ class PurchaseInvoiceUploadUrlView(TenantBoundAPIView):
             uploaded_by_membership_id=member_id,
             actor_user_id=user_id,
             purchase_id=data.get("purchase_id"),
+            caller_permissions=_rbac(request).permissions,
             ip_address=extract_client_ip(request._request),
             user_agent=_ua(request),
         )
@@ -4997,6 +5001,7 @@ class AssetImportUploadUrlView(TenantBoundAPIView):
             uploaded_by_membership_id=member_id,
             scope=_scope_obj(request),
             actor_user_id=user_id,
+            caller_permissions=_caller_perm_codes(request),
             ip_address=client_ip,
             user_agent=_ua(request),
         )

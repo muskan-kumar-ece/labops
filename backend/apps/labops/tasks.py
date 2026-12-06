@@ -198,13 +198,17 @@ def validate_import_job_task(
                 )
             else:
                 logger.exception("Bulk import validation failed job=%s", job_uuid)
-            mark_import_job_failed(
+            failed_job = mark_import_job_failed(
                 tenant_id=tenant_uuid,
                 job_id=job_uuid,
                 message=(
                     str(exc.detail) if isinstance(exc, LabOpsAPIError) else str(exc)
                 ),
                 reset_counts=True,
+                skip_statuses=(
+                    ImportJobStatus.IMPORTING,
+                    ImportJobStatus.COMPLETED,
+                ),
                 audit_action=(
                     "labops.import.authorization_denied" if is_auth_denial else None
                 ),
@@ -217,7 +221,14 @@ def validate_import_job_task(
                     else None
                 ),
             )
-            return {"job_id": str(job_uuid), "status": ImportJobStatus.FAILED}
+            return {
+                "job_id": str(job_uuid),
+                "status": (
+                    failed_job.status
+                    if failed_job is not None
+                    else ImportJobStatus.FAILED
+                ),
+            }
 
 
 @shared_task(
@@ -284,13 +295,14 @@ def execute_import_job_task(
                 )
             else:
                 logger.exception("Bulk import execution failed job=%s", job_uuid)
-            mark_import_job_failed(
+            failed_job = mark_import_job_failed(
                 tenant_id=tenant_uuid,
                 job_id=job_uuid,
                 message=(
                     str(exc.detail) if isinstance(exc, LabOpsAPIError) else str(exc)
                 ),
                 reset_counts=False,
+                skip_statuses=(ImportJobStatus.COMPLETED,),
                 audit_action=(
                     "labops.import.authorization_denied" if is_auth_denial else None
                 ),
@@ -305,4 +317,11 @@ def execute_import_job_task(
                     else None
                 ),
             )
-            return {"job_id": str(job_uuid), "status": ImportJobStatus.FAILED}
+            return {
+                "job_id": str(job_uuid),
+                "status": (
+                    failed_job.status
+                    if failed_job is not None
+                    else ImportJobStatus.FAILED
+                ),
+            }

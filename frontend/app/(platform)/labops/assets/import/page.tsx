@@ -238,9 +238,19 @@ export default function AssetBulkImportPage() {
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     setErrorMsg(null);
+    setNotice(null);
     stagedSourceRef.current = null;
     setCreateJobIdemKey(createSubmissionIdempotencyKey());
-    setSelectedFile(event.target.files?.[0] ?? null);
+    const nextFile = event.target.files?.[0] ?? null;
+    if (nextFile) {
+      const lowerName = nextFile.name.trim().toLowerCase();
+      if (!lowerName.endsWith(".csv") && !lowerName.endsWith(".xlsx")) {
+        setSelectedFile(null);
+        setErrorMsg("Only .csv or .xlsx spreadsheet files are supported.");
+        return;
+      }
+    }
+    setSelectedFile(nextFile);
   }
 
   const sampleColumns: DataTableColumn<ImportSampleAssetRow>[] = [

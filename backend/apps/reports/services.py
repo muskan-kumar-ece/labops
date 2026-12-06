@@ -492,6 +492,7 @@ def get_export_download(
         caller_permissions=frozenset({"organization.exports.manage"}),
         expires_in=expires_in,
         skip_permission_check=True,
+        trusted_internal=True,
     )
 
 

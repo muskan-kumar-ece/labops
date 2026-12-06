@@ -89,6 +89,7 @@ from apps.labops.services.documents import (
     create_asset_import_upload_url,
 )
 from apps.labops.services.imports import (
+    _XLSX_STREAM_CHUNK_BYTES,
     MAX_IMPORT_ROWS,
     MAX_XLSX_COMPRESSION_RATIO,
     MAX_XLSX_MEMBER_COUNT,
@@ -2083,6 +2084,7 @@ def test_m46_audit_remediation_async_failures_security_guards_and_filters() -> N
                     write=True,
                     resource_type="import_job",
                     resource_id=generate_uuid7(),
+                    caller_permissions=frozenset({"labops.assets.import"}),
                 )
             )
 
@@ -2467,6 +2469,42 @@ def test_m46_rev03_xlsx_streaming_zip_bomb_and_metadata_spoof_rejection() -> Non
         zf.writestr("xl/worksheets/sheet1.xml", "<worksheet/>")
     _inspect_xlsx_zip_safety(multi_buf.getvalue())
 
+    # 9. Explicit XML DTD/ENTITY declarations rejected (including split chunks & UTF-16)
+    dtd_buf = io.BytesIO()
+    with zipfile.ZipFile(dtd_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe "boom">]><worksheet/>',
+        )
+    with pytest.raises(ValidationDomainError, match="DOCTYPE or ENTITY"):
+        _inspect_xlsx_zip_safety(dtd_buf.getvalue())
+
+    import hashlib
+
+    pad_chunks: list[bytes] = []
+    idx_pad = 0
+    while sum(len(c) for c in pad_chunks) < (_XLSX_STREAM_CHUNK_BYTES - 8):
+        pad_chunks.append(
+            hashlib.sha256(f"pad-{idx_pad}".encode()).hexdigest().encode("ascii")
+        )
+        idx_pad += 1
+    pseudo_padding = b"".join(pad_chunks)[: (_XLSX_STREAM_CHUNK_BYTES - 8)]
+    split_xml = b"<sst>" + pseudo_padding + b'<!ENTITY xxe "split"></sst>'
+    split_buf = io.BytesIO()
+    with zipfile.ZipFile(split_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("xl/sharedStrings.xml", split_xml)
+    with pytest.raises(ValidationDomainError, match="DOCTYPE or ENTITY"):
+        _inspect_xlsx_zip_safety(split_buf.getvalue())
+
+    utf16_buf = io.BytesIO()
+    with zipfile.ZipFile(utf16_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "_rels/.rels",
+            '<?xml version="1.0"?><!DOCTYPE rels><Relationships/>'.encode("utf-16-le"),
+        )
+    with pytest.raises(ValidationDomainError, match="DOCTYPE or ENTITY"):
+        _inspect_xlsx_zip_safety(utf16_buf.getvalue())
+
 
 def test_m46_rev01_and_rev02_unit_guards_and_audit() -> None:
     tid = generate_uuid7()
@@ -2663,3 +2701,175 @@ def test_m46_rev01_and_rev02_unit_guards_and_audit() -> None:
             assert m_audit.call_args.kwargs["actor_membership_id"] is None
 
     assert mark_import_job_failed is not None
+
+
+def test_m46_mixed_resource_import_document_and_duplicate_delivery_units() -> None:
+    """Verify M45-SEC-01/02 for ImportJob & M46-REL-01 duplicate-delivery safety."""
+    tid = generate_uuid7()
+    cid1 = generate_uuid7()
+    did1 = generate_uuid7()
+    did2 = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    mixed_file = FileRecord(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        module=DocumentModule.LABOPS,
+        original_filename="mixed-import.csv",
+        s3_key=f"tenants/{tid}/labops/asset_imports/mixed_import.csv",
+        mime_type="text/csv",
+        size_bytes=128,
+        uploaded_by_membership_id=mid,
+    )
+    lab1 = _make_lab(tid, cid1, did1)
+    asset1 = _make_asset(tid, lab1)
+    job_d2 = ImportJob(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        import_type="ASSETS",
+        source_file_id=mixed_file.id,
+        initiated_by_membership_id=mid,
+        status=ImportJobStatus.PREVIEW_READY,
+        error_summary={
+            "scope_targets": [{"campus_id": str(cid1), "department_id": str(did2)}]
+        },
+    )
+    d1_scope = _scope(
+        ScopeLevel.DEPARTMENT,
+        campus_ids=[str(cid1)],
+        dept_ids=[str(did1)],
+        member_id=mid,
+    )
+
+    # 1. FileRecord linked to both AssetDocument(D1) & ImportJob(D2) -> denied
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.documents.AssetDocument.objects") as m_ad,
+        patch("apps.labops.services.documents.Asset.objects") as m_ast,
+        patch("apps.labops.services.documents.MaintenanceAttachment.objects") as m_ma,
+        patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cr,
+        patch("apps.labops.services.documents.PurchaseRecord.objects") as m_pr,
+        patch("apps.labops.services.documents.ImportJob.objects") as m_ij,
+    ):
+        m_ad.for_tenant.return_value = _make_chain_qs(list_vals=[asset1.id])
+        m_ast.for_tenant.return_value = _make_chain_qs(list_vals=[asset1])
+        m_ma.for_tenant.return_value = _make_chain_qs(list_vals=[])
+        m_cr.for_tenant.return_value = _make_chain_qs(list_vals=[])
+        m_pr.for_tenant.return_value = _make_chain_qs(list_vals=[])
+        m_ij.for_tenant.return_value = _make_chain_qs(list_vals=[job_d2])
+        with pytest.raises(PermissionDeniedDomainError, match="institutional scope"):
+            authorize_labops_document_access(
+                auth_ctx=DocumentAuthorizationContext(
+                    tenant_id=tid,
+                    module=DocumentModule.LABOPS,
+                    caller_membership_id=mid,
+                    caller_scope=d1_scope,
+                    write=False,
+                    file_record=mixed_file,
+                    caller_permissions=frozenset(
+                        {"labops.assets.view", "labops.assets.import"}
+                    ),
+                )
+            )
+
+    # 2. Import wrappers fail closed when scope=None and trusted_internal=False
+    with _fake_tenant_ctx(tid):
+        with pytest.raises(PermissionDeniedDomainError, match="workspace scope"):
+            create_asset_import_upload_url(
+                tenant_id=tid,
+                original_filename="batch.csv",
+                mime_type="text/csv",
+                size_bytes=64,
+                uploaded_by_membership_id=mid,
+                scope=None,
+                actor_user_id=uid,
+                caller_permissions=frozenset({"labops.assets.import"}),
+            )
+        with pytest.raises(PermissionDeniedDomainError, match="workspace scope"):
+            create_asset_import_error_download_url(
+                tenant_id=tid,
+                job_id=job_d2.id,
+                scope=None,
+                caller_permissions=frozenset({"labops.assets.import"}),
+            )
+        with pytest.raises(PermissionDeniedDomainError, match="permissions"):
+            authorize_labops_document_access(
+                auth_ctx=DocumentAuthorizationContext(
+                    tenant_id=tid,
+                    module=DocumentModule.LABOPS,
+                    caller_membership_id=mid,
+                    caller_scope=d1_scope,
+                    write=True,
+                    resource_type="asset_imports",
+                    caller_permissions=None,
+                )
+            )
+
+    # 3. Duplicate validate_import_job_task delivery while IMPORTING or COMPLETED
+    # preserves job status, row counters, and error_report_file_id
+    err_id = generate_uuid7()
+    for protected_status in (ImportJobStatus.IMPORTING, ImportJobStatus.COMPLETED):
+        active_job = ImportJob(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            import_type="ASSETS",
+            source_file_id=mixed_file.id,
+            initiated_by_membership_id=mid,
+            status=protected_status,
+            total_rows=12,
+            valid_rows=10,
+            imported_rows=10 if protected_status == ImportJobStatus.COMPLETED else 0,
+            failed_rows=2,
+            error_report_file_id=err_id,
+            error_summary={"confirmed_by_membership_id": str(mid)},
+        )
+        active_job.save = MagicMock()  # type: ignore[method-assign]
+        with (
+            patch("apps.labops.tasks.tenant_context", _fake_tenant_ctx),
+            patch("apps.labops.services.imports.transaction.atomic", _noop_tx),
+            patch("apps.labops.tasks._resolve_active_job_scope", return_value=d1_scope),
+            patch("apps.labops.services.imports.ImportJob.objects") as m_imp,
+        ):
+            m_imp.for_tenant.return_value = _make_chain_qs(first_val=active_job)
+            res = validate_import_job_task(str(tid), str(active_job.id))
+            assert res["status"] == protected_status
+            assert active_job.status == protected_status
+            assert active_job.total_rows == 12
+            assert active_job.valid_rows == 10
+            assert active_job.error_report_file_id == err_id
+            active_job.save.assert_not_called()
+
+    # 4. Duplicate execute_import_job_task delivery on COMPLETED job preserves COMPLETED
+    completed_job = ImportJob(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        import_type="ASSETS",
+        source_file_id=mixed_file.id,
+        initiated_by_membership_id=mid,
+        status=ImportJobStatus.COMPLETED,
+        total_rows=5,
+        valid_rows=5,
+        imported_rows=5,
+        failed_rows=0,
+        error_summary={
+            "confirmed_by_membership_id": str(mid),
+            "confirmed_by_user_id": str(uid),
+        },
+    )
+    completed_job.save = MagicMock()  # type: ignore[method-assign]
+    with (
+        patch("apps.labops.tasks.tenant_context", _fake_tenant_ctx),
+        patch("apps.labops.services.imports.transaction.atomic", _noop_tx),
+        patch(
+            "apps.labops.tasks._resolve_active_job_scope",
+            side_effect=PermissionError("Later revoked"),
+        ),
+        patch("apps.labops.services.imports.ImportJob.objects") as m_imp,
+    ):
+        m_imp.for_tenant.return_value = _make_chain_qs(first_val=completed_job)
+        res_dup = execute_import_job_task(
+            str(tid), str(completed_job.id), False, str(uid), str(mid)
+        )
+        assert res_dup["status"] == ImportJobStatus.COMPLETED
+        assert completed_job.status == ImportJobStatus.COMPLETED
+        completed_job.save.assert_not_called()
