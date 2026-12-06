@@ -2971,7 +2971,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             tech_u = _mk_user("tech")
             other_dept_u = _mk_user("d2mgr")
             inactive_m_u = _mk_user("inact-m")
-            inactive_u_u = _mk_user("inact-u", status=UserStatus.INACTIVE)
+            inactive_u_u = _mk_user("inact-u", status=UserStatus.DISABLED)
 
         self._cleanup_tenants.append(tenant.id)
         self._cleanup_users.extend(
@@ -3037,7 +3037,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 "inventory_manager",
                 ScopeLevel.TENANT,
                 dept_1,
-                status=MembershipStatus.INACTIVE,
+                status=MembershipStatus.SUSPENDED,
             )
             m_inact_u = _mk_member(
                 inactive_u_u, "inventory_manager", ScopeLevel.TENANT, dept_1
