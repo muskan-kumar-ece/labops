@@ -38,12 +38,18 @@ import { useAuth } from "@/lib/auth/context";
 import { BookingRecord, BookingResourceType, BookingStatus } from "@/lib/types/labops";
 
 function BookingsWorkspaceContent() {
-  const { auth, can } = useAuth();
+  const { auth, can, canAny } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
   const membershipId = auth?.membership?.id ?? "";
   const queryClient = useQueryClient();
   const searchParams = useSearchParams();
 
+  const canViewBookings = canAny(
+    "labops.bookings.request",
+    "labops.bookings.approve",
+    "labops.laboratories.view",
+    "labops.assets.view"
+  );
   const canRequest = can("labops.bookings.request");
   const canApprove =
     can("labops.bookings.approve") && auth?.membership?.scope_level !== "OWNED_ONLY";
@@ -95,7 +101,7 @@ function BookingsWorkspaceContent() {
         impact_flagged: impactOnly ? true : undefined,
         search: search.trim() || undefined,
       }),
-    enabled: Boolean(tenantId),
+    enabled: Boolean(tenantId) && canViewBookings,
   });
 
   const rows = bookingsQuery.data?.results ?? [];
@@ -307,112 +313,129 @@ function BookingsWorkspaceContent() {
         </div>
       ) : null}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard
-          label="Total Bookings"
-          value={totalCount}
-          helperText="Filtered by your scope & criteria"
-          isLoading={bookingsQuery.isLoading}
-        />
-        <StatCard
-          label="Pending Approval"
-          value={pendingCount}
-          helperText="Awaiting lab coordinator approval"
-          isLoading={bookingsQuery.isLoading}
-        />
-        <StatCard
-          label="Approved & Active"
-          value={activeSessionCount}
-          helperText="Blocking overlap window slots"
-          isLoading={bookingsQuery.isLoading}
-        />
-        <StatCard
-          label="Outage Impacted"
-          value={impactedCount}
-          helperText="Flagged after lab/asset changes"
-          isLoading={bookingsQuery.isLoading}
-        />
-      </div>
-
-      <div className="grid gap-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--card)] p-4 sm:grid-cols-5">
-        <div className="relative sm:col-span-2">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted-foreground)]"
-            aria-hidden="true"
-          />
-          <Input
-            aria-label="Search bookings"
-            placeholder="Search lab, asset, or purpose..."
-            className="pl-9"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              setPage(1);
-            }}
-          />
+      {Boolean(auth) && !canViewBookings ? (
+        <div
+          role="alert"
+          className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--card)] p-6 text-[13px] text-[var(--muted-foreground)]"
+        >
+          <p className="font-semibold text-[var(--foreground)]">
+            Booking workspace access restricted
+          </p>
+          <p className="mt-1">
+            Your active institutional role does not grant permission to view or request
+            laboratory and equipment bookings.
+          </p>
         </div>
-        <Select
-          aria-label="Filter by resource type"
-          value={resourceTypeFilter}
-          onChange={(e) => {
-            setResourceTypeFilter(e.target.value as "" | BookingResourceType);
-            setPage(1);
-          }}
-        >
-          <option value="">All Resource Types</option>
-          <option value="LABORATORY">Laboratory</option>
-          <option value="ASSET">Equipment Asset</option>
-        </Select>
-        <Select
-          aria-label="Filter by booking status"
-          value={statusFilter}
-          onChange={(e) => {
-            setStatusFilter(e.target.value as "" | BookingStatus);
-            setPage(1);
-          }}
-        >
-          <option value="">All Statuses</option>
-          <option value="PENDING">Pending Approval</option>
-          <option value="APPROVED">Approved</option>
-          <option value="CHECKED_IN">Checked In</option>
-          <option value="COMPLETED">Completed</option>
-          <option value="REJECTED">Rejected</option>
-          <option value="CANCELLED">Cancelled</option>
-        </Select>
-        <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border)] px-3 text-[13px] font-medium text-[var(--foreground)]">
-          <input
-            type="checkbox"
-            checked={impactOnly}
-            onChange={(e) => {
-              setImpactOnly(e.target.checked);
-              setPage(1);
+      ) : (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <StatCard
+              label="Total Bookings"
+              value={totalCount}
+              helperText="Filtered by your scope & criteria"
+              isLoading={bookingsQuery.isLoading}
+            />
+            <StatCard
+              label="Pending Approval"
+              value={pendingCount}
+              helperText="Awaiting lab coordinator approval"
+              isLoading={bookingsQuery.isLoading}
+            />
+            <StatCard
+              label="Approved & Active"
+              value={activeSessionCount}
+              helperText="Blocking overlap window slots"
+              isLoading={bookingsQuery.isLoading}
+            />
+            <StatCard
+              label="Outage Impacted"
+              value={impactedCount}
+              helperText="Flagged after lab/asset changes"
+              isLoading={bookingsQuery.isLoading}
+            />
+          </div>
+
+          <div className="grid gap-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--card)] p-4 sm:grid-cols-5">
+            <div className="relative sm:col-span-2">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted-foreground)]"
+                aria-hidden="true"
+              />
+              <Input
+                aria-label="Search bookings"
+                placeholder="Search lab, asset, or purpose..."
+                className="pl-9"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+              />
+            </div>
+            <Select
+              aria-label="Filter by resource type"
+              value={resourceTypeFilter}
+              onChange={(e) => {
+                setResourceTypeFilter(e.target.value as "" | BookingResourceType);
+                setPage(1);
+              }}
+            >
+              <option value="">All Resource Types</option>
+              <option value="LABORATORY">Laboratory</option>
+              <option value="ASSET">Equipment Asset</option>
+            </Select>
+            <Select
+              aria-label="Filter by booking status"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as "" | BookingStatus);
+                setPage(1);
+              }}
+            >
+              <option value="">All Statuses</option>
+              <option value="PENDING">Pending Approval</option>
+              <option value="APPROVED">Approved</option>
+              <option value="CHECKED_IN">Checked In</option>
+              <option value="COMPLETED">Completed</option>
+              <option value="REJECTED">Rejected</option>
+              <option value="CANCELLED">Cancelled</option>
+            </Select>
+            <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border)] px-3 text-[13px] font-medium text-[var(--foreground)]">
+              <input
+                type="checkbox"
+                checked={impactOnly}
+                onChange={(e) => {
+                  setImpactOnly(e.target.checked);
+                  setPage(1);
+                }}
+              />
+              <span>Impact Flagged Only</span>
+            </label>
+          </div>
+
+          <DataTable
+            columns={columns}
+            rows={rows}
+            getRowKey={(r) => r.id}
+            isLoading={bookingsQuery.isLoading}
+            error={queryError}
+            onRetry={() => void bookingsQuery.refetch()}
+            emptyTitle="No bookings matched"
+            emptyDescription="Request a new reservation or adjust active schedule filters."
+            emptyIcon={<CalendarDays className="size-6" aria-hidden="true" />}
+            pagination={{
+              page,
+              pageSize,
+              totalCount,
+              onPageChange: setPage,
+              onPageSizeChange: (nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              },
             }}
           />
-          <span>Impact Flagged Only</span>
-        </label>
-      </div>
-
-      <DataTable
-        columns={columns}
-        rows={rows}
-        getRowKey={(r) => r.id}
-        isLoading={bookingsQuery.isLoading}
-        error={queryError}
-        onRetry={() => void bookingsQuery.refetch()}
-        emptyTitle="No bookings matched"
-        emptyDescription="Request a new reservation or adjust active schedule filters."
-        emptyIcon={<CalendarDays className="size-6" aria-hidden="true" />}
-        pagination={{
-          page,
-          pageSize,
-          totalCount,
-          onPageChange: setPage,
-          onPageSizeChange: (nextSize) => {
-            setPageSize(nextSize);
-            setPage(1);
-          },
-        }}
-      />
+        </>
+      )}
 
       {requestOpen ? (
         <BookingRequestDialog

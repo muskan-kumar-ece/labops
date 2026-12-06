@@ -179,6 +179,7 @@ Enforced symmetrically across **6 layers**: signed server token claim → Django
 
 - Celery tasks never run as `labops_migrator` or `labops_platform_admin` for tenant work; workers execute as `labops_app` inside explicit `with tenant_context(tenant_id):`.
 - Task arguments pass primitive UUID strings only (`pickle` serialization disabled; strict `json` serializer enforced in Celery config!).
+- Deferred async workflow tasks (`labops.validate_import_job`, `labops.execute_import_job`) re-authorize the initiating/confirming actor at execution time (`MembershipStatus.ACTIVE`, `UserStatus.ACTIVE`, live `evaluate_membership_rbac` `labops.assets.import` check, institutional `ScopeResolver`, non-`OWNED_ONLY` check, and confirming-actor consistency) before processing, failing closed with `AuditService.log_tenant_event(..., action="labops.import.authorization_denied")` without cross-tenant disclosures.
 
 ---
 

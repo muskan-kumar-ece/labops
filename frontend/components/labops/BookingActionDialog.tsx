@@ -12,6 +12,7 @@ import {
   cancelBooking,
   checkInBooking,
   completeBooking,
+  createSubmissionIdempotencyKey,
   rejectBooking,
 } from "@/lib/api/labops";
 import { BookingRecord } from "@/lib/types/labops";
@@ -115,6 +116,7 @@ function BookingActionDialogContent({
   const inputId = useId();
   const [remarks, setRemarks] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [idemKey, setIdemKey] = useState(() => createSubmissionIdempotencyKey());
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -122,21 +124,23 @@ function BookingActionDialogContent({
         remarks: remarks.trim(),
         expected_updated_at: booking.updated_at,
       };
+      const requestOptions = { idempotencyKey: idemKey };
       if (action === "approve") {
-        return approveBooking(booking.id, payload);
+        return approveBooking(booking.id, payload, requestOptions);
       }
       if (action === "reject") {
-        return rejectBooking(booking.id, payload);
+        return rejectBooking(booking.id, payload, requestOptions);
       }
       if (action === "cancel") {
-        return cancelBooking(booking.id, payload);
+        return cancelBooking(booking.id, payload, requestOptions);
       }
       if (action === "check-in") {
-        return checkInBooking(booking.id, payload);
+        return checkInBooking(booking.id, payload, requestOptions);
       }
-      return completeBooking(booking.id, payload);
+      return completeBooking(booking.id, payload, requestOptions);
     },
     onSuccess: (updated) => {
+      setIdemKey(createSubmissionIdempotencyKey());
       setErrorMsg(null);
       onSuccess(updated, action);
     },
@@ -198,7 +202,10 @@ function BookingActionDialogContent({
             maxLength={500}
             required={Boolean(copy.required)}
             value={remarks}
-            onChange={(e) => setRemarks(e.target.value)}
+            onChange={(e) => {
+              setRemarks(e.target.value);
+              setIdemKey(createSubmissionIdempotencyKey());
+            }}
           />
         </div>
 

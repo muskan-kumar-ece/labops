@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import struct
 import uuid
 import zipfile
 from collections.abc import Iterator
@@ -84,13 +85,20 @@ from apps.labops.services.bookings import (
 )
 from apps.labops.services.documents import (
     authorize_labops_document_access,
+    create_asset_import_error_download_url,
     create_asset_import_upload_url,
 )
 from apps.labops.services.imports import (
     MAX_IMPORT_ROWS,
+    MAX_XLSX_COMPRESSION_RATIO,
+    MAX_XLSX_MEMBER_COUNT,
+    MAX_XLSX_UNCOMPRESSED_BYTES,
+    _inspect_xlsx_zip_safety,
+    _parse_xlsx_bytes,
     execute_import_job,
     generate_asset_import_template,
     get_importer_spec,
+    mark_import_job_failed,
     validate_import_job,
 )
 from apps.labops.tasks import execute_import_job_task, validate_import_job_task
@@ -1742,16 +1750,33 @@ def test_serializers_celery_tasks_and_workflow_action_views() -> None:
     # Celery tasks resolve active initiator membership scope inside tenant_context
     active_member = SimpleNamespace(
         id=mid,
+        tenant_id=tid,
+        user_id=uid,
+        user=SimpleNamespace(id=uid, status=UserStatus.ACTIVE),
+        status=MembershipStatus.ACTIVE,
         scope_level=ScopeLevel.DEPARTMENT,
         primary_campus_id=cid,
         primary_department_id=did,
         scoped_campus_ids=[],
         scoped_department_ids=[str(did)],
     )
+    active_rbac = EvaluatedRBAC(
+        roles=("lab_manager",),
+        permissions=frozenset({"labops.assets.import"}),
+        requires_mfa=True,
+    )
     with (
         patch("apps.labops.tasks.tenant_context", _fake_tenant_ctx),
         patch("apps.labops.tasks.ImportJob.objects") as m_job,
         patch("apps.labops.tasks.Membership.objects") as m_mem,
+        patch(
+            "apps.labops.tasks.evaluate_membership_rbac",
+            return_value=active_rbac,
+        ),
+        patch(
+            "apps.labops.tasks.import_job_allowed_in_scope",
+            return_value=True,
+        ),
         patch("apps.labops.tasks.validate_import_job", return_value=job) as m_val,
     ):
         m_job.for_tenant.return_value = _make_chain_qs(first_val=job)
@@ -1767,6 +1792,14 @@ def test_serializers_celery_tasks_and_workflow_action_views() -> None:
         patch("apps.labops.tasks.ImportJob.objects") as m_job,
         patch("apps.labops.services.imports.ImportJob.objects") as m_imp_job,
         patch("apps.labops.tasks.Membership.objects") as m_mem,
+        patch(
+            "apps.labops.tasks.evaluate_membership_rbac",
+            return_value=active_rbac,
+        ),
+        patch(
+            "apps.labops.tasks.import_job_allowed_in_scope",
+            return_value=True,
+        ),
         patch(
             "apps.labops.tasks.execute_import_job",
             side_effect=QuotaExceededError("Over quota"),
@@ -2163,6 +2196,7 @@ def test_m46_audit_remediation_async_failures_security_guards_and_filters() -> N
             side_effect=PermissionError("Initiator suspended"),
         ),
         patch("apps.labops.services.imports.ImportJob.objects") as m_job,
+        patch("apps.labops.services.imports.AuditService.log_tenant_event") as m_audit,
     ):
         m_job.for_tenant.return_value = _make_chain_qs(first_val=stale_job)
         out_val = validate_import_job_task(str(tid), str(stale_job.id))
@@ -2171,6 +2205,10 @@ def test_m46_audit_remediation_async_failures_security_guards_and_filters() -> N
         assert stale_job.valid_rows == 0
         assert stale_job.error_report_file_id is None
         assert "Initiator suspended" in stale_job.error_summary["fatal_error"]
+        m_audit.assert_called_once()
+        assert (
+            m_audit.call_args.kwargs["action"] == "labops.import.authorization_denied"
+        )
 
     # 6. Check-In & Complete views include remarks in idempotency digest
     factory = APIRequestFactory()
@@ -2263,3 +2301,365 @@ def test_m46_audit_remediation_async_failures_security_guards_and_filters() -> N
             )
             with pytest.raises(ValidationDomainError):
                 list_import_jobs(tenant_id=tid, status="NOT_REAL")
+
+
+def _build_spoofed_zip_with_valid_crc(
+    *, filename: str, payload: bytes, spoofed_file_size: int
+) -> bytes:
+    """Create ZIP with forged header uncompressed size while keeping CRC valid."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(
+        buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as zf:
+        zf.writestr(filename, payload)
+    raw = bytearray(buf.getvalue())
+    actual_size = len(payload)
+    assert actual_size != spoofed_file_size
+
+    # Local File Header: PK\x03\x04 -> uncompressed size at offset +22..+26
+    lfh_idx = raw.find(b"PK\x03\x04")
+    assert lfh_idx != -1
+    assert struct.unpack_from("<I", raw, lfh_idx + 22)[0] == actual_size
+    struct.pack_into("<I", raw, lfh_idx + 22, spoofed_file_size)
+
+    # Central Directory Header: PK\x01\x02 -> uncompressed size at offset +24..+28
+    cdh_idx = raw.find(b"PK\x01\x02")
+    assert cdh_idx != -1
+    assert struct.unpack_from("<I", raw, cdh_idx + 24)[0] == actual_size
+    struct.pack_into("<I", raw, cdh_idx + 24, spoofed_file_size)
+    return bytes(raw)
+
+
+def test_m46_rev03_xlsx_streaming_zip_bomb_and_metadata_spoof_rejection() -> None:
+    # 1. Valid minimal XLSX via openpyxl passes streaming safety & parses rows cleanly
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.append(["asset_code", "name", "laboratory_code", "category_code"])
+    ws.append(["EQP-V1", "Oscilloscope", "ECE-101", "INST"])
+    valid_buf = io.BytesIO()
+    wb.save(valid_buf)
+    _inspect_xlsx_zip_safety(valid_buf.getvalue())
+    parsed = _parse_xlsx_bytes(valid_buf.getvalue())
+    assert parsed.file_format == "XLSX"
+    assert len(parsed.rows) == 1
+
+    # 2. Oversized uncompressed content (> 50 MiB total) rejected
+    oversized_payload = b"A" * (MAX_XLSX_UNCOMPRESSED_BYTES + 4096)
+    oversized_zip_buf = io.BytesIO()
+    with zipfile.ZipFile(
+        oversized_zip_buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1
+    ) as zf:
+        zf.writestr("xl/worksheets/sheet1.xml", oversized_payload)
+    with pytest.raises(ValidationDomainError, match="uncompressed size"):
+        _inspect_xlsx_zip_safety(oversized_zip_buf.getvalue())
+
+    # 3. Spoofed ZIP metadata with forged file_size / compress_size -> rejected
+    mixed_payload = b"".join(
+        bytes((i ^ (j % 251)) & 0xFF for j in range(1024)) for i in range(64)
+    )
+    spoofed_bytes = _build_spoofed_zip_with_valid_crc(
+        filename="xl/worksheets/sheet1.xml",
+        payload=mixed_payload,
+        spoofed_file_size=128,
+    )
+    with pytest.raises(ValidationDomainError):
+        _inspect_xlsx_zip_safety(spoofed_bytes)
+
+    # Streaming inflation aborts early when stream exceeds header or 50MB cap
+    fake_stream = MagicMock()
+    chunks_remaining = [900]
+
+    def _bomb_read(size: int = 65536) -> bytes:
+        if chunks_remaining[0] <= 0:
+            return b""
+        chunks_remaining[0] -= 1
+        return b"A" * size
+
+    fake_stream.read.side_effect = _bomb_read
+    with patch("apps.labops.services.imports.zipfile.ZipFile") as m_zf_stream:
+        m_ctx = MagicMock()
+        m_ctx.infolist.return_value = [
+            SimpleNamespace(
+                filename="xl/worksheets/sheet1.xml",
+                compress_size=2000,
+                file_size=128,
+            )
+        ]
+        m_ctx.open.return_value.__enter__.return_value = fake_stream
+        m_zf_stream.return_value.__enter__.return_value = m_ctx
+        with pytest.raises(
+            ValidationDomainError, match="(compression safety|uncompressed size)"
+        ):
+            _inspect_xlsx_zip_safety(b"PK\x03\x04" + b"\x00" * 4096)
+        assert chunks_remaining[0] > 800
+
+    # Also test > 50 MiB spoofed compress_size exceeding raw archive length
+    with patch("apps.labops.services.imports.zipfile.ZipFile") as m_zf_comp:
+        m_ctx_c = MagicMock()
+        m_ctx_c.infolist.return_value = [
+            SimpleNamespace(
+                filename="xl/worksheets/sheet1.xml",
+                compress_size=10_000_000,
+                file_size=40_000_000,
+            )
+        ]
+        m_zf_comp.return_value.__enter__.return_value = m_ctx_c
+        with pytest.raises(ValidationDomainError, match="does not match archive size"):
+            _inspect_xlsx_zip_safety(b"PK\x03\x04" + b"\x00" * 512)
+
+    # Also test real > 256 KiB high-ratio payload with forged header
+    rng_chunks = b"ABCD1234" * 8192  # 64 KiB repeating blocks
+    big_spoof = _build_spoofed_zip_with_valid_crc(
+        filename="xl/worksheets/sheet1.xml",
+        payload=rng_chunks * 4,
+        spoofed_file_size=64,
+    )
+    with pytest.raises(ValidationDomainError):
+        _inspect_xlsx_zip_safety(big_spoof)
+
+    # 4. Excessive decompression ratio (> MAX_XLSX_COMPRESSION_RATIO) rejected
+    high_ratio_buf = io.BytesIO()
+    with zipfile.ZipFile(
+        high_ratio_buf, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9
+    ) as zf:
+        zf.writestr(
+            "xl/sharedStrings.xml",
+            b"<sst>" + (b"0" * (200 * (MAX_XLSX_COMPRESSION_RATIO + 20))) + b"</sst>",
+        )
+    with pytest.raises(ValidationDomainError, match="compression safety"):
+        _inspect_xlsx_zip_safety(high_ratio_buf.getvalue())
+
+    # 5. Excessive member count (> MAX_XLSX_MEMBER_COUNT) rejected
+    many_buf = io.BytesIO()
+    with zipfile.ZipFile(many_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for idx in range(MAX_XLSX_MEMBER_COUNT + 1):
+            zf.writestr(f"xl/worksheets/part_{idx}.xml", b"<x/>")
+    with pytest.raises(ValidationDomainError, match="maximum internal entry limit"):
+        _inspect_xlsx_zip_safety(many_buf.getvalue())
+
+    # 6. Unsafe path traversal entries rejected
+    for unsafe_name in ("../../etc/passwd", "/absolute/evil.xml", "\\win\\evil.xml"):
+        tbuf = io.BytesIO()
+        with zipfile.ZipFile(tbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(unsafe_name, b"<x/>")
+        with pytest.raises(ValidationDomainError, match="unsafe entry paths"):
+            _inspect_xlsx_zip_safety(tbuf.getvalue())
+
+    # 7. Malformed ZIP & corrupt zlib stream rejected cleanly
+    with pytest.raises(ValidationDomainError, match="corrupt or not a valid OpenXML"):
+        _inspect_xlsx_zip_safety(b"not-a-zip-archive-at-all")
+
+    corrupt_deflate = bytearray(valid_buf.getvalue())
+    # Flip bytes near end of compressed XML body inside archive (zlib/BadZipFile error)
+    corrupt_deflate[-80] ^= 0xFF
+    corrupt_deflate[-79] ^= 0xAA
+    with pytest.raises(ValidationDomainError):
+        _inspect_xlsx_zip_safety(bytes(corrupt_deflate))
+
+    # 8. Multi-part XLSX with xl/sharedStrings.xml + multiple XML parts succeeds
+    multi_buf = io.BytesIO()
+    with zipfile.ZipFile(multi_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("_rels/.rels", "<Relationships/>")
+        zf.writestr("xl/styles.xml", "<styleSheet/>")
+        zf.writestr("xl/sharedStrings.xml", "<sst><si><t>Shared</t></si></sst>")
+        zf.writestr("xl/worksheets/sheet1.xml", "<worksheet/>")
+    _inspect_xlsx_zip_safety(multi_buf.getvalue())
+
+
+def test_m46_rev01_and_rev02_unit_guards_and_audit() -> None:
+    tid = generate_uuid7()
+    cid = generate_uuid7()
+    did = generate_uuid7()
+    uid_a = generate_uuid7()
+    mid_a = generate_uuid7()
+    uid_b = generate_uuid7()
+    mid_b = generate_uuid7()
+
+    # M46-REV-02: authorize_labops_document_access rejects missing labops.assets.import
+    src_file = FileRecord(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        module=DocumentModule.LABOPS,
+        original_filename="batch.csv",
+        s3_key=f"tenants/{tid}/labops/asset_imports/f1_batch.csv",
+        mime_type="text/csv",
+        size_bytes=100,
+        uploaded_by_membership_id=mid_a,
+    )
+    linked_job = ImportJob(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        import_type="ASSETS",
+        source_file_id=src_file.id,
+        initiated_by_membership_id=mid_a,
+        status=ImportJobStatus.PREVIEW_READY,
+        error_summary={
+            "scope_targets": [{"campus_id": str(cid), "department_id": str(did)}],
+            "confirmed_by_membership_id": str(mid_b),
+            "confirmed_by_user_id": str(uid_b),
+        },
+    )
+
+    for test_scope in (
+        _scope(ScopeLevel.TENANT, member_id=mid_a),
+        _scope(
+            ScopeLevel.DEPARTMENT,
+            campus_ids=[str(cid)],
+            dept_ids=[str(did)],
+            member_id=mid_a,
+        ),
+    ):
+        with (
+            patch("apps.labops.services.documents.AssetDocument.objects") as m_ad,
+            patch(
+                "apps.labops.services.documents.MaintenanceAttachment.objects"
+            ) as m_ma,
+            patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cr,
+            patch("apps.labops.services.documents.PurchaseRecord.objects") as m_pr,
+            patch("apps.labops.services.documents.ImportJob.objects") as m_ij,
+        ):
+            m_ad.for_tenant.return_value = _make_chain_qs(list_vals=[])
+            m_ma.for_tenant.return_value = _make_chain_qs(list_vals=[])
+            m_cr.for_tenant.return_value = _make_chain_qs(list_vals=[])
+            m_pr.for_tenant.return_value = _make_chain_qs(list_vals=[])
+            m_ij.for_tenant.return_value = _make_chain_qs(list_vals=[linked_job])
+            with pytest.raises(
+                PermissionDeniedDomainError, match="labops\\.assets\\.import"
+            ):
+                authorize_labops_document_access(
+                    auth_ctx=DocumentAuthorizationContext(
+                        tenant_id=tid,
+                        module=DocumentModule.LABOPS,
+                        caller_membership_id=mid_a,
+                        caller_scope=test_scope,
+                        write=False,
+                        file_record=src_file,
+                        caller_permissions=frozenset({"labops.assets.view"}),
+                    )
+                )
+
+    # Generic presigned upload write=True requires labops.assets.import
+    with pytest.raises(PermissionDeniedDomainError, match="labops\\.assets\\.import"):
+        authorize_labops_document_access(
+            auth_ctx=DocumentAuthorizationContext(
+                tenant_id=tid,
+                module=DocumentModule.LABOPS,
+                caller_membership_id=mid_a,
+                caller_scope=_scope(ScopeLevel.TENANT, member_id=mid_a),
+                write=True,
+                resource_type="asset_imports",
+                caller_permissions=frozenset({"labops.assets.create"}),
+            )
+        )
+
+    # Service-level error CSV helper enforces labops.assets.import directly
+    with (
+        _fake_tenant_ctx(tid),
+        pytest.raises(PermissionDeniedDomainError, match="labops\\.assets\\.import"),
+    ):
+        create_asset_import_error_download_url(
+            tenant_id=tid,
+            job_id=linked_job.id,
+            scope=_scope(ScopeLevel.TENANT, member_id=mid_a),
+            caller_permissions=frozenset({"labops.assets.view"}),
+        )
+
+    # M46-REV-01: Celery task denies suspended confirmer even if initiator is active,
+    # denies revoked permission, denies tampered actor mismatch, and writes audit event
+    from apps.labops.tasks import _resolve_active_job_scope
+
+    suspended_confirmer = SimpleNamespace(
+        id=mid_b,
+        tenant_id=tid,
+        user_id=uid_b,
+        user=SimpleNamespace(id=uid_b, status=UserStatus.DISABLED),
+        status=MembershipStatus.ACTIVE,
+        scope_level=ScopeLevel.TENANT,
+        primary_campus_id=cid,
+        primary_department_id=did,
+        scoped_campus_ids=[],
+        scoped_department_ids=[],
+    )
+    active_confirmer_no_perm = SimpleNamespace(
+        id=mid_b,
+        tenant_id=tid,
+        user_id=uid_b,
+        user=SimpleNamespace(id=uid_b, status=UserStatus.ACTIVE),
+        status=MembershipStatus.ACTIVE,
+        scope_level=ScopeLevel.TENANT,
+        primary_campus_id=cid,
+        primary_department_id=did,
+        scoped_campus_ids=[],
+        scoped_department_ids=[],
+    )
+    with _fake_tenant_ctx(tid):
+        # 1. Suspended user rejected
+        with (
+            patch("apps.labops.tasks.ImportJob.objects") as m_job,
+            patch("apps.labops.tasks.Membership.objects") as m_mem,
+        ):
+            m_job.for_tenant.return_value = _make_chain_qs(first_val=linked_job)
+            m_mem.for_tenant.return_value = _make_chain_qs(
+                first_val=suspended_confirmer
+            )
+            with pytest.raises(PermissionError, match="no longer active"):
+                _resolve_active_job_scope(
+                    tenant_id=tid,
+                    job_id=linked_job.id,
+                    actor_user_id=uid_b,
+                    actor_membership_id=mid_b,
+                    is_execution=True,
+                )
+
+        # 2. Tampered actor_membership_id contradicting confirmed_by_membership_id fails
+        with patch("apps.labops.tasks.ImportJob.objects") as m_job:
+            m_job.for_tenant.return_value = _make_chain_qs(first_val=linked_job)
+            with pytest.raises(PermissionError, match="Confirming membership"):
+                _resolve_active_job_scope(
+                    tenant_id=tid,
+                    job_id=linked_job.id,
+                    actor_user_id=uid_a,
+                    actor_membership_id=mid_a,
+                    is_execution=True,
+                )
+
+        # 3. Revoked labops.assets.import permission fails execution & logs audit event
+        linked_job.save = MagicMock()  # type: ignore[method-assign]
+        with (
+            patch("apps.labops.tasks.tenant_context", _fake_tenant_ctx),
+            patch("apps.labops.services.imports.transaction.atomic", _noop_tx),
+            patch("apps.labops.tasks.ImportJob.objects") as m_job,
+            patch("apps.labops.services.imports.ImportJob.objects") as m_imp_job,
+            patch("apps.labops.tasks.Membership.objects") as m_mem,
+            patch(
+                "apps.labops.tasks.evaluate_membership_rbac",
+                return_value=EvaluatedRBAC(
+                    roles=("lab_technician",),
+                    permissions=frozenset({"labops.assets.view"}),
+                    requires_mfa=False,
+                ),
+            ),
+            patch(
+                "apps.labops.services.imports.AuditService.log_tenant_event"
+            ) as m_audit,
+        ):
+            m_job.for_tenant.return_value = _make_chain_qs(first_val=linked_job)
+            m_imp_job.for_tenant.return_value = _make_chain_qs(first_val=linked_job)
+            m_mem.for_tenant.return_value = _make_chain_qs(
+                first_val=active_confirmer_no_perm
+            )
+            exec_res = execute_import_job_task(
+                str(tid), str(linked_job.id), False, str(uid_b), str(mid_b)
+            )
+            assert exec_res["status"] == ImportJobStatus.FAILED
+            assert "labops.assets.import" in linked_job.error_summary["fatal_error"]
+            m_audit.assert_called_once()
+            assert (
+                m_audit.call_args.kwargs["action"]
+                == "labops.import.authorization_denied"
+            )
+            assert m_audit.call_args.kwargs["actor_membership_id"] is None
+
+    assert mark_import_job_failed is not None

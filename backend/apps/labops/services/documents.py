@@ -210,6 +210,23 @@ _PURCHASE_VIEW_PERMISSIONS: frozenset[str] = frozenset(
         "labops.suppliers.manage",
     }
 )
+_IMPORT_RESOURCE_TYPES: frozenset[str] = frozenset(
+    {
+        "asset_import",
+        "asset_imports",
+        "import_job",
+        "import_jobs",
+        "import_error_report",
+        "import_error_reports",
+    }
+)
+
+
+def _extract_labops_s3_resource_type(record: FileRecord) -> str:
+    parts = (getattr(record, "s3_key", "") or "").split("/")
+    if len(parts) >= 4 and parts[0] == "tenants" and parts[2] == DocumentModule.LABOPS:
+        return parts[3].strip().lower()
+    return ""
 
 
 def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> None:
@@ -222,6 +239,16 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
     ):
         raise PermissionDeniedDomainError(
             "Uploading purchase invoices requires labops.suppliers.manage permission."
+        )
+    if (
+        auth_ctx.write
+        and auth_ctx.resource_type.lower() in _IMPORT_RESOURCE_TYPES
+        and auth_ctx.caller_permissions is not None
+        and "labops.assets.import" not in auth_ctx.caller_permissions
+    ):
+        raise PermissionDeniedDomainError(
+            "Uploading bulk asset import files requires "
+            "labops.assets.import permission."
         )
 
     scope = cast(ScopeResolver | None, auth_ctx.caller_scope)
@@ -239,20 +266,33 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
                 "Viewing or downloading purchase invoices requires "
                 "labops.inventory.view or labops.suppliers.manage permission."
             )
+        if (
+            not auth_ctx.write
+            and auth_ctx.file_record is not None
+            and auth_ctx.caller_permissions is not None
+            and "labops.assets.import" not in auth_ctx.caller_permissions
+            and (
+                _extract_labops_s3_resource_type(auth_ctx.file_record)
+                in _IMPORT_RESOURCE_TYPES
+                or ImportJob.objects.for_tenant(auth_ctx.tenant_id)
+                .filter(
+                    Q(source_file_id=auth_ctx.file_record.id)
+                    | Q(error_report_file_id=auth_ctx.file_record.id)
+                )
+                .exists()
+            )
+        ):
+            raise PermissionDeniedDomainError(
+                "Viewing or downloading bulk import files requires "
+                "labops.assets.import permission."
+            )
         return
 
     if auth_ctx.write:
         rtype = auth_ctx.resource_type.lower()
         if auth_ctx.resource_id is None:
             if (
-                rtype in _PURCHASE_RESOURCE_TYPES
-                or rtype
-                in {
-                    "asset_import",
-                    "asset_imports",
-                    "import_job",
-                    "import_jobs",
-                }
+                rtype in _PURCHASE_RESOURCE_TYPES or rtype in _IMPORT_RESOURCE_TYPES
             ) and scope.scope_level == ScopeLevel.OWNED_ONLY:
                 raise PermissionDeniedDomainError(
                     "Uploading purchase invoices or bulk imports requires department, "
@@ -476,6 +516,19 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
         )
     )
     if import_links:
+        if (
+            auth_ctx.caller_permissions is not None
+            and "labops.assets.import" not in auth_ctx.caller_permissions
+        ):
+            raise PermissionDeniedDomainError(
+                "Viewing or downloading bulk import files requires "
+                "labops.assets.import permission."
+            )
+        if scope.scope_level == ScopeLevel.OWNED_ONLY:
+            raise PermissionDeniedDomainError(
+                "Viewing or downloading bulk import files requires department, "
+                "campus, or tenant scope."
+            )
         for job in import_links:
             if not import_job_allowed_in_scope(
                 tenant_id=auth_ctx.tenant_id, job=job, scope=scope
@@ -488,6 +541,15 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
 
     # Unlinked LabOps FileRecords (pending/detached) may only be fetched by their
     # uploader or TENANT administrators so another department cannot probe them.
+    if (
+        _extract_labops_s3_resource_type(record) in _IMPORT_RESOURCE_TYPES
+        and auth_ctx.caller_permissions is not None
+        and "labops.assets.import" not in auth_ctx.caller_permissions
+    ):
+        raise PermissionDeniedDomainError(
+            "Viewing or downloading bulk import files requires "
+            "labops.assets.import permission."
+        )
     if (
         auth_ctx.caller_membership_id is None
         or record.uploaded_by_membership_id != auth_ctx.caller_membership_id
@@ -1371,6 +1433,11 @@ def create_asset_import_error_download_url(
 ) -> ImportErrorReportDownloadResult:
     """Issue short-lived download URL for an ImportJob's sanitized error CSV."""
     validated_tenant = require_matching_tenant(tenant_id)
+    if "labops.assets.import" not in caller_permissions:
+        raise PermissionDeniedDomainError(
+            "Viewing or downloading bulk import files requires "
+            "labops.assets.import permission."
+        )
     job = cast(
         ImportJob | None,
         ImportJob.objects.for_tenant(validated_tenant).filter(id=job_id).first(),

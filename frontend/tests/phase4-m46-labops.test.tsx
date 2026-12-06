@@ -313,15 +313,41 @@ describe("M4.6 Bookings & Bulk Asset Imports Frontend", () => {
         },
       ],
     });
-    const reqSpy = vi.spyOn(labopsApi, "requestBooking").mockResolvedValue({
-      ...SAMPLE_BOOKING,
-      id: "bk-2",
-      existing_conflict_count: 1,
-    });
-    const approveSpy = vi.spyOn(labopsApi, "approveBooking").mockResolvedValue({
-      ...SAMPLE_BOOKING,
-      status: "APPROVED",
-    });
+    const reqSpy = vi
+      .spyOn(labopsApi, "requestBooking")
+      .mockRejectedValueOnce(
+        new LabOpsClientError({
+          code: "GATEWAY_TIMEOUT",
+          message: "Temporary upstream timeout",
+          status: 504,
+          request_id: "req-504",
+          timestamp: "2026-12-05T10:00:00Z",
+          details: {},
+          field_errors: {},
+        })
+      )
+      .mockResolvedValue({
+        ...SAMPLE_BOOKING,
+        id: "bk-2",
+        existing_conflict_count: 1,
+      });
+    const approveSpy = vi
+      .spyOn(labopsApi, "approveBooking")
+      .mockRejectedValueOnce(
+        new LabOpsClientError({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Transient approve timeout",
+          status: 500,
+          request_id: "req-500",
+          timestamp: "2026-12-05T10:01:00Z",
+          details: {},
+          field_errors: {},
+        })
+      )
+      .mockResolvedValue({
+        ...SAMPLE_BOOKING,
+        status: "APPROVED",
+      });
 
     renderWithAuth(<BookingsPage />);
 
@@ -330,17 +356,18 @@ describe("M4.6 Bookings & Bulk Asset Imports Frontend", () => {
     });
     expect(screen.getByText("Outage Impact")).toBeInTheDocument();
 
-    // Open Request dialog, check availability (FOLLOW_LAB_LOCK), and submit
+    // Open Request dialog -> assetsQuery stays lazy until Resource Type switches to ASSET
     fireEvent.click(screen.getByRole("button", { name: /Request Booking/i }));
     await waitFor(() => {
       expect(screen.getByLabelText("Resource Type")).toBeInTheDocument();
     });
+    expect(labopsApi.listAssets).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("Resource Type"), {
       target: { value: "ASSET" },
     });
     await waitFor(() => {
-      expect(screen.getByLabelText("Equipment Asset")).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: /EQP-100/i })).toBeInTheDocument();
     });
     fireEvent.change(screen.getByLabelText("Equipment Asset"), {
       target: { value: "ast-1" },
@@ -357,10 +384,20 @@ describe("M4.6 Bookings & Bulk Asset Imports Frontend", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Submit Booking Request/i }));
     await waitFor(() => {
-      expect(reqSpy).toHaveBeenCalled();
+      expect(screen.getByText("Temporary upstream timeout")).toBeInTheDocument();
     });
 
-    // Self-approve row on list & confirm BOOKING_CONFLICT surfacing on failure
+    // Retry immediately -> preserves the EXACT same Idempotency-Key across transient failure
+    fireEvent.click(screen.getByRole("button", { name: /Submit Booking Request/i }));
+    await waitFor(() => {
+      expect(reqSpy).toHaveBeenCalledTimes(2);
+    });
+    const firstReqKey = reqSpy.mock.calls[0]?.[1]?.idempotencyKey;
+    const retryReqKey = reqSpy.mock.calls[1]?.[1]?.idempotencyKey;
+    expect(firstReqKey).toEqual(expect.any(String));
+    expect(retryReqKey).toBe(firstReqKey);
+
+    // Self-approve row on list -> retry preserves same key after transient failure
     fireEvent.click(screen.getByRole("button", { name: /^Approve$/i }));
     await waitFor(() => {
       expect(
@@ -369,11 +406,21 @@ describe("M4.6 Bookings & Bulk Asset Imports Frontend", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /Confirm Approval/i }));
     await waitFor(() => {
-      expect(approveSpy).toHaveBeenCalledWith(
-        "bk-1",
-        expect.objectContaining({ expected_updated_at: SAMPLE_BOOKING.updated_at })
-      );
+      expect(screen.getByText("Transient approve timeout")).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByRole("button", { name: /Confirm Approval/i }));
+    await waitFor(() => {
+      expect(approveSpy).toHaveBeenCalledTimes(2);
+    });
+    const approveKey1 = approveSpy.mock.calls[0]?.[2]?.idempotencyKey;
+    const approveKey2 = approveSpy.mock.calls[1]?.[2]?.idempotencyKey;
+    expect(approveKey1).toEqual(expect.any(String));
+    expect(approveKey2).toBe(approveKey1);
+    expect(approveSpy).toHaveBeenLastCalledWith(
+      "bk-1",
+      expect.objectContaining({ expected_updated_at: SAMPLE_BOOKING.updated_at }),
+      { idempotencyKey: approveKey1 }
+    );
   });
 
   it("renders BookingDetailPage with outage impact alert, immutable approvals & audit timeline", async () => {
@@ -530,13 +577,20 @@ describe("M4.6 Bookings & Bulk Asset Imports Frontend", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Confirm & Import Assets/i }));
     await waitFor(() => {
-      expect(confirmSpy).toHaveBeenCalledWith("imp-1", {
-        skip_invalid_rows: true,
-      });
+      expect(confirmSpy).toHaveBeenCalledTimes(2);
       expect(
         screen.getByText(/Commit succeeded: 1 asset\(s\) created atomically\./)
       ).toBeInTheDocument();
     });
+    const confirmKey1 = confirmSpy.mock.calls[0]?.[2]?.idempotencyKey;
+    const confirmKey2 = confirmSpy.mock.calls[1]?.[2]?.idempotencyKey;
+    expect(confirmKey1).toEqual(expect.any(String));
+    expect(confirmKey2).toBe(confirmKey1);
+    expect(confirmSpy).toHaveBeenLastCalledWith(
+      "imp-1",
+      { skip_invalid_rows: true },
+      { idempotencyKey: confirmKey1 }
+    );
     openSpy.mockRestore();
   });
 
@@ -639,10 +693,14 @@ describe("M4.6 Bookings & Bulk Asset Imports Frontend", () => {
     expect(confirmRejectBtn).not.toBeDisabled();
     fireEvent.click(confirmRejectBtn);
     await waitFor(() => {
-      expect(rejSpy).toHaveBeenCalledWith("bk-1", {
-        remarks: "Bench under maintenance",
-        expected_updated_at: SAMPLE_BOOKING.updated_at,
-      });
+      expect(rejSpy).toHaveBeenCalledWith(
+        "bk-1",
+        {
+          remarks: "Bench under maintenance",
+          expected_updated_at: SAMPLE_BOOKING.updated_at,
+        },
+        { idempotencyKey: expect.any(String) }
+      );
     });
 
     cleanup();
@@ -678,5 +736,102 @@ describe("M4.6 Bookings & Bulk Asset Imports Frontend", () => {
     await waitFor(() => {
       expect(screen.getByText("Import job unavailable")).toBeInTheDocument();
     });
+  });
+
+  it("gates bookings/import queries by RBAC permissions & OWNED_ONLY and rotates idempotency keys on input edits", async () => {
+    const blockedListBookingsSpy = vi.spyOn(labopsApi, "listBookings");
+    const blockedGetBookingSpy = vi.spyOn(labopsApi, "getBooking");
+    const blockedListImportsSpy = vi.spyOn(labopsApi, "listImportJobs");
+
+    renderWithAuth(
+      <BookingsPage />,
+      buildAuth({ permissions: ["research.projects.view"] })
+    );
+    expect(screen.getByText("Booking workspace access restricted")).toBeInTheDocument();
+    expect(blockedListBookingsSpy).not.toHaveBeenCalled();
+
+    cleanup();
+    renderWithAuth(
+      <BookingDetailPage />,
+      buildAuth({ permissions: ["research.projects.view"] })
+    );
+    expect(screen.getByText("Booking access restricted")).toBeInTheDocument();
+    expect(blockedGetBookingSpy).not.toHaveBeenCalled();
+
+    cleanup();
+    renderWithAuth(
+      <AssetBulkImportPage />,
+      buildAuth({ permissions: ["labops.assets.view"] })
+    );
+    expect(screen.getByText("Bulk Asset Import access restricted")).toBeInTheDocument();
+    expect(blockedListImportsSpy).not.toHaveBeenCalled();
+
+    cleanup();
+    renderWithAuth(
+      <AssetBulkImportPage />,
+      buildAuth({
+        membership: {
+          id: "mem-owned",
+          scope_level: "OWNED_ONLY",
+          primary_campus_id: null,
+          primary_department_id: null,
+          scoped_campus_ids: [],
+          scoped_department_ids: [],
+          permission_version: 1,
+        },
+      })
+    );
+    expect(screen.getByText("Bulk Asset Import access restricted")).toBeInTheDocument();
+    expect(blockedListImportsSpy).not.toHaveBeenCalled();
+
+    // Changing remarks in BookingActionDialog after an error rotates to a new Idempotency-Key
+    cleanup();
+    vi.spyOn(labopsApi, "listBookings").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_BOOKING],
+    });
+    const rejSpy = vi
+      .spyOn(labopsApi, "rejectBooking")
+      .mockRejectedValueOnce(
+        new LabOpsClientError({
+          code: "CONFLICT",
+          message: "Initial failure",
+          status: 409,
+          request_id: "req-409",
+          timestamp: "2026-12-05T10:02:00Z",
+          details: {},
+          field_errors: {},
+        })
+      )
+      .mockResolvedValue({
+        ...SAMPLE_BOOKING,
+        status: "REJECTED",
+      });
+    renderWithAuth(<BookingsPage />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^Reject$/i })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Reject$/i }));
+    fireEvent.change(screen.getByLabelText(/Rejection Reason \(Required\)/i), {
+      target: { value: "First reason" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Reject Request/i }));
+    await waitFor(() => {
+      expect(screen.getByText("Initial failure")).toBeInTheDocument();
+    });
+    fireEvent.change(screen.getByLabelText(/Rejection Reason \(Required\)/i), {
+      target: { value: "Updated reason" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Reject Request/i }));
+    await waitFor(() => {
+      expect(rejSpy).toHaveBeenCalledTimes(2);
+    });
+    const k1 = rejSpy.mock.calls[0]?.[2]?.idempotencyKey;
+    const k2 = rejSpy.mock.calls[1]?.[2]?.idempotencyKey;
+    expect(k1).toEqual(expect.any(String));
+    expect(k2).toEqual(expect.any(String));
+    expect(k2).not.toBe(k1);
   });
 });

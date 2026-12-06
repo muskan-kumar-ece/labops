@@ -126,3 +126,12 @@ Both branches reconcile onto one linear migration graph (`M4.5` contributed `000
 | **M4.6 (`feat/labops-m4.6-bookings-bulk-imports` integrated on M4.5)** | **`READY FOR INDEPENDENT REVIEW`** *(HOLD on Merge)* | Integrated cleanly atop `d2979f2` with zero history rewrite and 4/4 CI jobs green in Run `47651767060`; awaits PR opening/targeting `feat/labops-m4.5-inventory-ledger` and independent review approval. |
 | **Phase 4 (`LabOps MVP`) Formal Closure** | **`HOLD` (`IN PROGRESS`)** | `M4.7` (`GET /api/v1/labops/dashboard/` per `GOV-037`, final Phase-4 closure report & independent Phase-4 audit) has not started. |
 | **Production Deployment / Commercial Launch** | **`HOLD — NOT READY`** | Phases `5`–`10`, external specialist sign-offs (`GOV-006`–`008` CA/Legal, `GOV-012` trademark, `GOV-015`–`019` Security Owner incl. ClamAV, `GOV-020`–`025` Legal/DPDP), commercial numeric/SLA/infra locks (`GOV-003`, `GOV-013`, `GOV-026`–`031`), `k6` load testing, and staging PITR DR drills remain incomplete/un-waived. |
+
+---
+
+## 9. Targeted Security Remediation Addendum (`2026-12-06`)
+
+Following subsequent technical security review findings (`M45-REV-01`, `M46-REV-01`–`M46-REV-04`), both branches received targeted forward-only updates documented in [M4_5_M4_6_SECURITY_REMEDIATION_REPORT.md](./M4_5_M4_6_SECURITY_REMEDIATION_REPORT.md):
+
+1. **`M45-REV-01` (M4.5 Final Tip `1dd6dfd63a0750045e3b0d66eeacefc48cf8c7f2`):** Updated `decide_stock_adjustment` docstring in `apps/labops/services/inventory.py` to match enforced GOV-038 distinct-approver peer maker-checker policy; verified across `4/4` passing jobs in CI Run [`47656059125`](https://github.com/muskan-kumar-ece/labops/actions/runs/47656059125) (`243 passed, 6 deselected` @ `88.15%`, Phase-4 `72 passed` @ `87.77%`, Playwright `38` + `114` passed `--repeat-each=3 --retries=0`) and forward-merged cleanly into M4.6 (`3c4a43f`).
+2. **`M46-REV-01`–`M46-REV-04` (M4.6):** Hardened Celery import tasks with active user/membership, `evaluate_membership_rbac`, `OWNED_ONLY`/location scope, confirming-actor parity, and audit logging; enforced `labops.assets.import` on `/api/v1/documents/` import source/error files and upload URLs; added streaming `64 KiB` XLSX inflation & spoof-metadata validation; stabilized frontend retry `Idempotency-Key` persistence, RBAC/lazy query gating, and M4.6 E2E repeat-safety. Both branches remain `READY FOR INDEPENDENT REVIEW` (HOLD on merge & M4.7).

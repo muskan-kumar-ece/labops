@@ -8,6 +8,7 @@ import logging
 import posixpath
 import uuid
 import zipfile
+import zlib
 from collections.abc import Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -329,6 +330,9 @@ def _parse_csv_bytes(raw_bytes: bytes) -> ParsedTabularFile:
     )
 
 
+_XLSX_STREAM_CHUNK_BYTES = 65536
+
+
 def _inspect_xlsx_zip_safety(raw_bytes: bytes) -> None:
     try:
         with zipfile.ZipFile(io.BytesIO(raw_bytes), mode="r") as zf:
@@ -339,19 +343,34 @@ def _inspect_xlsx_zip_safety(raw_bytes: bytes) -> None:
                 raise ValidationDomainError(
                     "XLSX archive exceeds maximum internal entry limit."
                 )
-            total_uncompressed = 0
+            declared_total = 0
+            declared_compressed_total = 0
+            actual_total = 0
+            archive_size = len(raw_bytes)
             for info in infos:
                 parts = info.filename.replace("\\", "/").split("/")
                 if info.filename.startswith(("/", "\\")) or ".." in parts:
                     raise ValidationDomainError(
                         "XLSX archive contains unsafe entry paths."
                     )
+                if info.file_size < 0 or info.compress_size < 0:
+                    raise ValidationDomainError(
+                        "XLSX archive failed compression safety checks."
+                    )
                 if info.compress_size == 0 and info.file_size > 0:
                     raise ValidationDomainError(
                         "XLSX archive failed compression safety checks."
                     )
-                total_uncompressed += int(info.file_size)
-                if total_uncompressed > MAX_XLSX_UNCOMPRESSED_BYTES:
+                declared_compressed_total += int(info.compress_size)
+                if (
+                    info.compress_size > archive_size
+                    or declared_compressed_total > archive_size
+                ):
+                    raise ValidationDomainError(
+                        "XLSX archive metadata does not match archive size."
+                    )
+                declared_total += int(info.file_size)
+                if declared_total > MAX_XLSX_UNCOMPRESSED_BYTES:
                     raise ValidationDomainError(
                         "XLSX workbook exceeds maximum safe uncompressed size."
                     )
@@ -361,7 +380,41 @@ def _inspect_xlsx_zip_safety(raw_bytes: bytes) -> None:
                     raise ValidationDomainError(
                         "XLSX archive failed compression safety checks."
                     )
-    except zipfile.BadZipFile as exc:
+
+                actual_member_bytes = 0
+                max_member_by_ratio = (
+                    int(info.compress_size) * MAX_XLSX_COMPRESSION_RATIO
+                    if info.compress_size > 0
+                    else 0
+                )
+                with zf.open(info, mode="r") as member_stream:
+                    while True:
+                        chunk = member_stream.read(_XLSX_STREAM_CHUNK_BYTES)
+                        if not chunk:
+                            break
+                        chunk_len = len(chunk)
+                        actual_member_bytes += chunk_len
+                        actual_total += chunk_len
+                        if info.compress_size == 0 and actual_member_bytes > 0:
+                            raise ValidationDomainError(
+                                "XLSX archive failed compression safety checks."
+                            )
+                        if (
+                            info.compress_size > 0
+                            and actual_member_bytes > max_member_by_ratio
+                        ):
+                            raise ValidationDomainError(
+                                "XLSX archive failed compression safety checks."
+                            )
+                        if actual_total > MAX_XLSX_UNCOMPRESSED_BYTES:
+                            raise ValidationDomainError(
+                                "XLSX workbook exceeds maximum safe uncompressed size."
+                            )
+                if actual_member_bytes != int(info.file_size):
+                    raise ValidationDomainError(
+                        "XLSX archive metadata does not match decompressed entry size."
+                    )
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError) as exc:
         raise ValidationDomainError(
             "Uploaded .xlsx file is corrupt or not a valid OpenXML archive."
         ) from exc
@@ -1040,6 +1093,10 @@ def mark_import_job_failed(
     message: str,
     existing_summary: dict[str, Any] | None = None,
     reset_counts: bool = False,
+    audit_action: str | None = None,
+    actor_user_id: uuid.UUID | None = None,
+    actor_membership_id: uuid.UUID | None = None,
+    audit_changes: dict[str, Any] | None = None,
 ) -> ImportJob | None:
     """Safely transition non-completed ImportJob to FAILED with fatal_error."""
     validated_tenant = require_matching_tenant(tenant_id)
@@ -1083,6 +1140,23 @@ def mark_import_job_failed(
                 ]
             )
         locked.save(update_fields=update_fields)
+        if audit_action:
+            resolved_changes: dict[str, Any] = {
+                "import_type": locked.import_type,
+                "status": ImportJobStatus.FAILED,
+                "reason": message,
+            }
+            if audit_changes:
+                resolved_changes.update(audit_changes)
+            AuditService.log_tenant_event(
+                tenant_id=validated_tenant,
+                action=audit_action,
+                resource_type="import_job",
+                resource_id=locked.id,
+                actor_user_id=actor_user_id,
+                actor_membership_id=actor_membership_id,
+                changes=resolved_changes,
+            )
         return locked
 
 
@@ -1243,6 +1317,9 @@ def _execute_assets_import_job(
     user_agent: str = "",
 ) -> ImportJob:
     validated_tenant = require_matching_tenant(tenant_id)
+    _assert_import_write_scope_not_owned_only(
+        scope=scope, action_label="Executing bulk asset imports"
+    )
 
     with transaction.atomic():
         job = cast(
@@ -1558,7 +1635,9 @@ def create_import_job(
             allowed_extensions=ASSET_IMPORT_ALLOWED_EXTENSIONS,
             lock_file_record=True,
         )
-        initial_summary: dict[str, Any] = {}
+        initial_summary: dict[str, Any] = {
+            "initiated_by_user_id": str(actor_user_id),
+        }
         if column_mapping is not None:
             initial_summary["column_mapping"] = dict(column_mapping)
 
@@ -1686,6 +1765,8 @@ def confirm_import_job(
                 dict(job.error_summary) if isinstance(job.error_summary, dict) else {}
             )
             summary["skip_invalid_rows"] = bool(skip_invalid_rows)
+            summary["confirmed_by_membership_id"] = str(actor_membership_id)
+            summary["confirmed_by_user_id"] = str(actor_user_id)
             job.status = ImportJobStatus.IMPORTING
             job.error_summary = summary
             job.save(update_fields=["status", "error_summary"])

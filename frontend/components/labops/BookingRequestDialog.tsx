@@ -14,6 +14,7 @@ import { Select } from "@/components/ui/select";
 import { LabOpsClientError } from "@/lib/api/errors";
 import {
   checkBookingAvailability,
+  createSubmissionIdempotencyKey,
   listAssets,
   listLaboratories,
   listLinkableResearchProjects,
@@ -51,13 +52,6 @@ function buildDefaultWindow(): { starts: string; ends: string } {
   };
 }
 
-function makeClientKey(): string {
-  if (typeof globalThis.crypto?.randomUUID === "function") {
-    return globalThis.crypto.randomUUID();
-  }
-  return `bk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
 export function BookingRequestDialog(props: BookingRequestDialogProps) {
   if (!props.open) {
     return null;
@@ -91,14 +85,14 @@ function BookingRequestDialogContent({
     null
   );
   const [formError, setFormError] = useState<string | null>(null);
-  const [idemKey, setIdemKey] = useState(() => makeClientKey());
+  const [idemKey, setIdemKey] = useState(() => createSubmissionIdempotencyKey());
 
   const labsQuery = useQuery({
     queryKey: tenantId
       ? tenantQueryKey(tenantId, "labops-booking-labs")
       : ["idle", "booking-labs"],
     queryFn: () => listLaboratories({ page_size: 100 }),
-    enabled: open && Boolean(tenantId),
+    enabled: open && Boolean(tenantId) && resourceType === "LABORATORY",
   });
 
   const assetsQuery = useQuery({
@@ -106,7 +100,7 @@ function BookingRequestDialogContent({
       ? tenantQueryKey(tenantId, "labops-booking-assets")
       : ["idle", "booking-assets"],
     queryFn: () => listAssets({ page_size: 100 }),
-    enabled: open && Boolean(tenantId),
+    enabled: open && Boolean(tenantId) && resourceType === "ASSET",
   });
 
   const projectsQuery = useQuery({
@@ -161,11 +155,12 @@ function BookingRequestDialogContent({
       );
     },
     onSuccess: (created) => {
+      setIdemKey(createSubmissionIdempotencyKey());
       setFormError(null);
       onSuccess(created);
     },
     onError: (err) => {
-      setIdemKey(makeClientKey());
+      // Preserve idemKey so retries after transient network/5xx failures remain idempotent.
       setFormError(
         err instanceof LabOpsClientError
           ? err.message
@@ -254,6 +249,7 @@ function BookingRequestDialogContent({
               onChange={(e) => {
                 setResourceType(e.target.value as BookingResourceType);
                 setAvailability(null);
+                setIdemKey(createSubmissionIdempotencyKey());
               }}
             >
               <option value="LABORATORY">Laboratory Space</option>
@@ -275,6 +271,7 @@ function BookingRequestDialogContent({
                 onChange={(e) => {
                   setLaboratoryId(e.target.value);
                   setAvailability(null);
+                  setIdemKey(createSubmissionIdempotencyKey());
                 }}
               >
                 <option value="">Select laboratory...</option>
@@ -299,6 +296,7 @@ function BookingRequestDialogContent({
                 onChange={(e) => {
                   setAssetId(e.target.value);
                   setAvailability(null);
+                  setIdemKey(createSubmissionIdempotencyKey());
                 }}
               >
                 <option value="">Select equipment...</option>
@@ -327,6 +325,7 @@ function BookingRequestDialogContent({
               onChange={(e) => {
                 setStartsLocal(e.target.value);
                 setAvailability(null);
+                setIdemKey(createSubmissionIdempotencyKey());
               }}
               required
             />
@@ -345,6 +344,7 @@ function BookingRequestDialogContent({
               onChange={(e) => {
                 setEndsLocal(e.target.value);
                 setAvailability(null);
+                setIdemKey(createSubmissionIdempotencyKey());
               }}
               required
             />
@@ -361,7 +361,10 @@ function BookingRequestDialogContent({
           <Select
             id={`${formId}-project`}
             value={researchProjectId}
-            onChange={(e) => setResearchProjectId(e.target.value)}
+            onChange={(e) => {
+              setResearchProjectId(e.target.value);
+              setIdemKey(createSubmissionIdempotencyKey());
+            }}
           >
             <option value="">None / General Academic Use</option>
             {projects.map((p) => (
@@ -384,7 +387,10 @@ function BookingRequestDialogContent({
             placeholder="e.g. RF S-parameter measurement batch #4"
             maxLength={255}
             value={purpose}
-            onChange={(e) => setPurpose(e.target.value)}
+            onChange={(e) => {
+              setPurpose(e.target.value);
+              setIdemKey(createSubmissionIdempotencyKey());
+            }}
             required
           />
         </div>

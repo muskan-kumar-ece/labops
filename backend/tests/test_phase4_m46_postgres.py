@@ -20,14 +20,17 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User, UserSession, UserStatus
+from apps.audit.models import AuditLog
 from apps.core.models import generate_uuid7
 from apps.core.storage import ObjectStorageConfig
 from apps.core.tenancy import tenant_context
 from apps.documents.models import (
+    DocumentModule,
     FileRecord,
     FileScanStatus,
     FileUploadStatus,
 )
+from apps.documents.services import store_generated_file
 from apps.labops.enums import (
     AssetBookingMode,
     AssetOperationalStatus,
@@ -41,10 +44,13 @@ from apps.labops.models import (
     AssetCategory,
     AssetStatusHistory,
     BookingApproval,
+    ImportJob,
     Laboratory,
     LaboratoryType,
     Supplier,
 )
+from apps.labops.services.imports import confirm_import_job
+from apps.labops.tasks import execute_import_job_task, validate_import_job_task
 from apps.notifications.models import Notification
 from apps.organizations.auth import ACCESS_COOKIE_NAME
 from apps.organizations.models import (
@@ -61,8 +67,10 @@ from apps.outbox.models import OutboxEvent, OutboxProcessingStatus
 from apps.outbox.services import dispatch_outbox_batch
 from apps.permissions.auth_services import _create_session_for_user
 from apps.permissions.models import (
+    MembershipPermission,
     MembershipRole,
     Permission,
+    PermissionOverrideEffect,
     Role,
     RolePermission,
 )
@@ -1109,4 +1117,953 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
             # Cross-tenant RLS isolation on ImportJob
             assert (
                 c_b.get(f"/api/v1/labops/assets/imports/{j2['id']}/").status_code == 404
+            )
+
+    def test_m46_rev01_celery_task_reauthorization_and_audit_on_postgres(
+        self,
+    ) -> None:
+        expected_db = assert_disposable_postgres_test_environment(
+            check_live_db_name=True
+        )
+        assert_live_connections_are_disposable_test_db(
+            cast(Mapping[str, Any], connections),
+            expected_test_db_name=expected_db,
+        )
+        self._cleanup_tenants = []
+        self._cleanup_users = []
+
+        tag = generate_uuid7().hex[-10:]
+        now = timezone.now()
+
+        with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+            plan = SubscriptionPlan.objects.create(
+                code=f"M46C-{tag}",
+                name="M46 Celery Plan",
+                billing_interval=BillingInterval.ANNUAL,
+                base_price_paise=100000,
+                default_limits={
+                    EntitlementKey.MAX_CAMPUSES: 5,
+                    EntitlementKey.MAX_LABORATORIES: 20,
+                    EntitlementKey.MAX_ASSETS: 100,
+                    EntitlementKey.MAX_STORAGE_BYTES: 100 * 1024 * 1024,
+                },
+            )
+            tenant_a = Tenant.objects.create(
+                name=f"M46 Celery Alpha {tag}",
+                slug=f"m46-cel-a-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="M46 Celery Trust",
+                billing_email=f"m46-ca-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            tenant_b = Tenant.objects.create(
+                name=f"M46 Celery Beta {tag}",
+                slug=f"m46-cel-b-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="M46 Celery Beta",
+                billing_email=f"m46-cb-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            for ten in (tenant_a, tenant_b):
+                sub = Subscription.objects.create(
+                    tenant_id=ten.id,
+                    plan=plan,
+                    status=SubscriptionStatus.ACTIVE,
+                    starts_at=now - timedelta(days=1),
+                    expires_at=now + timedelta(days=30),
+                )
+                for key, limit_val in (
+                    (EntitlementKey.MAX_CAMPUSES, 5),
+                    (EntitlementKey.MAX_LABORATORIES, 20),
+                    (EntitlementKey.MAX_ASSETS, 100),
+                    (EntitlementKey.MAX_STORAGE_BYTES, 100 * 1024 * 1024),
+                ):
+                    SubscriptionEntitlement.objects.create(
+                        tenant_id=ten.id,
+                        subscription=sub,
+                        entitlement_key=key,
+                        limit_value=limit_val,
+                        is_unlimited=False,
+                    )
+
+            user_a = User.objects.create_user(
+                email=f"m46-cel-ua-{tag}@labops.internal",
+                password="StrongPass!4609",
+                full_name="Celery Initiator A",
+                status=UserStatus.ACTIVE,
+                mfa_enabled=True,
+            )
+            user_b = User.objects.create_user(
+                email=f"m46-cel-ub-{tag}@labops.internal",
+                password="StrongPass!4609",
+                full_name="Celery Confirmer B",
+                status=UserStatus.ACTIVE,
+                mfa_enabled=True,
+            )
+            user_foreign = User.objects.create_user(
+                email=f"m46-cel-fb-{tag}@labops.internal",
+                password="StrongPass!4609",
+                full_name="Celery Foreign Tenant B",
+                status=UserStatus.ACTIVE,
+                mfa_enabled=True,
+            )
+
+        self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
+        self._cleanup_users.extend([user_a.id, user_b.id, user_foreign.id])
+
+        with tenant_context(tenant_a.id):
+            seeded_a = seed_tenant_default_roles(tenant_a.id)
+            c1 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="Main", code="MAIN", is_default=True
+            )
+            c2 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="South", code="SOUTH", is_default=False
+            )
+            d1 = Department.objects.create(
+                tenant_id=tenant_a.id, campus_id=c1.id, name="ECE", code="ECE"
+            )
+            d2 = Department.objects.create(
+                tenant_id=tenant_a.id, campus_id=c2.id, name="MECH", code="MECH"
+            )
+            ltype = LaboratoryType.objects.create(
+                tenant_id=tenant_a.id, code="LABT", name="Core Lab"
+            )
+            Laboratory.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=c1.id,
+                department_id=d1.id,
+                laboratory_type_id=ltype.id,
+                code="CEL-101",
+                name="Celery Target Lab",
+            )
+            AssetCategory.objects.create(
+                tenant_id=tenant_a.id, code="INST", name="Instruments"
+            )
+            perm_import = Permission.objects.get(code="labops.assets.import")
+            perm_view = Permission.objects.get(code="labops.assets.view")
+            role_imp = Role.objects.create(
+                tenant_id=tenant_a.id,
+                name="Custom Importer",
+                slug="custom_importer",
+                default_scope=ScopeLevel.DEPARTMENT,
+            )
+            RolePermission.objects.create(
+                tenant_id=tenant_a.id, role=role_imp, permission=perm_import
+            )
+            RolePermission.objects.create(
+                tenant_id=tenant_a.id, role=role_imp, permission=perm_view
+            )
+
+            m_a = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=user_a,
+                scope_level=ScopeLevel.TENANT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_a.id,
+                role_id=seeded_a.roles_by_slug["institution_admin"].id,
+            )
+
+            m_b = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=user_b,
+                scope_level=ScopeLevel.DEPARTMENT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scoped_department_ids=[str(d1.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id, membership_id=m_b.id, role_id=role_imp.id
+            )
+
+        with tenant_context(tenant_b.id):
+            seeded_b = seed_tenant_default_roles(tenant_b.id)
+            cb = Campus.objects.create(
+                tenant_id=tenant_b.id, name="BMain", code="BMAIN", is_default=True
+            )
+            m_foreign = Membership.objects.create(
+                tenant_id=tenant_b.id,
+                user=user_foreign,
+                scope_level=ScopeLevel.TENANT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=cb.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_b.id,
+                membership_id=m_foreign.id,
+                role_id=seeded_b.roles_by_slug["institution_admin"].id,
+            )
+
+        s3_store: dict[str, bytes] = {}
+        fake_s3 = _build_fake_s3_client(s3_store)
+
+        def _stage_job(*, code: str, initiator: Membership) -> ImportJob:
+            csv_bytes = (
+                "asset_code,name,laboratory_code,category_code,campus_code\n"
+                f"{code},Analyzer {code},CEL-101,INST,MAIN\n"
+            ).encode()
+            with tenant_context(tenant_a.id):
+                frec = store_generated_file(
+                    tenant_id=tenant_a.id,
+                    module=DocumentModule.LABOPS,
+                    resource_type="asset_imports",
+                    original_filename=f"{code}.csv",
+                    mime_type="text/csv",
+                    content=csv_bytes,
+                    uploaded_by_membership_id=initiator.id,
+                )
+                return cast(
+                    ImportJob,
+                    ImportJob.objects.create(
+                        tenant_id=tenant_a.id,
+                        import_type="ASSETS",
+                        source_file_id=frec.id,
+                        initiated_by_membership_id=initiator.id,
+                        status=ImportJobStatus.VALIDATING,
+                        error_summary={
+                            "initiated_by_user_id": str(
+                                user_b.id if initiator.id == m_b.id else user_a.id
+                            ),
+                            "scope_targets": [
+                                {"campus_id": str(c1.id), "department_id": str(d1.id)}
+                            ],
+                        },
+                    ),
+                )
+
+        queued_calls: list[tuple[str, list[Any]]] = []
+
+        def _capture_send_task(name: str, args: list[Any], **_kw: Any) -> None:
+            queued_calls.append((name, list(args)))
+
+        with (
+            patch(
+                "apps.documents.services.get_object_storage_config",
+                return_value=_s3_test_cfg(),
+            ),
+            patch("apps.documents.services.create_s3_client", return_value=fake_s3),
+            patch(
+                "apps.core.storage.get_object_storage_config",
+                return_value=_s3_test_cfg(),
+            ),
+            patch(
+                "apps.labops.services.imports.celery_app.send_task",
+                side_effect=_capture_send_task,
+            ),
+        ):
+            # 1. Active initiator & confirmer -> validation + execution succeed
+            job_ok = _stage_job(code=f"CELOK-{tag}", initiator=m_b)
+            res_v1 = validate_import_job_task(str(tenant_a.id), str(job_ok.id))
+            assert res_v1["status"] == ImportJobStatus.PREVIEW_READY
+            from apps.permissions.evaluator import ScopeResolver
+
+            with tenant_context(tenant_a.id):
+                queued_ok = confirm_import_job(
+                    tenant_id=tenant_a.id,
+                    job_id=job_ok.id,
+                    run_async=True,
+                    scope=ScopeResolver(m_b),
+                    actor_user_id=user_b.id,
+                    actor_membership_id=m_b.id,
+                )
+            assert queued_ok.status == ImportJobStatus.IMPORTING
+            assert queued_calls[-1][0] == "labops.execute_import_job"
+            res_e1 = execute_import_job_task(*queued_calls[-1][1])
+            assert res_e1["status"] == ImportJobStatus.COMPLETED
+            with tenant_context(tenant_a.id):
+                assert Asset.objects.filter(
+                    tenant_id=tenant_a.id, asset_code=f"CELOK-{tag}"
+                ).exists()
+
+            # 2. Suspended Membership between confirm & execute -> denied + audit log
+            job_m_susp = _stage_job(code=f"CEMS-{tag}", initiator=m_b)
+            validate_import_job_task(str(tenant_a.id), str(job_m_susp.id))
+            with tenant_context(tenant_a.id):
+                confirm_import_job(
+                    tenant_id=tenant_a.id,
+                    job_id=job_m_susp.id,
+                    run_async=True,
+                    scope=ScopeResolver(m_b),
+                    actor_user_id=user_b.id,
+                    actor_membership_id=m_b.id,
+                )
+                Membership.objects.filter(tenant_id=tenant_a.id, id=m_b.id).update(
+                    status=MembershipStatus.SUSPENDED
+                )
+            res_e2 = execute_import_job_task(*queued_calls[-1][1])
+            assert res_e2["status"] == ImportJobStatus.FAILED
+            with tenant_context(tenant_a.id):
+                assert not Asset.objects.filter(
+                    tenant_id=tenant_a.id, asset_code=f"CEMS-{tag}"
+                ).exists()
+                assert AuditLog.objects.filter(
+                    tenant_id=tenant_a.id,
+                    action="labops.import.authorization_denied",
+                    resource_id=job_m_susp.id,
+                ).exists()
+                Membership.objects.filter(tenant_id=tenant_a.id, id=m_b.id).update(
+                    status=MembershipStatus.ACTIVE
+                )
+
+            # 3. Suspended/Disabled User (with ACTIVE membership) -> denied + audit log
+            job_u_dis = _stage_job(code=f"CEUD-{tag}", initiator=m_b)
+            validate_import_job_task(str(tenant_a.id), str(job_u_dis.id))
+            with tenant_context(tenant_a.id):
+                confirm_import_job(
+                    tenant_id=tenant_a.id,
+                    job_id=job_u_dis.id,
+                    run_async=True,
+                    scope=ScopeResolver(m_b),
+                    actor_user_id=user_b.id,
+                    actor_membership_id=m_b.id,
+                )
+            with platform_admin_db_context():
+                User.objects.filter(id=user_b.id).update(status=UserStatus.DISABLED)
+            res_e3 = execute_import_job_task(*queued_calls[-1][1])
+            assert res_e3["status"] == ImportJobStatus.FAILED
+            with tenant_context(tenant_a.id):
+                assert AuditLog.objects.filter(
+                    tenant_id=tenant_a.id,
+                    action="labops.import.authorization_denied",
+                    resource_id=job_u_dis.id,
+                ).exists()
+            with platform_admin_db_context():
+                User.objects.filter(id=user_b.id).update(status=UserStatus.ACTIVE)
+
+            # 4. Revoked permission via DENY override + version bump -> denied
+            job_deny = _stage_job(code=f"CEDN-{tag}", initiator=m_b)
+            validate_import_job_task(str(tenant_a.id), str(job_deny.id))
+            with tenant_context(tenant_a.id):
+                confirm_import_job(
+                    tenant_id=tenant_a.id,
+                    job_id=job_deny.id,
+                    run_async=True,
+                    scope=ScopeResolver(m_b),
+                    actor_user_id=user_b.id,
+                    actor_membership_id=m_b.id,
+                )
+                deny_row = MembershipPermission.objects.create(
+                    tenant_id=tenant_a.id,
+                    membership_id=m_b.id,
+                    permission=perm_import,
+                    effect=PermissionOverrideEffect.DENY,
+                    reason="Audit test revoke",
+                )
+                Membership.objects.filter(tenant_id=tenant_a.id, id=m_b.id).update(
+                    permission_version=2
+                )
+            res_e4 = execute_import_job_task(*queued_calls[-1][1])
+            assert res_e4["status"] == ImportJobStatus.FAILED
+            with tenant_context(tenant_a.id):
+                deny_row.delete()
+                Membership.objects.filter(tenant_id=tenant_a.id, id=m_b.id).update(
+                    permission_version=3
+                )
+
+            # 5. Downgraded to OWNED_ONLY -> denied + audit log
+            job_own = _stage_job(code=f"CEOW-{tag}", initiator=m_b)
+            validate_import_job_task(str(tenant_a.id), str(job_own.id))
+            with tenant_context(tenant_a.id):
+                confirm_import_job(
+                    tenant_id=tenant_a.id,
+                    job_id=job_own.id,
+                    run_async=True,
+                    scope=ScopeResolver(m_b),
+                    actor_user_id=user_b.id,
+                    actor_membership_id=m_b.id,
+                )
+                Membership.objects.filter(tenant_id=tenant_a.id, id=m_b.id).update(
+                    scope_level=ScopeLevel.OWNED_ONLY
+                )
+            res_e5 = execute_import_job_task(*queued_calls[-1][1])
+            assert res_e5["status"] == ImportJobStatus.FAILED
+
+            # 6. Moved out of job department scope -> denied + audit log
+            with tenant_context(tenant_a.id):
+                Membership.objects.filter(tenant_id=tenant_a.id, id=m_b.id).update(
+                    scope_level=ScopeLevel.DEPARTMENT,
+                    primary_campus_id=c2.id,
+                    primary_department_id=d2.id,
+                    scoped_department_ids=[str(d2.id)],
+                )
+            job_oos = _stage_job(code=f"CEOS-{tag}", initiator=m_a)
+            validate_import_job_task(str(tenant_a.id), str(job_oos.id))
+            with tenant_context(tenant_a.id):
+                m_b.refresh_from_db()
+                # Reset to d1 to confirm, then shift to d2 before execution
+                Membership.objects.filter(tenant_id=tenant_a.id, id=m_b.id).update(
+                    primary_campus_id=c1.id,
+                    primary_department_id=d1.id,
+                    scoped_department_ids=[str(d1.id)],
+                )
+                m_b.refresh_from_db()
+                confirm_import_job(
+                    tenant_id=tenant_a.id,
+                    job_id=job_oos.id,
+                    run_async=True,
+                    scope=ScopeResolver(m_b),
+                    actor_user_id=user_b.id,
+                    actor_membership_id=m_b.id,
+                )
+                Membership.objects.filter(tenant_id=tenant_a.id, id=m_b.id).update(
+                    primary_campus_id=c2.id,
+                    primary_department_id=d2.id,
+                    scoped_department_ids=[str(d2.id)],
+                )
+            res_e6 = execute_import_job_task(*queued_calls[-1][1])
+            assert res_e6["status"] == ImportJobStatus.FAILED
+            with tenant_context(tenant_a.id):
+                Membership.objects.filter(tenant_id=tenant_a.id, id=m_b.id).update(
+                    primary_campus_id=c1.id,
+                    primary_department_id=d1.id,
+                    scoped_department_ids=[str(d1.id)],
+                )
+
+            # 7. Confirmed by User B while User A (initiator) stays active,
+            # then User B suspended -> execute denies despite active User A
+            job_diff_conf = _stage_job(code=f"CEDC-{tag}", initiator=m_a)
+            validate_import_job_task(str(tenant_a.id), str(job_diff_conf.id))
+            with tenant_context(tenant_a.id):
+                m_b.refresh_from_db()
+                confirm_import_job(
+                    tenant_id=tenant_a.id,
+                    job_id=job_diff_conf.id,
+                    run_async=True,
+                    scope=ScopeResolver(m_b),
+                    actor_user_id=user_b.id,
+                    actor_membership_id=m_b.id,
+                )
+            with platform_admin_db_context():
+                User.objects.filter(id=user_b.id).update(status=UserStatus.DISABLED)
+            res_e7 = execute_import_job_task(*queued_calls[-1][1])
+            assert res_e7["status"] == ImportJobStatus.FAILED
+            with tenant_context(tenant_a.id):
+                assert not Asset.objects.filter(
+                    tenant_id=tenant_a.id, asset_code=f"CEDC-{tag}"
+                ).exists()
+            with platform_admin_db_context():
+                User.objects.filter(id=user_b.id).update(status=UserStatus.ACTIVE)
+
+            # 8. Forged/cross-tenant actor args -> denied without foreign leakage
+            job_forg = _stage_job(code=f"CEFG-{tag}", initiator=m_b)
+            validate_import_job_task(str(tenant_a.id), str(job_forg.id))
+            res_e8 = execute_import_job_task(
+                str(tenant_a.id),
+                str(job_forg.id),
+                False,
+                str(user_foreign.id),
+                str(m_foreign.id),
+            )
+            assert res_e8["status"] == ImportJobStatus.FAILED
+            with tenant_context(tenant_a.id):
+                deny_log = AuditLog.objects.filter(
+                    tenant_id=tenant_a.id,
+                    action="labops.import.authorization_denied",
+                    resource_id=job_forg.id,
+                ).latest("created_at")
+                assert deny_log.actor_user_id is None
+                assert deny_log.actor_membership_id is None
+                assert str(m_foreign.id) not in str(deny_log.changes)
+
+            # 9. Cross-tenant job_id passed under Tenant B -> Tenant A job untouched
+            res_e9 = execute_import_job_task(
+                str(tenant_b.id),
+                str(job_forg.id),
+                False,
+                str(user_foreign.id),
+                str(m_foreign.id),
+            )
+            assert res_e9["status"] == ImportJobStatus.FAILED
+            with tenant_context(tenant_b.id):
+                assert (
+                    AuditLog.objects.filter(
+                        tenant_id=tenant_b.id, resource_id=job_forg.id
+                    ).count()
+                    == 0
+                )
+
+            # 10. Validation denial resets preview counts + clears error_report_file_id
+            job_val_deny = _stage_job(code=f"CEVD-{tag}", initiator=m_b)
+            with tenant_context(tenant_a.id):
+                err_f = store_generated_file(
+                    tenant_id=tenant_a.id,
+                    module=DocumentModule.LABOPS,
+                    resource_type="import_error_reports",
+                    original_filename="stale-err.csv",
+                    mime_type="text/csv",
+                    content=b"row,error\n2,err\n",
+                    uploaded_by_membership_id=m_b.id,
+                )
+                ImportJob.objects.filter(
+                    tenant_id=tenant_a.id, id=job_val_deny.id
+                ).update(
+                    total_rows=5,
+                    valid_rows=4,
+                    failed_rows=1,
+                    error_report_file_id=err_f.id,
+                )
+                Membership.objects.filter(tenant_id=tenant_a.id, id=m_b.id).update(
+                    status=MembershipStatus.SUSPENDED
+                )
+            res_v10 = validate_import_job_task(str(tenant_a.id), str(job_val_deny.id))
+            assert res_v10["status"] == ImportJobStatus.FAILED
+            with tenant_context(tenant_a.id):
+                job_val_deny.refresh_from_db()
+                assert job_val_deny.total_rows == 0
+                assert job_val_deny.valid_rows == 0
+                assert job_val_deny.failed_rows == 0
+                assert job_val_deny.error_report_file_id is None
+                assert AuditLog.objects.filter(
+                    tenant_id=tenant_a.id,
+                    action="labops.import.authorization_denied",
+                    resource_id=job_val_deny.id,
+                ).exists()
+
+    def test_m46_rev02_document_routes_import_permission_matrix_on_postgres(
+        self,
+    ) -> None:
+        expected_db = assert_disposable_postgres_test_environment(
+            check_live_db_name=True
+        )
+        assert_live_connections_are_disposable_test_db(
+            cast(Mapping[str, Any], connections),
+            expected_test_db_name=expected_db,
+        )
+        self._cleanup_tenants = []
+        self._cleanup_users = []
+
+        tag = generate_uuid7().hex[-10:]
+        now = timezone.now()
+
+        with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+            plan = SubscriptionPlan.objects.create(
+                code=f"M46D-{tag}",
+                name="M46 Doc Perms Plan",
+                billing_interval=BillingInterval.ANNUAL,
+                base_price_paise=100000,
+                default_limits={
+                    EntitlementKey.MAX_CAMPUSES: 5,
+                    EntitlementKey.MAX_LABORATORIES: 20,
+                    EntitlementKey.MAX_ASSETS: 100,
+                    EntitlementKey.MAX_STORAGE_BYTES: 100 * 1024 * 1024,
+                },
+            )
+            tenant_a = Tenant.objects.create(
+                name=f"M46 Doc Alpha {tag}",
+                slug=f"m46-doc-a-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="M46 Doc Trust",
+                billing_email=f"m46-da-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            tenant_b = Tenant.objects.create(
+                name=f"M46 Doc Beta {tag}",
+                slug=f"m46-doc-b-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="M46 Doc Beta",
+                billing_email=f"m46-db-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            for ten in (tenant_a, tenant_b):
+                sub = Subscription.objects.create(
+                    tenant_id=ten.id,
+                    plan=plan,
+                    status=SubscriptionStatus.ACTIVE,
+                    starts_at=now - timedelta(days=1),
+                    expires_at=now + timedelta(days=30),
+                )
+                for key, limit_val in (
+                    (EntitlementKey.MAX_CAMPUSES, 5),
+                    (EntitlementKey.MAX_LABORATORIES, 20),
+                    (EntitlementKey.MAX_ASSETS, 100),
+                    (EntitlementKey.MAX_STORAGE_BYTES, 100 * 1024 * 1024),
+                ):
+                    SubscriptionEntitlement.objects.create(
+                        tenant_id=ten.id,
+                        subscription=sub,
+                        entitlement_key=key,
+                        limit_value=limit_val,
+                        is_unlimited=False,
+                    )
+
+            users = [
+                User.objects.create_user(
+                    email=f"m46-doc-{slug}-{tag}@labops.internal",
+                    password="StrongPass!4609",
+                    full_name=f"Doc {slug}",
+                    status=UserStatus.ACTIVE,
+                    mfa_enabled=True,
+                )
+                for slug in (
+                    "imp-ten",
+                    "view-ten",
+                    "imp-d1",
+                    "view-d1",
+                    "owned-imp",
+                    "imp-tb",
+                )
+            ]
+        self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
+        self._cleanup_users.extend([u.id for u in users])
+        u_imp_ten, u_view_ten, u_imp_d1, u_view_d1, u_owned, u_tb = users
+
+        with tenant_context(tenant_a.id):
+            seed_tenant_default_roles(tenant_a.id)
+            c1 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="Main", code="MAIN", is_default=True
+            )
+            c2 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="South", code="SOUTH", is_default=False
+            )
+            d1 = Department.objects.create(
+                tenant_id=tenant_a.id, campus_id=c1.id, name="ECE", code="ECE"
+            )
+            d2 = Department.objects.create(
+                tenant_id=tenant_a.id, campus_id=c2.id, name="MECH", code="MECH"
+            )
+            perm_view = Permission.objects.get(code="labops.assets.view")
+            perm_create = Permission.objects.get(code="labops.assets.create")
+            perm_import = Permission.objects.get(code="labops.assets.import")
+
+            role_view_only = Role.objects.create(
+                tenant_id=tenant_a.id, name="View Create", slug="view_create"
+            )
+            RolePermission.objects.create(
+                tenant_id=tenant_a.id, role=role_view_only, permission=perm_view
+            )
+            RolePermission.objects.create(
+                tenant_id=tenant_a.id, role=role_view_only, permission=perm_create
+            )
+
+            role_importer = Role.objects.create(
+                tenant_id=tenant_a.id, name="Importer", slug="importer_role"
+            )
+            RolePermission.objects.create(
+                tenant_id=tenant_a.id, role=role_importer, permission=perm_view
+            )
+            RolePermission.objects.create(
+                tenant_id=tenant_a.id, role=role_importer, permission=perm_import
+            )
+
+            m_imp_ten = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_imp_ten,
+                scope_level=ScopeLevel.TENANT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id, membership_id=m_imp_ten.id, role=role_importer
+            )
+
+            m_view_ten = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_view_ten,
+                scope_level=ScopeLevel.TENANT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id, membership_id=m_view_ten.id, role=role_view_only
+            )
+
+            m_imp_d1 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_imp_d1,
+                scope_level=ScopeLevel.DEPARTMENT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scoped_department_ids=[str(d1.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id, membership_id=m_imp_d1.id, role=role_importer
+            )
+
+            m_view_d1 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_view_d1,
+                scope_level=ScopeLevel.DEPARTMENT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scoped_department_ids=[str(d1.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id, membership_id=m_view_d1.id, role=role_view_only
+            )
+
+            m_owned = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_owned,
+                scope_level=ScopeLevel.OWNED_ONLY,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id, membership_id=m_owned.id, role=role_importer
+            )
+
+        with tenant_context(tenant_b.id):
+            seeded_b = seed_tenant_default_roles(tenant_b.id)
+            cb = Campus.objects.create(
+                tenant_id=tenant_b.id, name="BMain", code="MAIN", is_default=True
+            )
+            m_tb = Membership.objects.create(
+                tenant_id=tenant_b.id,
+                user=u_tb,
+                scope_level=ScopeLevel.TENANT,
+                status=MembershipStatus.ACTIVE,
+                primary_campus_id=cb.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_b.id,
+                membership_id=m_tb.id,
+                role_id=seeded_b.roles_by_slug["institution_admin"].id,
+            )
+
+        s3_store: dict[str, bytes] = {}
+        fake_s3 = _build_fake_s3_client(s3_store)
+        with (
+            patch(
+                "apps.documents.services.get_object_storage_config",
+                return_value=_s3_test_cfg(),
+            ),
+            patch("apps.documents.services.create_s3_client", return_value=fake_s3),
+            patch(
+                "apps.core.storage.get_object_storage_config",
+                return_value=_s3_test_cfg(),
+            ),
+        ):
+            with tenant_context(tenant_a.id):
+                f_d1_src = store_generated_file(
+                    tenant_id=tenant_a.id,
+                    module=DocumentModule.LABOPS,
+                    resource_type="asset_imports",
+                    original_filename="d1-source.csv",
+                    mime_type="text/csv",
+                    content=b"asset_code,name\nA1,N1\n",
+                    uploaded_by_membership_id=m_imp_d1.id,
+                )
+                f_d1_err = store_generated_file(
+                    tenant_id=tenant_a.id,
+                    module=DocumentModule.LABOPS,
+                    resource_type="import_error_reports",
+                    original_filename="d1-errors.csv",
+                    mime_type="text/csv",
+                    content=b"row,error\n2,bad\n",
+                    uploaded_by_membership_id=m_imp_d1.id,
+                )
+                job_d1 = ImportJob.objects.create(
+                    tenant_id=tenant_a.id,
+                    import_type="ASSETS",
+                    source_file_id=f_d1_src.id,
+                    error_report_file_id=f_d1_err.id,
+                    initiated_by_membership_id=m_imp_d1.id,
+                    status=ImportJobStatus.PREVIEW_READY,
+                    error_summary={
+                        "scope_targets": [
+                            {"campus_id": str(c1.id), "department_id": str(d1.id)}
+                        ]
+                    },
+                )
+
+                f_d2_src = store_generated_file(
+                    tenant_id=tenant_a.id,
+                    module=DocumentModule.LABOPS,
+                    resource_type="asset_imports",
+                    original_filename="d2-source.csv",
+                    mime_type="text/csv",
+                    content=b"asset_code,name\nA2,N2\n",
+                    uploaded_by_membership_id=m_imp_ten.id,
+                )
+                f_d2_err = store_generated_file(
+                    tenant_id=tenant_a.id,
+                    module=DocumentModule.LABOPS,
+                    resource_type="import_error_reports",
+                    original_filename="d2-errors.csv",
+                    mime_type="text/csv",
+                    content=b"row,error\n2,bad2\n",
+                    uploaded_by_membership_id=m_imp_ten.id,
+                )
+                ImportJob.objects.create(
+                    tenant_id=tenant_a.id,
+                    import_type="ASSETS",
+                    source_file_id=f_d2_src.id,
+                    error_report_file_id=f_d2_err.id,
+                    initiated_by_membership_id=m_imp_ten.id,
+                    status=ImportJobStatus.PREVIEW_READY,
+                    error_summary={
+                        "scope_targets": [
+                            {"campus_id": str(c2.id), "department_id": str(d2.id)}
+                        ]
+                    },
+                )
+
+                # Unlinked asset_imports file uploaded while m_owned was owner
+                f_unlinked = store_generated_file(
+                    tenant_id=tenant_a.id,
+                    module=DocumentModule.LABOPS,
+                    resource_type="asset_imports",
+                    original_filename="pending-unlinked.csv",
+                    mime_type="text/csv",
+                    content=b"asset_code,name\nA3,N3\n",
+                    uploaded_by_membership_id=m_owned.id,
+                )
+                job_owned = ImportJob.objects.create(
+                    tenant_id=tenant_a.id,
+                    import_type="ASSETS",
+                    source_file_id=f_unlinked.id,
+                    initiated_by_membership_id=m_owned.id,
+                    status=ImportJobStatus.PREVIEW_READY,
+                    error_summary={},
+                )
+                # Separate truly unlinked pending asset_imports FileRecord
+                f_pending = store_generated_file(
+                    tenant_id=tenant_a.id,
+                    module=DocumentModule.LABOPS,
+                    resource_type="asset_imports",
+                    original_filename="pending-only.csv",
+                    mime_type="text/csv",
+                    content=b"asset_code,name\nA4,N4\n",
+                    uploaded_by_membership_id=m_imp_d1.id,
+                )
+
+            c_imp_ten = _auth_client_for_member(
+                user=u_imp_ten, tenant_id=tenant_a.id, membership=m_imp_ten
+            )
+            c_view_ten = _auth_client_for_member(
+                user=u_view_ten, tenant_id=tenant_a.id, membership=m_view_ten
+            )
+            c_imp_d1 = _auth_client_for_member(
+                user=u_imp_d1, tenant_id=tenant_a.id, membership=m_imp_d1
+            )
+            c_view_d1 = _auth_client_for_member(
+                user=u_view_d1, tenant_id=tenant_a.id, membership=m_view_d1
+            )
+            c_owned = _auth_client_for_member(
+                user=u_owned, tenant_id=tenant_a.id, membership=m_owned
+            )
+            c_tb = _auth_client_for_member(
+                user=u_tb, tenant_id=tenant_b.id, membership=m_tb
+            )
+
+            # 1-4: TENANT user lacking labops.assets.import blocked on download/upload
+            assert (
+                c_view_ten.get(
+                    f"/api/v1/documents/{f_d1_src.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_view_ten.get(
+                    f"/api/v1/documents/{f_d1_err.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_view_ten.get(
+                    f"/api/v1/labops/assets/imports/{job_d1.id}/error-report/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_view_ten.get(
+                    f"/api/v1/documents/{f_pending.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_view_ten.post(
+                    "/api/v1/documents/upload-url/",
+                    {
+                        "module": DocumentModule.LABOPS,
+                        "resource_type": "asset_imports",
+                        "original_filename": "hack.csv",
+                        "mime_type": "text/csv",
+                        "size_bytes": 64,
+                    },
+                    format="json",
+                ).status_code
+                == 403
+            )
+
+            # 5: DEPARTMENT D1 user without labops.assets.import blocked on D1 files
+            assert (
+                c_view_d1.get(
+                    f"/api/v1/documents/{f_d1_src.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_view_d1.get(
+                    f"/api/v1/documents/{f_d1_err.id}/download-url/"
+                ).status_code
+                == 403
+            )
+
+            # 6: OWNED_ONLY even with labops.assets.import blocked from import files
+            assert job_owned.id is not None
+            assert (
+                c_owned.get(
+                    f"/api/v1/documents/{f_unlinked.id}/download-url/"
+                ).status_code
+                == 403
+            )
+
+            # 7: Authorized DEPARTMENT D1 importer can download in-scope D1 files
+            r_ok_d1_src = c_imp_d1.get(f"/api/v1/documents/{f_d1_src.id}/download-url/")
+            assert r_ok_d1_src.status_code == 200
+            assert "download_url" in r_ok_d1_src.json()
+            assert (
+                c_imp_d1.get(
+                    f"/api/v1/documents/{f_d1_err.id}/download-url/"
+                ).status_code
+                == 200
+            )
+
+            # 8: Authorized DEPARTMENT D1 importer blocked on out-of-scope D2 files
+            assert (
+                c_imp_d1.get(
+                    f"/api/v1/documents/{f_d2_src.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_imp_d1.get(
+                    f"/api/v1/documents/{f_d2_err.id}/download-url/"
+                ).status_code
+                == 403
+            )
+
+            # 9: Authorized TENANT importer can download D1 & D2 files
+            assert (
+                c_imp_ten.get(
+                    f"/api/v1/documents/{f_d1_src.id}/download-url/"
+                ).status_code
+                == 200
+            )
+            assert (
+                c_imp_ten.get(
+                    f"/api/v1/documents/{f_d2_err.id}/download-url/"
+                ).status_code
+                == 200
+            )
+
+            # 10: Cross-tenant admin (Tenant B) gets 404 under PG16 RLS
+            assert (
+                c_tb.get(f"/api/v1/documents/{f_d1_src.id}/download-url/").status_code
+                == 404
+            )
+            assert (
+                c_tb.get(f"/api/v1/documents/{f_d1_err.id}/download-url/").status_code
+                == 404
             )

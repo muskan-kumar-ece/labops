@@ -35,11 +35,17 @@ import { useAuth } from "@/lib/auth/context";
 export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
   const bookingId = params.id;
-  const { auth, can } = useAuth();
+  const { auth, can, canAny } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
   const membershipId = auth?.membership?.id ?? "";
   const queryClient = useQueryClient();
 
+  const canViewBookings = canAny(
+    "labops.bookings.request",
+    "labops.bookings.approve",
+    "labops.laboratories.view",
+    "labops.assets.view"
+  );
   const canRequest = can("labops.bookings.request");
   const canApprove =
     can("labops.bookings.approve") && auth?.membership?.scope_level !== "OWNED_ONLY";
@@ -52,8 +58,31 @@ export default function BookingDetailPage() {
       ? tenantQueryKey(tenantId, "labops-booking-detail", bookingId)
       : ["idle", "booking-detail"],
     queryFn: () => getBooking(bookingId),
-    enabled: Boolean(tenantId && bookingId),
+    enabled: Boolean(tenantId && bookingId) && canViewBookings,
   });
+
+  if (Boolean(auth) && !canViewBookings) {
+    return (
+      <div className="space-y-4">
+        <Link
+          href="/labops/bookings"
+          className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--primary)] hover:underline"
+        >
+          <ArrowLeft className="size-4" aria-hidden="true" />
+          <span>Back to Bookings</span>
+        </Link>
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-[15px]">Booking access restricted</CardTitle>
+          </CardHeader>
+          <CardContent className="text-[13px] text-[var(--muted-foreground)]">
+            Your active role does not grant permission to inspect laboratory or equipment
+            reservations in this institution.
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
 
   if (detailQuery.error) {
     const err = detailQuery.error;
