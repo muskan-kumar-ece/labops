@@ -3621,7 +3621,8 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             )
             idx_row = cur.fetchone()
         assert idx_row is not None
-        assert "lower(btrim(" in idx_row[0].lower()
+        idx_def_lower = idx_row[0].lower()
+        assert "lower(trim(" in idx_def_lower or "lower(btrim(" in idx_def_lower
 
         with (
             tenant_context(tenant.id),
