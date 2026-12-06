@@ -219,6 +219,11 @@ jobs:
               password="CIRollbackPass!2026",
               full_name="CI Rollback Member",
           )
+          u2 = User.objects.create_user(
+              email="ci-rollback-checker@labops.internal",
+              password="CIRollbackChecker!2026",
+              full_name="CI Rollback Checker",
+          )
           plat_u = User.objects.create_platform_admin(
               email="ci-plat@labops.internal",
               password="CIPlatAdminPass!2026",
@@ -245,6 +250,9 @@ jobs:
               )
               m = Membership.objects.create(
                   tenant_id=t.id, user=u, primary_campus_id=c.id
+              )
+              m2 = Membership.objects.create(
+                  tenant_id=t.id, user=u2, primary_campus_id=c.id
               )
               f = FileRecord.objects.create(
                   tenant_id=t.id,
@@ -437,7 +445,7 @@ jobs:
                   justification="CI rollback variance",
                   status=StockAdjustmentStatus.APPROVED,
                   requested_by_membership_id=m.id,
-                  approved_by_membership_id=m.id,
+                  approved_by_membership_id=m2.id,
                   stock_transaction_id=stx.id,
                   decided_at=timezone.now(),
               )
@@ -670,8 +678,8 @@ jobs:
       DATABASE_CONN_MAX_AGE: "0"
       LABOPS_VERIFY_DB_ROLE_ON_STARTUP: "true"
       CSRF_TRUSTED_ORIGINS: http://127.0.0.1:3000,http://localhost:3000
-      AUTH_LOGIN_RATE_LIMIT_MAX: "30"
-      AUTH_MFA_RATE_LIMIT_MAX: "30"
+      AUTH_LOGIN_RATE_LIMIT_MAX: "60"
+      AUTH_MFA_RATE_LIMIT_MAX: "60"
       REDIS_URL: redis://localhost:6379/0
       CELERY_BROKER_URL: redis://localhost:6379/1
       INTERNAL_API_BASE_URL: http://127.0.0.1:8000/api/v1
@@ -697,13 +705,15 @@ jobs:
           import os
           import secrets
 
+          django_key = secrets.token_urlsafe(48)
+          jwt_key = secrets.token_urlsafe(48)
+          mfa_key = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii")
+          for secret_val in (django_key, jwt_key, mfa_key):
+              print(f"::add-mask::{secret_val}", flush=True)
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
-              fh.write(f"DJANGO_SECRET_KEY={secrets.token_urlsafe(48)}\n")
-              fh.write(f"JWT_SIGNING_KEY={secrets.token_urlsafe(48)}\n")
-              fh.write(
-                  "MFA_ENCRYPTION_KEY="
-                  f"{base64.urlsafe_b64encode(secrets.token_bytes(32)).decode('ascii')}\n"
-              )
+              fh.write(f"DJANGO_SECRET_KEY={django_key}\n")
+              fh.write(f"JWT_SIGNING_KEY={jwt_key}\n")
+              fh.write(f"MFA_ENCRYPTION_KEY={mfa_key}\n")
           PY
 
       - name: Initialize DB and install runtimes
@@ -721,7 +731,7 @@ jobs:
           from apps.accounts.auth_crypto import encrypt_totp_secret, generate_backup_codes, generate_totp_secret
           from apps.accounts.models import User
           from apps.core.tenancy import tenant_context
-          from apps.organizations.models import Campus, InstitutionType, Membership, ScopeLevel, Tenant, TenantStatus
+          from apps.organizations.models import Campus, Department, InstitutionType, Membership, ScopeLevel, Tenant, TenantStatus
           from apps.permissions.models import MembershipRole, Role
           from apps.permissions.role_services import seed_tenant_default_roles
           from apps.subscriptions.models import SubscriptionStatus
@@ -744,13 +754,20 @@ jobs:
               tenant_id=t.id,
               initial_status=SubscriptionStatus.ACTIVE,
           )
+          owner_password = f"E2EOwn-{os.urandom(8).hex()}!26"
+          admin_password = f"E2EAdm-{os.urandom(8).hex()}!26"
+          print(f"::add-mask::{owner_password}", flush=True)
+          print(f"::add-mask::{admin_password}", flush=True)
+          admin_scopes = ("phase2", "phase3", "m43", "m45")
+          admin_accounts: dict[tuple[str, str], tuple[str, str]] = {}
           with tenant_context(t.id):
               campus = Campus.objects.create(tenant_id=t.id, name="Main Campus", code="MAIN", is_default=True)
+              dept = Department.objects.create(tenant_id=t.id, campus_id=campus.id, name="Chemistry Department", code="CHEM")
               roles = seed_tenant_default_roles(t.id).roles_by_slug
               for tag in ("desktop", "mobile"):
                   owner = User.objects.create_user(
                       email=f"e2e-owner-{tag}@labops.internal",
-                      password="E2EOwnerPass!2026",
+                      password=owner_password,
                       full_name=f"E2E Owner {tag.title()}",
                   )
                   m = Membership.objects.create(
@@ -758,45 +775,55 @@ jobs:
                       user=owner,
                       scope_level=ScopeLevel.TENANT,
                       primary_campus_id=campus.id,
+                      primary_department_id=dept.id,
                   )
                   MembershipRole.objects.create(
                       tenant_id=t.id,
                       membership_id=m.id,
                       role_id=roles["institution_owner"].id,
                   )
-              admin_secrets: dict[str, str] = {}
-              for tag in ("desktop", "mobile"):
-                  secret = generate_totp_secret()
-                  _, recovery_hashes = generate_backup_codes()
-                  admin_u = User.objects.create_user(
-                      email=f"e2e-admin-{tag}@labops.internal",
-                      password="E2EAdminPass!2026",
-                      full_name=f"E2E Enrolled Admin {tag.title()}",
-                      mfa_enabled=True,
-                      mfa_secret_encrypted=encrypt_totp_secret(secret),
-                      mfa_recovery_hashes=recovery_hashes,
-                  )
-                  am = Membership.objects.create(
-                      tenant_id=t.id,
-                      user=admin_u,
-                      scope_level=ScopeLevel.TENANT,
-                      primary_campus_id=campus.id,
-                  )
-                  MembershipRole.objects.create(
-                      tenant_id=t.id,
-                      membership_id=am.id,
-                      role_id=roles["institution_admin"].id,
-                  )
-                  admin_secrets[tag] = secret
+              for scope_name in admin_scopes:
+                  for tag in ("desktop", "mobile"):
+                      secret = generate_totp_secret()
+                      print(f"::add-mask::{secret}", flush=True)
+                      _, recovery_hashes = generate_backup_codes()
+                      email = f"e2e-admin-{scope_name}-{tag}@labops.internal"
+                      admin_u = User.objects.create_user(
+                          email=email,
+                          password=admin_password,
+                          full_name=f"E2E Admin {scope_name.upper()} {tag.title()}",
+                          mfa_enabled=True,
+                          mfa_secret_encrypted=encrypt_totp_secret(secret),
+                          mfa_recovery_hashes=recovery_hashes,
+                      )
+                      am = Membership.objects.create(
+                          tenant_id=t.id,
+                          user=admin_u,
+                          scope_level=ScopeLevel.TENANT,
+                          primary_campus_id=campus.id,
+                          primary_department_id=dept.id,
+                      )
+                      MembershipRole.objects.create(
+                          tenant_id=t.id,
+                          membership_id=am.id,
+                          role_id=roles["institution_admin"].id,
+                      )
+                      admin_accounts[(scope_name, tag)] = (email, secret)
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
               fh.write("PLAYWRIGHT_E2E_OWNER_DESKTOP_EMAIL=e2e-owner-desktop@labops.internal\n")
               fh.write("PLAYWRIGHT_E2E_OWNER_MOBILE_EMAIL=e2e-owner-mobile@labops.internal\n")
-              fh.write("PLAYWRIGHT_E2E_OWNER_PASSWORD=E2EOwnerPass!2026\n")
-              fh.write("PLAYWRIGHT_E2E_ADMIN_DESKTOP_EMAIL=e2e-admin-desktop@labops.internal\n")
-              fh.write("PLAYWRIGHT_E2E_ADMIN_MOBILE_EMAIL=e2e-admin-mobile@labops.internal\n")
-              fh.write("PLAYWRIGHT_E2E_ADMIN_PASSWORD=E2EAdminPass!2026\n")
-              fh.write(f"PLAYWRIGHT_E2E_ADMIN_DESKTOP_SECRET={admin_secrets['desktop']}\n")
-              fh.write(f"PLAYWRIGHT_E2E_ADMIN_MOBILE_SECRET={admin_secrets['mobile']}\n")
+              fh.write(f"PLAYWRIGHT_E2E_OWNER_PASSWORD={owner_password}\n")
+              fh.write(f"PLAYWRIGHT_E2E_ADMIN_PASSWORD={admin_password}\n")
+              for scope_name in admin_scopes:
+                  for tag in ("desktop", "mobile"):
+                      em, sec = admin_accounts[(scope_name, tag)]
+                      prefix = f"PLAYWRIGHT_E2E_ADMIN_{scope_name.upper()}_{tag.upper()}"
+                      fh.write(f"{prefix}_EMAIL={em}\n")
+                      fh.write(f"{prefix}_SECRET={sec}\n")
+              fh.write(f"PLAYWRIGHT_E2E_ADMIN_DESKTOP_EMAIL={admin_accounts[('phase2', 'desktop')][0]}\n")
+              fh.write(f"PLAYWRIGHT_E2E_ADMIN_DESKTOP_SECRET={admin_accounts[('phase2', 'desktop')][1]}\n")
+              fh.write(f"PLAYWRIGHT_E2E_ADMIN_MOBILE_EMAIL={admin_accounts[('phase2', 'mobile')][0]}\n")
+              fh.write(f"PLAYWRIGHT_E2E_ADMIN_MOBILE_SECRET={admin_accounts[('phase2', 'mobile')][1]}\n")
           PY
           cd ../frontend
           npm ci
@@ -817,7 +844,7 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8000/health/ready/ | grep -q '"status":"ready"'
-          cd frontend && npm run test:e2e
+          cd frontend && npm run test:e2e && npx playwright test --repeat-each=3 --retries=0
 
   secret-scan:
     name: Secret Detection (Gitleaks)

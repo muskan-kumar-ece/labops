@@ -23,6 +23,7 @@ import {
   ConsumableRecord,
   InventoryLocationRecord,
   P0PublicMovementType,
+  PurchaseRecordItem,
   StockAdjustmentRecord,
   StockTransactionRecord,
 } from "@/lib/types/labops";
@@ -44,6 +45,7 @@ function StockMovementForm({
   defaultConsumableId,
   defaultLocationId,
   defaultType,
+  defaultPurchaseRecordId,
   onSuccess,
 }: {
   onClose: () => void;
@@ -52,6 +54,7 @@ function StockMovementForm({
   defaultConsumableId?: string;
   defaultLocationId?: string;
   defaultType?: P0PublicMovementType;
+  defaultPurchaseRecordId?: string;
   onSuccess: (tx: StockTransactionRecord) => void;
 }) {
   const { auth } = useAuth();
@@ -66,9 +69,14 @@ function StockMovementForm({
   const [locationId, setLocationId] = useState(
     defaultLocationId || activeLocations[0]?.id || ""
   );
+  const effectiveConsumableId =
+    consumableId || defaultConsumableId || activeConsumables[0]?.id || "";
+  const effectiveLocationId =
+    locationId || defaultLocationId || activeLocations[0]?.id || "";
   const [quantityInput, setQuantityInput] = useState("1.000");
+  const [quantityTouched, setQuantityTouched] = useState(false);
   const [researchProjectId, setResearchProjectId] = useState("");
-  const [purchaseRecordId, setPurchaseRecordId] = useState("");
+  const [purchaseRecordId, setPurchaseRecordId] = useState(defaultPurchaseRecordId ?? "");
   const [referenceNote, setReferenceNote] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(createSubmissionIdempotencyKey);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(
@@ -82,23 +90,36 @@ function StockMovementForm({
   });
 
   const purchasesQuery = useQuery({
-    queryKey: ["labops-inv-unlinked-purchases", tenantId, consumableId],
+    queryKey: ["labops-inv-unlinked-purchases", tenantId, effectiveConsumableId],
     queryFn: () =>
       listPurchaseRecords({
         page_size: 100,
-        consumable_id: consumableId || undefined,
+        consumable_id: effectiveConsumableId || undefined,
       }),
     enabled: Boolean(tenantId) && txType === "RECEIPT",
   });
 
-  const selectedConsumable = consumables.find((c) => c.id === consumableId);
+  const selectedConsumable = consumables.find((c) => c.id === effectiveConsumableId);
   const currentLocationBalance = selectedConsumable?.location_balances.find(
-    (b) => b.location_id === locationId
+    (b) => b.location_id === effectiveLocationId
   );
   const linkableProjects = projectsQuery.data?.results ?? [];
   const pendingReceiptPurchases = (purchasesQuery.data?.results ?? []).filter(
-    (p) => !p.is_stock_received
+    (p: PurchaseRecordItem) => {
+      if (p.item_kind !== "CONSUMABLE") {
+        return false;
+      }
+      const remaining = Number(
+        p.remaining_quantity ?? (p.is_stock_received ? "0" : p.quantity)
+      );
+      return Number.isFinite(remaining) && remaining > 0;
+    }
   );
+  const selectedPurchase = pendingReceiptPurchases.find((p) => p.id === purchaseRecordId);
+  const effectiveQuantityInput =
+    !quantityTouched && defaultPurchaseRecordId && selectedPurchase
+      ? selectedPurchase.remaining_quantity || selectedPurchase.quantity
+      : quantityInput;
 
   function resetKey() {
     setIdempotencyKey(createSubmissionIdempotencyKey());
@@ -106,12 +127,12 @@ function StockMovementForm({
 
   const mutation = useMutation({
     mutationFn: () => {
-      const cleanQty = quantityInput.trim();
+      const cleanQty = effectiveQuantityInput.trim();
       const signedDelta = txType === "ISSUE" ? `-${cleanQty}` : cleanQty;
       return createStockTransaction(
         {
-          consumable_id: consumableId,
-          location_id: locationId,
+          consumable_id: effectiveConsumableId,
+          location_id: effectiveLocationId,
           transaction_type: txType,
           delta_quantity: signedDelta,
           research_project_id:
@@ -133,16 +154,27 @@ function StockMovementForm({
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!consumableId || !locationId) {
+    if (!effectiveConsumableId || !effectiveLocationId) {
       setError({ message: "Consumable and inventory location are required." });
       return;
     }
-    const cleanQty = quantityInput.trim();
+    const cleanQty = effectiveQuantityInput.trim();
     if (!VALID_3DP_POS_RE.test(cleanQty) || Number(cleanQty) <= 0) {
       setError({
         message: "Quantity must be greater than zero with up to 3 decimal places.",
       });
       return;
+    }
+    if (txType === "RECEIPT" && selectedPurchase) {
+      const remQty = Number(
+        selectedPurchase.remaining_quantity ?? selectedPurchase.quantity
+      );
+      if (Number(cleanQty) > remQty) {
+        setError({
+          message: `Receipt quantity cannot exceed remaining PO quantity (${selectedPurchase.remaining_quantity || selectedPurchase.quantity}).`,
+        });
+        return;
+      }
     }
     mutation.mutate();
   }
@@ -191,8 +223,9 @@ function StockMovementForm({
           </label>
           <Input
             id="stock-mv-qty"
-            value={quantityInput}
+            value={effectiveQuantityInput}
             onChange={(e) => {
+              setQuantityTouched(true);
               setQuantityInput(e.target.value);
               resetKey();
             }}
@@ -212,7 +245,7 @@ function StockMovementForm({
           </label>
           <Select
             id="stock-mv-consumable"
-            value={consumableId}
+            value={effectiveConsumableId}
             onChange={(e) => {
               setConsumableId(e.target.value);
               setPurchaseRecordId("");
@@ -238,7 +271,7 @@ function StockMovementForm({
           </label>
           <Select
             id="stock-mv-location"
-            value={locationId}
+            value={effectiveLocationId}
             onChange={(e) => {
               setLocationId(e.target.value);
               resetKey();
@@ -309,7 +342,7 @@ function StockMovementForm({
             htmlFor="stock-mv-purchase"
             className="mb-1 block text-[13px] font-medium text-[var(--foreground)]"
           >
-            Link to Unreceived Purchase Record (Optional)
+            Link to Open Purchase Record (Optional)
           </label>
           <Select
             id="stock-mv-purchase"
@@ -319,7 +352,8 @@ function StockMovementForm({
               setPurchaseRecordId(selectedPoId);
               const po = pendingReceiptPurchases.find((p) => p.id === selectedPoId);
               if (po) {
-                setQuantityInput(po.quantity);
+                setQuantityTouched(true);
+                setQuantityInput(po.remaining_quantity || po.quantity);
               }
               resetKey();
             }}
@@ -327,11 +361,20 @@ function StockMovementForm({
             <option value="">Standalone Stock Receipt (No PO Link)</option>
             {pendingReceiptPurchases.map((po) => (
               <option key={po.id} value={po.id}>
-                {po.invoice_reference || po.purchase_date} — {po.supplier_name} (
-                {po.quantity} {po.consumable_uom})
+                {po.invoice_reference || po.purchase_date} — {po.supplier_name}{" "}
+                (Remaining: {po.remaining_quantity ?? po.quantity} / {po.quantity}{" "}
+                {po.consumable_uom})
               </option>
             ))}
           </Select>
+          {selectedPurchase ? (
+            <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">
+              Ordered: {selectedPurchase.quantity} {selectedPurchase.consumable_uom}{" "}
+              &bull; Already Received: {selectedPurchase.received_quantity ?? "0.000"}{" "}
+              &bull; Remaining:{" "}
+              {selectedPurchase.remaining_quantity ?? selectedPurchase.quantity}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -379,6 +422,7 @@ export function StockMovementDialog({
   defaultConsumableId,
   defaultLocationId,
   defaultType,
+  defaultPurchaseRecordId,
   onSuccess,
 }: {
   open: boolean;
@@ -388,6 +432,7 @@ export function StockMovementDialog({
   defaultConsumableId?: string;
   defaultLocationId?: string;
   defaultType?: P0PublicMovementType;
+  defaultPurchaseRecordId?: string;
   onSuccess: (tx: StockTransactionRecord) => void;
 }) {
   return (
@@ -400,13 +445,14 @@ export function StockMovementDialog({
     >
       {open ? (
         <StockMovementForm
-          key={`${defaultConsumableId ?? "any"}-${defaultLocationId ?? "any"}-${defaultType ?? "ISSUE"}`}
+          key={`${defaultConsumableId ?? "any"}-${defaultLocationId ?? "any"}-${defaultType ?? "ISSUE"}-${defaultPurchaseRecordId ?? "none"}`}
           onClose={onClose}
           consumables={consumables}
           locations={locations}
           defaultConsumableId={defaultConsumableId}
           defaultLocationId={defaultLocationId}
           defaultType={defaultType}
+          defaultPurchaseRecordId={defaultPurchaseRecordId}
           onSuccess={onSuccess}
         />
       ) : null}
@@ -430,6 +476,8 @@ function StockAdjustmentRequestForm({
 
   const [consumableId, setConsumableId] = useState(activeConsumables[0]?.id ?? "");
   const [locationId, setLocationId] = useState(activeLocations[0]?.id ?? "");
+  const effectiveConsumableId = consumableId || activeConsumables[0]?.id || "";
+  const effectiveLocationId = locationId || activeLocations[0]?.id || "";
   const [varianceInput, setVarianceInput] = useState("-1.000");
   const [reasonCode, setReasonCode] = useState("AUDIT_VARIANCE");
   const [justification, setJustification] = useState("");
@@ -446,8 +494,8 @@ function StockAdjustmentRequestForm({
     mutationFn: () =>
       requestStockAdjustment(
         {
-          consumable_id: consumableId,
-          location_id: locationId,
+          consumable_id: effectiveConsumableId,
+          location_id: effectiveLocationId,
           adjustment_quantity: varianceInput.trim(),
           reason_code: reasonCode,
           justification: justification.trim(),
@@ -464,7 +512,7 @@ function StockAdjustmentRequestForm({
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!consumableId || !locationId) {
+    if (!effectiveConsumableId || !effectiveLocationId) {
       setError({ message: "Consumable and location are required." });
       return;
     }
@@ -503,7 +551,7 @@ function StockAdjustmentRequestForm({
           </label>
           <Select
             id="adj-consumable"
-            value={consumableId}
+            value={effectiveConsumableId}
             onChange={(e) => {
               setConsumableId(e.target.value);
               resetKey();
@@ -528,7 +576,7 @@ function StockAdjustmentRequestForm({
           </label>
           <Select
             id="adj-location"
-            value={locationId}
+            value={effectiveLocationId}
             onChange={(e) => {
               setLocationId(e.target.value);
               resetKey();
@@ -676,16 +724,28 @@ export function StockAdjustmentDecisionDialog({
   decision: "APPROVED" | "REJECTED";
   onSuccess: (updated: StockAdjustmentRecord) => void;
 }) {
+  const { auth } = useAuth();
   const [reviewNote, setReviewNote] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(createSubmissionIdempotencyKey);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(
     null
   );
 
+  const isOwnAdjustment = Boolean(
+    adjustment &&
+    auth?.membership?.id &&
+    adjustment.requested_by_membership_id === auth.membership.id
+  );
+
   const mutation = useMutation({
     mutationFn: () => {
       if (!adjustment) {
         throw new Error("No adjustment selected.");
+      }
+      if (isOwnAdjustment) {
+        throw new Error(
+          "Maker-checker policy forbids deciding your own stock adjustment request."
+        );
       }
       return decideStockAdjustment(
         adjustment.id,
@@ -729,6 +789,16 @@ export function StockAdjustmentDecisionDialog({
             message={error.message}
             requestId={error.requestId}
           />
+        ) : null}
+
+        {isOwnAdjustment ? (
+          <div
+            role="alert"
+            className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--warning-subtle)] px-3 py-2 text-[12px] text-[var(--foreground)]"
+          >
+            Maker-checker policy prevents the requester from deciding their own stock
+            adjustment. Another authorized reviewer must approve or reject.
+          </div>
         ) : null}
 
         <div className="space-y-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--muted)]/50 p-3 text-[13px]">
@@ -783,7 +853,7 @@ export function StockAdjustmentDecisionDialog({
             type="button"
             variant={isApprove ? "primary" : "destructive"}
             onClick={() => mutation.mutate()}
-            disabled={mutation.isPending}
+            disabled={mutation.isPending || isOwnAdjustment}
           >
             {mutation.isPending
               ? "Processing..."

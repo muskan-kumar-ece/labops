@@ -1202,11 +1202,10 @@ export function createSubmissionIdempotencyKey(): string {
 function buildIdempotencyHeaders(options?: {
   idempotencyKey?: string;
 }): Record<string, string> {
-  const headers: Record<string, string> = {};
-  if (options?.idempotencyKey) {
-    headers["Idempotency-Key"] = options.idempotencyKey;
-  }
-  return headers;
+  const cleanKey = options?.idempotencyKey?.trim();
+  return {
+    "Idempotency-Key": cleanKey || createSubmissionIdempotencyKey(),
+  };
 }
 
 export function listStockTransactions(params?: {

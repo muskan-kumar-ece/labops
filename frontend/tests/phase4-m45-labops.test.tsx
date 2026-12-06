@@ -271,6 +271,20 @@ const SAMPLE_PURCHASE: PurchaseRecordItem = {
   invoice_filename: "merck-inv-099.pdf",
   invoice_mime_type: "application/pdf",
   recorded_by_name: "Priya Inventory Mgr",
+  received_quantity: "10.000",
+  remaining_quantity: "0.000",
+  receipt_status: "RECEIVED",
+  linked_receipt_count: 1,
+  linked_receipts: [
+    {
+      id: "tx-po-1",
+      location_id: "loc-1",
+      location_code: "CHEM-S1",
+      location_name: "Chemistry Solvent Cabinet",
+      delta_quantity: "10.000",
+      created_at: "2026-12-03T12:00:00Z",
+    },
+  ],
   linked_stock_transaction_id: "tx-po-1",
   linked_location_id: "loc-1",
   linked_location_code: "CHEM-S1",
@@ -537,7 +551,24 @@ describe("LabOps M4.5 Inventory, Adjustments, Suppliers & Purchases UI", () => {
     expect(screen.queryByRole("button", { name: /^Reject$/i })).toBeNull();
     mTech.unmount();
 
-    // 2. Inventory manager with labops.inventory.adjust approves cleanly with Idempotency-Key
+    // 1b. Maker-checker UI guard disables self-decision even if requester holds labops.inventory.adjust
+    const makerMgrAuth = buildAuth({
+      membership: {
+        id: "mem-tech",
+        scope_level: "TENANT",
+        primary_campus_id: "camp-1",
+        primary_department_id: "dept-1",
+        scoped_campus_ids: [],
+        scoped_department_ids: [],
+        permission_version: 1,
+      },
+    });
+    const mMaker = renderWithAuth(<InventoryPage />, makerMgrAuth);
+    expect(await screen.findByText(/Awaiting Peer Review/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Approve$/i })).toBeDisabled();
+    mMaker.unmount();
+
+    // 2. Peer inventory manager with labops.inventory.adjust approves cleanly with Idempotency-Key
     const decideSpy = vi.spyOn(labopsApi, "decideStockAdjustment").mockResolvedValue({
       ...SAMPLE_ADJUSTMENT,
       status: "APPROVED",
@@ -835,6 +866,7 @@ describe("LabOps M4.5 Inventory, Adjustments, Suppliers & Purchases UI", () => {
     mockNavState.searchParams = new URLSearchParams("tab=adjustments");
     const mAdjIdem = renderWithAuth(<InventoryPage />, buildAuth());
     fireEvent.click(await screen.findByRole("button", { name: /Request Adjustment/i }));
+    await screen.findByRole("option", { name: /RG-ACET-99/i });
     fireEvent.change(await screen.findByLabelText(/Signed Variance Quantity/i), {
       target: { value: "-2.000" },
     });
@@ -971,5 +1003,80 @@ describe("LabOps M4.5 Inventory, Adjustments, Suppliers & Purchases UI", () => {
     ).toBeInTheDocument();
     expect(createPoSpy).not.toHaveBeenCalled();
     supView.unmount();
+  });
+
+  it("supports partial PO receipts on SuppliersPage and auto-generates mandatory Idempotency-Key headers", async () => {
+    mockNavState.pathname = "/labops/suppliers";
+    mockNavState.searchParams = new URLSearchParams();
+    const partialPo: PurchaseRecordItem = {
+      ...SAMPLE_PURCHASE,
+      id: "po-partial",
+      invoice_reference: "INV-PARTIAL-01",
+      quantity: "10.000",
+      received_quantity: "4.000",
+      remaining_quantity: "6.000",
+      receipt_status: "PARTIALLY_RECEIVED",
+      linked_receipt_count: 1,
+      is_stock_received: false,
+    };
+
+    vi.spyOn(labopsApi, "listSuppliers").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_SUPPLIER],
+    });
+    vi.spyOn(labopsApi, "listPurchaseRecords").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [partialPo],
+    });
+    vi.spyOn(labopsApi, "listConsumables").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_CONSUMABLE],
+    });
+    vi.spyOn(labopsApi, "listInventoryLocations").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [SAMPLE_LOCATION],
+    });
+    vi.spyOn(labopsApi, "listAssets").mockResolvedValue({
+      count: 0,
+      next: null,
+      previous: null,
+      results: [],
+    });
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(SAMPLE_TX), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    document.cookie = "csrftoken=csrf_tok_m45; path=/";
+
+    const view = renderWithAuth(<SuppliersPage />);
+    expect(await screen.findByText(/Partial \(4\.000\/10\.000\)/i)).toBeInTheDocument();
+    const recvBtn = screen.getByRole("button", { name: /Receive Remaining/i });
+    fireEvent.click(recvBtn);
+    await waitFor(() =>
+      expect(screen.getByLabelText(/Link to Open Purchase Record/i)).toBeInTheDocument()
+    );
+    view.unmount();
+
+    // Direct API helper calls without options still inject non-empty Idempotency-Key
+    await labopsApi.createStockTransaction({
+      consumable_id: "cons-1",
+      location_id: "loc-1",
+      transaction_type: "RECEIPT",
+      delta_quantity: "6.000",
+      purchase_record_id: "po-partial",
+    });
+    const headers = (fetchMock.mock.calls[0]?.[1] as RequestInit).headers as Headers;
+    expect(headers.get("Idempotency-Key")).toBeTruthy();
   });
 });

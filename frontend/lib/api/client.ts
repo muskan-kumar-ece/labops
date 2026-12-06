@@ -98,6 +98,21 @@ export interface ApiFetchOptions extends Omit<RequestInit, "body"> {
   skipAuthRefresh?: boolean;
 }
 
+const UNAUTHENTICATED_AUTH_PATHS = [
+  "/auth/login/",
+  "/auth/mfa/",
+  "/auth/refresh/",
+  "/auth/password-reset/",
+] as const;
+
+export function shouldSkipAuthRefresh(path: string, explicitSkip = false): boolean {
+  if (explicitSkip) {
+    return true;
+  }
+  const normalizedPath = path.split("?")[0] ?? path;
+  return UNAUTHENTICATED_AUTH_PATHS.some((prefix) => normalizedPath.startsWith(prefix));
+}
+
 /**
  * Same-origin credentialed API fetch client (FRONTEND_ARCHITECTURE.md §4).
  * Enforces cookies (`HttpOnly`), `X-CSRFToken` injection, and single-flight 401 refresh.
@@ -150,11 +165,8 @@ export async function apiFetch<TResponse>(
 
   let response = await execute();
 
-  if (
-    response.status === 401 &&
-    !options.skipAuthRefresh &&
-    !path.includes("/auth/refresh/")
-  ) {
+  const skipRefresh = shouldSkipAuthRefresh(path, Boolean(options.skipAuthRefresh));
+  if (response.status === 401 && !skipRefresh) {
     const refreshed = await refreshSessionSingleFlight();
     if (refreshed) {
       response = await execute();

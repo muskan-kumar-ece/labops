@@ -4629,6 +4629,18 @@ export interface components {
             /** Format: uuid */
             purchase_id?: string | null;
         };
+        /** @description Linked stock receipt summary for multi-receipt PO visibility. */
+        PurchaseLinkedReceipt: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            location_id: string;
+            location_code: string;
+            location_name: string;
+            delta_quantity: string;
+            /** Format: date-time */
+            created_at: string;
+        };
         /** @description Scoped procurement purchase record serializer with linked receipt & invoice. */
         PurchaseRecord: {
             /** Format: uuid */
@@ -4663,6 +4675,11 @@ export interface components {
             readonly invoice_filename: string;
             readonly invoice_mime_type: string;
             readonly recorded_by_name: string;
+            readonly received_quantity: string;
+            readonly remaining_quantity: string;
+            readonly receipt_status: components["schemas"]["ReceiptStatusEnum"];
+            readonly linked_receipt_count: number;
+            readonly linked_receipts: components["schemas"]["PurchaseLinkedReceipt"][];
             /** Format: uuid */
             readonly linked_stock_transaction_id: string | null;
             /** Format: uuid */
@@ -4694,6 +4711,14 @@ export interface components {
             /** Format: uuid */
             invoice_file_id?: string | null;
         };
+        /**
+         * @description * `ASSET` - ASSET
+         *     * `UNRECEIVED` - UNRECEIVED
+         *     * `PARTIALLY_RECEIVED` - PARTIALLY_RECEIVED
+         *     * `RECEIVED` - RECEIVED
+         * @enum {string}
+         */
+        ReceiptStatusEnum: "ASSET" | "UNRECEIVED" | "PARTIALLY_RECEIVED" | "RECEIVED";
         /**
          * @description * `AFFILIATING_UNIVERSITY` - Affiliating University
          *     * `AFFILIATED_COLLEGE` - Affiliated College
@@ -7827,9 +7852,9 @@ export interface operations {
     api_v1_labops_purchase_records_create: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Optional key preventing duplicate purchase records on retry. */
-                "Idempotency-Key"?: string;
+            header: {
+                /** @description Mandatory key preventing duplicate purchase records on retry. */
+                "Idempotency-Key": string;
             };
             path?: never;
             cookie?: never;
@@ -7849,6 +7874,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PurchaseRecord"];
                 };
+            };
+            /** @description Missing or invalid Idempotency-Key or purchase payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Reused invoice file or insufficient store stock */
             409: {
@@ -8004,9 +8036,9 @@ export interface operations {
     api_v1_labops_stock_adjustments_create: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Optional key preventing duplicate adjustment requests on retry. */
-                "Idempotency-Key"?: string;
+            header: {
+                /** @description Mandatory key preventing duplicate adjustment requests on retry. */
+                "Idempotency-Key": string;
             };
             path?: never;
             cookie?: never;
@@ -8026,6 +8058,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["StockAdjustment"];
                 };
+            };
+            /** @description Missing or invalid Idempotency-Key or adjustment payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Conflicting state transition */
             409: {
@@ -8067,9 +8106,9 @@ export interface operations {
     api_v1_labops_stock_adjustments_decide_create: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Optional key preventing duplicate adjustment approval. */
-                "Idempotency-Key"?: string;
+            header: {
+                /** @description Mandatory key preventing duplicate adjustment approval/rejection decisions on retry. */
+                "Idempotency-Key": string;
             };
             path: {
                 adjustment_id: string;
@@ -8092,7 +8131,14 @@ export interface operations {
                     "application/json": components["schemas"]["StockAdjustment"];
                 };
             };
-            /** @description Requires labops.inventory.adjust */
+            /** @description Missing or invalid Idempotency-Key or decision payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires labops.inventory.adjust, in-scope location, and distinct approver (maker-checker) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -8154,9 +8200,9 @@ export interface operations {
     api_v1_labops_stock_transactions_create: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description Optional key preventing duplicate stock movements on retry. */
-                "Idempotency-Key"?: string;
+            header: {
+                /** @description Mandatory key preventing duplicate stock movements on retry. */
+                "Idempotency-Key": string;
             };
             path?: never;
             cookie?: never;
@@ -8177,7 +8223,14 @@ export interface operations {
                     "application/json": components["schemas"]["StockTransaction"];
                 };
             };
-            /** @description Insufficient stock or duplicate receipt */
+            /** @description Missing or invalid Idempotency-Key or stock movement payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient stock or fully received purchase order */
             409: {
                 headers: {
                     [name: string]: unknown;
