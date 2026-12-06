@@ -583,7 +583,7 @@ jobs:
           DATABASE_NAME=test_labops_ci python manage.py migrate --noinput
 
           # 6. Verify labops/0004 PG16 forward, clean reverse, and fail-closed multi-receipt rollback guards as labops_migrator
-          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS labops_mig0004_test; CREATE DATABASE labops_mig0004_test;"
+          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS labops_mig0004_test WITH (FORCE);" -c "CREATE DATABASE labops_mig0004_test;"
           PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d labops_mig0004_test -v ON_ERROR_STOP=1 -f ../infra/postgres/init/01-init-roles-and-extensions.sql
           DATABASE_NAME=labops_mig0004_test python manage.py migrate --noinput
           DATABASE_NAME=labops_mig0004_test python manage.py migrate labops 0003 --noinput
@@ -751,7 +751,7 @@ jobs:
               assert StockTransaction.objects.filter(tenant_id=t.id, purchase_record_id=po.id).count() == 2
           PY
           PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_mig0004_test -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'labops' AND name = '0004_labops_m45_partial_receipts_and_maker_checker') THEN RAISE EXCEPTION 'REGRESSION: labops/0004 dropped on fail-closed rollback'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.stock_adjustments'::regclass AND conname = 'chk_stock_adj_distinct_approver') THEN RAISE EXCEPTION 'REGRESSION: chk_stock_adj_distinct_approver missing after aborted rollback'; END IF; IF EXISTS (SELECT 1 FROM pg_policies WHERE policyname LIKE '_tmp_migrator_%') THEN RAISE EXCEPTION 'REGRESSION: temporary migrator policy leaked'; END IF; END \$\$;"
-          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS labops_mig0004_test;"
+          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS labops_mig0004_test WITH (FORCE);"
 
       - name: Stage 7b — Verify OpenAPI schema & live PG/Redis connectivity as labops_app
         working-directory: backend
