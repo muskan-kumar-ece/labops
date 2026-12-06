@@ -158,6 +158,13 @@ export function getUnenrolledOwnerCredentials(
 ): E2ECredentials | null {
   const isMobile = testInfo.project.name.toLowerCase().includes("mobile");
   const tag = isMobile ? "mobile" : "desktop";
+  if (isDynamicProvisioningAvailable(env)) {
+    return provisionIsolatedUser({
+      role: "institution_owner",
+      mfaEnrolled: false,
+      prefix: `owner-${tag}-i${testInfo.repeatEachIndex}-r${testInfo.retry}`,
+    });
+  }
   if (testInfo.retry === 0 && testInfo.repeatEachIndex === 0) {
     const email = isMobile
       ? env.PLAYWRIGHT_E2E_OWNER_MOBILE_EMAIL
@@ -167,14 +174,7 @@ export function getUnenrolledOwnerCredentials(
       return { email, password, secret: "", role: "institution_owner" };
     }
   }
-  if (!isDynamicProvisioningAvailable(env)) {
-    return null;
-  }
-  return provisionIsolatedUser({
-    role: "institution_owner",
-    mfaEnrolled: false,
-    prefix: `owner-${tag}-i${testInfo.repeatEachIndex}-r${testInfo.retry}`,
-  });
+  return null;
 }
 
 export function getEnrolledAdminCredentials(
@@ -182,23 +182,23 @@ export function getEnrolledAdminCredentials(
   scope: E2EAdminScope,
   env: NodeJS.ProcessEnv = process.env
 ): E2ECredentials | null {
+  const tag = testInfo.project.name.toLowerCase().includes("mobile")
+    ? "mobile"
+    : "desktop";
+  if (isDynamicProvisioningAvailable(env)) {
+    return provisionIsolatedUser({
+      role: "institution_admin",
+      mfaEnrolled: true,
+      prefix: `adm-${scope}-${tag}-i${testInfo.repeatEachIndex}-r${testInfo.retry}`,
+    });
+  }
   if (testInfo.retry === 0 && testInfo.repeatEachIndex === 0) {
     const seeded = resolveSeededAdminCredentials(scope, testInfo.project.name, env);
     if (seeded) {
       return seeded;
     }
   }
-  if (!isDynamicProvisioningAvailable(env)) {
-    return null;
-  }
-  const tag = testInfo.project.name.toLowerCase().includes("mobile")
-    ? "mobile"
-    : "desktop";
-  return provisionIsolatedUser({
-    role: "institution_admin",
-    mfaEnrolled: true,
-    prefix: `adm-${scope}-${tag}-i${testInfo.repeatEachIndex}-r${testInfo.retry}`,
-  });
+  return null;
 }
 
 export async function completePasswordAndMfaSignIn(

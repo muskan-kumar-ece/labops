@@ -69,7 +69,8 @@ test.describe("M4.5 Inventory Ledger & Procurement Real Workflows & Accessibilit
     await page.locator("#inv-cat-code").fill(`CAT${tag}`);
     await page.locator("#inv-cat-name").fill(`E2E Reagents ${tag}`);
     await page.getByRole("button", { name: /Create Category/i }).click();
-    await expect(page.getByText(`E2E Reagents ${tag}`)).toBeVisible();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(page.getByText(`E2E Reagents ${tag}`, { exact: true })).toBeVisible();
 
     // 2. Create Storage Location via UI
     await page.getByRole("tab", { name: /^Storage Locations/i }).click();
@@ -83,7 +84,10 @@ test.describe("M4.5 Inventory Ledger & Procurement Real Workflows & Accessibilit
       await page.locator("#inv-loc-campus").selectOption({ index: 1 });
     }
     await page.getByRole("button", { name: /Create Location/i }).click();
-    await expect(page.getByText(`E2E Solvent Store ${tag}`)).toBeVisible();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(
+      page.getByText(`E2E Solvent Store ${tag}`, { exact: true })
+    ).toBeVisible();
 
     // 3. Create Consumable via UI
     await page.getByRole("tab", { name: /^Consumables Register/i }).click();
@@ -98,7 +102,8 @@ test.describe("M4.5 Inventory Ledger & Procurement Real Workflows & Accessibilit
     await page.locator("#cons-uom").fill("LITRE");
     await page.locator("#cons-threshold").fill("2.000");
     await page.getByRole("button", { name: /Create Consumable/i }).click();
-    await expect(page.getByText(`SKU-${tag}`)).toBeVisible();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(page.getByText(`SKU-${tag}`, { exact: true })).toBeVisible();
 
     // 4. Create Supplier & Unreceived PO on /labops/suppliers
     await page.goto("/labops/suppliers");
@@ -112,13 +117,15 @@ test.describe("M4.5 Inventory Ledger & Procurement Real Workflows & Accessibilit
     await assertAccessible(page);
 
     await page.getByRole("tab", { name: /^Suppliers Directory/i }).click();
+    await expect(page.getByRole("status", { name: "Loading table data" })).toHaveCount(0);
     await page.waitForLoadState("networkidle");
     await assertAccessible(page);
 
     await page.getByRole("button", { name: /Add Supplier/i }).click();
     await page.locator("#sup-name").fill(`E2E Vendor ${tag}`);
     await page.getByRole("button", { name: /Create Supplier/i }).click();
-    await expect(page.getByText(`E2E Vendor ${tag}`)).toBeVisible();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(page.getByText(`E2E Vendor ${tag}`, { exact: true })).toBeVisible();
 
     // Record Consumable PO (qty=10.000, receive later)
     await page.getByRole("tab", { name: /^Purchase History/i }).click();
@@ -144,6 +151,7 @@ test.describe("M4.5 Inventory Ledger & Procurement Real Workflows & Accessibilit
     await page.locator("#po-cost").fill("2500.00");
     await page.locator("#po-ref").fill(`INV-${tag}`);
     await page.getByRole("button", { name: /Save Purchase Record/i }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
 
     await page.getByLabel("Search purchase records").fill(`INV-${tag}`);
     const poRow = page.locator("tr", { hasText: `INV-${tag}` });
@@ -160,6 +168,7 @@ test.describe("M4.5 Inventory Ledger & Procurement Real Workflows & Accessibilit
     await page.locator("#stock-mv-location").selectOption(locationId);
     await page.locator("#stock-mv-qty").fill("4.000");
     await page.getByRole("button", { name: /Commit Transaction/i }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
 
     await expect(poRow.getByText("Partial (4.000/10.000)")).toBeVisible();
     await expect(
@@ -171,6 +180,7 @@ test.describe("M4.5 Inventory Ledger & Procurement Real Workflows & Accessibilit
     await expect(page.locator("#stock-mv-qty")).toHaveValue("6.000");
     await page.locator("#stock-mv-location").selectOption(locationId);
     await page.getByRole("button", { name: /Commit Transaction/i }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
 
     await expect(poRow.getByText(/Received \(2 batches\)/i)).toBeVisible();
 
@@ -332,6 +342,7 @@ test.describe("M4.5 Inventory Ledger & Procurement Real Workflows & Accessibilit
         .locator("#adj-justification")
         .fill(`Physical cycle variance ${tag}`);
       await makerPage.getByRole("button", { name: /Submit Adjustment Request/i }).click();
+      await expect(makerPage.getByRole("dialog")).toBeHidden();
 
       const makerAdjRow = makerPage.locator("tr", {
         hasText: `Physical cycle variance ${tag}`,
@@ -402,6 +413,7 @@ test.describe("M4.5 Inventory Ledger & Procurement Real Workflows & Accessibilit
       await checkerPage
         .getByRole("button", { name: /Confirm Approval & Post Ledger/i })
         .click();
+      await expect(checkerPage.getByRole("dialog")).toBeHidden();
 
       await expect(checkerRow.getByText(/APPROVED/i)).toBeVisible();
 
