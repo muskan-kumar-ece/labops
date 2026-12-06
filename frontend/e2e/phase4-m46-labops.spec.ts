@@ -248,7 +248,7 @@ test.describe("M4.6 Bookings & Bulk Asset Imports E2E & Accessibility", () => {
     await expect(rejectSubmit).toBeEnabled();
     await rejectSubmit.click();
     await expect(rejectDialog).toBeHidden();
-    await expect(rejectRow.getByText("REJECTED", { exact: true })).toBeVisible();
+    await expect(rejectRow.getByText("Rejected", { exact: true })).toBeVisible();
   });
 
   test("provisioned lab_technician verifies booking & bulk-import RBAC UI gating", async ({
