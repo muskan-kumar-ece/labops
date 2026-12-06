@@ -240,6 +240,7 @@ def test_presign_confirm_download_and_storage_unconfigured() -> None:
             mime_type="application/pdf",
             size_bytes=1024,
             uploaded_by_membership_id=mid,
+            caller_permissions=frozenset({"billing.subscription.manage"}),
         )
 
     s3_mock = MagicMock()
@@ -285,6 +286,7 @@ def test_presign_confirm_download_and_storage_unconfigured() -> None:
             mime_type="application/pdf",
             size_bytes=1024,
             uploaded_by_membership_id=mid,
+            caller_permissions=frozenset({"billing.subscription.manage"}),
             actor_user_id=uid,
         )
         assert res.upload_url == "https://s3.example/put-signed"

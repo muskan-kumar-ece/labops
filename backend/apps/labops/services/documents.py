@@ -199,13 +199,45 @@ _PURCHASE_VIEW_PERMISSIONS: frozenset[str] = frozenset(
 )
 
 
+def _extract_labops_s3_resource_type(record: FileRecord) -> str:
+    parts = (getattr(record, "s3_key", "") or "").split("/")
+    if len(parts) >= 4 and parts[0] == "tenants" and parts[2] == DocumentModule.LABOPS:
+        return parts[3].strip().lower()
+    return ""
+
+
+def _assert_scope_or_trusted(
+    scope: ScopeResolver | None,
+    *,
+    trusted_internal: bool,
+    action_label: str,
+) -> None:
+    if scope is None and not trusted_internal:
+        raise PermissionDeniedDomainError(
+            f"Institutional workspace scope is required for {action_label}."
+        )
+
+
 def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> None:
     """Enforce campus/department ScopeResolver on generic /api/v1/documents/ routes."""
+    if not auth_ctx.trusted_internal:
+        if auth_ctx.caller_scope is None:
+            raise PermissionDeniedDomainError(
+                "Institutional workspace scope is required for LabOps document access."
+            )
+        if auth_ctx.caller_permissions is None:
+            raise PermissionDeniedDomainError(
+                "Caller RBAC permissions are required for LabOps document access."
+            )
+
     if (
         auth_ctx.write
         and auth_ctx.resource_type.lower() in _PURCHASE_RESOURCE_TYPES
-        and auth_ctx.caller_permissions is not None
-        and "labops.suppliers.manage" not in auth_ctx.caller_permissions
+        and not auth_ctx.trusted_internal
+        and (
+            auth_ctx.caller_permissions is None
+            or "labops.suppliers.manage" not in auth_ctx.caller_permissions
+        )
     ):
         raise PermissionDeniedDomainError(
             "Uploading purchase invoices requires labops.suppliers.manage permission."
@@ -216,11 +248,18 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
         if (
             not auth_ctx.write
             and auth_ctx.file_record is not None
-            and auth_ctx.caller_permissions is not None
-            and not (_PURCHASE_VIEW_PERMISSIONS & auth_ctx.caller_permissions)
-            and PurchaseRecord.objects.for_tenant(auth_ctx.tenant_id)
-            .filter(invoice_file_id=auth_ctx.file_record.id)
-            .exists()
+            and not auth_ctx.trusted_internal
+            and (
+                auth_ctx.caller_permissions is None
+                or not (_PURCHASE_VIEW_PERMISSIONS & auth_ctx.caller_permissions)
+            )
+            and (
+                _extract_labops_s3_resource_type(auth_ctx.file_record)
+                in _PURCHASE_RESOURCE_TYPES
+                or PurchaseRecord.objects.for_tenant(auth_ctx.tenant_id)
+                .filter(invoice_file_id=auth_ctx.file_record.id)
+                .exists()
+            )
         ):
             raise PermissionDeniedDomainError(
                 "Viewing or downloading purchase invoices requires "
@@ -318,12 +357,15 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
     if record is None:
         return
 
+    matched_any = False
+
     linked_asset_ids = list(
         AssetDocument.objects.for_tenant(auth_ctx.tenant_id)
         .filter(file_record_id=record.id)
         .values_list("asset_id", flat=True)
     )
     if linked_asset_ids:
+        matched_any = True
         assets = list(
             Asset.objects.for_tenant(auth_ctx.tenant_id).filter(id__in=linked_asset_ids)
         )
@@ -333,7 +375,6 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
             raise PermissionDeniedDomainError(
                 "Access to this asset document lies outside your institutional scope."
             )
-        return
 
     linked_ticket_ids = list(
         MaintenanceAttachment.objects.for_tenant(auth_ctx.tenant_id)
@@ -341,6 +382,7 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
         .values_list("ticket_id", flat=True)
     )
     if linked_ticket_ids:
+        matched_any = True
         tickets = list(
             MaintenanceTicket.objects.for_tenant(auth_ctx.tenant_id).filter(
                 id__in=linked_ticket_ids
@@ -369,7 +411,6 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
                     "Access to this maintenance attachment lies outside your "
                     "institutional scope."
                 )
-        return
 
     calib_links = list(
         CalibrationRecord.objects.for_tenant(auth_ctx.tenant_id)
@@ -377,6 +418,7 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
         .values_list("asset_id", "recorded_by_membership_id")
     )
     if calib_links:
+        matched_any = True
         calib_assets = {
             a.id: a
             for a in Asset.objects.for_tenant(auth_ctx.tenant_id).filter(
@@ -404,7 +446,6 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
                     "Access to this calibration certificate lies outside your "
                     "institutional scope."
                 )
-        return
 
     purchase_links = list(
         PurchaseRecord.objects.for_tenant(auth_ctx.tenant_id).filter(
@@ -412,8 +453,10 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
         )
     )
     if purchase_links:
-        if auth_ctx.caller_permissions is not None and not (
-            _PURCHASE_VIEW_PERMISSIONS & auth_ctx.caller_permissions
+        matched_any = True
+        if not auth_ctx.trusted_internal and (
+            auth_ctx.caller_permissions is None
+            or not (_PURCHASE_VIEW_PERMISSIONS & auth_ctx.caller_permissions)
         ):
             raise PermissionDeniedDomainError(
                 "Viewing or downloading purchase invoices requires "
@@ -427,7 +470,26 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
                     "Access to this purchase invoice lies outside your "
                     "institutional scope."
                 )
+
+    if matched_any:
         return
+
+    if (
+        not auth_ctx.trusted_internal
+        and _extract_labops_s3_resource_type(record) in _PURCHASE_RESOURCE_TYPES
+    ):
+        if auth_ctx.caller_permissions is None or not (
+            _PURCHASE_VIEW_PERMISSIONS & auth_ctx.caller_permissions
+        ):
+            raise PermissionDeniedDomainError(
+                "Viewing or downloading purchase invoices requires "
+                "labops.inventory.view or labops.suppliers.manage permission."
+            )
+        if scope.scope_level == ScopeLevel.OWNED_ONLY:
+            raise PermissionDeniedDomainError(
+                "Access to purchase invoices requires department, campus, or "
+                "tenant scope."
+            )
 
     # Unlinked LabOps FileRecords (pending/detached) may only be fetched by their
     # uploader or TENANT administrators so another department cannot probe them.
@@ -450,11 +512,16 @@ def create_asset_document_upload_url(
     scope: ScopeResolver | None,
     uploaded_by_membership_id: uuid.UUID,
     actor_user_id: uuid.UUID | None,
+    caller_permissions: frozenset[str] | set[str] | None = None,
+    trusted_internal: bool = False,
     ip_address: str | None = None,
     user_agent: str = "",
 ) -> PresignedUploadResult:
     """Issue presigned upload URL after verifying asset access & lifecycle."""
     validated_tenant = require_matching_tenant(tenant_id)
+    _assert_scope_or_trusted(
+        scope, trusted_internal=trusted_internal, action_label="asset document uploads"
+    )
     asset = get_asset_for_scope(
         tenant_id=validated_tenant, asset_id=asset_id, scope=scope
     )
@@ -472,6 +539,8 @@ def create_asset_document_upload_url(
         uploaded_by_membership_id=uploaded_by_membership_id,
         resource_id=asset.id,
         caller_scope=scope,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
         actor_user_id=actor_user_id,
         ip_address=ip_address,
         user_agent=user_agent,
@@ -519,49 +588,14 @@ def attach_asset_document(
                 "Cannot attach documents to a permanently DISPOSED asset."
             )
 
-        file_record = (
-            FileRecord.objects.for_tenant(validated_tenant)
-            .filter(id=file_record_id)
-            .first()
+        file_record = validate_labops_file_for_linking(
+            tenant_id=validated_tenant,
+            file_record_id=file_record_id,
+            scope=scope,
+            actor_membership_id=actor_membership_id,
+            exclude_asset_id=asset.id,
+            lock_file_record=True,
         )
-        if file_record is None:
-            raise ResourceNotFoundDomainError("Referenced file record was not found.")
-        if file_record.module != DocumentModule.LABOPS:
-            raise ValidationDomainError(
-                "Only files uploaded to the 'labops' module can attach to assets."
-            )
-        if file_record.upload_status == FileUploadStatus.QUARANTINED:
-            raise LabOpsAPIError(
-                "Quarantined file cannot be attached to an asset.",
-                code="DOCUMENT_QUARANTINED",
-                status_code=403,
-            )
-        if file_record.upload_status != FileUploadStatus.AVAILABLE:
-            raise InvalidStateTransitionError(
-                f"File in status '{file_record.upload_status}' must be confirmed "
-                "before attaching."
-            )
-
-        # Prevent cross-department binding hijacking: block re-linking files bound
-        # to another asset or uploaded by someone else unless caller holds TENANT scope.
-        if (
-            AssetDocument.objects.for_tenant(validated_tenant)
-            .filter(file_record_id=file_record.id)
-            .exclude(asset_id=asset.id)
-            .exists()
-        ):
-            raise DuplicateResourceError(
-                "File record is already attached to another asset."
-            )
-        if (
-            scope is not None
-            and scope.scope_level != ScopeLevel.TENANT
-            and file_record.uploaded_by_membership_id is not None
-            and file_record.uploaded_by_membership_id != actor_membership_id
-        ):
-            raise PermissionDeniedDomainError(
-                "You cannot attach a file uploaded by another staff member."
-            )
 
         try:
             doc = cast(
@@ -607,9 +641,15 @@ def create_asset_document_download_url(
     scope: ScopeResolver | None,
     caller_permissions: frozenset[str] | set[str],
     expires_in: int = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
+    trusted_internal: bool = False,
 ) -> AssetDocumentDownloadResult:
     """Issue a scoped presigned download URL strictly after asset authorization."""
     validated_tenant = require_matching_tenant(tenant_id)
+    _assert_scope_or_trusted(
+        scope,
+        trusted_internal=trusted_internal,
+        action_label="asset document downloads",
+    )
     asset = get_asset_for_scope(
         tenant_id=validated_tenant, asset_id=asset_id, scope=scope
     )
@@ -628,6 +668,7 @@ def create_asset_document_download_url(
         expires_in=expires_in,
         skip_permission_check=True,
         required_module=DocumentModule.LABOPS,
+        trusted_internal=True,
     )
     return AssetDocumentDownloadResult(document=doc, download=dl)
 
@@ -697,6 +738,7 @@ def validate_labops_file_for_linking(
     file_record_id: uuid.UUID,
     scope: ScopeResolver | None,
     actor_membership_id: uuid.UUID | None,
+    exclude_asset_id: uuid.UUID | None = None,
     exclude_ticket_id: uuid.UUID | None = None,
     exclude_purchase_id: uuid.UUID | None = None,
     allowed_extensions: frozenset[str] | None = None,
@@ -732,11 +774,17 @@ def validate_labops_file_for_linking(
             "before attaching."
         )
 
-    if (
-        AssetDocument.objects.for_tenant(tenant_id)
-        .filter(file_record_id=file_record.id)
-        .exists()
-    ):
+    asset_qs = AssetDocument.objects.for_tenant(tenant_id).filter(
+        file_record_id=file_record.id
+    )
+    if exclude_asset_id is not None:
+        if asset_qs.filter(asset_id=exclude_asset_id).exists():
+            raise DuplicateResourceError("This file is already attached to the asset.")
+        if asset_qs.exclude(asset_id=exclude_asset_id).exists():
+            raise DuplicateResourceError(
+                "File record is already attached to another asset."
+            )
+    elif asset_qs.exists():
         raise DuplicateResourceError(
             "File record is already attached to an equipment asset."
         )
@@ -798,11 +846,18 @@ def create_maintenance_attachment_upload_url(
     scope: ScopeResolver | None,
     uploaded_by_membership_id: uuid.UUID,
     actor_user_id: uuid.UUID | None,
+    caller_permissions: frozenset[str] | set[str] | None = None,
+    trusted_internal: bool = False,
     ip_address: str | None = None,
     user_agent: str = "",
 ) -> PresignedUploadResult:
     """Issue presigned upload URL for a scoped maintenance ticket."""
     validated_tenant = require_matching_tenant(tenant_id)
+    _assert_scope_or_trusted(
+        scope,
+        trusted_internal=trusted_internal,
+        action_label="maintenance attachment uploads",
+    )
     ticket = (
         MaintenanceTicket.objects.for_tenant(validated_tenant)
         .filter(id=ticket_id)
@@ -838,6 +893,8 @@ def create_maintenance_attachment_upload_url(
         uploaded_by_membership_id=uploaded_by_membership_id,
         resource_id=ticket.id,
         caller_scope=scope,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
         actor_user_id=actor_user_id,
         ip_address=ip_address,
         user_agent=user_agent,
@@ -954,9 +1011,15 @@ def create_maintenance_attachment_download_url(
     scope: ScopeResolver | None,
     caller_permissions: frozenset[str] | set[str],
     expires_in: int = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
+    trusted_internal: bool = False,
 ) -> MaintenanceAttachmentDownloadResult:
     """Issue short-lived download URL strictly after maintenance ticket scope check."""
     validated_tenant = require_matching_tenant(tenant_id)
+    _assert_scope_or_trusted(
+        scope,
+        trusted_internal=trusted_internal,
+        action_label="maintenance attachment downloads",
+    )
     ticket = (
         MaintenanceTicket.objects.for_tenant(validated_tenant)
         .filter(id=ticket_id)
@@ -993,6 +1056,7 @@ def create_maintenance_attachment_download_url(
         expires_in=expires_in,
         skip_permission_check=True,
         required_module=DocumentModule.LABOPS,
+        trusted_internal=True,
     )
     return MaintenanceAttachmentDownloadResult(attachment=att, download=dl)
 
@@ -1080,11 +1144,18 @@ def create_calibration_certificate_upload_url(
     scope: ScopeResolver | None,
     uploaded_by_membership_id: uuid.UUID,
     actor_user_id: uuid.UUID | None,
+    caller_permissions: frozenset[str] | set[str] | None = None,
+    trusted_internal: bool = False,
     ip_address: str | None = None,
     user_agent: str = "",
 ) -> PresignedUploadResult:
     """Issue presigned upload URL for a scoped calibration certificate PDF/image."""
     validated_tenant = require_matching_tenant(tenant_id)
+    _assert_scope_or_trusted(
+        scope,
+        trusted_internal=trusted_internal,
+        action_label="calibration certificate uploads",
+    )
     asset = get_asset_for_scope(
         tenant_id=validated_tenant,
         asset_id=asset_id,
@@ -1105,6 +1176,8 @@ def create_calibration_certificate_upload_url(
         uploaded_by_membership_id=uploaded_by_membership_id,
         resource_id=asset.id,
         caller_scope=scope,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
         actor_user_id=actor_user_id,
         ip_address=ip_address,
         user_agent=user_agent,
@@ -1118,9 +1191,15 @@ def create_calibration_certificate_download_url(
     scope: ScopeResolver | None,
     caller_permissions: frozenset[str] | set[str],
     expires_in: int = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
+    trusted_internal: bool = False,
 ) -> CalibrationCertificateDownloadResult:
     """Issue short-lived download URL for a CalibrationRecord certificate_file_id."""
     validated_tenant = require_matching_tenant(tenant_id)
+    _assert_scope_or_trusted(
+        scope,
+        trusted_internal=trusted_internal,
+        action_label="calibration certificate downloads",
+    )
     rec = (
         CalibrationRecord.objects.for_tenant(validated_tenant)
         .filter(id=calibration_id)
@@ -1156,6 +1235,7 @@ def create_calibration_certificate_download_url(
         expires_in=expires_in,
         skip_permission_check=True,
         required_module=DocumentModule.LABOPS,
+        trusted_internal=True,
     )
     return CalibrationCertificateDownloadResult(record=rec, download=dl)
 
@@ -1170,11 +1250,25 @@ def create_purchase_invoice_upload_url(
     uploaded_by_membership_id: uuid.UUID,
     actor_user_id: uuid.UUID | None,
     purchase_id: uuid.UUID | None = None,
+    caller_permissions: frozenset[str] | set[str] | None = None,
+    trusted_internal: bool = False,
     ip_address: str | None = None,
     user_agent: str = "",
 ) -> PresignedUploadResult:
     """Issue presigned upload URL for a purchase bill PDF or receipt image."""
     validated_tenant = require_matching_tenant(tenant_id)
+    _assert_scope_or_trusted(
+        scope,
+        trusted_internal=trusted_internal,
+        action_label="purchase invoice uploads",
+    )
+    if not trusted_internal and (
+        caller_permissions is None
+        or "labops.suppliers.manage" not in caller_permissions
+    ):
+        raise PermissionDeniedDomainError(
+            "Uploading purchase invoices requires labops.suppliers.manage permission."
+        )
     if scope is not None and scope.scope_level == ScopeLevel.OWNED_ONLY:
         raise PermissionDeniedDomainError(
             "Uploading purchase invoices requires department, campus, or tenant scope."
@@ -1213,6 +1307,8 @@ def create_purchase_invoice_upload_url(
         uploaded_by_membership_id=uploaded_by_membership_id,
         resource_id=purchase_id,
         caller_scope=scope,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
         actor_user_id=actor_user_id,
         ip_address=ip_address,
         user_agent=user_agent,
@@ -1226,9 +1322,22 @@ def create_purchase_invoice_download_url(
     scope: ScopeResolver | None,
     caller_permissions: frozenset[str] | set[str],
     expires_in: int = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
+    trusted_internal: bool = False,
 ) -> PurchaseInvoiceDownloadResult:
     """Issue short-lived download URL for a PurchaseRecord invoice_file_id."""
     validated_tenant = require_matching_tenant(tenant_id)
+    _assert_scope_or_trusted(
+        scope,
+        trusted_internal=trusted_internal,
+        action_label="purchase invoice downloads",
+    )
+    if not trusted_internal and not (
+        _PURCHASE_VIEW_PERMISSIONS & frozenset(caller_permissions)
+    ):
+        raise PermissionDeniedDomainError(
+            "Viewing or downloading purchase invoices requires "
+            "labops.inventory.view or labops.suppliers.manage permission."
+        )
     purchase = (
         PurchaseRecord.objects.for_tenant(validated_tenant)
         .filter(id=purchase_id)
@@ -1253,5 +1362,6 @@ def create_purchase_invoice_download_url(
         expires_in=expires_in,
         skip_permission_check=True,
         required_module=DocumentModule.LABOPS,
+        trusted_internal=True,
     )
     return PurchaseInvoiceDownloadResult(purchase=purchase, download=dl)

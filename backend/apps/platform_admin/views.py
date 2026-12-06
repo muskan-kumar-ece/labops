@@ -725,6 +725,7 @@ class PlatformTenantDocumentDownloadUrlView(GenericAPIView[Any]):
                 expires_in=ttl,
                 skip_permission_check=True,
                 required_module=DocumentModule.BILLING,
+                trusted_internal=True,
             )
 
         with platform_admin_db_context():

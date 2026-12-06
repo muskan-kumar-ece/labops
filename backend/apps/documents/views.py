@@ -115,6 +115,7 @@ class DocumentUploadUrlView(GenericAPIView[Any]):
             actor_user_id=ctx.user.id,
             ip_address=extract_client_ip(request._request),
             user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:512],
+            trusted_internal=False,
         )
         payload = {
             "file_record_id": result.file_record.id,
@@ -202,6 +203,7 @@ class DocumentDownloadUrlView(GenericAPIView[Any]):
             caller_membership_id=(
                 ctx.membership.id if ctx.membership is not None else None
             ),
+            trusted_internal=False,
         )
         return Response(
             {

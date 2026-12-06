@@ -37,8 +37,14 @@ from apps.documents.services import (
     DocumentAuthorizationContext,
     PresignedDownloadResult,
     PresignedUploadResult,
+    create_download_url,
+    create_presigned_upload,
 )
-from apps.labops.enums import StockAdjustmentStatus, StockTransactionType
+from apps.labops.enums import (
+    AssetDocumentType,
+    StockAdjustmentStatus,
+    StockTransactionType,
+)
 from apps.labops.exceptions import (
     ConcurrentModificationError,
     DuplicateResourceError,
@@ -74,6 +80,7 @@ from apps.labops.serializers import (
     StockTransactionCreateSerializer,
 )
 from apps.labops.services.documents import (
+    attach_asset_document,
     authorize_labops_document_access,
     create_purchase_invoice_download_url,
     create_purchase_invoice_upload_url,
@@ -1119,6 +1126,7 @@ def test_suppliers_purchases_atomic_receipt_and_invoice_authorization() -> None:
                     scope=owned_scope,
                     uploaded_by_membership_id=mid,
                     actor_user_id=uid,
+                    caller_permissions=frozenset({"labops.suppliers.manage"}),
                 )
             with pytest.raises(UnsupportedFileTypeError, match="PDF documents"):
                 create_purchase_invoice_upload_url(
@@ -1129,6 +1137,7 @@ def test_suppliers_purchases_atomic_receipt_and_invoice_authorization() -> None:
                     scope=scope,
                     uploaded_by_membership_id=mid,
                     actor_user_id=uid,
+                    caller_permissions=frozenset({"labops.suppliers.manage"}),
                 )
             with patch(
                 "apps.labops.services.documents.create_presigned_upload",
@@ -1147,6 +1156,7 @@ def test_suppliers_purchases_atomic_receipt_and_invoice_authorization() -> None:
                     scope=scope,
                     uploaded_by_membership_id=mid,
                     actor_user_id=uid,
+                    caller_permissions=frozenset({"labops.suppliers.manage"}),
                 )
                 assert up.file_record.id == file_id
 
@@ -1253,6 +1263,7 @@ def test_suppliers_purchases_atomic_receipt_and_invoice_authorization() -> None:
                         caller_scope=scope,
                         write=False,
                         file_record=file_rec,
+                        caller_permissions=frozenset({"labops.inventory.view"}),
                     ),
                 )
 
@@ -1891,6 +1902,7 @@ def test_purchase_scope_parity_filters_and_invoice_locking() -> None:
                 caller_membership_id=dept1_mgr_id,
                 caller_scope=owned_scope,
                 write=True,
+                caller_permissions=frozenset({"labops.suppliers.manage"}),
             )
         )
 
@@ -4262,3 +4274,237 @@ def test_m45_migration_0004_guards_and_invalid_idempotency_keys() -> None:
             pytest.raises(ValidationDomainError, match="Idempotency-Key"),
         ):
             StockTransactionListCreateView().post(req)  # type: ignore[arg-type]
+
+
+def test_m45_mixed_resource_filerecord_and_fail_closed_auth_context_units() -> None:
+    """Verify M45-SEC-01 multi-resource checks and M45-SEC-02 fail-closed contexts."""
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid_d1 = generate_uuid7()
+    mid_d2 = generate_uuid7()
+    c1 = generate_uuid7()
+    d1, d2 = generate_uuid7(), generate_uuid7()
+    tenant_scope = _scope(ScopeLevel.TENANT, member_id=mid_d1)
+    d1_scope = _scope(
+        ScopeLevel.DEPARTMENT,
+        campus_ids=[str(c1)],
+        dept_ids=[str(d1)],
+        member_id=mid_d1,
+    )
+    d1_asset = Asset(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=c1,
+        department_id=d1,
+        laboratory_id=generate_uuid7(),
+        category_id=generate_uuid7(),
+        asset_code="AST-D1-1",
+        name="D1 Scope Asset",
+        qr_identifier="qr-m45-d1-mix",
+    )
+    d2_asset = Asset(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=c1,
+        department_id=d2,
+        laboratory_id=generate_uuid7(),
+        category_id=generate_uuid7(),
+        asset_code="AST-D2-1",
+        name="D2 Private Asset",
+        qr_identifier="qr-m45-d2-mix",
+    )
+    mixed_file = FileRecord(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        module=DocumentModule.LABOPS,
+        original_filename="mixed-bill.pdf",
+        s3_key=f"tenants/{tid}/labops/assets/{generate_uuid7()}_mixed-bill.pdf",
+        mime_type="application/pdf",
+        size_bytes=512,
+        upload_status=FileUploadStatus.AVAILABLE,
+        uploaded_by_membership_id=mid_d1,
+    )
+    d2_po = PurchaseRecord(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        supplier_id=generate_uuid7(),
+        asset_id=d2_asset.id,
+        purchase_date=date(2026, 12, 4),
+        quantity=Decimal("1.000"),
+        total_cost_paise=10000,
+        invoice_file_id=mixed_file.id,
+        recorded_by_membership_id=mid_d2,
+    )
+
+    # 1. Mixed-resource linking is blocked at attach_asset_document() time
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.documents.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.documents.Asset.objects") as m_ast,
+        patch("apps.labops.services.documents.FileRecord.objects") as m_fr,
+        patch("apps.labops.services.documents.AssetDocument.objects") as m_ad,
+        patch("apps.labops.services.documents.MaintenanceAttachment.objects") as m_ma,
+        patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
+        patch("apps.labops.services.documents.PurchaseRecord.objects") as m_po,
+    ):
+        m_ast.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            d1_asset
+        )
+        m_fr.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            mixed_file
+        )
+        ad_flt = m_ad.for_tenant.return_value.filter.return_value
+        ad_flt.filter.return_value.exists.return_value = False
+        ad_flt.exclude.return_value.exists.return_value = False
+        m_ma.for_tenant.return_value.filter.return_value.exists.return_value = False
+        m_cal.for_tenant.return_value.filter.return_value.exists.return_value = False
+        m_po.for_tenant.return_value.filter.return_value.exists.return_value = True
+        with pytest.raises(DuplicateResourceError, match="purchase record"):
+            attach_asset_document(
+                tenant_id=tid,
+                asset_id=d1_asset.id,
+                file_record_id=mixed_file.id,
+                document_type=AssetDocumentType.INVOICE,
+                title="Cross-linked bill",
+                scope=d1_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid_d1,
+            )
+
+    # 2. Even if DB rows link one FileRecord to in-scope AssetDocument AND
+    # out-of-scope PurchaseRecord, authorizer must not early return.
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.documents.AssetDocument.objects") as m_ad,
+        patch("apps.labops.services.documents.MaintenanceAttachment.objects") as m_ma,
+        patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
+        patch("apps.labops.services.documents.PurchaseRecord.objects") as m_po,
+        patch("apps.labops.services.documents.Asset.objects") as m_ast,
+    ):
+        m_ad.for_tenant.return_value.filter.return_value.values_list.return_value = [
+            d1_asset.id
+        ]
+        m_ma.for_tenant.return_value.filter.return_value.values_list.return_value = []
+        m_cal.for_tenant.return_value.filter.return_value.values_list.return_value = []
+        po_qs = MagicMock()
+        po_qs.__iter__.side_effect = lambda: iter([d2_po])
+        m_po.for_tenant.return_value.filter.return_value = po_qs
+        m_ast.for_tenant.return_value.filter.side_effect = [
+            [d1_asset],
+            SimpleNamespace(first=lambda: d2_asset),
+        ]
+        with pytest.raises(PermissionDeniedDomainError, match="purchase invoice"):
+            authorize_labops_document_access(
+                DocumentAuthorizationContext(
+                    tenant_id=tid,
+                    module=DocumentModule.LABOPS,
+                    caller_membership_id=mid_d1,
+                    caller_scope=d1_scope,
+                    write=False,
+                    file_record=mixed_file,
+                    caller_permissions=frozenset(
+                        {"labops.assets.view", "labops.inventory.view"}
+                    ),
+                )
+            )
+
+    # 3. Missing caller_scope / caller_permissions fail closed unless trusted_internal
+    with pytest.raises(PermissionDeniedDomainError, match="workspace scope"):
+        authorize_labops_document_access(
+            DocumentAuthorizationContext(
+                tenant_id=tid,
+                module=DocumentModule.LABOPS,
+                caller_membership_id=mid_d1,
+                caller_scope=None,
+                write=False,
+                file_record=mixed_file,
+                caller_permissions=frozenset({"labops.assets.view"}),
+            )
+        )
+    with pytest.raises(PermissionDeniedDomainError, match="RBAC permissions"):
+        authorize_labops_document_access(
+            DocumentAuthorizationContext(
+                tenant_id=tid,
+                module=DocumentModule.LABOPS,
+                caller_membership_id=mid_d1,
+                caller_scope=tenant_scope,
+                write=True,
+                resource_type="purchase_invoices",
+                caller_permissions=None,
+            )
+        )
+    # Explicit trusted_internal=True permits trusted internal authorization context
+    authorize_labops_document_access(
+        DocumentAuthorizationContext(
+            tenant_id=tid,
+            module=DocumentModule.LABOPS,
+            caller_membership_id=None,
+            caller_scope=None,
+            write=False,
+            file_record=mixed_file,
+            caller_permissions=None,
+            trusted_internal=True,
+        )
+    )
+
+    # 4. create_presigned_upload & create_download_url invoke LabOps authorizer even
+    # when caller_scope=None, failing closed instead of skipping authorizer checks
+    unlinked_inv = FileRecord(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        module=DocumentModule.LABOPS,
+        original_filename="staged-bill.pdf",
+        s3_key=f"tenants/{tid}/labops/purchase_invoices/{generate_uuid7()}_staged.pdf",
+        mime_type="application/pdf",
+        size_bytes=256,
+        upload_status=FileUploadStatus.AVAILABLE,
+        uploaded_by_membership_id=mid_d1,
+    )
+    with (
+        patch("apps.documents.services.active_tenant_id", return_value=tid),
+        patch("apps.labops.services.documents.PurchaseRecord.objects") as m_po,
+    ):
+        m_po.for_tenant.return_value.filter.return_value.exists.return_value = False
+        with pytest.raises(PermissionDeniedDomainError, match="workspace scope"):
+            create_presigned_upload(
+                tenant_id=tid,
+                module=DocumentModule.LABOPS,
+                resource_type="purchase_invoices",
+                original_filename="bill.pdf",
+                mime_type="application/pdf",
+                size_bytes=512,
+                uploaded_by_membership_id=mid_d1,
+                caller_scope=None,
+                caller_permissions=frozenset({"labops.suppliers.manage"}),
+            )
+        with pytest.raises(PermissionDeniedDomainError, match="RBAC permissions"):
+            create_presigned_upload(
+                tenant_id=tid,
+                module=DocumentModule.LABOPS,
+                resource_type="purchase_invoices",
+                original_filename="bill.pdf",
+                mime_type="application/pdf",
+                size_bytes=512,
+                uploaded_by_membership_id=mid_d1,
+                caller_scope=tenant_scope,
+                caller_permissions=None,
+            )
+
+        with patch("apps.documents.services.FileRecord.objects") as m_fr:
+            m_fr.filter.return_value.first.return_value = unlinked_inv
+            with pytest.raises(PermissionDeniedDomainError, match="workspace scope"):
+                create_download_url(
+                    tenant_id=tid,
+                    file_record_id=unlinked_inv.id,
+                    caller_permissions=frozenset({"labops.inventory.view"}),
+                    caller_scope=None,
+                )
+            # TENANT member lacking purchase permissions cannot download staged bill
+            with pytest.raises(PermissionDeniedDomainError, match="inventory\\.view"):
+                create_download_url(
+                    tenant_id=tid,
+                    file_record_id=unlinked_inv.id,
+                    caller_permissions=frozenset({"labops.assets.view"}),
+                    caller_scope=tenant_scope,
+                    caller_membership_id=mid_d2,
+                )
