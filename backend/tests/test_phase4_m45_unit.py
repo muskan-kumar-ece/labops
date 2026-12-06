@@ -4149,3 +4149,116 @@ def test_m45_f01_f05_f06_f09_f10_additional_unit_contracts() -> None:
             pytest.raises(ValidationDomainError, match="Idempotency-Key"),
         ):
             view_obj.post(post_req, **kwargs)  # type: ignore[arg-type]
+
+
+def test_m45_migration_0004_guards_and_invalid_idempotency_keys() -> None:
+    """Verify labops/0004 forward/reverse guards and invalid Idempotency-Key cases."""
+    import importlib
+
+    mig_0004 = importlib.import_module(
+        "apps.labops.migrations.0004_labops_m45_partial_receipts_and_maker_checker"
+    )
+    assert mig_0004.Migration.operations
+    assert all(
+        getattr(op, "reversible", False) is True for op in mig_0004.Migration.operations
+    )
+
+    fake_schema = SimpleNamespace(
+        connection=SimpleNamespace(vendor="sqlite", alias="default")
+    )
+
+    clean_adj_qs = MagicMock()
+    clean_adj_qs.filter.return_value = clean_adj_qs
+    clean_adj_qs.order_by.return_value = clean_adj_qs
+    clean_adj_qs.values_list.return_value = []
+    clean_adj_mgr = MagicMock()
+    clean_adj_mgr.using.return_value = clean_adj_qs
+
+    dirty_adj_qs = MagicMock()
+    dirty_adj_qs.filter.return_value = dirty_adj_qs
+    dirty_adj_qs.order_by.return_value = dirty_adj_qs
+    dirty_adj_qs.values_list.return_value = [generate_uuid7()]
+    dirty_adj_qs.count.return_value = 1
+    dirty_adj_mgr = MagicMock()
+    dirty_adj_mgr.using.return_value = dirty_adj_qs
+
+    fake_apps_clean_adj = SimpleNamespace(
+        get_model=lambda app, name: SimpleNamespace(objects=clean_adj_mgr)
+    )
+    mig_0004._verify_safe_forward_0004(fake_apps_clean_adj, fake_schema)
+
+    fake_apps_dirty_adj = SimpleNamespace(
+        get_model=lambda app, name: SimpleNamespace(objects=dirty_adj_mgr)
+    )
+    with pytest.raises(RuntimeError, match="legacy self-approved"):
+        mig_0004._verify_safe_forward_0004(fake_apps_dirty_adj, fake_schema)
+
+    clean_tx_qs = MagicMock()
+    clean_tx_qs.filter.return_value = clean_tx_qs
+    clean_tx_qs.values.return_value = clean_tx_qs
+    clean_tx_qs.annotate.return_value = clean_tx_qs
+    clean_tx_qs.order_by.return_value = []
+    clean_tx_mgr = MagicMock()
+    clean_tx_mgr.using.return_value = clean_tx_qs
+
+    multi_tx_qs = MagicMock()
+    multi_tx_qs.filter.return_value = multi_tx_qs
+    multi_tx_qs.values.return_value = multi_tx_qs
+    multi_tx_qs.annotate.return_value = multi_tx_qs
+    multi_tx_qs.order_by.return_value = [
+        {"tenant_id": generate_uuid7(), "purchase_record_id": generate_uuid7()}
+    ]
+    multi_tx_mgr = MagicMock()
+    multi_tx_mgr.using.return_value = multi_tx_qs
+
+    fake_apps_clean_tx = SimpleNamespace(
+        get_model=lambda app, name: SimpleNamespace(objects=clean_tx_mgr)
+    )
+    mig_0004._verify_safe_downgrade_from_0004(fake_apps_clean_tx, fake_schema)
+
+    fake_apps_multi_tx = SimpleNamespace(
+        get_model=lambda app, name: SimpleNamespace(objects=multi_tx_mgr)
+    )
+    with pytest.raises(RuntimeError, match="BACKUP_DISASTER_RECOVERY.md"):
+        mig_0004._verify_safe_downgrade_from_0004(fake_apps_multi_tx, fake_schema)
+
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    verified_ctx = VerifiedRequestTenantContext(
+        tenant_id=tid,
+        user=SimpleNamespace(id=uid),  # type: ignore[arg-type]
+        membership=SimpleNamespace(id=mid, scope_level=ScopeLevel.TENANT),  # type: ignore[arg-type]
+    )
+    factory = APIRequestFactory()
+    uid1 = str(generate_uuid7())
+    uid2 = str(generate_uuid7())
+    for bad_key in ("   ", "bad key", "bad\nkey", "k" * 161):
+        req = SimpleNamespace(
+            _request=factory.post(
+                "/",
+                {
+                    "consumable_id": uid1,
+                    "location_id": uid2,
+                    "transaction_type": "RECEIPT",
+                    "delta_quantity": "1.000",
+                },
+                format="json",
+            ),
+            headers={"Idempotency-Key": bad_key, "User-Agent": "pytest"},
+            data={
+                "consumable_id": uid1,
+                "location_id": uid2,
+                "transaction_type": "RECEIPT",
+                "delta_quantity": "1.000",
+            },
+            user=SimpleNamespace(id=uid),
+        )
+        with (
+            patch(
+                "apps.permissions.org_views.get_verified_request_context",
+                return_value=verified_ctx,
+            ),
+            pytest.raises(ValidationDomainError, match="Idempotency-Key"),
+        ):
+            StockTransactionListCreateView().post(req)  # type: ignore[arg-type]

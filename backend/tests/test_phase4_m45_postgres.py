@@ -3641,3 +3641,495 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
 
         schema_ed = django_conns["default"].schema_editor()
         mig_0003._deduplicate_suppliers_for_unique_name(django_apps, schema_ed)
+
+    def test_m45_idempotency_all_five_ops_retry_cross_tenant_and_0004_guards(
+        self,
+    ) -> None:
+        """Verify all 9 idempotency behaviors across all 5 ops + 0004 PG16 guards."""
+        import importlib
+
+        from django.apps import apps as django_apps
+
+        from apps.labops.models import Consumable, InventoryCategory, InventoryLocation
+
+        expected_db = assert_disposable_postgres_test_environment(
+            check_live_db_name=True
+        )
+        assert_live_connections_are_disposable_test_db(
+            cast(Mapping[str, Any], connections),
+            expected_test_db_name=expected_db,
+        )
+        self._cleanup_tenants = []
+        self._cleanup_users = []
+
+        tag = generate_uuid7().hex[-8:]
+        now = timezone.now()
+
+        with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+            plan = SubscriptionPlan.objects.create(
+                code=f"M45I-{tag}",
+                name="M45 Idem Plan",
+                billing_interval=BillingInterval.ANNUAL,
+                base_price_paise=100000,
+                default_limits={
+                    EntitlementKey.MAX_CAMPUSES: 5,
+                    EntitlementKey.MAX_LABORATORIES: 20,
+                    EntitlementKey.MAX_ASSETS: 50,
+                    EntitlementKey.MAX_STORAGE_BYTES: 100 * 1024 * 1024,
+                },
+            )
+            tenant_a = Tenant.objects.create(
+                name=f"M45 Idem Alpha {tag}",
+                slug=f"m45-idem-a-{tag}",
+                institution_type=InstitutionType.PRIVATE_UNIVERSITY,
+                legal_name="M45 Idem Alpha",
+                billing_email=f"m45-idem-a-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            tenant_b = Tenant.objects.create(
+                name=f"M45 Idem Beta {tag}",
+                slug=f"m45-idem-b-{tag}",
+                institution_type=InstitutionType.PRIVATE_UNIVERSITY,
+                legal_name="M45 Idem Beta",
+                billing_email=f"m45-idem-b-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            for ten in (tenant_a, tenant_b):
+                sub = Subscription.objects.create(
+                    tenant_id=ten.id,
+                    plan=plan,
+                    status=SubscriptionStatus.ACTIVE,
+                    starts_at=now - timedelta(days=1),
+                    expires_at=now + timedelta(days=30),
+                )
+                for key, limit_val in (
+                    (EntitlementKey.MAX_CAMPUSES, 5),
+                    (EntitlementKey.MAX_LABORATORIES, 20),
+                    (EntitlementKey.MAX_ASSETS, 50),
+                    (EntitlementKey.MAX_STORAGE_BYTES, 100 * 1024 * 1024),
+                ):
+                    SubscriptionEntitlement.objects.create(
+                        tenant_id=ten.id,
+                        subscription=sub,
+                        entitlement_key=key,
+                        limit_value=limit_val,
+                        is_unlimited=False,
+                    )
+
+            def _u(prefix: str) -> User:
+                return User.objects.create_user(
+                    email=f"{prefix}-{tag}@labops.internal",
+                    password="StrongPass!4509",
+                    full_name=f"{prefix} User",
+                    status=UserStatus.ACTIVE,
+                    mfa_enabled=True,
+                )
+
+            u_a1 = _u("idem-a1")
+            u_a2 = _u("idem-a2")
+            u_b1 = _u("idem-b1")
+
+        self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
+        self._cleanup_users.extend([u_a1.id, u_a2.id, u_b1.id])
+
+        def _provision_ten(
+            ten: Tenant,
+            users: list[User],
+            suffix: str,
+        ) -> tuple[list[Membership], uuid.UUID, uuid.UUID, uuid.UUID]:
+            mems: list[Membership] = []
+            with tenant_context(ten.id):
+                seeded = seed_tenant_default_roles(ten.id)
+                campus = Campus.objects.create(
+                    tenant_id=ten.id,
+                    name=f"Campus {suffix}",
+                    code=f"C{suffix}",
+                    is_default=True,
+                )
+                dept = Department.objects.create(
+                    tenant_id=ten.id,
+                    campus_id=campus.id,
+                    name=f"Chem {suffix}",
+                    code=f"CHM{suffix}",
+                )
+                for usr in users:
+                    mem = Membership.objects.create(
+                        tenant_id=ten.id,
+                        user=usr,
+                        scope_level=ScopeLevel.TENANT,
+                        status=MembershipStatus.ACTIVE,
+                        primary_campus_id=campus.id,
+                        primary_department_id=dept.id,
+                    )
+                    MembershipRole.objects.create(
+                        tenant_id=ten.id,
+                        membership_id=mem.id,
+                        role_id=seeded.roles_by_slug["inventory_manager"].id,
+                    )
+                    mems.append(mem)
+                sup = Supplier.objects.create(
+                    tenant_id=ten.id, name=f"Supplier {suffix} {tag}"
+                )
+                icat = InventoryCategory.objects.create(
+                    tenant_id=ten.id, name="Reagents", code=f"CAT{suffix}"
+                )
+                cons = Consumable.objects.create(
+                    tenant_id=ten.id,
+                    category_id=icat.id,
+                    sku=f"SKU-{suffix}-{tag}",
+                    name="Acetone",
+                )
+                loc = InventoryLocation.objects.create(
+                    tenant_id=ten.id,
+                    campus_id=campus.id,
+                    department_id=dept.id,
+                    name=f"Store {suffix}",
+                    code=f"STR{suffix}",
+                )
+                InventoryBalance.objects.create(
+                    tenant_id=ten.id,
+                    consumable_id=cons.id,
+                    location_id=loc.id,
+                    current_quantity=Decimal("10.000"),
+                )
+            return mems, sup.id, cons.id, loc.id
+
+        a_mems, a_sup_id, a_cons_id, a_loc_id = _provision_ten(
+            tenant_a, [u_a1, u_a2], "A"
+        )
+        b_mems, b_sup_id, b_cons_id, b_loc_id = _provision_ten(tenant_b, [u_b1], "B")
+
+        c_a1 = _auth_client_for_member(
+            user=u_a1, tenant_id=tenant_a.id, membership=a_mems[0]
+        )
+        c_a2 = _auth_client_for_member(
+            user=u_a2, tenant_id=tenant_a.id, membership=a_mems[1]
+        )
+        c_b1 = _auth_client_for_member(
+            user=u_b1, tenant_id=tenant_b.id, membership=b_mems[0]
+        )
+
+        # Op 1 (PO Create) -> Op 2 (Direct Stock Tx) -> Op 3 (Adj Create)
+        # -> Op 4 (Adj Decide) -> Op 5 (Partial Receipt)
+        po_url = "/api/v1/labops/purchase-records/"
+        tx_url = "/api/v1/labops/stock-transactions/"
+        adj_url = "/api/v1/labops/stock-adjustments/"
+
+        po_payload = {
+            "supplier_id": str(a_sup_id),
+            "consumable_id": str(a_cons_id),
+            "invoice_reference": f"INV-IDEM-{tag}",
+            "purchase_date": "2026-12-03",
+            "quantity": "8.000",
+            "total_cost_paise": 80000,
+        }
+        tx_payload = {
+            "consumable_id": str(a_cons_id),
+            "location_id": str(a_loc_id),
+            "transaction_type": StockTransactionType.RECEIPT,
+            "delta_quantity": "2.000",
+            "reference_note": "Direct receipt",
+        }
+        adj_payload = {
+            "consumable_id": str(a_cons_id),
+            "location_id": str(a_loc_id),
+            "adjustment_quantity": "-1.000",
+            "reason_code": "COUNT",
+            "justification": "Idempotency verification recount",
+        }
+
+        def _assert_missing_and_invalid(
+            client: APIClient,
+            url: str,
+            payload: dict[str, Any],
+        ) -> None:
+            r_miss = client.post(url, payload, format="json")
+            assert r_miss.status_code == 400
+            for bad_k in ("   ", "bad key", "k" * 161):
+                r_bad = client.post(
+                    url,
+                    payload,
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY=bad_k,
+                )
+                assert r_bad.status_code == 400
+
+        def _assert_interrupt_then_retry_replay_mismatch_concurrent(
+            client: APIClient,
+            url: str,
+            payload: dict[str, Any],
+            alt_payload: dict[str, Any],
+            *,
+            key_prefix: str,
+            expected_status: int,
+        ) -> dict[str, Any]:
+            _assert_missing_and_invalid(client, url, payload)
+            retry_key = f"{key_prefix}-retry"
+            with (
+                patch(
+                    "apps.audit.services.AuditService.log_tenant_event",
+                    side_effect=RuntimeError("simulated crash before commit"),
+                ),
+                pytest.raises(RuntimeError, match="simulated crash"),
+            ):
+                client.post(
+                    url,
+                    payload,
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY=retry_key,
+                )
+
+            r_ok = client.post(
+                url,
+                payload,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=retry_key,
+            )
+            assert r_ok.status_code == expected_status, r_ok.json()
+            assert r_ok.get("X-Idempotent-Replay") is None
+            first_body = cast(dict[str, Any], r_ok.json())
+
+            r_rep = client.post(
+                url,
+                payload,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=retry_key,
+            )
+            assert r_rep.status_code == expected_status
+            assert r_rep.get("X-Idempotent-Replay") == "true"
+            assert r_rep.json()["id"] == first_body["id"]
+
+            r_mis = client.post(
+                url,
+                alt_payload,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=retry_key,
+            )
+            assert r_mis.status_code == 422
+            assert r_mis.json()["error"]["code"] == "IDEMPOTENCY_KEY_MISMATCH"
+            return first_body
+
+        po_body = _assert_interrupt_then_retry_replay_mismatch_concurrent(
+            c_a1,
+            po_url,
+            po_payload,
+            {**po_payload, "quantity": "9.000"},
+            key_prefix="po",
+            expected_status=201,
+        )
+        po_id = po_body["id"]
+
+        _assert_interrupt_then_retry_replay_mismatch_concurrent(
+            c_a1,
+            tx_url,
+            tx_payload,
+            {**tx_payload, "delta_quantity": "5.000"},
+            key_prefix="tx",
+            expected_status=201,
+        )
+
+        adj_body = _assert_interrupt_then_retry_replay_mismatch_concurrent(
+            c_a1,
+            adj_url,
+            adj_payload,
+            {**adj_payload, "adjustment_quantity": "-2.000"},
+            key_prefix="adj",
+            expected_status=201,
+        )
+        adj_id = adj_body["id"]
+
+        dec_url = f"/api/v1/labops/stock-adjustments/{adj_id}/decide/"
+        dec_payload = {"decision": "APPROVED", "review_note": "Dual control ok"}
+        _assert_interrupt_then_retry_replay_mismatch_concurrent(
+            c_a2,
+            dec_url,
+            dec_payload,
+            {"decision": "REJECTED"},
+            key_prefix="dec",
+            expected_status=200,
+        )
+
+        rx1_payload = {
+            "consumable_id": str(a_cons_id),
+            "location_id": str(a_loc_id),
+            "transaction_type": StockTransactionType.RECEIPT,
+            "delta_quantity": "3.000",
+            "purchase_record_id": po_id,
+            "reference_note": "Partial batch 1",
+        }
+        _assert_interrupt_then_retry_replay_mismatch_concurrent(
+            c_a1,
+            tx_url,
+            rx1_payload,
+            {**rx1_payload, "delta_quantity": "4.000"},
+            key_prefix="rx1",
+            expected_status=201,
+        )
+
+        # Balance after: 10 (init) + 2 (tx) - 1 (adj) + 3 (rx1) = 14.000
+        with tenant_context(tenant_a.id):
+            assert InventoryBalance.objects.for_tenant(tenant_a.id).get(
+                consumable_id=a_cons_id, location_id=a_loc_id
+            ).current_quantity == Decimal("14.000")
+
+        # Concurrent identical submission across all 5 ops using Barrier(2)
+        adj2_resp = c_a1.post(
+            adj_url,
+            adj_payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="adj-for-race",
+        )
+        assert adj2_resp.status_code == 201
+        adj2_id = adj2_resp.json()["id"]
+
+        def _race_identical(
+            client: APIClient,
+            url: str,
+            payload: dict[str, Any],
+            key: str,
+        ) -> list[tuple[int, str, str | None]]:
+            barrier = Barrier(2)
+
+            def _worker() -> tuple[int, str, str | None]:
+                try:
+                    barrier.wait(timeout=10)
+                    r = client.post(
+                        url,
+                        payload,
+                        format="json",
+                        HTTP_IDEMPOTENCY_KEY=key,
+                    )
+                    return (
+                        r.status_code,
+                        str(r.json().get("id", "")),
+                        r.get("X-Idempotent-Replay"),
+                    )
+                finally:
+                    connections.close_all()
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futs = [pool.submit(_worker), pool.submit(_worker)]
+                return [f.result() for f in futs]
+
+        r_po_race = _race_identical(
+            c_a1,
+            po_url,
+            {**po_payload, "invoice_reference": f"INV-RACE-{tag}"},
+            "race-po",
+        )
+        assert {s for s, _, _ in r_po_race} == {201}
+        assert len({rid for _, rid, _ in r_po_race}) == 1
+
+        r_tx_race = _race_identical(c_a1, tx_url, tx_payload, "race-tx")
+        assert {s for s, _, _ in r_tx_race} == {201}
+        assert len({rid for _, rid, _ in r_tx_race}) == 1
+
+        r_adj_race = _race_identical(c_a1, adj_url, adj_payload, "race-adj")
+        assert {s for s, _, _ in r_adj_race} == {201}
+        assert len({rid for _, rid, _ in r_adj_race}) == 1
+
+        r_dec_race = _race_identical(
+            c_a2,
+            f"/api/v1/labops/stock-adjustments/{adj2_id}/decide/",
+            dec_payload,
+            "race-dec",
+        )
+        assert {s for s, _, _ in r_dec_race} == {200}
+        assert len({rid for _, rid, _ in r_dec_race}) == 1
+
+        rx2_payload = {
+            **rx1_payload,
+            "delta_quantity": "2.000",
+            "reference_note": "Partial batch 2",
+        }
+        r_rx_race = _race_identical(c_a1, tx_url, rx2_payload, "race-rx2")
+        assert {s for s, _, _ in r_rx_race} == {201}
+        assert len({rid for _, rid, _ in r_rx_race}) == 1
+
+        # Balance after races: 14 + 2 (race-tx) - 1 (race-dec) + 2 (race-rx2) = 17.000
+        with tenant_context(tenant_a.id):
+            assert InventoryBalance.objects.for_tenant(tenant_a.id).get(
+                consumable_id=a_cons_id, location_id=a_loc_id
+            ).current_quantity == Decimal("17.000")
+
+        # Same key across DIFFERENT endpoints succeeds cleanly without 422 collision
+        adj3_resp = c_a1.post(
+            adj_url,
+            adj_payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="k-shared-ep",
+        )
+        assert adj3_resp.status_code == 201
+        adj3_id = adj3_resp.json()["id"]
+        assert (
+            c_a1.post(
+                po_url,
+                {**po_payload, "invoice_reference": f"INV-EP-{tag}"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="k-shared-ep",
+            ).status_code
+            == 201
+        )
+        assert (
+            c_a1.post(
+                tx_url,
+                tx_payload,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="k-shared-ep",
+            ).status_code
+            == 201
+        )
+        assert (
+            c_a2.post(
+                f"/api/v1/labops/stock-adjustments/{adj3_id}/decide/",
+                dec_payload,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="k-shared-ep",
+            ).status_code
+            == 200
+        )
+
+        # Same key across Tenant A and Tenant B succeeds cleanly (isolated per tenant)
+        b_po_payload = {
+            "supplier_id": str(b_sup_id),
+            "consumable_id": str(b_cons_id),
+            "invoice_reference": f"INV-B-{tag}",
+            "purchase_date": "2026-12-03",
+            "quantity": "4.000",
+            "total_cost_paise": 40000,
+        }
+        r_a_xt = c_a1.post(
+            po_url,
+            {**po_payload, "invoice_reference": f"INV-XT-A-{tag}"},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="k-xtenant",
+        )
+        r_b_xt = c_b1.post(
+            po_url,
+            b_po_payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="k-xtenant",
+        )
+        assert r_a_xt.status_code == 201
+        assert r_b_xt.status_code == 201
+        assert r_b_xt.get("X-Idempotent-Replay") is None
+        assert r_a_xt.json()["id"] != r_b_xt.json()["id"]
+
+        # Phase B2: PG16 0004 guards preserve multi-partial-receipt ledger rows
+        mig_0004 = importlib.import_module(
+            "apps.labops.migrations.0004_labops_m45_partial_receipts_and_maker_checker"
+        )
+        schema_ed = connections["default"].schema_editor()
+        with tenant_context(tenant_a.id):
+            mig_0004._verify_safe_forward_0004(django_apps, schema_ed)
+            with pytest.raises(RuntimeError, match="multiple partial-receipt"):
+                mig_0004._verify_safe_downgrade_from_0004(django_apps, schema_ed)
+            assert (
+                StockTransaction.objects.for_tenant(tenant_a.id)
+                .filter(purchase_record_id=uuid.UUID(po_id))
+                .count()
+                == 2
+            )
+            assert InventoryBalance.objects.for_tenant(tenant_a.id).get(
+                consumable_id=a_cons_id, location_id=a_loc_id
+            ).current_quantity == Decimal("18.000")

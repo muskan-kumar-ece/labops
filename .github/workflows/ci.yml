@@ -582,6 +582,177 @@ jobs:
           python manage.py migrate --noinput
           DATABASE_NAME=test_labops_ci python manage.py migrate --noinput
 
+          # 6. Verify labops/0004 PG16 forward, clean reverse, and fail-closed multi-receipt rollback guards as labops_migrator
+          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS labops_mig0004_test; CREATE DATABASE labops_mig0004_test;"
+          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d labops_mig0004_test -v ON_ERROR_STOP=1 -f ../infra/postgres/init/01-init-roles-and-extensions.sql
+          DATABASE_NAME=labops_mig0004_test python manage.py migrate --noinput
+          DATABASE_NAME=labops_mig0004_test python manage.py migrate labops 0003 --noinput
+          DATABASE_NAME=labops_mig0004_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          from datetime import date
+          from decimal import Decimal
+          import django
+          from django.utils import timezone
+
+          django.setup()
+          from apps.accounts.models import User
+          from apps.core.tenancy import tenant_context
+          from apps.labops.enums import StockAdjustmentStatus, StockTransactionType
+          from apps.labops.models import (
+              Consumable,
+              InventoryBalance,
+              InventoryCategory,
+              InventoryLocation,
+              PurchaseRecord,
+              StockAdjustment,
+              StockTransaction,
+              Supplier,
+          )
+          from apps.organizations.models import (
+              Campus,
+              Department,
+              InstitutionType,
+              Membership,
+              Tenant,
+              TenantStatus,
+          )
+          from config.db_routers import platform_admin_db_context
+
+          with platform_admin_db_context():
+              t = Tenant.objects.create(
+                  name="Mig0004 Guard Tenant",
+                  slug="mig0004-guard-tenant",
+                  institution_type=InstitutionType.PRIVATE_UNIVERSITY,
+                  legal_name="Mig0004 Trust",
+                  billing_email="mig0004@labops.internal",
+                  status=TenantStatus.PILOT,
+              )
+          u1 = User.objects.create_user(
+              email="mig0004-maker@labops.internal",
+              password="CIRollbackPass!2026",
+              full_name="Mig0004 Maker",
+          )
+          u2 = User.objects.create_user(
+              email="mig0004-checker@labops.internal",
+              password="CIRollbackPass!2026",
+              full_name="Mig0004 Checker",
+          )
+          with tenant_context(t.id):
+              c = Campus.objects.create(tenant_id=t.id, name="Main", code="M1", is_default=True)
+              d = Department.objects.create(tenant_id=t.id, campus_id=c.id, name="Chem", code="CHM")
+              m1 = Membership.objects.create(tenant_id=t.id, user=u1, primary_campus_id=c.id)
+              m2 = Membership.objects.create(tenant_id=t.id, user=u2, primary_campus_id=c.id)
+              sup = Supplier.objects.create(tenant_id=t.id, name="Mig0004 Supplier")
+              icat = InventoryCategory.objects.create(tenant_id=t.id, name="Solvents", code="SOL")
+              cons = Consumable.objects.create(tenant_id=t.id, category_id=icat.id, sku="MIG0004-SKU", name="Methanol")
+              loc = InventoryLocation.objects.create(tenant_id=t.id, campus_id=c.id, department_id=d.id, name="Vault", code="V1")
+              InventoryBalance.objects.create(tenant_id=t.id, consumable_id=cons.id, location_id=loc.id, current_quantity=Decimal("10.000"))
+              po = PurchaseRecord.objects.create(
+                  tenant_id=t.id,
+                  supplier_id=sup.id,
+                  consumable_id=cons.id,
+                  invoice_reference="MIG0004-PO",
+                  purchase_date=date(2026, 12, 1),
+                  quantity=Decimal("10.000"),
+                  total_cost_paise=10000,
+                  recorded_by_membership_id=m1.id,
+              )
+              StockTransaction.objects.create(
+                  tenant_id=t.id,
+                  consumable_id=cons.id,
+                  location_id=loc.id,
+                  transaction_type=StockTransactionType.RECEIPT,
+                  delta_quantity=Decimal("4.000"),
+                  balance_after=Decimal("10.000"),
+                  purchase_record_id=po.id,
+                  performed_by_membership_id=m1.id,
+              )
+              StockAdjustment.objects.create(
+                  tenant_id=t.id,
+                  consumable_id=cons.id,
+                  location_id=loc.id,
+                  adjustment_quantity=Decimal("1.000"),
+                  reason_code="COUNT",
+                  justification="Legacy self approval before 0004",
+                  status=StockAdjustmentStatus.APPROVED,
+                  requested_by_membership_id=m1.id,
+                  approved_by_membership_id=m1.id,
+                  decided_at=timezone.now(),
+              )
+          PY
+          if DATABASE_NAME=labops_mig0004_test python manage.py migrate labops 0004 --noinput; then
+            echo "REGRESSION: labops/0004 unexpectedly applied with legacy self-approved adjustment"
+            exit 1
+          fi
+          DATABASE_NAME=labops_mig0004_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import django
+
+          django.setup()
+          from apps.core.tenancy import tenant_context
+          from apps.labops.models import StockAdjustment
+          from apps.organizations.models import Membership, Tenant
+          from config.db_routers import platform_admin_db_context
+
+          with platform_admin_db_context():
+              t = Tenant.objects.get(slug="mig0004-guard-tenant")
+          with tenant_context(t.id):
+              m_checker = Membership.objects.get(tenant_id=t.id, user__email="mig0004-checker@labops.internal")
+              StockAdjustment.objects.filter(tenant_id=t.id).update(approved_by_membership_id=m_checker.id)
+          PY
+          DATABASE_NAME=labops_mig0004_test python manage.py migrate labops 0004 --noinput
+          DATABASE_NAME=labops_mig0004_test python manage.py migrate labops 0003 --noinput
+          DATABASE_NAME=labops_mig0004_test python manage.py migrate labops 0004 --noinput
+          DATABASE_NAME=labops_mig0004_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          from decimal import Decimal
+          import django
+
+          django.setup()
+          from apps.core.tenancy import tenant_context
+          from apps.labops.enums import StockTransactionType
+          from apps.labops.models import Consumable, InventoryLocation, PurchaseRecord, StockTransaction
+          from apps.organizations.models import Membership, Tenant
+          from config.db_routers import platform_admin_db_context
+
+          with platform_admin_db_context():
+              t = Tenant.objects.get(slug="mig0004-guard-tenant")
+          with tenant_context(t.id):
+              m_maker = Membership.objects.get(tenant_id=t.id, user__email="mig0004-maker@labops.internal")
+              cons = Consumable.objects.get(tenant_id=t.id, sku="MIG0004-SKU")
+              loc = InventoryLocation.objects.get(tenant_id=t.id, code="V1")
+              po = PurchaseRecord.objects.get(tenant_id=t.id, invoice_reference="MIG0004-PO")
+              StockTransaction.objects.create(
+                  tenant_id=t.id,
+                  consumable_id=cons.id,
+                  location_id=loc.id,
+                  transaction_type=StockTransactionType.RECEIPT,
+                  delta_quantity=Decimal("6.000"),
+                  balance_after=Decimal("16.000"),
+                  purchase_record_id=po.id,
+                  performed_by_membership_id=m_maker.id,
+              )
+              assert StockTransaction.objects.filter(tenant_id=t.id, purchase_record_id=po.id).count() == 2
+          PY
+          if DATABASE_NAME=labops_mig0004_test python manage.py migrate labops 0003 --noinput; then
+            echo "REGRESSION: labops/0004 unexpectedly downgraded with multi-partial-receipt PO"
+            exit 1
+          fi
+          DATABASE_NAME=labops_mig0004_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import django
+
+          django.setup()
+          from apps.core.tenancy import tenant_context
+          from apps.labops.models import PurchaseRecord, StockTransaction
+          from apps.organizations.models import Tenant
+          from config.db_routers import platform_admin_db_context
+
+          with platform_admin_db_context():
+              t = Tenant.objects.get(slug="mig0004-guard-tenant")
+          with tenant_context(t.id):
+              po = PurchaseRecord.objects.get(tenant_id=t.id, invoice_reference="MIG0004-PO")
+              assert StockTransaction.objects.filter(tenant_id=t.id, purchase_record_id=po.id).count() == 2
+          PY
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_mig0004_test -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'labops' AND name = '0004_labops_m45_partial_receipts_and_maker_checker') THEN RAISE EXCEPTION 'REGRESSION: labops/0004 dropped on fail-closed rollback'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.stock_adjustments'::regclass AND conname = 'chk_stock_adj_distinct_approver') THEN RAISE EXCEPTION 'REGRESSION: chk_stock_adj_distinct_approver missing after aborted rollback'; END IF; IF EXISTS (SELECT 1 FROM pg_policies WHERE policyname LIKE '_tmp_migrator_%') THEN RAISE EXCEPTION 'REGRESSION: temporary migrator policy leaked'; END IF; END \$\$;"
+          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS labops_mig0004_test;"
+
       - name: Stage 7b — Verify OpenAPI schema & live PG/Redis connectivity as labops_app
         working-directory: backend
         env:
