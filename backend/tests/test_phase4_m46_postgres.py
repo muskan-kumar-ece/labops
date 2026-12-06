@@ -1663,7 +1663,12 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 assert job_dup.valid_rows == 1
 
             # Confirm execution succeeds cleanly for distinct confirmer User B
-            res_dup_e1 = execute_import_job_task(*queued_calls[-1][1])
+            exec_args = [
+                args
+                for task_name, args in queued_calls
+                if task_name == "labops.execute_import_job"
+            ][-1]
+            res_dup_e1 = execute_import_job_task(*exec_args)
             assert res_dup_e1["status"] == ImportJobStatus.COMPLETED
             with tenant_context(tenant_a.id):
                 assert (
@@ -1674,13 +1679,13 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                 )
 
             # Duplicate execute & stale validate after COMPLETED remain idempotent
-            res_dup_e2 = execute_import_job_task(*queued_calls[-1][1])
+            res_dup_e2 = execute_import_job_task(*exec_args)
             assert res_dup_e2["status"] == ImportJobStatus.COMPLETED
             res_stale_val2 = validate_import_job_task(str(tenant_a.id), str(job_dup.id))
             assert res_stale_val2["status"] == ImportJobStatus.COMPLETED
             with platform_admin_db_context():
                 User.objects.filter(id=user_b.id).update(status=UserStatus.DISABLED)
-            res_dup_e3 = execute_import_job_task(*queued_calls[-1][1])
+            res_dup_e3 = execute_import_job_task(*exec_args)
             assert res_dup_e3["status"] == ImportJobStatus.COMPLETED
             with platform_admin_db_context():
                 User.objects.filter(id=user_b.id).update(status=UserStatus.ACTIVE)
