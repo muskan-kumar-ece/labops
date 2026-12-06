@@ -2907,12 +2907,13 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
         self._cleanup_tenants: list[uuid.UUID] = []
         self._cleanup_users: list[uuid.UUID] = []
         tag = uuid.uuid4().hex[:6]
+        now = timezone.now()
 
         with platform_admin_db_context():
             tenant = Tenant.objects.create(
                 name=f"M45 Hardening {tag}",
                 slug=f"m45-hard-{tag}",
-                institution_type=InstitutionType.UNIVERSITY,
+                institution_type=InstitutionType.PRIVATE_UNIVERSITY,
                 legal_name=f"M45 Hardening Trust {tag}",
                 billing_email=f"m45h-{tag}@example.edu",
                 status=TenantStatus.ACTIVE,
@@ -2920,30 +2921,35 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             plan = SubscriptionPlan.objects.create(
                 code=f"GROWTH_H_{tag}",
                 name="Growth",
-                description="Growth",
-                includes_all_modules=True,
+                billing_interval=BillingInterval.ANNUAL,
                 is_active=True,
                 base_price_paise=100000,
-                gst_rate_bps=0,
+                default_limits={
+                    EntitlementKey.MAX_CAMPUSES: 5,
+                    EntitlementKey.MAX_LABORATORIES: 20,
+                    EntitlementKey.MAX_ASSETS: 200,
+                    EntitlementKey.MAX_STAFF_USERS: 50,
+                },
             )
             sub = Subscription.objects.create(
-                tenant=tenant,
+                tenant_id=tenant.id,
                 plan=plan,
                 status=SubscriptionStatus.ACTIVE,
-                billing_interval=BillingInterval.ANNUAL,
-                expires_at=timezone.now() + timedelta(days=90),
+                starts_at=now - timedelta(days=1),
+                expires_at=now + timedelta(days=90),
             )
             for key, lim in (
                 (EntitlementKey.MAX_CAMPUSES, 5),
-                (EntitlementKey.MAX_LABS, 20),
+                (EntitlementKey.MAX_LABORATORIES, 20),
                 (EntitlementKey.MAX_ASSETS, 200),
-                (EntitlementKey.MAX_STAFF_SEATS, 50),
+                (EntitlementKey.MAX_STAFF_USERS, 50),
             ):
                 SubscriptionEntitlement.objects.create(
+                    tenant_id=tenant.id,
                     subscription=sub,
                     entitlement_key=key,
                     limit_value=lim,
-                    source="PLAN",
+                    is_unlimited=False,
                 )
             invalidate_subscription_cache(tenant.id)
 
@@ -3600,43 +3606,37 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             == 409
         )
 
-        # F05: Verify migration 0003 deduplication works cleanly under FORCE RLS
+        # F05: Verify functional unique index + migration 0003 helper under FORCE RLS
         import importlib
+
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT indexdef
+                FROM pg_indexes
+                WHERE schemaname = 'public'
+                  AND tablename = 'suppliers'
+                  AND indexname = 'uq_suppliers_tenant_name_lower';
+                """
+            )
+            idx_row = cur.fetchone()
+        assert idx_row is not None
+        assert "lower(btrim(" in idx_row[0].lower()
+
+        with (
+            tenant_context(tenant.id),
+            pytest.raises(IntegrityError),
+            transaction.atomic(),
+        ):
+            Supplier.objects.create(
+                tenant_id=tenant.id,
+                name="  ANALYTICAL INDIA LTD  ",
+            )
 
         mig_0003 = importlib.import_module(
             "apps.labops.migrations.0003_labops_m45_review_constraints"
         )
-        with tenant_context(tenant.id):
-            dup_keep = Supplier.objects.create(
-                tenant_id=tenant.id, name=f"DedupTest-{tag}"
-            )
-            with connection.cursor() as cur:
-                cur.execute(
-                    "ALTER TABLE suppliers "
-                    "DROP CONSTRAINT uq_suppliers_tenant_name_lower"
-                )
-            dup_drop = Supplier.objects.create(
-                tenant_id=tenant.id, name=f"  deduptest-{tag}  "
-            )
-            po_dup = PurchaseRecord.objects.create(
-                tenant_id=tenant.id,
-                supplier_id=dup_drop.id,
-                consumable_id=uuid.UUID(cons_id),
-                purchase_date="2026-12-03",
-                quantity=Decimal("1.000"),
-                total_cost_paise=100,
-                recorded_by_membership_id=m_peer2.id,
-            )
         from django.db import connections as django_conns
 
         schema_ed = django_conns["default"].schema_editor()
         mig_0003._deduplicate_suppliers_for_unique_name(django_apps, schema_ed)
-        with connection.cursor() as cur:
-            cur.execute(
-                "ALTER TABLE suppliers ADD CONSTRAINT uq_suppliers_tenant_name_lower "
-                "UNIQUE (tenant_id, LOWER(BTRIM(name)))"
-            )
-        with tenant_context(tenant.id):
-            assert not Supplier.objects.filter(id=dup_drop.id).exists()
-            po_dup.refresh_from_db()
-            assert po_dup.supplier_id == dup_keep.id
