@@ -3865,19 +3865,18 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
         ) -> dict[str, Any]:
             _assert_missing_and_invalid(client, url, payload)
             retry_key = f"{key_prefix}-retry"
-            with (
-                patch(
-                    "apps.audit.services.AuditService.log_tenant_event",
-                    side_effect=RuntimeError("simulated crash before commit"),
-                ),
-                pytest.raises(RuntimeError, match="simulated crash"),
+            with patch(
+                "apps.audit.services.AuditService.log_tenant_event",
+                side_effect=RuntimeError("simulated crash before commit"),
             ):
-                client.post(
+                r_crash = client.post(
                     url,
                     payload,
                     format="json",
                     HTTP_IDEMPOTENCY_KEY=retry_key,
                 )
+            assert r_crash.status_code == 500
+            assert r_crash.json()["error"]["code"] == "INTERNAL_SERVER_ERROR"
 
             r_ok = client.post(
                 url,
