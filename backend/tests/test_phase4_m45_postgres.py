@@ -4155,10 +4155,29 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
         self,
     ) -> None:
         """Verify PG16 mixed-resource FileRecord & missing auth context fail closed."""
-        assert_live_connections_are_disposable_test_db()
+        expected_db = assert_disposable_postgres_test_environment(
+            check_live_db_name=True
+        )
+        assert_live_connections_are_disposable_test_db(
+            cast(Mapping[str, Any], connections),
+            expected_test_db_name=expected_db,
+        )
         tag = generate_uuid7().hex[:8]
 
+        now = timezone.now()
         with platform_admin_db_context():
+            plan = SubscriptionPlan.objects.create(
+                code=f"M45M-{tag}",
+                name="M45 Mixed File Plan",
+                billing_interval=BillingInterval.ANNUAL,
+                base_price_paise=100000,
+                default_limits={
+                    EntitlementKey.MAX_CAMPUSES: 5,
+                    EntitlementKey.MAX_LABORATORIES: 20,
+                    EntitlementKey.MAX_ASSETS: 50,
+                    EntitlementKey.MAX_STORAGE_BYTES: 100 * 1024 * 1024,
+                },
+            )
             tenant = Tenant.objects.create(
                 name=f"M45 Mixed File Tenant {tag}",
                 slug=f"m45-mix-{tag}",
@@ -4167,22 +4186,51 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 billing_email=f"mix-{tag}@iit.edu",
                 status=TenantStatus.ACTIVE,
             )
+            sub = Subscription.objects.create(
+                tenant_id=tenant.id,
+                plan=plan,
+                status=SubscriptionStatus.ACTIVE,
+                starts_at=now - timedelta(days=1),
+                expires_at=now + timedelta(days=30),
+            )
+            for key, limit_val in (
+                (EntitlementKey.MAX_CAMPUSES, 5),
+                (EntitlementKey.MAX_LABORATORIES, 20),
+                (EntitlementKey.MAX_ASSETS, 50),
+                (EntitlementKey.MAX_STORAGE_BYTES, 100 * 1024 * 1024),
+            ):
+                SubscriptionEntitlement.objects.create(
+                    tenant_id=tenant.id,
+                    subscription=sub,
+                    entitlement_key=key,
+                    limit_value=limit_val,
+                    is_unlimited=False,
+                )
 
-        u_d1 = User.objects.create_user(
-            email=f"mix-d1-{tag}@iit.edu",
-            password="M45-MixPass!2026",
-            full_name="Dept 1 Asset User",
-        )
-        u_d2 = User.objects.create_user(
-            email=f"mix-d2-{tag}@iit.edu",
-            password="M45-MixPass!2026",
-            full_name="Dept 2 Procurement User",
-        )
-        u_ten = User.objects.create_user(
-            email=f"mix-ten-{tag}@iit.edu",
-            password="M45-MixPass!2026",
-            full_name="Tenant Admin User",
-        )
+            u_d1 = User.objects.create_user(
+                email=f"mix-d1-{tag}@iit.edu",
+                password="M45-MixPass!2026",
+                full_name="Dept 1 Asset User",
+                status=UserStatus.ACTIVE,
+                mfa_enabled=True,
+            )
+            u_d2 = User.objects.create_user(
+                email=f"mix-d2-{tag}@iit.edu",
+                password="M45-MixPass!2026",
+                full_name="Dept 2 Procurement User",
+                status=UserStatus.ACTIVE,
+                mfa_enabled=True,
+            )
+            u_ten = User.objects.create_user(
+                email=f"mix-ten-{tag}@iit.edu",
+                password="M45-MixPass!2026",
+                full_name="Tenant Admin User",
+                status=UserStatus.ACTIVE,
+                mfa_enabled=True,
+            )
+
+        self._cleanup_tenants = [tenant.id]
+        self._cleanup_users = [u_d1.id, u_d2.id, u_ten.id]
 
         with tenant_context(tenant.id):
             campus = Campus.objects.create(
@@ -4345,13 +4393,23 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     )
                 )
 
-        c_d1 = APIClient()
-        s_d1 = _create_session_for_user(
-            user=u_d1, tenant_id=tenant.id, mfa_verified=True
+        c_d1 = _auth_client_for_member(user=u_d1, tenant_id=tenant.id, membership=m_d1)
+        c_ten = _auth_client_for_member(
+            user=u_ten, tenant_id=tenant.id, membership=m_ten
         )
-        c_d1.cookies[ACCESS_COOKIE_NAME] = s_d1.access_token
-        r_dl = c_d1.get(f"/api/v1/documents/{inv_file.id}/download-url/")
-        assert r_dl.status_code == 403
+        fake_s3 = MagicMock()
+        fake_s3.generate_presigned_url.return_value = "https://s3.example/trusted"
+        with (
+            patch(
+                "apps.documents.services.get_object_storage_config",
+                return_value=_s3_test_cfg(),
+            ),
+            patch("apps.documents.services.create_s3_client", return_value=fake_s3),
+        ):
+            r_dl = c_d1.get(f"/api/v1/documents/{inv_file.id}/download-url/")
+            assert r_dl.status_code == 403
+            r_ten_dl = c_ten.get(f"/api/v1/documents/{inv_file.id}/download-url/")
+            assert r_ten_dl.status_code == 200
 
         # Missing context checks fail closed against real PG16
         with tenant_context(tenant.id):
@@ -4387,8 +4445,6 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     caller_permissions=None,
                 )
             # Trusted internal call works cleanly
-            fake_s3 = MagicMock()
-            fake_s3.generate_presigned_url.return_value = "https://s3.example/trusted"
             with (
                 patch(
                     "apps.documents.services.get_object_storage_config",
