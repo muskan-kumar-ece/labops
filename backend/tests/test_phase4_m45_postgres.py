@@ -4274,7 +4274,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             MembershipRole.objects.create(
                 tenant_id=tenant.id,
                 membership_id=m_d1.id,
-                role_id=roles["lab_incharge"].id,
+                role_id=roles["lab_technician"].id,
             )
             MembershipRole.objects.create(
                 tenant_id=tenant.id,
