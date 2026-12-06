@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
-from datetime import datetime
+from collections.abc import Callable, Iterable
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any, cast
 
 from django.db.models import Count
-from django.utils.dateparse import parse_datetime
+from django.utils.dateparse import parse_date, parse_datetime
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.accounts.rate_limit import enforce_rate_limit, extract_client_ip
+from apps.billing.services import execute_idempotent_operation
 from apps.core.exceptions import ValidationDomainError
 from apps.core.pagination import LabOpsPagination
 from apps.core.tenancy import coerce_uuid
@@ -32,27 +34,48 @@ from apps.labops.models import (
 )
 from apps.labops.selectors import (
     build_calibration_record_context,
+    build_consumable_context,
+    build_inventory_balance_context,
+    build_inventory_location_context,
     build_maintenance_ticket_context,
+    build_purchase_record_context,
+    build_stock_adjustment_context,
+    build_stock_transaction_context,
     get_asset_category,
     get_asset_for_scope,
     get_asset_history,
     get_calibration_provider,
     get_calibration_record_for_scope,
+    get_consumable,
+    get_inventory_category,
+    get_inventory_location_for_scope,
     get_laboratory_for_scope,
     get_laboratory_type,
     get_maintenance_ticket_detail_bundle,
+    get_purchase_record_for_scope,
+    get_stock_adjustment_for_scope,
+    get_stock_transaction_for_scope,
+    get_supplier,
     list_active_suppliers,
     list_asset_categories,
     list_assets,
     list_calibration_alerts,
     list_calibration_providers,
     list_calibration_records,
+    list_consumables,
+    list_inventory_balances,
+    list_inventory_categories,
+    list_inventory_locations,
     list_laboratories,
     list_laboratory_types,
     list_maintenance_tickets,
+    list_purchase_records,
     list_scoped_asset_documents,
     list_scoped_maintenance_attachments,
     list_scoped_maintenance_technicians,
+    list_stock_adjustments,
+    list_stock_transactions,
+    list_suppliers,
     resolve_asset_by_qr_or_code,
 )
 from apps.labops.serializers import (
@@ -86,12 +109,22 @@ from apps.labops.serializers import (
     CalibrationProviderUpdateSerializer,
     CalibrationRecordCreateSerializer,
     CalibrationRecordSerializer,
+    ConsumableCreateSerializer,
+    ConsumableSerializer,
+    ConsumableUpdateSerializer,
+    InventoryBalanceSerializer,
+    InventoryCategorySerializer,
+    InventoryCategoryWriteSerializer,
+    InventoryLocationCreateSerializer,
+    InventoryLocationSerializer,
+    InventoryLocationUpdateSerializer,
     LaboratoryCreateSerializer,
     LaboratoryMutationResponseSerializer,
     LaboratorySerializer,
     LaboratoryTypeSerializer,
     LaboratoryTypeWriteSerializer,
     LaboratoryUpdateSerializer,
+    LinkableResearchProjectSerializer,
     MaintenanceAssignmentSerializer,
     MaintenanceAttachmentAttachSerializer,
     MaintenanceAttachmentDownloadUrlResponseSerializer,
@@ -110,7 +143,19 @@ from apps.labops.serializers import (
     MaintenanceTicketResolveSerializer,
     MaintenanceTicketSerializer,
     MaintenanceTicketTriageSerializer,
-    SupplierSummarySerializer,
+    PurchaseInvoiceAttachSerializer,
+    PurchaseInvoiceDownloadUrlResponseSerializer,
+    PurchaseInvoiceUploadUrlRequestSerializer,
+    PurchaseRecordCreateSerializer,
+    PurchaseRecordSerializer,
+    StockAdjustmentCreateSerializer,
+    StockAdjustmentDecideSerializer,
+    StockAdjustmentSerializer,
+    StockTransactionCreateSerializer,
+    StockTransactionSerializer,
+    SupplierCreateSerializer,
+    SupplierSerializer,
+    SupplierUpdateSerializer,
     render_qr_svg,
 )
 from apps.labops.services import (
@@ -120,6 +165,7 @@ from apps.labops.services import (
     assign_maintenance_technician,
     attach_asset_document,
     attach_maintenance_attachment,
+    attach_purchase_invoice,
     cancel_maintenance_ticket,
     close_maintenance_ticket,
     create_asset_category,
@@ -128,22 +174,35 @@ from apps.labops.services import (
     create_calibration_certificate_download_url,
     create_calibration_certificate_upload_url,
     create_calibration_provider,
+    create_consumable,
+    create_inventory_category,
+    create_inventory_location,
     create_laboratory,
     create_laboratory_type,
     create_maintenance_attachment_download_url,
     create_maintenance_attachment_upload_url,
     create_maintenance_ticket,
+    create_purchase_invoice_download_url,
+    create_purchase_invoice_upload_url,
+    create_purchase_record,
+    create_supplier,
+    decide_stock_adjustment,
     decommission_asset,
     delete_asset_category,
     delete_calibration_provider,
     delete_draft_asset,
+    delete_inventory_category,
+    delete_inventory_location,
     delete_laboratory_type,
+    delete_supplier,
     detach_asset_document,
     detach_maintenance_attachment,
     reactivate_asset,
     record_calibration,
+    record_stock_movement,
     regenerate_asset_qr,
     register_asset,
+    request_stock_adjustment,
     transfer_asset,
     transition_asset_status,
     transition_maintenance_ticket,
@@ -152,8 +211,12 @@ from apps.labops.services import (
     update_asset,
     update_asset_category,
     update_calibration_provider,
+    update_consumable,
+    update_inventory_category,
+    update_inventory_location,
     update_laboratory,
     update_laboratory_type,
+    update_supplier,
 )
 from apps.organizations.models import Campus, Department, Membership
 from apps.permissions.evaluator import (
@@ -162,7 +225,18 @@ from apps.permissions.evaluator import (
     require_tenant_permissions,
 )
 from apps.permissions.org_views import TenantBoundAPIView, _ctx_ids, _rbac, _scope, _ua
+from apps.researchops.selectors import list_linkable_research_projects
 from apps.subscriptions.guards import SubscriptionActiveWriteRequired
+
+
+def _query_param(name: str, param_type: Any, description: str = "") -> OpenApiParameter:
+    return OpenApiParameter(
+        name=name,
+        type=param_type,
+        required=False,
+        location=OpenApiParameter.QUERY,
+        description=description,
+    )
 
 
 def _coerce_optional_uuid(
@@ -334,6 +408,37 @@ def _scope_obj(request: Request) -> ScopeResolver | None:
 
 def _rbac_obj(request: Request) -> EvaluatedRBAC | None:
     return cast(EvaluatedRBAC | None, _rbac(request))
+
+
+def _assert_supported_query_params(
+    request: Request, *, allowed: frozenset[str] | set[str]
+) -> None:
+    unsupported = sorted(set(request.query_params.keys()) - set(allowed) - {"format"})
+    if unsupported:
+        joined = ", ".join(unsupported)
+        raise ValidationDomainError(f"Unsupported query parameter(s): {joined}.")
+
+
+def _execute_idempotent_post(
+    *,
+    request: Request,
+    tenant_id: uuid.UUID,
+    endpoint: str,
+    request_payload: dict[str, Any],
+    handler: Callable[[], tuple[int, dict[str, Any]]],
+) -> Response:
+    idem_key = str(request.headers.get("Idempotency-Key", "") or "").strip()
+    status_code, body, replayed = execute_idempotent_operation(
+        tenant_id=tenant_id,
+        endpoint=endpoint,
+        idempotency_key=idem_key,
+        request_payload=request_payload,
+        handler=handler,
+    )
+    resp = Response(body, status=status_code)
+    if replayed:
+        resp["X-Idempotent-Replay"] = "true"
+    return resp
 
 
 # ---------------------------------------------------------------------------
@@ -1324,6 +1429,7 @@ class AssetDocumentUploadUrlView(TenantBoundAPIView):
             scope=_scope_obj(request),
             uploaded_by_membership_id=member_id,
             actor_user_id=user_id,
+            caller_permissions=_rbac(request).permissions,
             ip_address=extract_client_ip(request._request),
             user_agent=_ua(request),
         )
@@ -1472,32 +1578,186 @@ class AssetDocumentDownloadUrlView(TenantBoundAPIView):
 
 
 # ---------------------------------------------------------------------------
-# Read-only Supplier Selector (Full CRUD Deferred to M4.5)
+# Suppliers Directory & Procurement CRUD (Preserves M4.3 Selector Compatibility)
 # ---------------------------------------------------------------------------
 
+_SUPPLIER_READ_PERMS: tuple[str, ...] = (
+    "labops.assets.view",
+    "labops.inventory.view",
+    "labops.suppliers.manage",
+)
+_PURCHASE_READ_PERMS: tuple[str, ...] = (
+    "labops.inventory.view",
+    "labops.suppliers.manage",
+)
+_INVENTORY_MANAGE_PERMS: tuple[str, ...] = ("labops.inventory.adjust",)
+_STOCK_ADJUSTMENT_REQUEST_PERMS: tuple[str, ...] = (
+    "labops.inventory.transact",
+    "labops.inventory.adjust",
+)
 
-class SupplierSelectorListView(TenantBoundAPIView):
-    """Read-only active tenant supplier selector for M4.3 asset forms."""
 
-    permission_classes = [require_tenant_permissions(read=("labops.assets.view",))]
-    serializer_class = SupplierSummarySerializer
+class SupplierListCreateView(TenantBoundAPIView):
+    """List tenant suppliers (active default for asset selector) or create vendor."""
+
+    serializer_class = SupplierSerializer
     pagination_class = LabOpsPagination
 
-    @extend_schema(responses={200: SupplierSummarySerializer(many=True)})
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=_SUPPLIER_READ_PERMS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=("labops.suppliers.manage",))(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param("is_active", bool, "Filter active/inactive suppliers."),
+            _query_param(
+                "include_inactive",
+                bool,
+                "Include inactive suppliers when true.",
+            ),
+            _query_param("search", str, "Search supplier name, GSTIN, or contact."),
+        ],
+        responses={200: SupplierSerializer(many=True)},
+    )
     def get(self, request: Request) -> Response:
-        tenant_id, _, _ = _ctx_ids(request)
-        qs = list_active_suppliers(
-            tenant_id=tenant_id,
-            search=str(request.query_params.get("search") or ""),
+        _assert_supported_query_params(
+            request,
+            allowed={"page", "page_size", "is_active", "include_inactive", "search"},
         )
+        tenant_id, _, _ = _ctx_ids(request)
+        raw_is_active = request.query_params.get("is_active")
+        include_inactive = _coerce_optional_bool(
+            request.query_params.get("include_inactive"),
+            param_name="include_inactive",
+        )
+        search = str(request.query_params.get("search") or "")
+        if raw_is_active is None and not include_inactive:
+            qs = list_active_suppliers(tenant_id=tenant_id, search=search)
+        else:
+            qs = list_suppliers(
+                tenant_id=tenant_id,
+                is_active=_coerce_optional_bool(raw_is_active, param_name="is_active"),
+                search=search,
+            )
         page = self.paginate_queryset(qs)
         if page is not None:
-            return self.get_paginated_response(
-                SupplierSummarySerializer(page, many=True).data
-            )
-        return Response(
-            {"results": SupplierSummarySerializer(qs, many=True).data}, status=200
+            return self.get_paginated_response(SupplierSerializer(page, many=True).data)
+        return Response({"results": SupplierSerializer(qs, many=True).data}, status=200)
+
+    @extend_schema(
+        request=SupplierCreateSerializer,
+        responses={
+            201: SupplierSerializer,
+            409: OpenApiResponse(description="Duplicate supplier name or GSTIN"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = SupplierCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        sup = create_supplier(
+            tenant_id=tenant_id,
+            name=str(data["name"]),
+            gstin=data.get("gstin"),
+            contact_name=str(data.get("contact_name") or ""),
+            email=str(data.get("email") or ""),
+            phone=str(data.get("phone") or ""),
+            address=str(data.get("address") or ""),
+            is_active=bool(data.get("is_active", True)),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
         )
+        return Response(SupplierSerializer(sup).data, status=201)
+
+
+SupplierSelectorListView = SupplierListCreateView
+
+
+class SupplierDetailView(TenantBoundAPIView):
+    """Retrieve, update, or delete an unused tenant supplier."""
+
+    serializer_class = SupplierSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=_SUPPLIER_READ_PERMS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=("labops.suppliers.manage",))(),
+        ]
+
+    @extend_schema(responses={200: SupplierSerializer})
+    def get(self, request: Request, supplier_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        sup = get_supplier(tenant_id=tenant_id, supplier_id=supplier_id)
+        return Response(SupplierSerializer(sup).data, status=200)
+
+    @extend_schema(
+        request=SupplierUpdateSerializer,
+        responses={
+            200: SupplierSerializer,
+            409: OpenApiResponse(description="Duplicate supplier name or GSTIN"),
+        },
+    )
+    def patch(self, request: Request, supplier_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = SupplierUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        clear_gstin = "gstin" in data and not str(data.get("gstin") or "").strip()
+        sup = update_supplier(
+            tenant_id=tenant_id,
+            supplier_id=supplier_id,
+            name=data.get("name"),
+            gstin=data.get("gstin"),
+            clear_gstin=clear_gstin,
+            contact_name=data.get("contact_name"),
+            email=data.get("email"),
+            phone=data.get("phone"),
+            address=data.get("address"),
+            is_active=data.get("is_active"),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(SupplierSerializer(sup).data, status=200)
+
+    @extend_schema(
+        responses={
+            204: OpenApiResponse(description="Deleted."),
+            409: OpenApiResponse(
+                description="Supplier is referenced by assets or purchase records"
+            ),
+        }
+    )
+    def delete(self, request: Request, supplier_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        delete_supplier(
+            tenant_id=tenant_id,
+            supplier_id=supplier_id,
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(status=204)
 
 
 # ---------------------------------------------------------------------------
@@ -2054,6 +2314,7 @@ class MaintenanceAttachmentUploadUrlView(TenantBoundAPIView):
             scope=_scope_obj(request),
             uploaded_by_membership_id=member_id,
             actor_user_id=user_id,
+            caller_permissions=_rbac(request).permissions,
             ip_address=extract_client_ip(request._request),
             user_agent=_ua(request),
         )
@@ -2547,6 +2808,7 @@ class CalibrationCertificateUploadUrlView(TenantBoundAPIView):
             scope=_scope_obj(request),
             uploaded_by_membership_id=member_id,
             actor_user_id=user_id,
+            caller_permissions=_rbac(request).permissions,
             ip_address=extract_client_ip(request._request),
             user_agent=_ua(request),
         )
@@ -2613,6 +2875,1424 @@ class CalibrationCertificateDownloadUrlView(TenantBoundAPIView):
         return Response(
             {
                 "calibration_id": str(res.record.id),
+                "file_record_id": str(res.download.file_record.id),
+                "original_filename": res.download.file_record.original_filename,
+                "mime_type": res.download.file_record.mime_type,
+                "size_bytes": res.download.file_record.size_bytes,
+                "download_url": res.download.download_url,
+                "expires_in": res.download.expires_in,
+            },
+            status=200,
+        )
+
+
+# ---------------------------------------------------------------------------
+# M4.5 Atomic Inventory Ledger, Adjustments & Purchase Records APIs
+# ---------------------------------------------------------------------------
+
+
+def _coerce_optional_date(raw_value: str | None, *, param_name: str) -> date | None:
+    clean = (raw_value or "").strip()
+    if not clean:
+        return None
+    parsed = parse_date(clean)
+    if parsed is None:
+        raise ValidationDomainError(
+            f"Invalid date format for query parameter '{param_name}' "
+            "(expected YYYY-MM-DD)."
+        )
+    return parsed
+
+
+class InventoryCategoryListCreateView(TenantBoundAPIView):
+    """List or create consumable inventory categories."""
+
+    serializer_class = InventoryCategorySerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=("labops.inventory.view",))(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=_INVENTORY_MANAGE_PERMS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param("is_active", bool, "Filter active/inactive categories."),
+            _query_param("search", str, "Search category code or name."),
+        ],
+        responses={200: InventoryCategorySerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request, allowed={"page", "page_size", "is_active", "search"}
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_inventory_categories(
+            tenant_id=tenant_id,
+            is_active=_coerce_optional_bool(
+                request.query_params.get("is_active"), param_name="is_active"
+            ),
+            search=str(request.query_params.get("search") or ""),
+        )
+        page = self.paginate_queryset(qs)
+        if page is not None:
+            return self.get_paginated_response(
+                InventoryCategorySerializer(page, many=True).data
+            )
+        return Response(
+            {"results": InventoryCategorySerializer(qs, many=True).data}, status=200
+        )
+
+    @extend_schema(
+        request=InventoryCategoryWriteSerializer,
+        responses={
+            201: InventoryCategorySerializer,
+            409: OpenApiResponse(description="Duplicate inventory category code"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = InventoryCategoryWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        cat = create_inventory_category(
+            tenant_id=tenant_id,
+            code=str(data["code"]),
+            name=str(data["name"]),
+            is_active=bool(data.get("is_active", True)),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(InventoryCategorySerializer(cat).data, status=201)
+
+
+class InventoryCategoryDetailView(TenantBoundAPIView):
+    """Retrieve, update, or delete an unused consumable category."""
+
+    serializer_class = InventoryCategorySerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=("labops.inventory.view",))(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=_INVENTORY_MANAGE_PERMS)(),
+        ]
+
+    @extend_schema(responses={200: InventoryCategorySerializer})
+    def get(self, request: Request, category_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        cat = get_inventory_category(tenant_id=tenant_id, category_id=category_id)
+        return Response(InventoryCategorySerializer(cat).data, status=200)
+
+    @extend_schema(
+        request=InventoryCategoryWriteSerializer,
+        responses={
+            200: InventoryCategorySerializer,
+            409: OpenApiResponse(description="Duplicate inventory category code"),
+        },
+    )
+    def patch(self, request: Request, category_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = InventoryCategoryWriteSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        cat = update_inventory_category(
+            tenant_id=tenant_id,
+            category_id=category_id,
+            code=data.get("code"),
+            name=data.get("name"),
+            is_active=data.get("is_active"),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(InventoryCategorySerializer(cat).data, status=200)
+
+    @extend_schema(
+        responses={
+            204: OpenApiResponse(description="Deleted."),
+            409: OpenApiResponse(
+                description="Inventory category is referenced by consumables"
+            ),
+        }
+    )
+    def delete(self, request: Request, category_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        delete_inventory_category(
+            tenant_id=tenant_id,
+            category_id=category_id,
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(status=204)
+
+
+class InventoryLocationListCreateView(TenantBoundAPIView):
+    """List scoped stock stores or create a campus/dept/lab store location."""
+
+    serializer_class = InventoryLocationSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=("labops.inventory.view",))(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=_INVENTORY_MANAGE_PERMS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param("campus_id", uuid.UUID, "Filter stores by campus UUID."),
+            _query_param(
+                "department_id", uuid.UUID, "Filter stores by department UUID."
+            ),
+            _query_param(
+                "laboratory_id", uuid.UUID, "Filter stores by laboratory UUID."
+            ),
+            _query_param("is_active", bool, "Filter active/inactive store locations."),
+            _query_param("search", str, "Search location code or name."),
+        ],
+        responses={200: InventoryLocationSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "page",
+                "page_size",
+                "campus_id",
+                "department_id",
+                "laboratory_id",
+                "is_active",
+                "search",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_inventory_locations(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            laboratory_id=_coerce_optional_uuid(
+                request.query_params.get("laboratory_id"), param_name="laboratory_id"
+            ),
+            is_active=_coerce_optional_bool(
+                request.query_params.get("is_active"), param_name="is_active"
+            ),
+            search=str(request.query_params.get("search") or ""),
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        ctx = build_inventory_location_context(tenant_id=tenant_id, locations=items)
+        serialized = InventoryLocationSerializer(items, many=True, context=ctx).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        request=InventoryLocationCreateSerializer,
+        responses={
+            201: InventoryLocationSerializer,
+            409: OpenApiResponse(description="Duplicate inventory location code"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = InventoryLocationCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        loc = create_inventory_location(
+            tenant_id=tenant_id,
+            campus_id=data["campus_id"],
+            department_id=data.get("department_id"),
+            laboratory_id=data.get("laboratory_id"),
+            code=str(data["code"]),
+            name=str(data["name"]),
+            is_active=bool(data.get("is_active", True)),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        ctx = build_inventory_location_context(tenant_id=tenant_id, locations=[loc])
+        return Response(InventoryLocationSerializer(loc, context=ctx).data, status=201)
+
+
+class InventoryLocationDetailView(TenantBoundAPIView):
+    """Retrieve, update, or delete an unused scoped inventory location."""
+
+    serializer_class = InventoryLocationSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=("labops.inventory.view",))(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=_INVENTORY_MANAGE_PERMS)(),
+        ]
+
+    @extend_schema(responses={200: InventoryLocationSerializer})
+    def get(self, request: Request, location_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        loc = get_inventory_location_for_scope(
+            tenant_id=tenant_id, location_id=location_id, scope=_scope_obj(request)
+        )
+        ctx = build_inventory_location_context(tenant_id=tenant_id, locations=[loc])
+        return Response(InventoryLocationSerializer(loc, context=ctx).data, status=200)
+
+    @extend_schema(
+        request=InventoryLocationUpdateSerializer,
+        responses={
+            200: InventoryLocationSerializer,
+            409: OpenApiResponse(description="Duplicate inventory location code"),
+        },
+    )
+    def patch(self, request: Request, location_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        serializer = InventoryLocationUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        clear_dept = "department_id" in data and data.get("department_id") is None
+        clear_lab = "laboratory_id" in data and data.get("laboratory_id") is None
+        loc = update_inventory_location(
+            tenant_id=tenant_id,
+            location_id=location_id,
+            department_id=data.get("department_id"),
+            clear_department=clear_dept,
+            laboratory_id=data.get("laboratory_id"),
+            clear_laboratory=clear_lab,
+            code=data.get("code"),
+            name=data.get("name"),
+            is_active=data.get("is_active"),
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        ctx = build_inventory_location_context(tenant_id=tenant_id, locations=[loc])
+        return Response(InventoryLocationSerializer(loc, context=ctx).data, status=200)
+
+    @extend_schema(
+        responses={
+            204: OpenApiResponse(description="Deleted."),
+            409: OpenApiResponse(
+                description=(
+                    "Location has stock balances, ledger entries, or adjustments"
+                )
+            ),
+        }
+    )
+    def delete(self, request: Request, location_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        delete_inventory_location(
+            tenant_id=tenant_id,
+            location_id=location_id,
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(status=204)
+
+
+class ConsumableListCreateView(TenantBoundAPIView):
+    """List consumables with active stock & low-stock flags, or create an item."""
+
+    serializer_class = ConsumableSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=("labops.inventory.view",))(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=_INVENTORY_MANAGE_PERMS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param("category_id", uuid.UUID, "Filter consumables by category."),
+            _query_param("is_active", bool, "Filter active/inactive consumables."),
+            _query_param(
+                "low_stock",
+                bool,
+                "When true, return only consumables at or below minimum_threshold.",
+            ),
+            _query_param(
+                "location_id",
+                uuid.UUID,
+                "Scope stock totals to a single store location UUID.",
+            ),
+            _query_param("search", str, "Search SKU, name, or description."),
+        ],
+        responses={200: ConsumableSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "page",
+                "page_size",
+                "category_id",
+                "is_active",
+                "low_stock",
+                "location_id",
+                "search",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        scope = _scope_obj(request)
+        qs = list_consumables(
+            tenant_id=tenant_id,
+            scope=scope,
+            category_id=_coerce_optional_uuid(
+                request.query_params.get("category_id"), param_name="category_id"
+            ),
+            is_active=_coerce_optional_bool(
+                request.query_params.get("is_active"), param_name="is_active"
+            ),
+            low_stock=_coerce_optional_bool(
+                request.query_params.get("low_stock"), param_name="low_stock"
+            ),
+            location_id=_coerce_optional_uuid(
+                request.query_params.get("location_id"), param_name="location_id"
+            ),
+            search=str(request.query_params.get("search") or ""),
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        ctx = build_consumable_context(
+            tenant_id=tenant_id, consumables=items, scope=scope
+        )
+        serialized = ConsumableSerializer(items, many=True, context=ctx).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        request=ConsumableCreateSerializer,
+        responses={
+            201: ConsumableSerializer,
+            409: OpenApiResponse(description="Duplicate consumable SKU"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        scope = _scope_obj(request)
+        serializer = ConsumableCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        item = create_consumable(
+            tenant_id=tenant_id,
+            category_id=data["category_id"],
+            sku=str(data["sku"]),
+            name=str(data["name"]),
+            unit_of_measure=str(data.get("unit_of_measure") or "UNITS"),
+            minimum_threshold=data.get("minimum_threshold", Decimal("0.000")),
+            description=str(data.get("description") or ""),
+            is_active=bool(data.get("is_active", True)),
+            scope=scope,
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        ctx = build_consumable_context(
+            tenant_id=tenant_id, consumables=[item], scope=scope
+        )
+        return Response(ConsumableSerializer(item, context=ctx).data, status=201)
+
+
+class ConsumableDetailView(TenantBoundAPIView):
+    """Retrieve or update a consumable item and its scoped stock balances."""
+
+    serializer_class = ConsumableSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=("labops.inventory.view",))(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=_INVENTORY_MANAGE_PERMS)(),
+        ]
+
+    @extend_schema(responses={200: ConsumableSerializer})
+    def get(self, request: Request, consumable_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        scope = _scope_obj(request)
+        item = get_consumable(tenant_id=tenant_id, consumable_id=consumable_id)
+        ctx = build_consumable_context(
+            tenant_id=tenant_id, consumables=[item], scope=scope
+        )
+        return Response(ConsumableSerializer(item, context=ctx).data, status=200)
+
+    @extend_schema(
+        request=ConsumableUpdateSerializer,
+        responses={
+            200: ConsumableSerializer,
+            409: OpenApiResponse(
+                description=(
+                    "Duplicate SKU or optimistic locking expected_updated_at conflict"
+                )
+            ),
+        },
+    )
+    def patch(self, request: Request, consumable_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        scope = _scope_obj(request)
+        serializer = ConsumableUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        item = update_consumable(
+            tenant_id=tenant_id,
+            consumable_id=consumable_id,
+            expected_updated_at=data.get("expected_updated_at"),
+            category_id=data.get("category_id"),
+            sku=data.get("sku"),
+            name=data.get("name"),
+            unit_of_measure=data.get("unit_of_measure"),
+            minimum_threshold=data.get("minimum_threshold"),
+            description=data.get("description"),
+            is_active=data.get("is_active"),
+            scope=scope,
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        ctx = build_consumable_context(
+            tenant_id=tenant_id, consumables=[item], scope=scope
+        )
+        return Response(ConsumableSerializer(item, context=ctx).data, status=200)
+
+
+class InventoryBalanceListView(TenantBoundAPIView):
+    """List scoped current per-location inventory stock balances."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=("labops.inventory.view",)),
+    ]
+    serializer_class = InventoryBalanceSerializer
+    pagination_class = LabOpsPagination
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "consumable_id", uuid.UUID, "Filter balances by consumable UUID."
+            ),
+            _query_param("location_id", uuid.UUID, "Filter balances by store UUID."),
+            _query_param("campus_id", uuid.UUID, "Filter balances by campus UUID."),
+            _query_param(
+                "department_id", uuid.UUID, "Filter balances by department UUID."
+            ),
+            _query_param(
+                "non_zero_only", bool, "Exclude zero-quantity store balances when true."
+            ),
+            _query_param("search", str, "Search consumable SKU/name or location."),
+        ],
+        responses={200: InventoryBalanceSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "page",
+                "page_size",
+                "consumable_id",
+                "location_id",
+                "campus_id",
+                "department_id",
+                "non_zero_only",
+                "search",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_inventory_balances(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            consumable_id=_coerce_optional_uuid(
+                request.query_params.get("consumable_id"), param_name="consumable_id"
+            ),
+            location_id=_coerce_optional_uuid(
+                request.query_params.get("location_id"), param_name="location_id"
+            ),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            non_zero_only=bool(
+                _coerce_optional_bool(
+                    request.query_params.get("non_zero_only"),
+                    param_name="non_zero_only",
+                )
+            ),
+            search=str(request.query_params.get("search") or ""),
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        ctx = build_inventory_balance_context(tenant_id=tenant_id, balances=items)
+        serialized = InventoryBalanceSerializer(items, many=True, context=ctx).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+
+class LinkableResearchProjectListView(TenantBoundAPIView):
+    """Read-only selector exposing active linkable ResearchProjects for ISSUE."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(
+            read=("labops.inventory.view", "labops.inventory.transact")
+        ),
+    ]
+    serializer_class = LinkableResearchProjectSerializer
+
+    @extend_schema(
+        parameters=[
+            _query_param("campus_id", uuid.UUID, "Filter projects by campus UUID."),
+            _query_param(
+                "department_id", uuid.UUID, "Filter projects by department UUID."
+            ),
+        ],
+        responses={200: LinkableResearchProjectSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(request, allowed={"campus_id", "department_id"})
+        tenant_id, _, _ = _ctx_ids(request)
+        rows = list_linkable_research_projects(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+        )
+        return Response(
+            {"results": LinkableResearchProjectSerializer(rows, many=True).data},
+            status=200,
+        )
+
+
+class StockTransactionListCreateView(TenantBoundAPIView):
+    """List immutable stock ledger or execute an atomic movement (Idempotency-Key)."""
+
+    serializer_class = StockTransactionSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=("labops.inventory.view",))(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=("labops.inventory.transact",))(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "consumable_id", uuid.UUID, "Filter ledger entries by consumable UUID."
+            ),
+            _query_param(
+                "location_id", uuid.UUID, "Filter ledger entries by store UUID."
+            ),
+            _query_param(
+                "transaction_type",
+                str,
+                (
+                    "Filter by transaction type "
+                    "(RECEIPT, ISSUE, RETURN, ADJUSTMENT_IN, ADJUSTMENT_OUT)."
+                ),
+            ),
+            _query_param(
+                "research_project_id",
+                uuid.UUID,
+                "Filter ISSUE transactions by linked ResearchProject UUID.",
+            ),
+            _query_param(
+                "purchase_record_id",
+                uuid.UUID,
+                "Filter RECEIPT transactions by linked PurchaseRecord UUID.",
+            ),
+            _query_param("search", str, "Search SKU, store code, or reference note."),
+        ],
+        responses={200: StockTransactionSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "page",
+                "page_size",
+                "consumable_id",
+                "location_id",
+                "transaction_type",
+                "research_project_id",
+                "purchase_record_id",
+                "search",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_stock_transactions(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            consumable_id=_coerce_optional_uuid(
+                request.query_params.get("consumable_id"), param_name="consumable_id"
+            ),
+            location_id=_coerce_optional_uuid(
+                request.query_params.get("location_id"), param_name="location_id"
+            ),
+            transaction_type=request.query_params.get("transaction_type") or None,
+            research_project_id=_coerce_optional_uuid(
+                request.query_params.get("research_project_id"),
+                param_name="research_project_id",
+            ),
+            purchase_record_id=_coerce_optional_uuid(
+                request.query_params.get("purchase_record_id"),
+                param_name="purchase_record_id",
+            ),
+            search=str(request.query_params.get("search") or ""),
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        ctx = build_stock_transaction_context(tenant_id=tenant_id, transactions=items)
+        serialized = StockTransactionSerializer(items, many=True, context=ctx).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="Idempotency-Key",
+                type=str,
+                location=OpenApiParameter.HEADER,
+                required=True,
+                description=(
+                    "Mandatory key preventing duplicate stock movements on retry."
+                ),
+            )
+        ],
+        request=StockTransactionCreateSerializer,
+        responses={
+            201: StockTransactionSerializer,
+            400: OpenApiResponse(
+                description=(
+                    "Missing or invalid Idempotency-Key or stock movement payload"
+                )
+            ),
+            409: OpenApiResponse(
+                description="Insufficient stock or fully received purchase order"
+            ),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "Active membership required for stock movement."
+            )
+        serializer = StockTransactionCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        scope = _scope_obj(request)
+        ip_addr = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            res = record_stock_movement(
+                tenant_id=tenant_id,
+                consumable_id=data["consumable_id"],
+                location_id=data["location_id"],
+                transaction_type=str(data["transaction_type"]),
+                delta_quantity=data["delta_quantity"],
+                research_project_id=data.get("research_project_id"),
+                purchase_record_id=data.get("purchase_record_id"),
+                reference_note=str(data.get("reference_note") or ""),
+                scope=scope,
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=ip_addr,
+                user_agent=ua,
+                caller_permissions=_caller_permissions(request),
+            )
+            ctx = build_stock_transaction_context(
+                tenant_id=tenant_id, transactions=[res.transaction]
+            )
+            return 201, cast(
+                dict[str, Any],
+                StockTransactionSerializer(res.transaction, context=ctx).data,
+            )
+
+        return _execute_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/stock-transactions/",
+            request_payload={
+                "consumable_id": str(data["consumable_id"]),
+                "location_id": str(data["location_id"]),
+                "transaction_type": str(data["transaction_type"]),
+                "delta_quantity": f"{Decimal(data['delta_quantity']):.3f}",
+                "research_project_id": (
+                    str(data["research_project_id"])
+                    if data.get("research_project_id")
+                    else None
+                ),
+                "purchase_record_id": (
+                    str(data["purchase_record_id"])
+                    if data.get("purchase_record_id")
+                    else None
+                ),
+                "reference_note": str(data.get("reference_note") or "").strip(),
+            },
+            handler=_execute,
+        )
+
+
+class StockTransactionDetailView(TenantBoundAPIView):
+    """Immutable read-only detail view for a single StockTransaction."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=("labops.inventory.view",)),
+    ]
+    serializer_class = StockTransactionSerializer
+
+    @extend_schema(responses={200: StockTransactionSerializer})
+    def get(self, request: Request, transaction_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        tx = get_stock_transaction_for_scope(
+            tenant_id=tenant_id,
+            transaction_id=transaction_id,
+            scope=_scope_obj(request),
+        )
+        ctx = build_stock_transaction_context(tenant_id=tenant_id, transactions=[tx])
+        return Response(StockTransactionSerializer(tx, context=ctx).data, status=200)
+
+
+class StockAdjustmentListCreateView(TenantBoundAPIView):
+    """List scoped adjustment requests or submit a PENDING variance correction."""
+
+    serializer_class = StockAdjustmentSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=("labops.inventory.view",))(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=_STOCK_ADJUSTMENT_REQUEST_PERMS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "status",
+                str,
+                "Filter adjustments by status (PENDING, APPROVED, REJECTED).",
+            ),
+            _query_param(
+                "consumable_id", uuid.UUID, "Filter adjustments by consumable UUID."
+            ),
+            _query_param("location_id", uuid.UUID, "Filter adjustments by store UUID."),
+            _query_param("reason_code", str, "Filter adjustments by reason code."),
+            _query_param("search", str, "Search SKU, store code, or reason note."),
+        ],
+        responses={200: StockAdjustmentSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "page",
+                "page_size",
+                "status",
+                "consumable_id",
+                "location_id",
+                "reason_code",
+                "search",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_stock_adjustments(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            status_value=request.query_params.get("status") or None,
+            consumable_id=_coerce_optional_uuid(
+                request.query_params.get("consumable_id"), param_name="consumable_id"
+            ),
+            location_id=_coerce_optional_uuid(
+                request.query_params.get("location_id"), param_name="location_id"
+            ),
+            reason_code=request.query_params.get("reason_code") or None,
+            search=str(request.query_params.get("search") or ""),
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        ctx = build_stock_adjustment_context(tenant_id=tenant_id, adjustments=items)
+        serialized = StockAdjustmentSerializer(items, many=True, context=ctx).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="Idempotency-Key",
+                type=str,
+                location=OpenApiParameter.HEADER,
+                required=True,
+                description=(
+                    "Mandatory key preventing duplicate adjustment requests on retry."
+                ),
+            )
+        ],
+        request=StockAdjustmentCreateSerializer,
+        responses={
+            201: StockAdjustmentSerializer,
+            400: OpenApiResponse(
+                description="Missing or invalid Idempotency-Key or adjustment payload"
+            ),
+            409: OpenApiResponse(description="Conflicting state transition"),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "Active membership required to request a stock adjustment."
+            )
+        serializer = StockAdjustmentCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        scope = _scope_obj(request)
+        ip_addr = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            adj = request_stock_adjustment(
+                tenant_id=tenant_id,
+                consumable_id=data["consumable_id"],
+                location_id=data["location_id"],
+                adjustment_quantity=data["adjustment_quantity"],
+                reason_code=str(data.get("reason_code") or "AUDIT_VARIANCE"),
+                justification=str(data["justification"]),
+                scope=scope,
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=ip_addr,
+                user_agent=ua,
+            )
+            ctx = build_stock_adjustment_context(tenant_id=tenant_id, adjustments=[adj])
+            return 201, cast(
+                dict[str, Any], StockAdjustmentSerializer(adj, context=ctx).data
+            )
+
+        return _execute_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/stock-adjustments/",
+            request_payload={
+                "consumable_id": str(data["consumable_id"]),
+                "location_id": str(data["location_id"]),
+                "adjustment_quantity": f"{Decimal(data['adjustment_quantity']):.3f}",
+                "reason_code": (
+                    str(data.get("reason_code") or "AUDIT_VARIANCE").strip().upper()
+                ),
+                "justification": str(data["justification"]).strip(),
+            },
+            handler=_execute,
+        )
+
+
+class StockAdjustmentDetailView(TenantBoundAPIView):
+    """Retrieve a single scoped StockAdjustment request."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=("labops.inventory.view",)),
+    ]
+    serializer_class = StockAdjustmentSerializer
+
+    @extend_schema(responses={200: StockAdjustmentSerializer})
+    def get(self, request: Request, adjustment_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        adj = get_stock_adjustment_for_scope(
+            tenant_id=tenant_id,
+            adjustment_id=adjustment_id,
+            scope=_scope_obj(request),
+        )
+        ctx = build_stock_adjustment_context(tenant_id=tenant_id, adjustments=[adj])
+        return Response(StockAdjustmentSerializer(adj, context=ctx).data, status=200)
+
+
+class StockAdjustmentDecideView(TenantBoundAPIView):
+    """Approve or reject a PENDING adjustment (labops.inventory.adjust only)."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.inventory.adjust",)),
+    ]
+    serializer_class = StockAdjustmentDecideSerializer
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="Idempotency-Key",
+                type=str,
+                location=OpenApiParameter.HEADER,
+                required=True,
+                description=(
+                    "Mandatory key preventing duplicate adjustment approval/rejection "
+                    "decisions on retry."
+                ),
+            )
+        ],
+        request=StockAdjustmentDecideSerializer,
+        responses={
+            200: StockAdjustmentSerializer,
+            400: OpenApiResponse(
+                description="Missing or invalid Idempotency-Key or decision payload"
+            ),
+            403: OpenApiResponse(
+                description=(
+                    "Requires labops.inventory.adjust, in-scope location, "
+                    "and distinct approver (maker-checker)"
+                )
+            ),
+            409: OpenApiResponse(description="Insufficient stock or already decided"),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request, adjustment_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "Active membership required to decide a stock adjustment."
+            )
+        serializer = StockAdjustmentDecideSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        scope = _scope_obj(request)
+        ip_addr = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            res = decide_stock_adjustment(
+                tenant_id=tenant_id,
+                adjustment_id=adjustment_id,
+                decision=str(data["decision"]),
+                review_note=str(data.get("review_note") or ""),
+                scope=scope,
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=ip_addr,
+                user_agent=ua,
+            )
+            ctx = build_stock_adjustment_context(
+                tenant_id=tenant_id, adjustments=[res.adjustment]
+            )
+            return 200, cast(
+                dict[str, Any],
+                StockAdjustmentSerializer(res.adjustment, context=ctx).data,
+            )
+
+        return _execute_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/stock-adjustments/{id}/decide/",
+            request_payload={
+                "adjustment_id": str(adjustment_id),
+                "decision": str(data["decision"]).strip().upper(),
+                "review_note": str(data.get("review_note") or "").strip(),
+            },
+            handler=_execute,
+        )
+
+
+class PurchaseRecordListCreateView(TenantBoundAPIView):
+    """List scoped purchase records or record consumable/equipment purchases."""
+
+    serializer_class = PurchaseRecordSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=_PURCHASE_READ_PERMS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=("labops.suppliers.manage",))(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "supplier_id", uuid.UUID, "Filter purchases by supplier UUID."
+            ),
+            _query_param(
+                "consumable_id", uuid.UUID, "Filter purchases by consumable UUID."
+            ),
+            _query_param("asset_id", uuid.UUID, "Filter purchases by asset UUID."),
+            _query_param("campus_id", uuid.UUID, "Filter purchases by campus UUID."),
+            _query_param(
+                "department_id", uuid.UUID, "Filter purchases by department UUID."
+            ),
+            _query_param(
+                "item_kind", str, "Filter by item kind (CONSUMABLE or ASSET)."
+            ),
+            _query_param(
+                "date_from", date, "Include purchases on or after YYYY-MM-DD."
+            ),
+            _query_param("date_to", date, "Include purchases on or before YYYY-MM-DD."),
+            _query_param(
+                "search",
+                str,
+                "Search invoice reference, supplier name, SKU, or asset code.",
+            ),
+        ],
+        responses={200: PurchaseRecordSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "page",
+                "page_size",
+                "supplier_id",
+                "consumable_id",
+                "asset_id",
+                "campus_id",
+                "department_id",
+                "item_kind",
+                "date_from",
+                "date_to",
+                "search",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_purchase_records(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            supplier_id=_coerce_optional_uuid(
+                request.query_params.get("supplier_id"), param_name="supplier_id"
+            ),
+            consumable_id=_coerce_optional_uuid(
+                request.query_params.get("consumable_id"), param_name="consumable_id"
+            ),
+            asset_id=_coerce_optional_uuid(
+                request.query_params.get("asset_id"), param_name="asset_id"
+            ),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            item_kind=request.query_params.get("item_kind") or None,
+            date_from=_coerce_optional_date(
+                request.query_params.get("date_from"), param_name="date_from"
+            ),
+            date_to=_coerce_optional_date(
+                request.query_params.get("date_to"), param_name="date_to"
+            ),
+            search=str(request.query_params.get("search") or ""),
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        ctx = build_purchase_record_context(tenant_id=tenant_id, purchases=items)
+        serialized = PurchaseRecordSerializer(items, many=True, context=ctx).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="Idempotency-Key",
+                type=str,
+                location=OpenApiParameter.HEADER,
+                required=True,
+                description=(
+                    "Mandatory key preventing duplicate purchase records on retry."
+                ),
+            )
+        ],
+        request=PurchaseRecordCreateSerializer,
+        responses={
+            201: PurchaseRecordSerializer,
+            400: OpenApiResponse(
+                description="Missing or invalid Idempotency-Key or purchase payload"
+            ),
+            409: OpenApiResponse(
+                description="Reused invoice file or insufficient store stock"
+            ),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "Active membership required to create a purchase record."
+            )
+        serializer = PurchaseRecordCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        scope = _scope_obj(request)
+        ip_addr = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            res = create_purchase_record(
+                tenant_id=tenant_id,
+                supplier_id=data["supplier_id"],
+                consumable_id=data.get("consumable_id"),
+                asset_id=data.get("asset_id"),
+                location_id=data.get("location_id"),
+                invoice_reference=str(data.get("invoice_reference") or ""),
+                purchase_date=data["purchase_date"],
+                quantity=data.get("quantity", Decimal("1.000")),
+                total_cost_paise=data["total_cost_paise"],
+                invoice_file_id=data.get("invoice_file_id"),
+                scope=scope,
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=ip_addr,
+                user_agent=ua,
+            )
+            ctx = build_purchase_record_context(
+                tenant_id=tenant_id, purchases=[res.purchase]
+            )
+            return 201, cast(
+                dict[str, Any],
+                PurchaseRecordSerializer(res.purchase, context=ctx).data,
+            )
+
+        return _execute_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/purchase-records/",
+            request_payload={
+                "supplier_id": str(data["supplier_id"]),
+                "consumable_id": (
+                    str(data["consumable_id"]) if data.get("consumable_id") else None
+                ),
+                "asset_id": str(data["asset_id"]) if data.get("asset_id") else None,
+                "location_id": (
+                    str(data["location_id"]) if data.get("location_id") else None
+                ),
+                "invoice_reference": str(data.get("invoice_reference") or "").strip(),
+                "purchase_date": data["purchase_date"].isoformat(),
+                "quantity": f"{Decimal(data.get('quantity', Decimal('1.000'))):.3f}",
+                "total_cost_paise": int(data["total_cost_paise"]),
+                "invoice_file_id": (
+                    str(data["invoice_file_id"])
+                    if data.get("invoice_file_id")
+                    else None
+                ),
+            },
+            handler=_execute,
+        )
+
+
+class PurchaseRecordDetailView(TenantBoundAPIView):
+    """Retrieve a single scoped PurchaseRecord."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=_PURCHASE_READ_PERMS),
+    ]
+    serializer_class = PurchaseRecordSerializer
+
+    @extend_schema(responses={200: PurchaseRecordSerializer})
+    def get(self, request: Request, purchase_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        purchase = get_purchase_record_for_scope(
+            tenant_id=tenant_id,
+            purchase_id=purchase_id,
+            scope=_scope_obj(request),
+        )
+        ctx = build_purchase_record_context(tenant_id=tenant_id, purchases=[purchase])
+        return Response(
+            PurchaseRecordSerializer(purchase, context=ctx).data, status=200
+        )
+
+
+class PurchaseInvoiceUploadUrlView(TenantBoundAPIView):
+    """Issue a scoped presigned upload URL for a purchase bill PDF/image."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.suppliers.manage",)),
+    ]
+    serializer_class = PurchaseInvoiceUploadUrlRequestSerializer
+
+    @extend_schema(
+        request=PurchaseInvoiceUploadUrlRequestSerializer,
+        responses={201: AssetDocumentUploadUrlResponseSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError("Active membership required for upload.")
+        enforce_rate_limit(
+            scope="labops_purchase_inv_presign",
+            identifier=f"{tenant_id}:{user_id}",
+            max_attempts=30,
+            window_seconds=60,
+        )
+        serializer = PurchaseInvoiceUploadUrlRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        res = create_purchase_invoice_upload_url(
+            tenant_id=tenant_id,
+            original_filename=str(data["original_filename"]),
+            mime_type=str(data["mime_type"]),
+            size_bytes=int(data["size_bytes"]),
+            scope=_scope_obj(request),
+            uploaded_by_membership_id=member_id,
+            actor_user_id=user_id,
+            purchase_id=data.get("purchase_id"),
+            caller_permissions=_rbac(request).permissions,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            {
+                "file_record_id": str(res.file_record.id),
+                "upload_url": res.upload_url,
+                "headers": res.headers,
+                "expires_in": res.expires_in,
+                "s3_key": res.file_record.s3_key,
+            },
+            status=201,
+        )
+
+
+class PurchaseInvoiceAttachView(TenantBoundAPIView):
+    """Attach a confirmed private bill FileRecord to a PurchaseRecord."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.suppliers.manage",)),
+    ]
+    serializer_class = PurchaseInvoiceAttachSerializer
+
+    @extend_schema(
+        request=PurchaseInvoiceAttachSerializer,
+        responses={
+            200: PurchaseRecordSerializer,
+            409: OpenApiResponse(
+                description="Invoice file already attached or invalid file state"
+            ),
+        },
+    )
+    def post(self, request: Request, purchase_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "Active membership required to attach a purchase invoice."
+            )
+        serializer = PurchaseInvoiceAttachSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        purchase = attach_purchase_invoice(
+            tenant_id=tenant_id,
+            purchase_id=purchase_id,
+            file_record_id=serializer.validated_data["file_record_id"],
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        ctx = build_purchase_record_context(tenant_id=tenant_id, purchases=[purchase])
+        return Response(
+            PurchaseRecordSerializer(purchase, context=ctx).data, status=200
+        )
+
+
+class PurchaseInvoiceDownloadUrlView(TenantBoundAPIView):
+    """Issue a short-lived download URL for a PurchaseRecord invoice PDF/file."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=_PURCHASE_READ_PERMS),
+    ]
+    serializer_class = PurchaseInvoiceDownloadUrlResponseSerializer
+
+    @extend_schema(responses={200: PurchaseInvoiceDownloadUrlResponseSerializer})
+    def get(self, request: Request, purchase_id: uuid.UUID) -> Response:
+        tenant_id, user_id, _ = _ctx_ids(request)
+        enforce_rate_limit(
+            scope="labops_purchase_inv_download",
+            identifier=f"{tenant_id}:{user_id}",
+            max_attempts=60,
+            window_seconds=60,
+        )
+        res = create_purchase_invoice_download_url(
+            tenant_id=tenant_id,
+            purchase_id=purchase_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            expires_in=_parse_download_ttl(request),
+        )
+        return Response(
+            {
+                "purchase_id": str(res.purchase.id),
                 "file_record_id": str(res.download.file_record.id),
                 "original_filename": res.download.file_record.original_filename,
                 "mime_type": res.download.file_record.mime_type,

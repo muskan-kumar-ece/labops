@@ -1559,6 +1559,550 @@ paths:
               schema:
                 $ref: '#/components/schemas/AssetDocumentUploadUrlResponse'
           description: ''
+  /api/v1/labops/consumables/:
+    get:
+      operationId: api_v1_labops_consumables_list
+      description: List consumables with active stock & low-stock flags, or create
+        an item.
+      parameters:
+      - in: query
+        name: category_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter consumables by category.
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
+        description: Filter active/inactive consumables.
+      - in: query
+        name: location_id
+        schema:
+          type: string
+          format: uuid
+        description: Scope stock totals to a single store location UUID.
+      - in: query
+        name: low_stock
+        schema:
+          type: boolean
+        description: When true, return only consumables at or below minimum_threshold.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search SKU, name, or description.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedConsumableList'
+          description: ''
+    post:
+      operationId: api_v1_labops_consumables_create
+      description: List consumables with active stock & low-stock flags, or create
+        an item.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsumableCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ConsumableCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ConsumableCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Consumable'
+          description: ''
+        '409':
+          description: Duplicate consumable SKU
+  /api/v1/labops/consumables/{consumable_id}/:
+    get:
+      operationId: api_v1_labops_consumables_retrieve
+      description: Retrieve or update a consumable item and its scoped stock balances.
+      parameters:
+      - in: path
+        name: consumable_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Consumable'
+          description: ''
+    patch:
+      operationId: api_v1_labops_consumables_partial_update
+      description: Retrieve or update a consumable item and its scoped stock balances.
+      parameters:
+      - in: path
+        name: consumable_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedConsumableUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedConsumableUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedConsumableUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Consumable'
+          description: ''
+        '409':
+          description: Duplicate SKU or optimistic locking expected_updated_at conflict
+  /api/v1/labops/inventory-balances/:
+    get:
+      operationId: api_v1_labops_inventory_balances_list
+      description: List scoped current per-location inventory stock balances.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter balances by campus UUID.
+      - in: query
+        name: consumable_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter balances by consumable UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter balances by department UUID.
+      - in: query
+        name: location_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter balances by store UUID.
+      - in: query
+        name: non_zero_only
+        schema:
+          type: boolean
+        description: Exclude zero-quantity store balances when true.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search consumable SKU/name or location.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInventoryBalanceList'
+          description: ''
+  /api/v1/labops/inventory-categories/:
+    get:
+      operationId: api_v1_labops_inventory_categories_list
+      description: List or create consumable inventory categories.
+      parameters:
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
+        description: Filter active/inactive categories.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search category code or name.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInventoryCategoryList'
+          description: ''
+    post:
+      operationId: api_v1_labops_inventory_categories_create
+      description: List or create consumable inventory categories.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InventoryCategoryWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InventoryCategoryWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InventoryCategoryWriteRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryCategory'
+          description: ''
+        '409':
+          description: Duplicate inventory category code
+  /api/v1/labops/inventory-categories/{category_id}/:
+    get:
+      operationId: api_v1_labops_inventory_categories_retrieve
+      description: Retrieve, update, or delete an unused consumable category.
+      parameters:
+      - in: path
+        name: category_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryCategory'
+          description: ''
+    patch:
+      operationId: api_v1_labops_inventory_categories_partial_update
+      description: Retrieve, update, or delete an unused consumable category.
+      parameters:
+      - in: path
+        name: category_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedInventoryCategoryWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedInventoryCategoryWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedInventoryCategoryWriteRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryCategory'
+          description: ''
+        '409':
+          description: Duplicate inventory category code
+    delete:
+      operationId: api_v1_labops_inventory_categories_destroy
+      description: Retrieve, update, or delete an unused consumable category.
+      parameters:
+      - in: path
+        name: category_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Deleted.
+        '409':
+          description: Inventory category is referenced by consumables
+  /api/v1/labops/inventory-locations/:
+    get:
+      operationId: api_v1_labops_inventory_locations_list
+      description: List scoped stock stores or create a campus/dept/lab store location.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter stores by campus UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter stores by department UUID.
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
+        description: Filter active/inactive store locations.
+      - in: query
+        name: laboratory_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter stores by laboratory UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search location code or name.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInventoryLocationList'
+          description: ''
+    post:
+      operationId: api_v1_labops_inventory_locations_create
+      description: List scoped stock stores or create a campus/dept/lab store location.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InventoryLocationCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InventoryLocationCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InventoryLocationCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryLocation'
+          description: ''
+        '409':
+          description: Duplicate inventory location code
+  /api/v1/labops/inventory-locations/{location_id}/:
+    get:
+      operationId: api_v1_labops_inventory_locations_retrieve
+      description: Retrieve, update, or delete an unused scoped inventory location.
+      parameters:
+      - in: path
+        name: location_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryLocation'
+          description: ''
+    patch:
+      operationId: api_v1_labops_inventory_locations_partial_update
+      description: Retrieve, update, or delete an unused scoped inventory location.
+      parameters:
+      - in: path
+        name: location_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedInventoryLocationUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedInventoryLocationUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedInventoryLocationUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InventoryLocation'
+          description: ''
+        '409':
+          description: Duplicate inventory location code
+    delete:
+      operationId: api_v1_labops_inventory_locations_destroy
+      description: Retrieve, update, or delete an unused scoped inventory location.
+      parameters:
+      - in: path
+        name: location_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Deleted.
+        '409':
+          description: Location has stock balances, ledger entries, or adjustments
+  /api/v1/labops/inventory/linkable-projects/:
+    get:
+      operationId: api_v1_labops_inventory_linkable_projects_list
+      description: Read-only selector exposing active linkable ResearchProjects for
+        ISSUE.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter projects by campus UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter projects by department UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedLinkableResearchProjectList'
+          description: ''
   /api/v1/labops/laboratories/:
     get:
       operationId: api_v1_labops_laboratories_list
@@ -2331,11 +2875,52 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedMaintenanceTechnicianList'
           description: ''
-  /api/v1/labops/suppliers/:
+  /api/v1/labops/purchase-records/:
     get:
-      operationId: api_v1_labops_suppliers_list
-      description: Read-only active tenant supplier selector for M4.3 asset forms.
+      operationId: api_v1_labops_purchase_records_list
+      description: List scoped purchase records or record consumable/equipment purchases.
       parameters:
+      - in: query
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter purchases by asset UUID.
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter purchases by campus UUID.
+      - in: query
+        name: consumable_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter purchases by consumable UUID.
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+        description: Include purchases on or after YYYY-MM-DD.
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+        description: Include purchases on or before YYYY-MM-DD.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter purchases by department UUID.
+      - in: query
+        name: item_kind
+        schema:
+          type: string
+        description: Filter by item kind (CONSUMABLE or ASSET).
       - name: page
         required: false
         in: query
@@ -2348,6 +2933,17 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search invoice reference, supplier name, SKU, or asset code.
+      - in: query
+        name: supplier_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter purchases by supplier UUID.
       tags:
       - api
       security:
@@ -2357,8 +2953,593 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PaginatedSupplierSummaryList'
+                $ref: '#/components/schemas/PaginatedPurchaseRecordList'
           description: ''
+    post:
+      operationId: api_v1_labops_purchase_records_create
+      description: List scoped purchase records or record consumable/equipment purchases.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Mandatory key preventing duplicate purchase records on retry.
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseRecordCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PurchaseRecordCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PurchaseRecordCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseRecord'
+          description: ''
+        '400':
+          description: Missing or invalid Idempotency-Key or purchase payload
+        '409':
+          description: Reused invoice file or insufficient store stock
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/labops/purchase-records/{purchase_id}/:
+    get:
+      operationId: api_v1_labops_purchase_records_retrieve
+      description: Retrieve a single scoped PurchaseRecord.
+      parameters:
+      - in: path
+        name: purchase_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseRecord'
+          description: ''
+  /api/v1/labops/purchase-records/{purchase_id}/invoice/:
+    post:
+      operationId: api_v1_labops_purchase_records_invoice_create
+      description: Attach a confirmed private bill FileRecord to a PurchaseRecord.
+      parameters:
+      - in: path
+        name: purchase_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseInvoiceAttachRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PurchaseInvoiceAttachRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PurchaseInvoiceAttachRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseRecord'
+          description: ''
+        '409':
+          description: Invoice file already attached or invalid file state
+  /api/v1/labops/purchase-records/{purchase_id}/invoice/download-url/:
+    get:
+      operationId: api_v1_labops_purchase_records_invoice_download_url_retrieve
+      description: Issue a short-lived download URL for a PurchaseRecord invoice PDF/file.
+      parameters:
+      - in: path
+        name: purchase_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PurchaseInvoiceDownloadUrlResponse'
+          description: ''
+  /api/v1/labops/purchase-records/invoices/upload-url/:
+    post:
+      operationId: api_v1_labops_purchase_records_invoices_upload_url_create
+      description: Issue a scoped presigned upload URL for a purchase bill PDF/image.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PurchaseInvoiceUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PurchaseInvoiceUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PurchaseInvoiceUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetDocumentUploadUrlResponse'
+          description: ''
+  /api/v1/labops/stock-adjustments/:
+    get:
+      operationId: api_v1_labops_stock_adjustments_list
+      description: List scoped adjustment requests or submit a PENDING variance correction.
+      parameters:
+      - in: query
+        name: consumable_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter adjustments by consumable UUID.
+      - in: query
+        name: location_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter adjustments by store UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: reason_code
+        schema:
+          type: string
+        description: Filter adjustments by reason code.
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search SKU, store code, or reason note.
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filter adjustments by status (PENDING, APPROVED, REJECTED).
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStockAdjustmentList'
+          description: ''
+    post:
+      operationId: api_v1_labops_stock_adjustments_create
+      description: List scoped adjustment requests or submit a PENDING variance correction.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Mandatory key preventing duplicate adjustment requests on retry.
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockAdjustmentCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/StockAdjustmentCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/StockAdjustmentCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAdjustment'
+          description: ''
+        '400':
+          description: Missing or invalid Idempotency-Key or adjustment payload
+        '409':
+          description: Conflicting state transition
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/labops/stock-adjustments/{adjustment_id}/:
+    get:
+      operationId: api_v1_labops_stock_adjustments_retrieve
+      description: Retrieve a single scoped StockAdjustment request.
+      parameters:
+      - in: path
+        name: adjustment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAdjustment'
+          description: ''
+  /api/v1/labops/stock-adjustments/{adjustment_id}/decide/:
+    post:
+      operationId: api_v1_labops_stock_adjustments_decide_create
+      description: Approve or reject a PENDING adjustment (labops.inventory.adjust
+        only).
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Mandatory key preventing duplicate adjustment approval/rejection
+          decisions on retry.
+        required: true
+      - in: path
+        name: adjustment_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockAdjustmentDecideRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/StockAdjustmentDecideRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/StockAdjustmentDecideRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockAdjustment'
+          description: ''
+        '400':
+          description: Missing or invalid Idempotency-Key or decision payload
+        '403':
+          description: Requires labops.inventory.adjust, in-scope location, and distinct
+            approver (maker-checker)
+        '409':
+          description: Insufficient stock or already decided
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/labops/stock-transactions/:
+    get:
+      operationId: api_v1_labops_stock_transactions_list
+      description: List immutable stock ledger or execute an atomic movement (Idempotency-Key).
+      parameters:
+      - in: query
+        name: consumable_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter ledger entries by consumable UUID.
+      - in: query
+        name: location_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter ledger entries by store UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: purchase_record_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter RECEIPT transactions by linked PurchaseRecord UUID.
+      - in: query
+        name: research_project_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter ISSUE transactions by linked ResearchProject UUID.
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search SKU, store code, or reference note.
+      - in: query
+        name: transaction_type
+        schema:
+          type: string
+        description: Filter by transaction type (RECEIPT, ISSUE, RETURN, ADJUSTMENT_IN,
+          ADJUSTMENT_OUT).
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStockTransactionList'
+          description: ''
+    post:
+      operationId: api_v1_labops_stock_transactions_create
+      description: List immutable stock ledger or execute an atomic movement (Idempotency-Key).
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Mandatory key preventing duplicate stock movements on retry.
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StockTransactionCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/StockTransactionCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/StockTransactionCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockTransaction'
+          description: ''
+        '400':
+          description: Missing or invalid Idempotency-Key or stock movement payload
+        '409':
+          description: Insufficient stock or fully received purchase order
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/labops/stock-transactions/{transaction_id}/:
+    get:
+      operationId: api_v1_labops_stock_transactions_retrieve
+      description: Immutable read-only detail view for a single StockTransaction.
+      parameters:
+      - in: path
+        name: transaction_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StockTransaction'
+          description: ''
+  /api/v1/labops/suppliers/:
+    get:
+      operationId: api_v1_labops_suppliers_list
+      description: List tenant suppliers (active default for asset selector) or create
+        vendor.
+      parameters:
+      - in: query
+        name: include_inactive
+        schema:
+          type: boolean
+        description: Include inactive suppliers when true.
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
+        description: Filter active/inactive suppliers.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search supplier name, GSTIN, or contact.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSupplierList'
+          description: ''
+    post:
+      operationId: api_v1_labops_suppliers_create
+      description: List tenant suppliers (active default for asset selector) or create
+        vendor.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SupplierCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SupplierCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SupplierCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Supplier'
+          description: ''
+        '409':
+          description: Duplicate supplier name or GSTIN
+  /api/v1/labops/suppliers/{supplier_id}/:
+    get:
+      operationId: api_v1_labops_suppliers_retrieve
+      description: Retrieve, update, or delete an unused tenant supplier.
+      parameters:
+      - in: path
+        name: supplier_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Supplier'
+          description: ''
+    patch:
+      operationId: api_v1_labops_suppliers_partial_update
+      description: Retrieve, update, or delete an unused tenant supplier.
+      parameters:
+      - in: path
+        name: supplier_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedSupplierUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedSupplierUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedSupplierUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Supplier'
+          description: ''
+        '409':
+          description: Duplicate supplier name or GSTIN
+    delete:
+      operationId: api_v1_labops_suppliers_destroy
+      description: Retrieve, update, or delete an unused tenant supplier.
+      parameters:
+      - in: path
+        name: supplier_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Deleted.
+        '409':
+          description: Supplier is referenced by assets or purchase records
   /api/v1/notifications/:
     get:
       operationId: api_v1_notifications_retrieve
@@ -5420,6 +6601,152 @@ components:
           type: boolean
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    Consumable:
+      type: object
+      description: Master consumable catalog item enriched with current stock totals
+        & alerts.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        category_id:
+          type: string
+          format: uuid
+          readOnly: true
+        sku:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        unit_of_measure:
+          type: string
+          readOnly: true
+        minimum_threshold:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        category_code:
+          type: string
+          readOnly: true
+        category_name:
+          type: string
+          readOnly: true
+        current_quantity:
+          type: string
+          readOnly: true
+        scoped_quantity:
+          type: string
+          readOnly: true
+        is_low_stock:
+          type: boolean
+          readOnly: true
+        location_balances:
+          type: array
+          items:
+            $ref: '#/components/schemas/ConsumableLocationBalance'
+          readOnly: true
+      required:
+      - category_code
+      - category_id
+      - category_name
+      - created_at
+      - current_quantity
+      - description
+      - id
+      - is_active
+      - is_low_stock
+      - location_balances
+      - minimum_threshold
+      - name
+      - scoped_quantity
+      - sku
+      - tenant_id
+      - unit_of_measure
+      - updated_at
+    ConsumableCreateRequest:
+      type: object
+      description: Input payload for creating a Consumable.
+      properties:
+        category_id:
+          type: string
+          format: uuid
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 64
+        name:
+          type: string
+          minLength: 1
+          maxLength: 180
+        unit_of_measure:
+          type: string
+          minLength: 1
+          default: UNITS
+          maxLength: 24
+        minimum_threshold:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+          default: '0.000'
+        description:
+          type: string
+          default: ''
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - category_id
+      - name
+      - sku
+    ConsumableLocationBalance:
+      type: object
+      description: Per-location balance summary nested inside ConsumableSerializer.
+      properties:
+        id:
+          type: string
+          format: uuid
+        location_id:
+          type: string
+          format: uuid
+        location_code:
+          type: string
+        location_name:
+          type: string
+        is_active_location:
+          type: boolean
+        current_quantity:
+          type: string
+        updated_at:
+          type: string
+      required:
+      - current_quantity
+      - id
+      - is_active_location
+      - location_code
+      - location_id
+      - location_name
+      - updated_at
     DataExport:
       type: object
       description: Institutional data export job representation.
@@ -5521,14 +6848,6 @@ components:
       - export_id
       - file_record_id
       - original_filename
-    DecisionEnum:
-      enum:
-      - VERIFIED
-      - REJECTED
-      type: string
-      description: |-
-        * `VERIFIED` - Verified
-        * `REJECTED` - Rejected
     Department:
       type: object
       description: Campus-bound department read representation.
@@ -5923,6 +7242,218 @@ components:
         * `MULTI_CAMPUS_UNIVERSITY` - Multi-Campus University
         * `RESEARCH_INSTITUTE` - Research Institute
         * `OTHER` - Other
+    InventoryBalance:
+      type: object
+      description: Scoped per-location stock balance projection.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        consumable_id:
+          type: string
+          format: uuid
+          readOnly: true
+        location_id:
+          type: string
+          format: uuid
+          readOnly: true
+        current_quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        consumable_sku:
+          type: string
+          readOnly: true
+        consumable_name:
+          type: string
+          readOnly: true
+        unit_of_measure:
+          type: string
+          readOnly: true
+        minimum_threshold:
+          type: string
+          readOnly: true
+        location_code:
+          type: string
+          readOnly: true
+        location_name:
+          type: string
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        is_active_location:
+          type: boolean
+          readOnly: true
+      required:
+      - campus_id
+      - consumable_id
+      - consumable_name
+      - consumable_sku
+      - current_quantity
+      - department_id
+      - id
+      - is_active_location
+      - location_code
+      - location_id
+      - location_name
+      - minimum_threshold
+      - tenant_id
+      - unit_of_measure
+      - updated_at
+    InventoryCategory:
+      type: object
+      description: Tenant consumable inventory category serializer.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        code:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+      required:
+      - code
+      - id
+      - is_active
+      - name
+      - tenant_id
+    InventoryCategoryWriteRequest:
+      type: object
+      description: Input payload for creating or updating an InventoryCategory.
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - code
+      - name
+    InventoryLocation:
+      type: object
+      description: Physical inventory store/cabinet projection with campus/dept/lab
+        names.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        laboratory_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        code:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        campus_name:
+          type: string
+          readOnly: true
+        department_name:
+          type: string
+          readOnly: true
+        laboratory_code:
+          type: string
+          readOnly: true
+        laboratory_name:
+          type: string
+          readOnly: true
+      required:
+      - campus_id
+      - campus_name
+      - code
+      - department_id
+      - department_name
+      - id
+      - is_active
+      - laboratory_code
+      - laboratory_id
+      - laboratory_name
+      - name
+      - tenant_id
+    InventoryLocationCreateRequest:
+      type: object
+      description: Input payload for creating an InventoryLocation.
+      properties:
+        campus_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        laboratory_id:
+          type: string
+          format: uuid
+          nullable: true
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - campus_id
+      - code
+      - name
     Invitation:
       type: object
       description: Tenant staff invitation summary (never exposes token_hash).
@@ -6280,6 +7811,36 @@ components:
       required:
       - code
       - name
+    LinkableResearchProject:
+      type: object
+      description: Read-only projection of linkable ResearchProject rows for LabOps
+        issues.
+      properties:
+        id:
+          type: string
+          format: uuid
+        project_code:
+          type: string
+        title:
+          type: string
+        project_type:
+          type: string
+        status:
+          type: string
+        campus_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+          format: uuid
+      required:
+      - campus_id
+      - department_id
+      - id
+      - project_code
+      - project_type
+      - status
+      - title
     LoginRequestRequest:
       type: object
       description: Email/password authentication request.
@@ -7437,6 +8998,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Campus'
+    PaginatedConsumableList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Consumable'
     PaginatedDataExportList:
       type: object
       required:
@@ -7506,6 +9090,75 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/InstitutionRelationship'
+    PaginatedInventoryBalanceList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/InventoryBalance'
+    PaginatedInventoryCategoryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/InventoryCategory'
+    PaginatedInventoryLocationList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/InventoryLocation'
     PaginatedInvitationList:
       type: object
       required:
@@ -7575,6 +9228,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LaboratoryType'
+    PaginatedLinkableResearchProjectList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/LinkableResearchProject'
     PaginatedMaintenanceAttachmentList:
       type: object
       required:
@@ -7783,6 +9459,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PlatformTenant'
+    PaginatedPurchaseRecordList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PurchaseRecord'
     PaginatedRoleDetailList:
       type: object
       required:
@@ -7806,6 +9505,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RoleDetail'
+    PaginatedStockAdjustmentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockAdjustment'
+    PaginatedStockTransactionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockTransaction'
     PaginatedSubscriptionPlanList:
       type: object
       required:
@@ -7829,7 +9574,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SubscriptionPlan'
-    PaginatedSupplierSummaryList:
+    PaginatedSupplierList:
       type: object
       required:
       - count
@@ -7851,7 +9596,7 @@ components:
         results:
           type: array
           items:
-            $ref: '#/components/schemas/SupplierSummary'
+            $ref: '#/components/schemas/Supplier'
     PaginatedSupportTicketList:
       type: object
       required:
@@ -8058,6 +9803,38 @@ components:
           type: boolean
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    PatchedConsumableUpdateRequest:
+      type: object
+      description: Input payload for patching a Consumable.
+      properties:
+        expected_updated_at:
+          type: string
+          format: date-time
+          description: Optional ISO-8601 timestamp from the last read for optimistic
+            locking; returns 409 CONFLICT if modified concurrently.
+        category_id:
+          type: string
+          format: uuid
+        sku:
+          type: string
+          minLength: 1
+          maxLength: 64
+        name:
+          type: string
+          minLength: 1
+          maxLength: 180
+        unit_of_measure:
+          type: string
+          minLength: 1
+          maxLength: 24
+        minimum_threshold:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+        description:
+          type: string
+        is_active:
+          type: boolean
     PatchedDepartmentUpdateRequest:
       type: object
       description: Partial update department payload.
@@ -8076,6 +9853,43 @@ components:
           nullable: true
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    PatchedInventoryCategoryWriteRequest:
+      type: object
+      description: Input payload for creating or updating an InventoryCategory.
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        is_active:
+          type: boolean
+          default: true
+    PatchedInventoryLocationUpdateRequest:
+      type: object
+      description: Input payload for patching an InventoryLocation.
+      properties:
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        laboratory_id:
+          type: string
+          format: uuid
+          nullable: true
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        name:
+          type: string
+          minLength: 1
+          maxLength: 140
+        is_active:
+          type: boolean
     PatchedLaboratoryTypeWriteRequest:
       type: object
       description: Create/update serializer for TENANT-scoped laboratory types.
@@ -8312,6 +10126,31 @@ components:
           type: string
           minLength: 3
           maxLength: 500
+    PatchedSupplierUpdateRequest:
+      type: object
+      description: Input payload for updating a supplier vendor.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 180
+        gstin:
+          type: string
+          nullable: true
+          maxLength: 15
+        contact_name:
+          type: string
+          maxLength: 120
+        email:
+          type: string
+          maxLength: 254
+        phone:
+          type: string
+          maxLength: 24
+        address:
+          type: string
+        is_active:
+          type: boolean
     PatchedTenantProfileRequest:
       type: object
       description: Safe institutional profile representation.
@@ -8611,12 +10450,20 @@ components:
           nullable: true
       required:
       - reason
+    PlatformPaymentVerifyDecisionEnum:
+      enum:
+      - VERIFIED
+      - REJECTED
+      type: string
+      description: |-
+        * `VERIFIED` - Verified
+        * `REJECTED` - Rejected
     PlatformPaymentVerifyRequest:
       type: object
       description: Platform Admin payment verification/rejection payload.
       properties:
         decision:
-          $ref: '#/components/schemas/DecisionEnum'
+          $ref: '#/components/schemas/PlatformPaymentVerifyDecisionEnum'
         reason:
           type: string
           minLength: 3
@@ -8892,6 +10739,303 @@ components:
       - email
       - expires_at
       - id
+    PurchaseInvoiceAttachRequest:
+      type: object
+      description: Input payload for binding a confirmed invoice FileRecord to a purchase.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+      required:
+      - file_record_id
+    PurchaseInvoiceDownloadUrlResponse:
+      type: object
+      description: Scoped short-lived download URL response for purchase bill files.
+      properties:
+        purchase_id:
+          type: string
+          format: uuid
+        file_record_id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+        mime_type:
+          type: string
+        size_bytes:
+          type: integer
+        download_url:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+      required:
+      - download_url
+      - expires_in
+      - file_record_id
+      - mime_type
+      - original_filename
+      - purchase_id
+      - size_bytes
+    PurchaseInvoiceUploadUrlRequestRequest:
+      type: object
+      description: Input request for a scoped purchase bill PDF/image presigned upload
+        URL.
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+        purchase_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - mime_type
+      - original_filename
+      - size_bytes
+    PurchaseLinkedReceipt:
+      type: object
+      description: Linked stock receipt summary for multi-receipt PO visibility.
+      properties:
+        id:
+          type: string
+          format: uuid
+        location_id:
+          type: string
+          format: uuid
+        location_code:
+          type: string
+        location_name:
+          type: string
+        delta_quantity:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - created_at
+      - delta_quantity
+      - id
+      - location_code
+      - location_id
+      - location_name
+    PurchaseRecord:
+      type: object
+      description: Scoped procurement purchase record serializer with linked receipt
+        & invoice.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        supplier_id:
+          type: string
+          format: uuid
+          readOnly: true
+        consumable_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        asset_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        invoice_reference:
+          type: string
+          readOnly: true
+        purchase_date:
+          type: string
+          format: date
+          readOnly: true
+        quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+          readOnly: true
+        total_cost_paise:
+          type: integer
+          readOnly: true
+        invoice_file_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        recorded_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        supplier_name:
+          type: string
+          readOnly: true
+        consumable_sku:
+          type: string
+          readOnly: true
+        consumable_name:
+          type: string
+          readOnly: true
+        consumable_uom:
+          type: string
+          readOnly: true
+        asset_code:
+          type: string
+          readOnly: true
+        asset_name:
+          type: string
+          readOnly: true
+        item_kind:
+          type: string
+          readOnly: true
+        invoice_filename:
+          type: string
+          readOnly: true
+        invoice_mime_type:
+          type: string
+          readOnly: true
+        recorded_by_name:
+          type: string
+          readOnly: true
+        received_quantity:
+          type: string
+          readOnly: true
+        remaining_quantity:
+          type: string
+          readOnly: true
+        receipt_status:
+          allOf:
+          - $ref: '#/components/schemas/ReceiptStatusEnum'
+          readOnly: true
+        linked_receipt_count:
+          type: integer
+          readOnly: true
+        linked_receipts:
+          type: array
+          items:
+            $ref: '#/components/schemas/PurchaseLinkedReceipt'
+          readOnly: true
+        linked_stock_transaction_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        linked_location_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        linked_location_code:
+          type: string
+          readOnly: true
+        linked_location_name:
+          type: string
+          readOnly: true
+        is_stock_received:
+          type: boolean
+          readOnly: true
+      required:
+      - asset_code
+      - asset_id
+      - asset_name
+      - consumable_id
+      - consumable_name
+      - consumable_sku
+      - consumable_uom
+      - created_at
+      - id
+      - invoice_file_id
+      - invoice_filename
+      - invoice_mime_type
+      - invoice_reference
+      - is_stock_received
+      - item_kind
+      - linked_location_code
+      - linked_location_id
+      - linked_location_name
+      - linked_receipt_count
+      - linked_receipts
+      - linked_stock_transaction_id
+      - purchase_date
+      - quantity
+      - receipt_status
+      - received_quantity
+      - recorded_by_membership_id
+      - recorded_by_name
+      - remaining_quantity
+      - supplier_id
+      - supplier_name
+      - tenant_id
+      - total_cost_paise
+    PurchaseRecordCreateRequest:
+      type: object
+      description: Input payload for recording a consumable or equipment purchase
+        record.
+      properties:
+        supplier_id:
+          type: string
+          format: uuid
+        consumable_id:
+          type: string
+          format: uuid
+          nullable: true
+        asset_id:
+          type: string
+          format: uuid
+          nullable: true
+        location_id:
+          type: string
+          format: uuid
+          nullable: true
+        invoice_reference:
+          type: string
+          default: ''
+          maxLength: 100
+        purchase_date:
+          type: string
+          format: date
+        quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+          default: '1.000'
+        total_cost_paise:
+          type: integer
+        invoice_file_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - purchase_date
+      - supplier_id
+      - total_cost_paise
+    ReceiptStatusEnum:
+      enum:
+      - ASSET
+      - UNRECEIVED
+      - PARTIALLY_RECEIVED
+      - RECEIVED
+      type: string
+      description: |-
+        * `ASSET` - ASSET
+        * `UNRECEIVED` - UNRECEIVED
+        * `PARTIALLY_RECEIVED` - PARTIALLY_RECEIVED
+        * `RECEIVED` - RECEIVED
     RelationshipTypeEnum:
       enum:
       - AFFILIATING_UNIVERSITY
@@ -9008,6 +11152,332 @@ components:
         * `CAMPUS` - Campus-Scoped
         * `DEPARTMENT` - Department-Scoped
         * `OWNED_ONLY` - Owned Records Only
+    StockAdjustment:
+      type: object
+      description: Approval-gated stock variance adjustment request projection.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        consumable_id:
+          type: string
+          format: uuid
+          readOnly: true
+        location_id:
+          type: string
+          format: uuid
+          readOnly: true
+        adjustment_quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+          readOnly: true
+        reason_code:
+          type: string
+          readOnly: true
+        justification:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StockAdjustmentStatusEnum'
+          readOnly: true
+        requested_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        approved_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        stock_transaction_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        decided_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        consumable_sku:
+          type: string
+          readOnly: true
+        consumable_name:
+          type: string
+          readOnly: true
+        unit_of_measure:
+          type: string
+          readOnly: true
+        location_code:
+          type: string
+          readOnly: true
+        location_name:
+          type: string
+          readOnly: true
+        requested_by_name:
+          type: string
+          readOnly: true
+        approved_by_name:
+          type: string
+          readOnly: true
+      required:
+      - adjustment_quantity
+      - approved_by_membership_id
+      - approved_by_name
+      - consumable_id
+      - consumable_name
+      - consumable_sku
+      - created_at
+      - decided_at
+      - id
+      - justification
+      - location_code
+      - location_id
+      - location_name
+      - reason_code
+      - requested_by_membership_id
+      - requested_by_name
+      - status
+      - stock_transaction_id
+      - tenant_id
+      - unit_of_measure
+    StockAdjustmentCreateRequest:
+      type: object
+      description: Input payload for submitting a PENDING variance adjustment request.
+      properties:
+        consumable_id:
+          type: string
+          format: uuid
+        location_id:
+          type: string
+          format: uuid
+        adjustment_quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+        reason_code:
+          type: string
+          minLength: 1
+          default: AUDIT_VARIANCE
+          maxLength: 32
+        justification:
+          type: string
+          minLength: 1
+      required:
+      - adjustment_quantity
+      - consumable_id
+      - justification
+      - location_id
+    StockAdjustmentDecideDecisionEnum:
+      enum:
+      - APPROVED
+      - REJECTED
+      type: string
+      description: |-
+        * `APPROVED` - Approved
+        * `REJECTED` - Rejected
+    StockAdjustmentDecideRequest:
+      type: object
+      description: Input payload for approving or rejecting a PENDING stock adjustment.
+      properties:
+        decision:
+          $ref: '#/components/schemas/StockAdjustmentDecideDecisionEnum'
+        review_note:
+          type: string
+          default: ''
+          maxLength: 255
+      required:
+      - decision
+    StockAdjustmentStatusEnum:
+      enum:
+      - PENDING
+      - APPROVED
+      - REJECTED
+      type: string
+      description: |-
+        * `PENDING` - Pending
+        * `APPROVED` - Approved
+        * `REJECTED` - Rejected
+    StockTransaction:
+      type: object
+      description: Immutable stock movement ledger serializer (API_SPECIFICATION §8.8).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        consumable_id:
+          type: string
+          format: uuid
+          readOnly: true
+        location_id:
+          type: string
+          format: uuid
+          readOnly: true
+        transaction_type:
+          allOf:
+          - $ref: '#/components/schemas/StockTransactionTransactionTypeEnum'
+          readOnly: true
+        delta_quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+          readOnly: true
+        balance_after:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+          readOnly: true
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        purchase_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        performed_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        reference_note:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        consumable_sku:
+          type: string
+          readOnly: true
+        consumable_name:
+          type: string
+          readOnly: true
+        unit_of_measure:
+          type: string
+          readOnly: true
+        location_code:
+          type: string
+          readOnly: true
+        location_name:
+          type: string
+          readOnly: true
+        performed_by_name:
+          type: string
+          readOnly: true
+        research_project_code:
+          type: string
+          readOnly: true
+        research_project_title:
+          type: string
+          readOnly: true
+        purchase_invoice_reference:
+          type: string
+          readOnly: true
+      required:
+      - balance_after
+      - consumable_id
+      - consumable_name
+      - consumable_sku
+      - created_at
+      - delta_quantity
+      - id
+      - location_code
+      - location_id
+      - location_name
+      - performed_by_membership_id
+      - performed_by_name
+      - purchase_invoice_reference
+      - purchase_record_id
+      - reference_note
+      - research_project_code
+      - research_project_id
+      - research_project_title
+      - tenant_id
+      - transaction_type
+      - unit_of_measure
+    StockTransactionCreateRequest:
+      type: object
+      description: Input payload for posting P0 stock ledger movements.
+      properties:
+        consumable_id:
+          type: string
+          format: uuid
+        location_id:
+          type: string
+          format: uuid
+        transaction_type:
+          $ref: '#/components/schemas/StockTransactionCreateTransactionTypeEnum'
+        delta_quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+        research_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        purchase_record_id:
+          type: string
+          format: uuid
+          nullable: true
+        reference_note:
+          type: string
+          default: ''
+          maxLength: 255
+      required:
+      - consumable_id
+      - delta_quantity
+      - location_id
+      - transaction_type
+    StockTransactionCreateTransactionTypeEnum:
+      enum:
+      - OPENING
+      - RECEIPT
+      - ISSUE
+      - RETURN
+      type: string
+      description: |-
+        * `OPENING` - Opening Balance
+        * `RECEIPT` - Receipt
+        * `ISSUE` - Issue
+        * `RETURN` - Return
+    StockTransactionTransactionTypeEnum:
+      enum:
+      - OPENING
+      - RECEIPT
+      - ISSUE
+      - RETURN
+      - ADJUSTMENT_IN
+      - ADJUSTMENT_OUT
+      - TRANSFER_IN
+      - TRANSFER_OUT
+      type: string
+      description: |-
+        * `OPENING` - Opening Balance
+        * `RECEIPT` - Receipt
+        * `ISSUE` - Issue
+        * `RETURN` - Return
+        * `ADJUSTMENT_IN` - Adjustment (+)
+        * `ADJUSTMENT_OUT` - Adjustment (-)
+        * `TRANSFER_IN` - Transfer In
+        * `TRANSFER_OUT` - Transfer Out
     Subscription:
       type: object
       description: Institutional subscription detail including plan summary.
@@ -9251,9 +11721,10 @@ components:
         * `GRACE_PERIOD` - Grace Period (Restricted)
         * `EXPIRED_RESTRICTED` - Expired (Read-Only + Exports)
         * `CANCELLED` - Cancelled
-    SupplierSummary:
+    Supplier:
       type: object
-      description: Read-only supplier selector representation for M4.3 asset forms.
+      description: Full tenant supplier CRUD projection preserving SupplierSummary
+        fields.
       properties:
         id:
           type: string
@@ -9278,14 +11749,55 @@ components:
         is_active:
           type: boolean
           readOnly: true
+        address:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
       required:
+      - address
       - contact_name
+      - created_at
       - email
       - gstin
       - id
       - is_active
       - name
       - phone
+    SupplierCreateRequest:
+      type: object
+      description: Input payload for registering a supplier vendor.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 180
+        gstin:
+          type: string
+          nullable: true
+          maxLength: 15
+        contact_name:
+          type: string
+          default: ''
+          maxLength: 120
+        email:
+          type: string
+          default: ''
+          maxLength: 254
+        phone:
+          type: string
+          default: ''
+          maxLength: 24
+        address:
+          type: string
+          default: ''
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - name
     SupportTicket:
       type: object
       description: Institutional support ticket representation.

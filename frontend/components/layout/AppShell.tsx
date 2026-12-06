@@ -15,9 +15,11 @@ import {
   MapPin,
   Menu,
   Network,
+  Package,
   QrCode,
   ShieldCheck,
   Tags,
+  Truck,
   Users,
   Wrench,
 } from "lucide-react";
@@ -93,6 +95,22 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "Calibration",
       icon: ClipboardCheck,
       visible: canAny("labops.assets.view", "labops.calibration.manage"),
+    },
+    {
+      href: "/labops/inventory",
+      label: "Inventory & Stock",
+      icon: Package,
+      visible: canAny(
+        "labops.inventory.view",
+        "labops.inventory.transact",
+        "labops.inventory.adjust"
+      ),
+    },
+    {
+      href: "/labops/suppliers",
+      label: "Suppliers & Purchases",
+      icon: Truck,
+      visible: canAny("labops.inventory.view", "labops.suppliers.manage"),
     },
     {
       href: "/organization/profile",

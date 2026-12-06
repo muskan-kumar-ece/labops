@@ -215,8 +215,12 @@ ALTER TABLE bookings
 
    -- Check resulting balance >= 0, update inventory_balances, and append stock_transactions
    ```
-2. **Stock Adjustments (`stock_adjustments`):** Only authorized managers (`labops.inventory.adjust`) can approve `PENDING` variance requests; approval runs the locked balance update and inserts an `ADJUSTMENT_IN` / `ADJUSTMENT_OUT` row into `stock_transactions`, storing its `stock_transaction_id`.
-3. **Low-Stock Threshold:** Whenever `SUM(inventory_balances.current_quantity)` across active locations for a consumable drops at or below `consumables.minimum_threshold`, the service publishes `labops.inventory.low_stock` into `outbox_events`.
+2. **Stock Adjustments (`stock_adjustments`) — Mandatory Maker-Checker (`GOV-038`):** Only a distinct active peer member (`approved_by_membership_id <> requested_by_membership_id`, `labops.inventory.adjust`, in-scope location) can approve or reject a `PENDING` variance request; self-approval is blocked at both service (`403`) and PostgreSQL `CHECK` constraint `chk_stock_adj_distinct_approver` (`approved_by_membership_id IS NULL OR approved_by_membership_id <> requested_by_membership_id`). Approval runs the locked balance update and inserts an `ADJUSTMENT_IN` / `ADJUSTMENT_OUT` row into `stock_transactions`, storing its `stock_transaction_id`; rejection updates status to `REJECTED` without writing a ledger entry.
+3. **Purchase Records, Partial Receipts & Supplier Uniqueness:**
+   - `purchase_records` enforces exclusive target via `chk_purchase_records_exclusive_target` (`consumable_id IS NOT NULL` XOR `asset_id IS NOT NULL`).
+   - `stock_transactions` indexes partial receipts via `(tenant_id, purchase_record_id) WHERE purchase_record_id IS NOT NULL` (`idx_stock_tx_purchase_record`), while service-layer row locking on `purchase_records` (`SELECT ... FOR UPDATE`) ensures cumulative `RECEIPT` quantities never exceed `purchase_records.quantity`.
+   - `suppliers` enforces per-tenant case- and whitespace-normalized uniqueness via `uq_suppliers_tenant_name_lower` on `(tenant_id, LOWER(BTRIM(name)))`.
+4. **Low-Stock Threshold:** Whenever `SUM(inventory_balances.current_quantity)` across active locations for a consumable drops at or below `consumables.minimum_threshold`, the service publishes `labops.inventory.low_stock` into `outbox_events`.
 
 ---
 

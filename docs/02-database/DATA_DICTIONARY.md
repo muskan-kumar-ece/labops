@@ -721,7 +721,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
 - **PK:** `id` | **Unique:** `(tenant_id, id)`
 - **Check:** `delta_quantity <> 0`; `balance_after >= 0`; `transaction_type IN ('OPENING', 'RECEIPT', 'ISSUE', 'RETURN', 'ADJUSTMENT_IN', 'ADJUSTMENT_OUT', 'TRANSFER_IN', 'TRANSFER_OUT')`
-- **Index:** `(tenant_id, consumable_id, location_id, created_at DESC)`; `(tenant_id, research_project_id)`
+- **Index:** `(tenant_id, consumable_id, location_id, created_at DESC)`; `(tenant_id, research_project_id)`; partial `(tenant_id, purchase_record_id) WHERE purchase_record_id IS NOT NULL` (`idx_stock_tx_purchase_record`)
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
@@ -742,7 +742,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Domain / Module:** LabOps (`labops.inventory`)
 - **Purpose:** Approval-gated stock corrections (damage, expiry, physical audit variance) posting to `stock_transactions` upon approval.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
-- **PK:** `id` | **Check:** `adjustment_quantity <> 0`; `status IN ('PENDING', 'APPROVED', 'REJECTED')`
+- **PK:** `id` | **Check:** `adjustment_quantity <> 0`; `status IN ('PENDING', 'APPROVED', 'REJECTED')`; `approved_by_membership_id IS NULL OR approved_by_membership_id <> requested_by_membership_id` (`chk_stock_adj_distinct_approver` — `GOV-038`)
 - **Index:** `(tenant_id, status, created_at DESC)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -765,7 +765,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Domain / Module:** LabOps (`labops.suppliers`)
 - **Purpose:** Equipment and consumable vendor master directory.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
-- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Index:** `(tenant_id, is_active, name)`
+- **PK:** `id` | **Unique:** `(tenant_id, id)`, `(tenant_id, LOWER(BTRIM(name)))` (`uq_suppliers_tenant_name_lower`) | **Index:** `(tenant_id, is_active, name)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
@@ -784,7 +784,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Domain / Module:** LabOps (`labops.suppliers` / `labops.inventory`)
 - **Purpose:** Institutional procurement history for consumables and equipment purchases.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Financial / Tax`
-- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `total_cost_paise >= 0`; `quantity > 0`
+- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `total_cost_paise >= 0`; `quantity > 0`; `chk_purchase_records_exclusive_target` (`consumable_id IS NOT NULL` XOR `asset_id IS NOT NULL`)
 - **Index:** `(tenant_id, supplier_id, purchase_date DESC)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |

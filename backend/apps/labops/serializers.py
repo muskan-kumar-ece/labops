@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import date
+from decimal import Decimal
 from typing import Any, cast
 
 import segno
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.core.exceptions import ValidationDomainError
@@ -19,6 +21,8 @@ from apps.labops.enums import (
     LaboratoryStatus,
     MaintenancePriority,
     MaintenanceTicketStatus,
+    StockAdjustmentStatus,
+    StockTransactionType,
 )
 from apps.labops.models import (
     Asset,
@@ -28,9 +32,16 @@ from apps.labops.models import (
     AssetTransfer,
     CalibrationProvider,
     CalibrationRecord,
+    Consumable,
+    InventoryBalance,
+    InventoryCategory,
+    InventoryLocation,
     Laboratory,
     LaboratoryType,
     MaintenanceTicket,
+    PurchaseRecord,
+    StockAdjustment,
+    StockTransaction,
     Supplier,
 )
 from apps.labops.selectors import (
@@ -1333,3 +1344,874 @@ class CalibrationAlertsResponseSerializer(serializers.Serializer[dict[str, Any]]
     failed_count = serializers.IntegerField()
     total_alerts = serializers.IntegerField()
     results = CalibrationRecordSerializer(many=True)
+
+
+# ---------------------------------------------------------------------------
+# M4.5 Atomic Inventory Ledger, Adjustments, Suppliers & Purchases Serializers
+# ---------------------------------------------------------------------------
+
+
+class InventoryCategorySerializer(serializers.ModelSerializer[InventoryCategory]):
+    """Tenant consumable inventory category serializer."""
+
+    class Meta:
+        model = InventoryCategory
+        fields = ("id", "tenant_id", "code", "name", "is_active")
+        read_only_fields = fields
+
+
+class InventoryCategoryWriteSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for creating or updating an InventoryCategory."""
+
+    code = serializers.CharField(max_length=32)
+    name = serializers.CharField(max_length=120)
+    is_active = serializers.BooleanField(required=False, default=True)
+
+
+class InventoryLocationSerializer(serializers.ModelSerializer[InventoryLocation]):
+    """Physical inventory store/cabinet projection with campus/dept/lab names."""
+
+    campus_name = serializers.SerializerMethodField()
+    department_name = serializers.SerializerMethodField()
+    laboratory_code = serializers.SerializerMethodField()
+    laboratory_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = InventoryLocation
+        fields = (
+            "id",
+            "tenant_id",
+            "campus_id",
+            "department_id",
+            "laboratory_id",
+            "code",
+            "name",
+            "is_active",
+            "campus_name",
+            "department_name",
+            "laboratory_code",
+            "laboratory_name",
+        )
+        read_only_fields = fields
+
+    def get_campus_name(self, obj: InventoryLocation) -> str:
+        campuses = self.context.get("campuses", {})
+        campus = campuses.get(obj.campus_id)
+        return campus.name if campus is not None else ""
+
+    def get_department_name(self, obj: InventoryLocation) -> str:
+        if obj.department_id is None:
+            return ""
+        departments = self.context.get("departments", {})
+        dept = departments.get(obj.department_id)
+        return dept.name if dept is not None else ""
+
+    def get_laboratory_code(self, obj: InventoryLocation) -> str:
+        if obj.laboratory_id is None:
+            return ""
+        labs = self.context.get("labs", {})
+        lab = labs.get(obj.laboratory_id)
+        return lab.code if lab is not None else ""
+
+    def get_laboratory_name(self, obj: InventoryLocation) -> str:
+        if obj.laboratory_id is None:
+            return ""
+        labs = self.context.get("labs", {})
+        lab = labs.get(obj.laboratory_id)
+        return lab.name if lab is not None else ""
+
+
+class InventoryLocationCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for creating an InventoryLocation."""
+
+    campus_id = serializers.UUIDField()
+    department_id = serializers.UUIDField(required=False, allow_null=True)
+    laboratory_id = serializers.UUIDField(required=False, allow_null=True)
+    code = serializers.CharField(max_length=32)
+    name = serializers.CharField(max_length=140)
+    is_active = serializers.BooleanField(required=False, default=True)
+
+
+class InventoryLocationUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for patching an InventoryLocation."""
+
+    department_id = serializers.UUIDField(required=False, allow_null=True)
+    laboratory_id = serializers.UUIDField(required=False, allow_null=True)
+    code = serializers.CharField(max_length=32, required=False)
+    name = serializers.CharField(max_length=140, required=False)
+    is_active = serializers.BooleanField(required=False)
+
+
+class ConsumableLocationBalanceSerializer(serializers.Serializer[dict[str, Any]]):
+    """Per-location balance summary nested inside ConsumableSerializer."""
+
+    id = serializers.UUIDField()
+    location_id = serializers.UUIDField()
+    location_code = serializers.CharField()
+    location_name = serializers.CharField()
+    is_active_location = serializers.BooleanField()
+    current_quantity = serializers.CharField()
+    updated_at = serializers.CharField()
+
+
+class ConsumableSerializer(serializers.ModelSerializer[Consumable]):
+    """Master consumable catalog item enriched with current stock totals & alerts."""
+
+    category_code = serializers.SerializerMethodField()
+    category_name = serializers.SerializerMethodField()
+    current_quantity = serializers.SerializerMethodField()
+    scoped_quantity = serializers.SerializerMethodField()
+    is_low_stock = serializers.SerializerMethodField()
+    location_balances = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Consumable
+        fields = (
+            "id",
+            "tenant_id",
+            "category_id",
+            "sku",
+            "name",
+            "unit_of_measure",
+            "minimum_threshold",
+            "description",
+            "is_active",
+            "created_at",
+            "updated_at",
+            "category_code",
+            "category_name",
+            "current_quantity",
+            "scoped_quantity",
+            "is_low_stock",
+            "location_balances",
+        )
+        read_only_fields = fields
+
+    def _active_total(self, obj: Consumable) -> Decimal:
+        totals: dict[uuid.UUID, Decimal] = self.context.get("active_totals", {})
+        return totals.get(obj.id, Decimal("0.000"))
+
+    def get_category_code(self, obj: Consumable) -> str:
+        categories = self.context.get("categories", {})
+        cat = categories.get(obj.category_id)
+        return cat.code if cat is not None else ""
+
+    def get_category_name(self, obj: Consumable) -> str:
+        categories = self.context.get("categories", {})
+        cat = categories.get(obj.category_id)
+        return cat.name if cat is not None else ""
+
+    def get_current_quantity(self, obj: Consumable) -> str:
+        return f"{self._active_total(obj):.3f}"
+
+    def get_scoped_quantity(self, obj: Consumable) -> str:
+        scoped: dict[uuid.UUID, Decimal] = self.context.get("scoped_totals", {})
+        val = scoped.get(obj.id, Decimal("0.000"))
+        return f"{val:.3f}"
+
+    def get_is_low_stock(self, obj: Consumable) -> bool:
+        return self._active_total(obj) <= Decimal(obj.minimum_threshold)
+
+    @extend_schema_field(ConsumableLocationBalanceSerializer(many=True))
+    def get_location_balances(self, obj: Consumable) -> list[dict[str, Any]]:
+        mapping: dict[uuid.UUID, list[dict[str, Any]]] = self.context.get(
+            "location_balances", {}
+        )
+        return list(mapping.get(obj.id, []))
+
+
+class ConsumableCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for creating a Consumable."""
+
+    category_id = serializers.UUIDField()
+    sku = serializers.CharField(max_length=64)
+    name = serializers.CharField(max_length=180)
+    unit_of_measure = serializers.CharField(
+        max_length=24, required=False, default="UNITS"
+    )
+    minimum_threshold = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=3,
+        min_value=Decimal("0.000"),
+        required=False,
+        default=Decimal("0.000"),
+    )
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    is_active = serializers.BooleanField(required=False, default=True)
+
+
+class ConsumableUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for patching a Consumable."""
+
+    expected_updated_at = serializers.DateTimeField(
+        required=False,
+        help_text=(
+            "Optional ISO-8601 timestamp from the last read for optimistic locking; "
+            "returns 409 CONFLICT if modified concurrently."
+        ),
+    )
+    category_id = serializers.UUIDField(required=False)
+    sku = serializers.CharField(max_length=64, required=False)
+    name = serializers.CharField(max_length=180, required=False)
+    unit_of_measure = serializers.CharField(max_length=24, required=False)
+    minimum_threshold = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=3,
+        min_value=Decimal("0.000"),
+        required=False,
+    )
+    description = serializers.CharField(required=False, allow_blank=True)
+    is_active = serializers.BooleanField(required=False)
+
+
+class InventoryBalanceSerializer(serializers.ModelSerializer[InventoryBalance]):
+    """Scoped per-location stock balance projection."""
+
+    consumable_sku = serializers.SerializerMethodField()
+    consumable_name = serializers.SerializerMethodField()
+    unit_of_measure = serializers.SerializerMethodField()
+    minimum_threshold = serializers.SerializerMethodField()
+    location_code = serializers.SerializerMethodField()
+    location_name = serializers.SerializerMethodField()
+    campus_id = serializers.SerializerMethodField()
+    department_id = serializers.SerializerMethodField()
+    is_active_location = serializers.SerializerMethodField()
+
+    class Meta:
+        model = InventoryBalance
+        fields = (
+            "id",
+            "tenant_id",
+            "consumable_id",
+            "location_id",
+            "current_quantity",
+            "updated_at",
+            "consumable_sku",
+            "consumable_name",
+            "unit_of_measure",
+            "minimum_threshold",
+            "location_code",
+            "location_name",
+            "campus_id",
+            "department_id",
+            "is_active_location",
+        )
+        read_only_fields = fields
+
+    def _consumable(self, obj: InventoryBalance) -> Consumable | None:
+        return cast(
+            Consumable | None,
+            self.context.get("consumables", {}).get(obj.consumable_id),
+        )
+
+    def _location(self, obj: InventoryBalance) -> InventoryLocation | None:
+        return cast(
+            InventoryLocation | None,
+            self.context.get("locations", {}).get(obj.location_id),
+        )
+
+    def get_consumable_sku(self, obj: InventoryBalance) -> str:
+        c = self._consumable(obj)
+        return c.sku if c is not None else ""
+
+    def get_consumable_name(self, obj: InventoryBalance) -> str:
+        c = self._consumable(obj)
+        return c.name if c is not None else ""
+
+    def get_unit_of_measure(self, obj: InventoryBalance) -> str:
+        c = self._consumable(obj)
+        return c.unit_of_measure if c is not None else ""
+
+    def get_minimum_threshold(self, obj: InventoryBalance) -> str:
+        c = self._consumable(obj)
+        return f"{Decimal(c.minimum_threshold):.3f}" if c is not None else "0.000"
+
+    def get_location_code(self, obj: InventoryBalance) -> str:
+        loc = self._location(obj)
+        return loc.code if loc is not None else ""
+
+    def get_location_name(self, obj: InventoryBalance) -> str:
+        loc = self._location(obj)
+        return loc.name if loc is not None else ""
+
+    def get_campus_id(self, obj: InventoryBalance) -> uuid.UUID | None:
+        loc = self._location(obj)
+        return loc.campus_id if loc is not None else None
+
+    def get_department_id(self, obj: InventoryBalance) -> uuid.UUID | None:
+        loc = self._location(obj)
+        return loc.department_id if loc is not None else None
+
+    def get_is_active_location(self, obj: InventoryBalance) -> bool:
+        loc = self._location(obj)
+        return bool(loc.is_active) if loc is not None else False
+
+
+class LinkableResearchProjectSerializer(serializers.Serializer[Any]):
+    """Read-only projection of linkable ResearchProject rows for LabOps issues."""
+
+    id = serializers.UUIDField()
+    project_code = serializers.CharField()
+    title = serializers.CharField()
+    project_type = serializers.CharField()
+    status = serializers.CharField()
+    campus_id = serializers.UUIDField()
+    department_id = serializers.UUIDField()
+
+
+class StockTransactionSerializer(serializers.ModelSerializer[StockTransaction]):
+    """Immutable stock movement ledger serializer (API_SPECIFICATION §8.8)."""
+
+    consumable_sku = serializers.SerializerMethodField()
+    consumable_name = serializers.SerializerMethodField()
+    unit_of_measure = serializers.SerializerMethodField()
+    location_code = serializers.SerializerMethodField()
+    location_name = serializers.SerializerMethodField()
+    performed_by_name = serializers.SerializerMethodField()
+    research_project_code = serializers.SerializerMethodField()
+    research_project_title = serializers.SerializerMethodField()
+    purchase_invoice_reference = serializers.SerializerMethodField()
+
+    class Meta:
+        model = StockTransaction
+        fields = (
+            "id",
+            "tenant_id",
+            "consumable_id",
+            "location_id",
+            "transaction_type",
+            "delta_quantity",
+            "balance_after",
+            "research_project_id",
+            "purchase_record_id",
+            "performed_by_membership_id",
+            "reference_note",
+            "created_at",
+            "consumable_sku",
+            "consumable_name",
+            "unit_of_measure",
+            "location_code",
+            "location_name",
+            "performed_by_name",
+            "research_project_code",
+            "research_project_title",
+            "purchase_invoice_reference",
+        )
+        read_only_fields = fields
+
+    def _consumable(self, obj: StockTransaction) -> Consumable | None:
+        return cast(
+            Consumable | None,
+            self.context.get("consumables", {}).get(obj.consumable_id),
+        )
+
+    def _location(self, obj: StockTransaction) -> InventoryLocation | None:
+        return cast(
+            InventoryLocation | None,
+            self.context.get("locations", {}).get(obj.location_id),
+        )
+
+    def get_consumable_sku(self, obj: StockTransaction) -> str:
+        c = self._consumable(obj)
+        return c.sku if c is not None else ""
+
+    def get_consumable_name(self, obj: StockTransaction) -> str:
+        c = self._consumable(obj)
+        return c.name if c is not None else ""
+
+    def get_unit_of_measure(self, obj: StockTransaction) -> str:
+        c = self._consumable(obj)
+        return c.unit_of_measure if c is not None else ""
+
+    def get_location_code(self, obj: StockTransaction) -> str:
+        loc = self._location(obj)
+        return loc.code if loc is not None else ""
+
+    def get_location_name(self, obj: StockTransaction) -> str:
+        loc = self._location(obj)
+        return loc.name if loc is not None else ""
+
+    def get_performed_by_name(self, obj: StockTransaction) -> str:
+        member = self.context.get("memberships", {}).get(obj.performed_by_membership_id)
+        return member.user.full_name if member is not None else ""
+
+    def get_research_project_code(self, obj: StockTransaction) -> str:
+        if obj.research_project_id is None:
+            return ""
+        proj = self.context.get("projects", {}).get(obj.research_project_id)
+        return proj.project_code if proj is not None else ""
+
+    def get_research_project_title(self, obj: StockTransaction) -> str:
+        if obj.research_project_id is None:
+            return ""
+        proj = self.context.get("projects", {}).get(obj.research_project_id)
+        return proj.title if proj is not None else ""
+
+    def get_purchase_invoice_reference(self, obj: StockTransaction) -> str:
+        if obj.purchase_record_id is None:
+            return ""
+        po = self.context.get("purchases", {}).get(obj.purchase_record_id)
+        return po.invoice_reference if po is not None else ""
+
+
+class StockTransactionCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for posting P0 stock ledger movements."""
+
+    consumable_id = serializers.UUIDField()
+    location_id = serializers.UUIDField()
+    transaction_type = serializers.ChoiceField(
+        choices=[
+            (StockTransactionType.OPENING, "Opening Balance"),
+            (StockTransactionType.RECEIPT, "Receipt"),
+            (StockTransactionType.ISSUE, "Issue"),
+            (StockTransactionType.RETURN, "Return"),
+        ]
+    )
+    delta_quantity = serializers.DecimalField(max_digits=14, decimal_places=3)
+    research_project_id = serializers.UUIDField(required=False, allow_null=True)
+    purchase_record_id = serializers.UUIDField(required=False, allow_null=True)
+    reference_note = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, default=""
+    )
+
+
+class StockAdjustmentSerializer(serializers.ModelSerializer[StockAdjustment]):
+    """Approval-gated stock variance adjustment request projection."""
+
+    consumable_sku = serializers.SerializerMethodField()
+    consumable_name = serializers.SerializerMethodField()
+    unit_of_measure = serializers.SerializerMethodField()
+    location_code = serializers.SerializerMethodField()
+    location_name = serializers.SerializerMethodField()
+    requested_by_name = serializers.SerializerMethodField()
+    approved_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = StockAdjustment
+        fields = (
+            "id",
+            "tenant_id",
+            "consumable_id",
+            "location_id",
+            "adjustment_quantity",
+            "reason_code",
+            "justification",
+            "status",
+            "requested_by_membership_id",
+            "approved_by_membership_id",
+            "stock_transaction_id",
+            "created_at",
+            "decided_at",
+            "consumable_sku",
+            "consumable_name",
+            "unit_of_measure",
+            "location_code",
+            "location_name",
+            "requested_by_name",
+            "approved_by_name",
+        )
+        read_only_fields = fields
+
+    def get_consumable_sku(self, obj: StockAdjustment) -> str:
+        c = self.context.get("consumables", {}).get(obj.consumable_id)
+        return c.sku if c is not None else ""
+
+    def get_consumable_name(self, obj: StockAdjustment) -> str:
+        c = self.context.get("consumables", {}).get(obj.consumable_id)
+        return c.name if c is not None else ""
+
+    def get_unit_of_measure(self, obj: StockAdjustment) -> str:
+        c = self.context.get("consumables", {}).get(obj.consumable_id)
+        return c.unit_of_measure if c is not None else ""
+
+    def get_location_code(self, obj: StockAdjustment) -> str:
+        loc = self.context.get("locations", {}).get(obj.location_id)
+        return loc.code if loc is not None else ""
+
+    def get_location_name(self, obj: StockAdjustment) -> str:
+        loc = self.context.get("locations", {}).get(obj.location_id)
+        return loc.name if loc is not None else ""
+
+    def get_requested_by_name(self, obj: StockAdjustment) -> str:
+        member = self.context.get("memberships", {}).get(obj.requested_by_membership_id)
+        return member.user.full_name if member is not None else ""
+
+    def get_approved_by_name(self, obj: StockAdjustment) -> str:
+        if obj.approved_by_membership_id is None:
+            return ""
+        member = self.context.get("memberships", {}).get(obj.approved_by_membership_id)
+        return member.user.full_name if member is not None else ""
+
+
+class StockAdjustmentCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for submitting a PENDING variance adjustment request."""
+
+    consumable_id = serializers.UUIDField()
+    location_id = serializers.UUIDField()
+    adjustment_quantity = serializers.DecimalField(max_digits=14, decimal_places=3)
+    reason_code = serializers.CharField(
+        max_length=32, required=False, default="AUDIT_VARIANCE"
+    )
+    justification = serializers.CharField()
+
+
+class StockAdjustmentDecideSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for approving or rejecting a PENDING stock adjustment."""
+
+    decision = serializers.ChoiceField(
+        choices=[
+            (StockAdjustmentStatus.APPROVED, "Approved"),
+            (StockAdjustmentStatus.REJECTED, "Rejected"),
+        ]
+    )
+    review_note = serializers.CharField(
+        max_length=255, required=False, allow_blank=True, default=""
+    )
+
+
+class SupplierSerializer(serializers.ModelSerializer[Supplier]):
+    """Full tenant supplier CRUD projection preserving SupplierSummary fields."""
+
+    class Meta:
+        model = Supplier
+        fields = (
+            "id",
+            "name",
+            "gstin",
+            "contact_name",
+            "email",
+            "phone",
+            "is_active",
+            "address",
+            "created_at",
+        )
+        read_only_fields = fields
+
+
+class SupplierCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for registering a supplier vendor."""
+
+    name = serializers.CharField(max_length=180)
+    gstin = serializers.CharField(
+        max_length=15, required=False, allow_null=True, allow_blank=True
+    )
+    contact_name = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
+    email = serializers.CharField(
+        max_length=254, required=False, allow_blank=True, default=""
+    )
+    phone = serializers.CharField(
+        max_length=24, required=False, allow_blank=True, default=""
+    )
+    address = serializers.CharField(required=False, allow_blank=True, default="")
+    is_active = serializers.BooleanField(required=False, default=True)
+
+
+class SupplierUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for updating a supplier vendor."""
+
+    name = serializers.CharField(max_length=180, required=False)
+    gstin = serializers.CharField(
+        max_length=15, required=False, allow_null=True, allow_blank=True
+    )
+    contact_name = serializers.CharField(
+        max_length=120, required=False, allow_blank=True
+    )
+    email = serializers.CharField(max_length=254, required=False, allow_blank=True)
+    phone = serializers.CharField(max_length=24, required=False, allow_blank=True)
+    address = serializers.CharField(required=False, allow_blank=True)
+    is_active = serializers.BooleanField(required=False)
+
+
+class PurchaseLinkedReceiptSerializer(serializers.Serializer[dict[str, Any]]):
+    """Linked stock receipt summary for multi-receipt PO visibility."""
+
+    id = serializers.UUIDField()
+    location_id = serializers.UUIDField()
+    location_code = serializers.CharField()
+    location_name = serializers.CharField()
+    delta_quantity = serializers.CharField()
+    created_at = serializers.DateTimeField()
+
+
+class PurchaseRecordSerializer(serializers.ModelSerializer[PurchaseRecord]):
+    """Scoped procurement purchase record serializer with linked receipt & invoice."""
+
+    supplier_name = serializers.SerializerMethodField()
+    consumable_sku = serializers.SerializerMethodField()
+    consumable_name = serializers.SerializerMethodField()
+    consumable_uom = serializers.SerializerMethodField()
+    asset_code = serializers.SerializerMethodField()
+    asset_name = serializers.SerializerMethodField()
+    item_kind = serializers.SerializerMethodField()
+    invoice_filename = serializers.SerializerMethodField()
+    invoice_mime_type = serializers.SerializerMethodField()
+    recorded_by_name = serializers.SerializerMethodField()
+    received_quantity = serializers.SerializerMethodField()
+    remaining_quantity = serializers.SerializerMethodField()
+    receipt_status = serializers.SerializerMethodField()
+    linked_receipt_count = serializers.SerializerMethodField()
+    linked_receipts = serializers.SerializerMethodField()
+    linked_stock_transaction_id = serializers.SerializerMethodField()
+    linked_location_id = serializers.SerializerMethodField()
+    linked_location_code = serializers.SerializerMethodField()
+    linked_location_name = serializers.SerializerMethodField()
+    is_stock_received = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PurchaseRecord
+        fields = (
+            "id",
+            "tenant_id",
+            "supplier_id",
+            "consumable_id",
+            "asset_id",
+            "invoice_reference",
+            "purchase_date",
+            "quantity",
+            "total_cost_paise",
+            "invoice_file_id",
+            "recorded_by_membership_id",
+            "created_at",
+            "supplier_name",
+            "consumable_sku",
+            "consumable_name",
+            "consumable_uom",
+            "asset_code",
+            "asset_name",
+            "item_kind",
+            "invoice_filename",
+            "invoice_mime_type",
+            "recorded_by_name",
+            "received_quantity",
+            "remaining_quantity",
+            "receipt_status",
+            "linked_receipt_count",
+            "linked_receipts",
+            "linked_stock_transaction_id",
+            "linked_location_id",
+            "linked_location_code",
+            "linked_location_name",
+            "is_stock_received",
+        )
+        read_only_fields = fields
+
+    def _linked_tx_list(self, obj: PurchaseRecord) -> list[StockTransaction]:
+        tx_map = self.context.get("linked_transactions_by_purchase")
+        if isinstance(tx_map, dict) and obj.id in tx_map:
+            return cast(list[StockTransaction], tx_map[obj.id])
+        legacy_tx = self.context.get("linked_transactions", {}).get(obj.id)
+        return [cast(StockTransaction, legacy_tx)] if legacy_tx is not None else []
+
+    def _linked_tx(self, obj: PurchaseRecord) -> StockTransaction | None:
+        tx_list = self._linked_tx_list(obj)
+        return tx_list[-1] if tx_list else None
+
+    def _received_qty(self, obj: PurchaseRecord) -> Decimal:
+        if obj.consumable_id is None:
+            return Decimal("0.000")
+        rec_map = self.context.get("received_quantities")
+        if isinstance(rec_map, dict) and obj.id in rec_map:
+            return Decimal(rec_map[obj.id]).quantize(Decimal("0.001"))
+        tx_list = self._linked_tx_list(obj)
+        total = sum((Decimal(tx.delta_quantity) for tx in tx_list), Decimal("0.000"))
+        return total.quantize(Decimal("0.001"))
+
+    def _remaining_qty(self, obj: PurchaseRecord) -> Decimal:
+        if obj.consumable_id is None:
+            return Decimal("0.000")
+        rem = (Decimal(obj.quantity) - self._received_qty(obj)).quantize(
+            Decimal("0.001")
+        )
+        return rem if rem > Decimal("0.000") else Decimal("0.000")
+
+    def get_supplier_name(self, obj: PurchaseRecord) -> str:
+        sup = self.context.get("suppliers", {}).get(obj.supplier_id)
+        return sup.name if sup is not None else ""
+
+    def get_consumable_sku(self, obj: PurchaseRecord) -> str:
+        if obj.consumable_id is None:
+            return ""
+        c = self.context.get("consumables", {}).get(obj.consumable_id)
+        return c.sku if c is not None else ""
+
+    def get_consumable_name(self, obj: PurchaseRecord) -> str:
+        if obj.consumable_id is None:
+            return ""
+        c = self.context.get("consumables", {}).get(obj.consumable_id)
+        return c.name if c is not None else ""
+
+    def get_consumable_uom(self, obj: PurchaseRecord) -> str:
+        if obj.consumable_id is None:
+            return ""
+        c = self.context.get("consumables", {}).get(obj.consumable_id)
+        return c.unit_of_measure if c is not None else ""
+
+    def get_asset_code(self, obj: PurchaseRecord) -> str:
+        if obj.asset_id is None:
+            return ""
+        a = self.context.get("assets", {}).get(obj.asset_id)
+        return a.asset_code if a is not None else ""
+
+    def get_asset_name(self, obj: PurchaseRecord) -> str:
+        if obj.asset_id is None:
+            return ""
+        a = self.context.get("assets", {}).get(obj.asset_id)
+        return a.name if a is not None else ""
+
+    def get_item_kind(self, obj: PurchaseRecord) -> str:
+        return "CONSUMABLE" if obj.consumable_id is not None else "ASSET"
+
+    def get_invoice_filename(self, obj: PurchaseRecord) -> str:
+        if obj.invoice_file_id is None:
+            return ""
+        f = self.context.get("files", {}).get(obj.invoice_file_id)
+        return f.original_filename if f is not None else ""
+
+    def get_invoice_mime_type(self, obj: PurchaseRecord) -> str:
+        if obj.invoice_file_id is None:
+            return ""
+        f = self.context.get("files", {}).get(obj.invoice_file_id)
+        return f.mime_type if f is not None else ""
+
+    def get_recorded_by_name(self, obj: PurchaseRecord) -> str:
+        member = self.context.get("memberships", {}).get(obj.recorded_by_membership_id)
+        return member.user.full_name if member is not None else ""
+
+    def get_received_quantity(self, obj: PurchaseRecord) -> str:
+        return f"{self._received_qty(obj):.3f}"
+
+    def get_remaining_quantity(self, obj: PurchaseRecord) -> str:
+        return f"{self._remaining_qty(obj):.3f}"
+
+    @extend_schema_field(
+        serializers.ChoiceField(
+            choices=("ASSET", "UNRECEIVED", "PARTIALLY_RECEIVED", "RECEIVED")
+        )
+    )
+    def get_receipt_status(self, obj: PurchaseRecord) -> str:
+        if obj.consumable_id is None:
+            return "ASSET"
+        received = self._received_qty(obj)
+        if received <= Decimal("0.000"):
+            return "UNRECEIVED"
+        if self._remaining_qty(obj) <= Decimal("0.000"):
+            return "RECEIVED"
+        return "PARTIALLY_RECEIVED"
+
+    def get_linked_receipt_count(self, obj: PurchaseRecord) -> int:
+        return len(self._linked_tx_list(obj))
+
+    @extend_schema_field(PurchaseLinkedReceiptSerializer(many=True))
+    def get_linked_receipts(self, obj: PurchaseRecord) -> list[dict[str, Any]]:
+        locations = self.context.get("locations", {})
+        out: list[dict[str, Any]] = []
+        for tx in self._linked_tx_list(obj):
+            loc = locations.get(tx.location_id)
+            out.append(
+                {
+                    "id": str(tx.id),
+                    "location_id": str(tx.location_id),
+                    "location_code": loc.code if loc is not None else "",
+                    "location_name": loc.name if loc is not None else "",
+                    "delta_quantity": f"{Decimal(tx.delta_quantity):.3f}",
+                    "created_at": tx.created_at.isoformat(),
+                }
+            )
+        return out
+
+    def get_linked_stock_transaction_id(self, obj: PurchaseRecord) -> uuid.UUID | None:
+        tx = self._linked_tx(obj)
+        return tx.id if tx is not None else None
+
+    def get_linked_location_id(self, obj: PurchaseRecord) -> uuid.UUID | None:
+        tx = self._linked_tx(obj)
+        return tx.location_id if tx is not None else None
+
+    def get_linked_location_code(self, obj: PurchaseRecord) -> str:
+        tx = self._linked_tx(obj)
+        if tx is None:
+            return ""
+        loc = self.context.get("locations", {}).get(tx.location_id)
+        return loc.code if loc is not None else ""
+
+    def get_linked_location_name(self, obj: PurchaseRecord) -> str:
+        tx = self._linked_tx(obj)
+        if tx is None:
+            return ""
+        loc = self.context.get("locations", {}).get(tx.location_id)
+        return loc.name if loc is not None else ""
+
+    def get_is_stock_received(self, obj: PurchaseRecord) -> bool:
+        if obj.consumable_id is None:
+            return False
+        return self._remaining_qty(obj) <= Decimal("0.000")
+
+
+class _StrictIntegerField(serializers.IntegerField):
+    """IntegerField accepting genuine JSON/Python ints without float/str coercion."""
+
+    def to_internal_value(self, data: Any) -> int:
+        if isinstance(data, bool) or not isinstance(data, int):
+            self.fail("invalid")
+        return cast(int, data)
+
+
+class PurchaseRecordCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for recording a consumable or equipment purchase record."""
+
+    supplier_id = serializers.UUIDField()
+    consumable_id = serializers.UUIDField(required=False, allow_null=True)
+    asset_id = serializers.UUIDField(required=False, allow_null=True)
+    location_id = serializers.UUIDField(required=False, allow_null=True)
+    invoice_reference = serializers.CharField(
+        max_length=100, required=False, allow_blank=True, default=""
+    )
+    purchase_date = serializers.DateField()
+    quantity = serializers.DecimalField(
+        max_digits=14, decimal_places=3, required=False, default=Decimal("1.000")
+    )
+    total_cost_paise = _StrictIntegerField()
+    invoice_file_id = serializers.UUIDField(required=False, allow_null=True)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if attrs.get("quantity") is not None and attrs["quantity"] <= Decimal("0.000"):
+            raise ValidationDomainError("Purchase quantity must be strictly positive.")
+        total_cost_paise = attrs.get("total_cost_paise")
+        if isinstance(total_cost_paise, bool) or not isinstance(total_cost_paise, int):
+            raise ValidationDomainError(
+                "total_cost_paise must be a genuine non-negative integer."
+            )
+        if total_cost_paise < 0:
+            raise ValidationDomainError("total_cost_paise cannot be negative.")
+        return attrs
+
+
+class PurchaseInvoiceAttachSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input payload for binding a confirmed invoice FileRecord to a purchase."""
+
+    file_record_id = serializers.UUIDField()
+
+
+class PurchaseInvoiceUploadUrlRequestSerializer(serializers.Serializer[dict[str, Any]]):
+    """Input request for a scoped purchase bill PDF/image presigned upload URL."""
+
+    original_filename = serializers.CharField(max_length=255)
+    mime_type = serializers.CharField(max_length=120)
+    size_bytes = serializers.IntegerField(min_value=1)
+    purchase_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class PurchaseInvoiceDownloadUrlResponseSerializer(
+    serializers.Serializer[dict[str, Any]]
+):
+    """Scoped short-lived download URL response for purchase bill files."""
+
+    purchase_id = serializers.UUIDField()
+    file_record_id = serializers.UUIDField()
+    original_filename = serializers.CharField()
+    mime_type = serializers.CharField()
+    size_bytes = serializers.IntegerField()
+    download_url = serializers.URLField()
+    expires_in = serializers.IntegerField()

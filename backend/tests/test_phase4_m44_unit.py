@@ -786,6 +786,7 @@ def test_attachment_and_calibration_certificate_cross_scope_idor_guards() -> Non
                     scope=scope_1,
                     uploaded_by_membership_id=member_1,
                     actor_user_id=uid,
+                    caller_permissions=frozenset({"labops.maintenance.close"}),
                 )
 
         # Dept 2 blocked by authorize_labops_document_access for ticket/cert files
@@ -816,6 +817,7 @@ def test_attachment_and_calibration_certificate_cross_scope_idor_guards() -> Non
                         caller_scope=scope_2,
                         write=False,
                         file_record=frec,
+                        caller_permissions=frozenset({"labops.maintenance.view"}),
                     )
                 )
 
@@ -1860,6 +1862,7 @@ def test_maintenance_cancel_transitions_and_attachment_download_detach_units() -
                 scope=scope,
                 uploaded_by_membership_id=mgr_id,
                 actor_user_id=uid,
+                caller_permissions=frozenset({"labops.calibration.manage"}),
             )
             assert res_up.upload_url == "https://s3.test/cal"
             assert m_up.call_args.kwargs["resource_type"] == "calibration"
@@ -2257,6 +2260,7 @@ def test_m44_remediation_restoration_uploads_scope_calibration_and_alerts_units(
                     scope=dept1_scope,
                     uploaded_by_membership_id=mgr_id,
                     actor_user_id=uid,
+                    caller_permissions=frozenset({"labops.maintenance.close"}),
                 )
                 assert up.file_record.original_filename == fname
             for bad_name, bad_mime in (
@@ -2275,6 +2279,7 @@ def test_m44_remediation_restoration_uploads_scope_calibration_and_alerts_units(
                         scope=dept1_scope,
                         uploaded_by_membership_id=mgr_id,
                         actor_user_id=uid,
+                        caller_permissions=frozenset({"labops.maintenance.close"}),
                     )
 
         # 6. Priority 5: skip_already_flagged skips previously flagged bookings

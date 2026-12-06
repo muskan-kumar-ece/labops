@@ -297,10 +297,20 @@ class TestPhase4M42PostgresIntegration(TransactionTestCase):
             password="UserAPass!2026",
             full_name="Alpha Operator",
         )
+        user_a2 = User.objects.create_user(
+            email=f"m42-user-a2-{tag}@labops.internal",
+            password="UserAPass!2026",
+            full_name="Alpha Approver",
+        )
         user_b = User.objects.create_user(
             email=f"m42-user-b-{tag}@labops.internal",
             password="UserBPass!2026",
             full_name="Beta Operator",
+        )
+        user_b2 = User.objects.create_user(
+            email=f"m42-user-b2-{tag}@labops.internal",
+            password="UserBPass!2026",
+            full_name="Beta Approver",
         )
 
         # 2. Populate all 25 tables in Tenant A + verify CHECK/FK/Exclusion/Immutable
@@ -320,6 +330,12 @@ class TestPhase4M42PostgresIntegration(TransactionTestCase):
             member_a = Membership.objects.create(
                 tenant_id=tenant_a.id,
                 user=user_a,
+                primary_campus_id=campus_a1.id,
+                primary_department_id=dept_a1.id,
+            )
+            member_a2 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=user_a2,
                 primary_campus_id=campus_a1.id,
                 primary_department_id=dept_a1.id,
             )
@@ -620,7 +636,7 @@ class TestPhase4M42PostgresIntegration(TransactionTestCase):
                 justification="Evaporation variance",
                 status=StockAdjustmentStatus.APPROVED,
                 requested_by_membership_id=member_a.id,
-                approved_by_membership_id=member_a.id,
+                approved_by_membership_id=member_a2.id,
                 stock_transaction_id=stock_tx_a.id,
                 decided_at=timezone.now(),
             )
@@ -1248,6 +1264,12 @@ class TestPhase4M42PostgresIntegration(TransactionTestCase):
                 primary_campus_id=campus_b.id,
                 primary_department_id=dept_b.id,
             )
+            member_b2 = Membership.objects.create(
+                tenant_id=tenant_b.id,
+                user=user_b2,
+                primary_campus_id=campus_b.id,
+                primary_department_id=dept_b.id,
+            )
             file_b = FileRecord.objects.create(
                 tenant_id=tenant_b.id,
                 module=DocumentModule.LABOPS,
@@ -1439,7 +1461,7 @@ class TestPhase4M42PostgresIntegration(TransactionTestCase):
                 justification="Beta check",
                 status=StockAdjustmentStatus.APPROVED,
                 requested_by_membership_id=member_b.id,
-                approved_by_membership_id=member_b.id,
+                approved_by_membership_id=member_b2.id,
                 stock_transaction_id=stx_b.id,
             )
             bkg_b = Booking.objects.create(

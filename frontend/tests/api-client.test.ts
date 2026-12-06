@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
-import { apiFetch, getCsrfTokenFromDocument } from "@/lib/api/client";
+import {
+  apiFetch,
+  getCsrfTokenFromDocument,
+  shouldSkipAuthRefresh,
+} from "@/lib/api/client";
 import { LabOpsClientError } from "@/lib/api/errors";
 
 describe("Frontend API Client & Query Namespacing", () => {
@@ -104,5 +108,41 @@ describe("Frontend API Client & Query Namespacing", () => {
     const retryHeaders = (fetchMock.mock.calls[2]?.[1] as RequestInit).headers as Headers;
     expect(firstHeaders.get("X-CSRFToken")).toBe("csrf_stale_token");
     expect(retryHeaders.get("X-CSRFToken")).toBe("csrf_rotated_token");
+  });
+
+  it("never calls /auth/refresh/ on 401 from /auth/mfa/verify/ or other auth endpoints", async () => {
+    expect(shouldSkipAuthRefresh("/auth/mfa/verify/")).toBe(true);
+    expect(shouldSkipAuthRefresh("/auth/login/")).toBe(true);
+    expect(shouldSkipAuthRefresh("/auth/refresh/")).toBe(true);
+    expect(shouldSkipAuthRefresh("/auth/password-reset/confirm/")).toBe(true);
+    expect(shouldSkipAuthRefresh("/labops/inventory/")).toBe(false);
+    expect(shouldSkipAuthRefresh("/labops/inventory/", true)).toBe(true);
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "INVALID_MFA_CODE",
+            message: "Invalid or expired verification code.",
+            status: 401,
+            request_id: "req_mfa_401",
+          },
+        }),
+        { status: 401, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      apiFetch("/auth/mfa/verify/", {
+        method: "POST",
+        body: { challenge_token: "tok", code: "000000" },
+      })
+    ).rejects.toMatchObject({
+      name: "LabOpsClientError",
+      code: "INVALID_MFA_CODE",
+      status: 401,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

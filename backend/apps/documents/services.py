@@ -148,6 +148,8 @@ class DocumentAuthorizationContext:
     file_record: FileRecord | None = None
     resource_type: str = ""
     resource_id: uuid.UUID | None = None
+    caller_permissions: frozenset[str] | None = None
+    trusted_internal: bool = False
 
 
 DocumentScopeAuthorizerFn = Callable[[DocumentAuthorizationContext], None]
@@ -236,9 +238,11 @@ def create_presigned_upload(
     uploaded_by_membership_id: uuid.UUID,
     resource_id: uuid.UUID | None = None,
     caller_scope: Any | None = None,
+    caller_permissions: frozenset[str] | set[str] | None = None,
     actor_user_id: uuid.UUID | None = None,
     ip_address: str | None = None,
     user_agent: str = "",
+    trusted_internal: bool = False,
 ) -> PresignedUploadResult:
     """Validate file policy & quota, persist PENDING_UPLOAD record, and presign S3."""
     if active_tenant_id() != tenant_id:
@@ -248,9 +252,20 @@ def create_presigned_upload(
     if module not in DocumentModule.values:
         raise ValidationDomainError(f"Unsupported document module '{module}'.")
 
+    if not trusted_internal:
+        if caller_permissions is None:
+            raise PermissionDeniedDomainError(
+                "Caller RBAC permissions are required for document upload."
+            )
+        assert_caller_module_permission(
+            module=module,
+            caller_permissions=caller_permissions,
+            write=True,
+        )
+
     clean_resource = normalize_resource_type(resource_type)
     authorizer = _MODULE_DOCUMENT_AUTHORIZERS.get(module)
-    if authorizer is not None and caller_scope is not None:
+    if authorizer is not None:
         authorizer(
             DocumentAuthorizationContext(
                 tenant_id=tenant_id,
@@ -260,6 +275,12 @@ def create_presigned_upload(
                 write=True,
                 resource_type=clean_resource,
                 resource_id=resource_id,
+                caller_permissions=(
+                    frozenset(caller_permissions)
+                    if caller_permissions is not None
+                    else None
+                ),
+                trusted_internal=trusted_internal,
             )
         )
     safe_name, normalized_mime, _ = validate_upload_metadata(
@@ -561,12 +582,13 @@ def create_download_url(
     *,
     tenant_id: uuid.UUID,
     file_record_id: uuid.UUID,
-    caller_permissions: frozenset[str] | set[str],
+    caller_permissions: frozenset[str] | set[str] | None,
     expires_in: int = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
     skip_permission_check: bool = False,
     required_module: str | None = None,
     caller_scope: Any | None = None,
     caller_membership_id: uuid.UUID | None = None,
+    trusted_internal: bool = False,
 ) -> PresignedDownloadResult:
     """Issue a 60-300s presigned attachment download URL for clean AVAILABLE files."""
     if active_tenant_id() != tenant_id:
@@ -582,14 +604,19 @@ def create_download_url(
             f"Access is restricted to '{required_module}' documents."
         )
 
-    if not skip_permission_check:
+    is_trusted_internal = bool(skip_permission_check or trusted_internal)
+    if not is_trusted_internal:
+        if caller_permissions is None:
+            raise PermissionDeniedDomainError(
+                "Caller RBAC permissions are required for document download."
+            )
         assert_caller_module_permission(
             module=record.module,
             caller_permissions=caller_permissions,
             write=False,
         )
         authorizer = _MODULE_DOCUMENT_AUTHORIZERS.get(record.module)
-        if authorizer is not None and caller_scope is not None:
+        if authorizer is not None:
             authorizer(
                 DocumentAuthorizationContext(
                     tenant_id=tenant_id,
@@ -598,6 +625,8 @@ def create_download_url(
                     caller_scope=caller_scope,
                     write=False,
                     file_record=record,
+                    caller_permissions=frozenset(caller_permissions),
+                    trusted_internal=False,
                 )
             )
 

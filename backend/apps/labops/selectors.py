@@ -5,9 +5,21 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any, cast
 
-from django.db.models import Count, Q, QuerySet, Sum
+from django.db.models import (
+    Count,
+    DecimalField,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Sum,
+)
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from apps.accounts.models import UserStatus
@@ -25,6 +37,8 @@ from apps.labops.enums import (
     LaboratoryStatus,
     MaintenancePriority,
     MaintenanceTicketStatus,
+    StockAdjustmentStatus,
+    StockTransactionType,
 )
 from apps.labops.models import (
     Asset,
@@ -35,15 +49,28 @@ from apps.labops.models import (
     AssetTransfer,
     CalibrationProvider,
     CalibrationRecord,
+    Consumable,
+    InventoryBalance,
+    InventoryCategory,
+    InventoryLocation,
     Laboratory,
     LaboratoryType,
     MaintenanceAssignment,
     MaintenanceAttachment,
     MaintenanceRecord,
     MaintenanceTicket,
+    PurchaseRecord,
+    StockAdjustment,
+    StockTransaction,
     Supplier,
 )
-from apps.organizations.models import Membership, MembershipStatus, ScopeLevel
+from apps.organizations.models import (
+    Campus,
+    Department,
+    Membership,
+    MembershipStatus,
+    ScopeLevel,
+)
 from apps.permissions.evaluator import ScopeResolver
 from apps.permissions.models import (
     MembershipPermission,
@@ -52,6 +79,7 @@ from apps.permissions.models import (
     Role,
     RolePermission,
 )
+from apps.researchops.models import ResearchProject
 
 
 @dataclass(frozen=True, slots=True)
@@ -1215,4 +1243,1080 @@ def list_calibration_alerts(
         "failed_count": failed_count,
         "total_alerts": len(matched),
         "records": matched,
+    }
+
+
+# ---------------------------------------------------------------------------
+# M4.5 Atomic Inventory Ledger, Adjustments, Suppliers & Purchases Selectors
+# ---------------------------------------------------------------------------
+
+
+def _scoped_inventory_locations_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+) -> QuerySet[InventoryLocation]:
+    qs = cast(
+        QuerySet[InventoryLocation],
+        InventoryLocation.objects.for_tenant(tenant_id),
+    )
+    if scope is None:
+        return qs
+    return cast(
+        QuerySet[InventoryLocation],
+        scope.filter_queryset(
+            qs,
+            campus_field="campus_id",
+            department_field="department_id",
+            owner_fields=(),
+        ),
+    )
+
+
+def list_inventory_categories(
+    *,
+    tenant_id: uuid.UUID,
+    is_active: bool | None = None,
+    search: str = "",
+) -> QuerySet[InventoryCategory]:
+    """List tenant consumable categories."""
+    validated = require_matching_tenant(tenant_id)
+    qs = InventoryCategory.objects.for_tenant(validated).order_by("name", "code", "id")
+    if is_active is not None:
+        qs = qs.filter(is_active=is_active)
+    clean_search = search.strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(name__icontains=clean_search) | Q(code__icontains=clean_search)
+        )
+    return qs
+
+
+def get_inventory_category(
+    *,
+    tenant_id: uuid.UUID,
+    category_id: uuid.UUID,
+) -> InventoryCategory:
+    """Fetch a tenant consumable category or raise 404."""
+    validated = require_matching_tenant(tenant_id)
+    cat = InventoryCategory.objects.for_tenant(validated).filter(id=category_id).first()
+    if cat is None:
+        raise ResourceNotFoundDomainError("Inventory category was not found.")
+    return cast(InventoryCategory, cat)
+
+
+def list_inventory_locations(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None = None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    laboratory_id: uuid.UUID | None = None,
+    is_active: bool | None = None,
+    search: str = "",
+) -> QuerySet[InventoryLocation]:
+    """List physical stores constrained by caller's ScopeResolver."""
+    validated = require_matching_tenant(tenant_id)
+    qs = _scoped_inventory_locations_queryset(tenant_id=validated, scope=scope)
+    if campus_id is not None:
+        qs = qs.filter(campus_id=campus_id)
+    if department_id is not None:
+        qs = qs.filter(department_id=department_id)
+    if laboratory_id is not None:
+        qs = qs.filter(laboratory_id=laboratory_id)
+    if is_active is not None:
+        qs = qs.filter(is_active=is_active)
+    clean_search = search.strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(name__icontains=clean_search) | Q(code__icontains=clean_search)
+        )
+    return qs.order_by("-is_active", "name", "code", "id")
+
+
+def get_inventory_location_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    location_id: uuid.UUID,
+    scope: ScopeResolver | None,
+) -> InventoryLocation:
+    """Fetch location verifying tenant existence (404) before ScopeResolver (403)."""
+    validated = require_matching_tenant(tenant_id)
+    loc = InventoryLocation.objects.for_tenant(validated).filter(id=location_id).first()
+    if loc is None:
+        raise ResourceNotFoundDomainError("Inventory location was not found.")
+    if scope is not None and (
+        scope.scope_level == ScopeLevel.OWNED_ONLY
+        or not scope.allows_location(
+            campus_id=loc.campus_id,
+            department_id=loc.department_id,
+        )
+    ):
+        raise PermissionDeniedDomainError(
+            "Access to this inventory location lies outside your institutional scope."
+        )
+    return cast(InventoryLocation, loc)
+
+
+def build_inventory_location_context(
+    *,
+    tenant_id: uuid.UUID,
+    locations: list[InventoryLocation],
+) -> dict[str, Any]:
+    """Batch-load campus, department & laboratory maps for locations."""
+    if not locations:
+        return {"campuses": {}, "departments": {}, "labs": {}}
+    campus_ids = {loc.campus_id for loc in locations}
+    dept_ids = {loc.department_id for loc in locations if loc.department_id is not None}
+    lab_ids = {loc.laboratory_id for loc in locations if loc.laboratory_id is not None}
+
+    campuses = {
+        c.id: c for c in Campus.objects.filter(tenant_id=tenant_id, id__in=campus_ids)
+    }
+    departments = (
+        {
+            d.id: d
+            for d in Department.objects.filter(tenant_id=tenant_id, id__in=dept_ids)
+        }
+        if dept_ids
+        else {}
+    )
+    labs = (
+        {
+            lab.id: lab
+            for lab in Laboratory.objects.for_tenant(tenant_id).filter(id__in=lab_ids)
+        }
+        if lab_ids
+        else {}
+    )
+    return {"campuses": campuses, "departments": departments, "labs": labs}
+
+
+def list_consumables(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None = None,
+    category_id: uuid.UUID | None = None,
+    is_active: bool | None = None,
+    low_stock: bool | None = None,
+    location_id: uuid.UUID | None = None,
+    search: str = "",
+) -> QuerySet[Consumable]:
+    """List tenant consumables with scoped location and low-stock filtering."""
+    validated = require_matching_tenant(tenant_id)
+    qs = Consumable.objects.for_tenant(validated)
+    if category_id is not None:
+        qs = qs.filter(category_id=category_id)
+    if is_active is not None:
+        qs = qs.filter(is_active=is_active)
+    scoped_loc_qs = _scoped_inventory_locations_queryset(
+        tenant_id=validated, scope=scope
+    )
+    if location_id is not None:
+        authorized_loc_ids = scoped_loc_qs.filter(id=location_id).values_list(
+            "id", flat=True
+        )
+        bal_consumable_ids = (
+            InventoryBalance.objects.for_tenant(validated)
+            .filter(location_id__in=authorized_loc_ids)
+            .values_list("consumable_id", flat=True)
+        )
+        qs = qs.filter(id__in=bal_consumable_ids)
+    clean_search = search.strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(sku__icontains=clean_search)
+            | Q(name__icontains=clean_search)
+            | Q(description__icontains=clean_search)
+        )
+
+    if low_stock is not None:
+        active_loc_ids = list(
+            scoped_loc_qs.filter(is_active=True).values_list("id", flat=True)
+        )
+        zero = Decimal("0.000")
+        if active_loc_ids:
+            bal_subq = (
+                InventoryBalance.objects.for_tenant(validated)
+                .filter(
+                    consumable_id=OuterRef("id"),
+                    location_id__in=active_loc_ids,
+                )
+                .values("consumable_id")
+                .annotate(total=Sum("current_quantity"))
+                .values("total")[:1]
+            )
+            qs = qs.annotate(
+                _active_stock=Coalesce(
+                    Subquery(
+                        bal_subq,
+                        output_field=DecimalField(max_digits=14, decimal_places=3),
+                    ),
+                    zero,
+                    output_field=DecimalField(max_digits=14, decimal_places=3),
+                )
+            )
+        else:
+            qs = qs.annotate(
+                _active_stock=Coalesce(
+                    zero,
+                    zero,
+                    output_field=DecimalField(max_digits=14, decimal_places=3),
+                )
+            )
+        if low_stock:
+            qs = qs.filter(_active_stock__lte=F("minimum_threshold"))
+        else:
+            qs = qs.filter(_active_stock__gt=F("minimum_threshold"))
+
+    return qs.order_by("-is_active", "name", "sku", "id")
+
+
+def get_consumable(
+    *,
+    tenant_id: uuid.UUID,
+    consumable_id: uuid.UUID,
+) -> Consumable:
+    """Fetch a tenant consumable or raise 404."""
+    validated = require_matching_tenant(tenant_id)
+    item = Consumable.objects.for_tenant(validated).filter(id=consumable_id).first()
+    if item is None:
+        raise ResourceNotFoundDomainError("Consumable was not found.")
+    return cast(Consumable, item)
+
+
+def build_consumable_context(
+    *,
+    tenant_id: uuid.UUID,
+    consumables: list[Consumable],
+    scope: ScopeResolver | None = None,
+) -> dict[str, Any]:
+    """Batch-load category metadata, tenant total active stock & scoped balances."""
+    if not consumables:
+        return {
+            "categories": {},
+            "active_totals": {},
+            "scoped_totals": {},
+            "location_balances": {},
+        }
+    cat_ids = {c.category_id for c in consumables}
+    c_ids = [c.id for c in consumables]
+    categories = {
+        cat.id: cat
+        for cat in InventoryCategory.objects.for_tenant(tenant_id).filter(
+            id__in=cat_ids
+        )
+    }
+
+    is_tenant_wide = scope is None or scope.scope_level == ScopeLevel.TENANT
+    scoped_locs = list(
+        _scoped_inventory_locations_queryset(tenant_id=tenant_id, scope=scope)
+    )
+    scoped_loc_by_id = {loc.id: loc for loc in scoped_locs}
+
+    active_totals: dict[uuid.UUID, Decimal] = {cid: Decimal("0.000") for cid in c_ids}
+    scoped_totals: dict[uuid.UUID, Decimal] = {cid: Decimal("0.000") for cid in c_ids}
+    location_balances: dict[uuid.UUID, list[dict[str, Any]]] = {
+        cid: [] for cid in c_ids
+    }
+
+    balance_qs = InventoryBalance.objects.for_tenant(tenant_id).filter(
+        consumable_id__in=c_ids
+    )
+    if not is_tenant_wide:
+        balance_qs = balance_qs.filter(location_id__in=scoped_loc_by_id.keys())
+
+    for bal in balance_qs.order_by("location_id"):
+        loc = scoped_loc_by_id.get(bal.location_id)
+        if loc is None:
+            continue
+        qty = Decimal(bal.current_quantity).quantize(Decimal("0.001"))
+        if loc.is_active:
+            scoped_totals[bal.consumable_id] = (
+                scoped_totals[bal.consumable_id] + qty
+            ).quantize(Decimal("0.001"))
+            active_totals[bal.consumable_id] = scoped_totals[bal.consumable_id]
+        location_balances[bal.consumable_id].append(
+            {
+                "id": str(bal.id),
+                "location_id": str(loc.id),
+                "location_code": loc.code,
+                "location_name": loc.name,
+                "is_active_location": loc.is_active,
+                "current_quantity": f"{qty:.3f}",
+                "updated_at": bal.updated_at.isoformat(),
+            }
+        )
+
+    return {
+        "categories": categories,
+        "active_totals": active_totals,
+        "scoped_totals": scoped_totals,
+        "location_balances": location_balances,
+    }
+
+
+def list_inventory_balances(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None = None,
+    consumable_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    non_zero_only: bool = False,
+    search: str = "",
+) -> QuerySet[InventoryBalance]:
+    """List current InventoryBalance rows scoped to caller's authorized locations."""
+    validated = require_matching_tenant(tenant_id)
+    loc_qs = _scoped_inventory_locations_queryset(tenant_id=validated, scope=scope)
+    if campus_id is not None:
+        loc_qs = loc_qs.filter(campus_id=campus_id)
+    if department_id is not None:
+        loc_qs = loc_qs.filter(department_id=department_id)
+    if location_id is not None:
+        loc_qs = loc_qs.filter(id=location_id)
+
+    qs = InventoryBalance.objects.for_tenant(validated).filter(
+        location_id__in=loc_qs.values_list("id", flat=True)
+    )
+    if consumable_id is not None:
+        qs = qs.filter(consumable_id=consumable_id)
+    if non_zero_only:
+        qs = qs.filter(current_quantity__gt=Decimal("0.000"))
+    clean_search = search.strip()
+    if clean_search:
+        matching_consumables = (
+            Consumable.objects.for_tenant(validated)
+            .filter(Q(sku__icontains=clean_search) | Q(name__icontains=clean_search))
+            .values_list("id", flat=True)
+        )
+        matching_locs = loc_qs.filter(
+            Q(code__icontains=clean_search) | Q(name__icontains=clean_search)
+        ).values_list("id", flat=True)
+        qs = qs.filter(
+            Q(consumable_id__in=matching_consumables) | Q(location_id__in=matching_locs)
+        )
+    return qs.order_by("-updated_at", "-id")
+
+
+def build_inventory_balance_context(
+    *,
+    tenant_id: uuid.UUID,
+    balances: list[InventoryBalance],
+) -> dict[str, Any]:
+    """Batch-load consumable and location lookup maps for InventoryBalance rows."""
+    if not balances:
+        return {"consumables": {}, "locations": {}}
+    c_ids = {b.consumable_id for b in balances}
+    l_ids = {b.location_id for b in balances}
+    consumables = {
+        c.id: c for c in Consumable.objects.for_tenant(tenant_id).filter(id__in=c_ids)
+    }
+    locations = {
+        loc.id: loc
+        for loc in InventoryLocation.objects.for_tenant(tenant_id).filter(id__in=l_ids)
+    }
+    return {"consumables": consumables, "locations": locations}
+
+
+def list_stock_transactions(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None = None,
+    consumable_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    transaction_type: str | None = None,
+    research_project_id: uuid.UUID | None = None,
+    purchase_record_id: uuid.UUID | None = None,
+    search: str = "",
+) -> QuerySet[StockTransaction]:
+    """List immutable stock ledger entries within caller's institutional scope."""
+    validated = require_matching_tenant(tenant_id)
+    qs = StockTransaction.objects.for_tenant(validated)
+
+    if scope is not None:
+        if scope.scope_level == ScopeLevel.OWNED_ONLY:
+            qs = qs.filter(performed_by_membership_id=scope.membership.id)
+        elif scope.scope_level != ScopeLevel.TENANT:
+            loc_ids = _scoped_inventory_locations_queryset(
+                tenant_id=validated, scope=scope
+            ).values_list("id", flat=True)
+            qs = qs.filter(location_id__in=loc_ids)
+
+    if consumable_id is not None:
+        qs = qs.filter(consumable_id=consumable_id)
+    if location_id is not None:
+        qs = qs.filter(location_id=location_id)
+    if transaction_type:
+        clean_type = transaction_type.strip().upper()
+        if clean_type not in StockTransactionType.values:
+            raise ValidationDomainError(
+                f"Invalid stock transaction_type filter '{transaction_type}'."
+            )
+        qs = qs.filter(transaction_type=clean_type)
+    if research_project_id is not None:
+        qs = qs.filter(research_project_id=research_project_id)
+    if purchase_record_id is not None:
+        qs = qs.filter(purchase_record_id=purchase_record_id)
+    clean_search = search.strip()
+    if clean_search:
+        c_ids = (
+            Consumable.objects.for_tenant(validated)
+            .filter(Q(sku__icontains=clean_search) | Q(name__icontains=clean_search))
+            .values_list("id", flat=True)
+        )
+        l_ids = (
+            InventoryLocation.objects.for_tenant(validated)
+            .filter(Q(code__icontains=clean_search) | Q(name__icontains=clean_search))
+            .values_list("id", flat=True)
+        )
+        qs = qs.filter(
+            Q(reference_note__icontains=clean_search)
+            | Q(consumable_id__in=c_ids)
+            | Q(location_id__in=l_ids)
+        )
+    return qs.order_by("-created_at", "-id")
+
+
+def get_stock_transaction_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    transaction_id: uuid.UUID,
+    scope: ScopeResolver | None,
+) -> StockTransaction:
+    """Fetch a ledger entry enforcing tenant existence (404) and scope (403)."""
+    validated = require_matching_tenant(tenant_id)
+    tx = (
+        StockTransaction.objects.for_tenant(validated).filter(id=transaction_id).first()
+    )
+    if tx is None:
+        raise ResourceNotFoundDomainError("Stock transaction was not found.")
+    if scope is not None:
+        if scope.scope_level == ScopeLevel.OWNED_ONLY:
+            if tx.performed_by_membership_id != scope.membership.id:
+                raise PermissionDeniedDomainError(
+                    "Access to this stock transaction lies outside your scope."
+                )
+        elif scope.scope_level != ScopeLevel.TENANT:
+            loc = (
+                InventoryLocation.objects.for_tenant(validated)
+                .filter(id=tx.location_id)
+                .only("campus_id", "department_id")
+                .first()
+            )
+            if loc is None or not scope.allows_location(
+                campus_id=loc.campus_id, department_id=loc.department_id
+            ):
+                raise PermissionDeniedDomainError(
+                    "Access to this stock transaction lies outside your "
+                    "institutional scope."
+                )
+    return cast(StockTransaction, tx)
+
+
+def build_stock_transaction_context(
+    *,
+    tenant_id: uuid.UUID,
+    transactions: list[StockTransaction],
+) -> dict[str, Any]:
+    """Batch-load consumable, location, project, purchase & actor maps."""
+    if not transactions:
+        return {
+            "consumables": {},
+            "locations": {},
+            "memberships": {},
+            "projects": {},
+            "purchases": {},
+        }
+    c_ids = {t.consumable_id for t in transactions}
+    l_ids = {t.location_id for t in transactions}
+    m_ids = {t.performed_by_membership_id for t in transactions}
+    p_ids = {t.research_project_id for t in transactions if t.research_project_id}
+    po_ids = {t.purchase_record_id for t in transactions if t.purchase_record_id}
+
+    consumables = {
+        c.id: c for c in Consumable.objects.for_tenant(tenant_id).filter(id__in=c_ids)
+    }
+    locations = {
+        loc.id: loc
+        for loc in InventoryLocation.objects.for_tenant(tenant_id).filter(id__in=l_ids)
+    }
+    memberships = {
+        m.id: m
+        for m in Membership.objects.filter(
+            tenant_id=tenant_id, id__in=m_ids
+        ).select_related("user")
+    }
+    projects = (
+        {
+            p.id: p
+            for p in ResearchProject.objects.for_tenant(tenant_id).filter(id__in=p_ids)
+        }
+        if p_ids
+        else {}
+    )
+    purchases = (
+        {
+            po.id: po
+            for po in PurchaseRecord.objects.for_tenant(tenant_id).filter(id__in=po_ids)
+        }
+        if po_ids
+        else {}
+    )
+    return {
+        "consumables": consumables,
+        "locations": locations,
+        "memberships": memberships,
+        "projects": projects,
+        "purchases": purchases,
+    }
+
+
+def list_stock_adjustments(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None = None,
+    status_value: str | None = None,
+    consumable_id: uuid.UUID | None = None,
+    location_id: uuid.UUID | None = None,
+    reason_code: str | None = None,
+    search: str = "",
+) -> QuerySet[StockAdjustment]:
+    """List variance adjustment requests filtered by institutional scope."""
+    validated = require_matching_tenant(tenant_id)
+    qs = StockAdjustment.objects.for_tenant(validated)
+    if scope is not None:
+        if scope.scope_level == ScopeLevel.OWNED_ONLY:
+            qs = qs.filter(requested_by_membership_id=scope.membership.id)
+        elif scope.scope_level != ScopeLevel.TENANT:
+            loc_ids = _scoped_inventory_locations_queryset(
+                tenant_id=validated, scope=scope
+            ).values_list("id", flat=True)
+            qs = qs.filter(location_id__in=loc_ids)
+
+    if status_value:
+        clean_status = status_value.strip().upper()
+        if clean_status not in StockAdjustmentStatus.values:
+            raise ValidationDomainError(
+                f"Invalid adjustment status filter '{status_value}'."
+            )
+        qs = qs.filter(status=clean_status)
+    if consumable_id is not None:
+        qs = qs.filter(consumable_id=consumable_id)
+    if location_id is not None:
+        qs = qs.filter(location_id=location_id)
+    if reason_code:
+        qs = qs.filter(reason_code=reason_code.strip().upper())
+    clean_search = search.strip()
+    if clean_search:
+        c_ids = (
+            Consumable.objects.for_tenant(validated)
+            .filter(Q(sku__icontains=clean_search) | Q(name__icontains=clean_search))
+            .values_list("id", flat=True)
+        )
+        qs = qs.filter(
+            Q(justification__icontains=clean_search)
+            | Q(reason_code__icontains=clean_search)
+            | Q(consumable_id__in=c_ids)
+        )
+    return qs.order_by("-created_at", "-id")
+
+
+def get_stock_adjustment_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    adjustment_id: uuid.UUID,
+    scope: ScopeResolver | None,
+) -> StockAdjustment:
+    """Fetch a StockAdjustment row verifying tenant (404) and ScopeResolver (403)."""
+    validated = require_matching_tenant(tenant_id)
+    adj = StockAdjustment.objects.for_tenant(validated).filter(id=adjustment_id).first()
+    if adj is None:
+        raise ResourceNotFoundDomainError("Stock adjustment request was not found.")
+    if scope is not None:
+        if scope.scope_level == ScopeLevel.OWNED_ONLY:
+            if adj.requested_by_membership_id != scope.membership.id:
+                raise PermissionDeniedDomainError(
+                    "Access to this stock adjustment lies outside your scope."
+                )
+        elif scope.scope_level != ScopeLevel.TENANT:
+            loc = (
+                InventoryLocation.objects.for_tenant(validated)
+                .filter(id=adj.location_id)
+                .only("campus_id", "department_id")
+                .first()
+            )
+            if loc is None or not scope.allows_location(
+                campus_id=loc.campus_id, department_id=loc.department_id
+            ):
+                raise PermissionDeniedDomainError(
+                    "Access to this stock adjustment lies outside your "
+                    "institutional scope."
+                )
+    return cast(StockAdjustment, adj)
+
+
+def build_stock_adjustment_context(
+    *,
+    tenant_id: uuid.UUID,
+    adjustments: list[StockAdjustment],
+) -> dict[str, Any]:
+    """Batch-load consumables, locations & requester/approver memberships."""
+    if not adjustments:
+        return {"consumables": {}, "locations": {}, "memberships": {}}
+    c_ids = {a.consumable_id for a in adjustments}
+    l_ids = {a.location_id for a in adjustments}
+    m_ids = {a.requested_by_membership_id for a in adjustments} | {
+        a.approved_by_membership_id
+        for a in adjustments
+        if a.approved_by_membership_id is not None
+    }
+    consumables = {
+        c.id: c for c in Consumable.objects.for_tenant(tenant_id).filter(id__in=c_ids)
+    }
+    locations = {
+        loc.id: loc
+        for loc in InventoryLocation.objects.for_tenant(tenant_id).filter(id__in=l_ids)
+    }
+    memberships = {
+        m.id: m
+        for m in Membership.objects.filter(
+            tenant_id=tenant_id, id__in=m_ids
+        ).select_related("user")
+    }
+    return {
+        "consumables": consumables,
+        "locations": locations,
+        "memberships": memberships,
+    }
+
+
+def list_suppliers(
+    *,
+    tenant_id: uuid.UUID,
+    is_active: bool | None = None,
+    search: str = "",
+) -> QuerySet[Supplier]:
+    """List tenant suppliers with optional active filter and search."""
+    validated = require_matching_tenant(tenant_id)
+    qs = Supplier.objects.for_tenant(validated).order_by("-is_active", "name", "id")
+    if is_active is not None:
+        qs = qs.filter(is_active=is_active)
+    clean_search = search.strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(name__icontains=clean_search)
+            | Q(gstin__icontains=clean_search)
+            | Q(contact_name__icontains=clean_search)
+        )
+    return qs
+
+
+def get_supplier(
+    *,
+    tenant_id: uuid.UUID,
+    supplier_id: uuid.UUID,
+) -> Supplier:
+    """Fetch a tenant supplier or raise 404."""
+    validated = require_matching_tenant(tenant_id)
+    sup = Supplier.objects.for_tenant(validated).filter(id=supplier_id).first()
+    if sup is None:
+        raise ResourceNotFoundDomainError("Supplier was not found.")
+    return cast(Supplier, sup)
+
+
+def resolve_unreceived_purchase_recorder_ids(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None = None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+) -> set[uuid.UUID]:
+    """Resolve memberships whose unreceived consumable purchases fit scope/filters."""
+    if (
+        scope is not None
+        and scope.scope_level == ScopeLevel.OWNED_ONLY
+        and campus_id is None
+        and department_id is None
+    ):
+        return {scope.membership.id}
+
+    if scope is not None and scope.scope_level == ScopeLevel.OWNED_ONLY:
+        return set()
+
+    allowed_campuses: set[str] | None = (
+        {str(cid) for cid in scope.campus_ids}
+        if scope is not None and scope.scope_level == ScopeLevel.CAMPUS
+        else None
+    )
+    allowed_depts: set[str] | None = (
+        {str(did) for did in scope.department_ids}
+        if scope is not None and scope.scope_level == ScopeLevel.DEPARTMENT
+        else None
+    )
+
+    if campus_id is not None:
+        c_set = {str(campus_id)}
+        allowed_campuses = (
+            c_set if allowed_campuses is None else (allowed_campuses & c_set)
+        )
+    if department_id is not None:
+        d_set = {str(department_id)}
+        allowed_depts = d_set if allowed_depts is None else (allowed_depts & d_set)
+
+    if (allowed_campuses is not None and not allowed_campuses) or (
+        allowed_depts is not None and not allowed_depts
+    ):
+        return set()
+
+    need_dept_only = allowed_depts is not None
+    # Skip Department query unless campus-level department parent resolution is needed.
+    dept_campus_ids: dict[str, str] = (
+        {
+            str(did): str(cid)
+            for did, cid in Department.objects.for_tenant(tenant_id).values_list(
+                "id", "campus_id"
+            )
+        }
+        if allowed_campuses is not None
+        else {}
+    )
+    # Push scope_level filtering into SQL so TENANT and OWNED_ONLY members are skipped.
+    target_scopes = (
+        (ScopeLevel.DEPARTMENT,)
+        if need_dept_only
+        else (ScopeLevel.CAMPUS, ScopeLevel.DEPARTMENT)
+    )
+    matched: set[uuid.UUID] = set()
+    for member in Membership.objects.filter(
+        tenant_id=tenant_id, scope_level__in=target_scopes
+    ).only(
+        "id",
+        "scope_level",
+        "primary_campus_id",
+        "primary_department_id",
+        "scoped_campus_ids",
+        "scoped_department_ids",
+    ):
+        # TENANT and OWNED_ONLY recorders do not fall into campus/department buckets.
+        if member.scope_level in {ScopeLevel.TENANT, ScopeLevel.OWNED_ONLY}:
+            continue
+        if member.scope_level == ScopeLevel.CAMPUS:
+            if need_dept_only:
+                continue
+            rec_campuses = {
+                str(cid)
+                for cid in (
+                    member.scoped_campus_ids
+                    or ([member.primary_campus_id] if member.primary_campus_id else [])
+                )
+            }
+            if not rec_campuses:
+                continue
+            if allowed_campuses is not None and not rec_campuses <= allowed_campuses:
+                continue
+            matched.add(member.id)
+            continue
+        if member.scope_level == ScopeLevel.DEPARTMENT:
+            rec_depts = {
+                str(did)
+                for did in (
+                    member.scoped_department_ids
+                    or (
+                        [member.primary_department_id]
+                        if member.primary_department_id
+                        else []
+                    )
+                )
+            }
+            if not rec_depts:
+                continue
+            if allowed_depts is not None and not rec_depts <= allowed_depts:
+                continue
+            if allowed_campuses is not None:
+                rec_campuses = {dept_campus_ids.get(did, "") for did in rec_depts}
+                if "" in rec_campuses or not rec_campuses <= allowed_campuses:
+                    continue
+            matched.add(member.id)
+    return matched
+
+
+def _scoped_purchase_records_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+) -> QuerySet[PurchaseRecord]:
+    qs = cast(QuerySet[PurchaseRecord], PurchaseRecord.objects.for_tenant(tenant_id))
+    if scope is None or scope.scope_level == ScopeLevel.TENANT:
+        return qs
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        owned_asset_ids = (
+            Asset.objects.for_tenant(tenant_id)
+            .filter(created_by_membership_id=scope.membership.id)
+            .values_list("id", flat=True)
+        )
+        return qs.filter(
+            Q(recorded_by_membership_id=scope.membership.id)
+            | Q(asset_id__in=owned_asset_ids)
+        )
+
+    scoped_asset_ids = _scoped_assets_queryset(
+        tenant_id=tenant_id, scope=scope
+    ).values_list("id", flat=True)
+    scoped_loc_ids = _scoped_inventory_locations_queryset(
+        tenant_id=tenant_id, scope=scope
+    ).values_list("id", flat=True)
+    has_any_tx = Exists(
+        StockTransaction.objects.for_tenant(tenant_id).filter(
+            purchase_record_id=OuterRef("id")
+        )
+    )
+    has_out_of_scope_tx = Exists(
+        StockTransaction.objects.for_tenant(tenant_id)
+        .filter(purchase_record_id=OuterRef("id"))
+        .exclude(location_id__in=scoped_loc_ids)
+    )
+    fallback_mids = resolve_unreceived_purchase_recorder_ids(
+        tenant_id=tenant_id, scope=scope
+    )
+
+    return qs.filter(
+        Q(asset_id__in=scoped_asset_ids)
+        | (Q(asset_id__isnull=True) & has_any_tx & ~has_out_of_scope_tx)
+        | (
+            Q(asset_id__isnull=True)
+            & ~has_any_tx
+            & (
+                Q(recorded_by_membership_id__in=fallback_mids)
+                | Q(recorded_by_membership_id=scope.membership.id)
+            )
+        )
+    )
+
+
+def list_purchase_records(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None = None,
+    supplier_id: uuid.UUID | None = None,
+    consumable_id: uuid.UUID | None = None,
+    asset_id: uuid.UUID | None = None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    item_kind: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    search: str = "",
+) -> QuerySet[PurchaseRecord]:
+    """List procurement purchase records within caller's institutional scope."""
+    validated = require_matching_tenant(tenant_id)
+    qs = _scoped_purchase_records_queryset(tenant_id=validated, scope=scope)
+    if campus_id is not None or department_id is not None:
+        asset_qs = Asset.objects.for_tenant(validated)
+        loc_qs = InventoryLocation.objects.for_tenant(validated)
+        if campus_id is not None:
+            asset_qs = asset_qs.filter(campus_id=campus_id)
+            loc_qs = loc_qs.filter(campus_id=campus_id)
+        if department_id is not None:
+            asset_qs = asset_qs.filter(department_id=department_id)
+            loc_qs = loc_qs.filter(department_id=department_id)
+        filtered_tx_purchase_ids = (
+            StockTransaction.objects.for_tenant(validated)
+            .filter(
+                purchase_record_id__isnull=False,
+                location_id__in=loc_qs.values_list("id", flat=True),
+            )
+            .values_list("purchase_record_id", flat=True)
+        )
+        has_any_tx = Exists(
+            StockTransaction.objects.for_tenant(validated).filter(
+                purchase_record_id=OuterRef("id")
+            )
+        )
+        filtered_mids = resolve_unreceived_purchase_recorder_ids(
+            tenant_id=validated,
+            scope=scope,
+            campus_id=campus_id,
+            department_id=department_id,
+        )
+        qs = qs.filter(
+            Q(asset_id__in=asset_qs.values_list("id", flat=True))
+            | (Q(asset_id__isnull=True) & Q(id__in=filtered_tx_purchase_ids))
+            | (
+                Q(asset_id__isnull=True)
+                & ~has_any_tx
+                & Q(recorded_by_membership_id__in=filtered_mids)
+            )
+        )
+    if supplier_id is not None:
+        qs = qs.filter(supplier_id=supplier_id)
+    if consumable_id is not None:
+        qs = qs.filter(consumable_id=consumable_id)
+    if asset_id is not None:
+        qs = qs.filter(asset_id=asset_id)
+    if item_kind:
+        kind_clean = item_kind.strip().upper()
+        if kind_clean == "CONSUMABLE":
+            qs = qs.filter(consumable_id__isnull=False)
+        elif kind_clean in {"ASSET", "EQUIPMENT"}:
+            qs = qs.filter(asset_id__isnull=False)
+        else:
+            raise ValidationDomainError(
+                "item_kind filter must be 'CONSUMABLE' or 'ASSET'."
+            )
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise ValidationDomainError("date_from cannot be later than date_to.")
+    if date_from is not None:
+        qs = qs.filter(purchase_date__gte=date_from)
+    if date_to is not None:
+        qs = qs.filter(purchase_date__lte=date_to)
+    clean_search = search.strip()
+    if clean_search:
+        sup_ids = (
+            Supplier.objects.for_tenant(validated)
+            .filter(name__icontains=clean_search)
+            .values_list("id", flat=True)
+        )
+        c_ids = (
+            Consumable.objects.for_tenant(validated)
+            .filter(Q(sku__icontains=clean_search) | Q(name__icontains=clean_search))
+            .values_list("id", flat=True)
+        )
+        a_ids = (
+            Asset.objects.for_tenant(validated)
+            .filter(
+                Q(asset_code__icontains=clean_search) | Q(name__icontains=clean_search)
+            )
+            .values_list("id", flat=True)
+        )
+        qs = qs.filter(
+            Q(invoice_reference__icontains=clean_search)
+            | Q(supplier_id__in=sup_ids)
+            | Q(consumable_id__in=c_ids)
+            | Q(asset_id__in=a_ids)
+        )
+    return qs.order_by("-purchase_date", "-created_at", "-id")
+
+
+def get_purchase_record_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    purchase_id: uuid.UUID,
+    scope: ScopeResolver | None,
+) -> PurchaseRecord:
+    """Fetch a PurchaseRecord enforcing tenant isolation (404) & scope (403)."""
+    validated = require_matching_tenant(tenant_id)
+    purchase = (
+        PurchaseRecord.objects.for_tenant(validated).filter(id=purchase_id).first()
+    )
+    if purchase is None:
+        raise ResourceNotFoundDomainError("Purchase record was not found.")
+    if scope is not None:
+        from apps.labops.services.documents import purchase_allowed_in_scope
+
+        if not purchase_allowed_in_scope(
+            tenant_id=validated, purchase=purchase, scope=scope
+        ):
+            raise PermissionDeniedDomainError(
+                "Access to this purchase record lies outside your institutional scope."
+            )
+    return cast(PurchaseRecord, purchase)
+
+
+def build_purchase_record_context(
+    *,
+    tenant_id: uuid.UUID,
+    purchases: list[PurchaseRecord],
+) -> dict[str, Any]:
+    """Batch-load suppliers, consumables, assets, files, actors & linked receipts."""
+    if not purchases:
+        return {
+            "suppliers": {},
+            "consumables": {},
+            "assets": {},
+            "files": {},
+            "memberships": {},
+            "linked_transactions": {},
+            "linked_transactions_by_purchase": {},
+            "received_quantities": {},
+            "locations": {},
+        }
+    p_ids = [p.id for p in purchases]
+    sup_ids = {p.supplier_id for p in purchases}
+    c_ids = {p.consumable_id for p in purchases if p.consumable_id is not None}
+    a_ids = {p.asset_id for p in purchases if p.asset_id is not None}
+    f_ids = {p.invoice_file_id for p in purchases if p.invoice_file_id is not None}
+    m_ids = {p.recorded_by_membership_id for p in purchases}
+
+    suppliers = {
+        s.id: s for s in Supplier.objects.for_tenant(tenant_id).filter(id__in=sup_ids)
+    }
+    consumables = (
+        {c.id: c for c in Consumable.objects.for_tenant(tenant_id).filter(id__in=c_ids)}
+        if c_ids
+        else {}
+    )
+    assets = (
+        {a.id: a for a in Asset.objects.for_tenant(tenant_id).filter(id__in=a_ids)}
+        if a_ids
+        else {}
+    )
+    files = (
+        {f.id: f for f in FileRecord.objects.for_tenant(tenant_id).filter(id__in=f_ids)}
+        if f_ids
+        else {}
+    )
+    memberships = {
+        m.id: m
+        for m in Membership.objects.filter(
+            tenant_id=tenant_id, id__in=m_ids
+        ).select_related("user")
+    }
+    linked_transactions: dict[uuid.UUID, StockTransaction] = {}
+    linked_transactions_by_purchase: dict[uuid.UUID, list[StockTransaction]] = {
+        pid: [] for pid in p_ids
+    }
+    received_quantities: dict[uuid.UUID, Decimal] = {
+        pid: Decimal("0.000") for pid in p_ids
+    }
+    loc_ids: set[uuid.UUID] = set()
+    for tx in (
+        StockTransaction.objects.for_tenant(tenant_id)
+        .filter(
+            purchase_record_id__in=p_ids,
+            transaction_type=StockTransactionType.RECEIPT,
+        )
+        .order_by("created_at", "id")
+    ):
+        if tx.purchase_record_id is not None:
+            linked_transactions[tx.purchase_record_id] = tx
+            linked_transactions_by_purchase.setdefault(
+                tx.purchase_record_id, []
+            ).append(tx)
+            received_quantities[tx.purchase_record_id] = (
+                received_quantities.get(tx.purchase_record_id, Decimal("0.000"))
+                + Decimal(tx.delta_quantity)
+            ).quantize(Decimal("0.001"))
+            loc_ids.add(tx.location_id)
+    locations = (
+        {
+            loc.id: loc
+            for loc in InventoryLocation.objects.for_tenant(tenant_id).filter(
+                id__in=loc_ids
+            )
+        }
+        if loc_ids
+        else {}
+    )
+    return {
+        "suppliers": suppliers,
+        "consumables": consumables,
+        "assets": assets,
+        "files": files,
+        "memberships": memberships,
+        "linked_transactions": linked_transactions,
+        "linked_transactions_by_purchase": linked_transactions_by_purchase,
+        "received_quantities": received_quantities,
+        "locations": locations,
     }

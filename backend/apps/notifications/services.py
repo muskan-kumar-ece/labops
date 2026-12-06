@@ -629,6 +629,30 @@ def _format_event_copy(event: OutboxEvent) -> tuple[str, str, str, str]:
             action_url,
             str(event.idempotency_key),
         )
+    if ev == "labops.inventory.low_stock":
+        sku = str(data.get("sku", "")).strip()
+        name = str(data.get("consumable_name", "")).strip()
+        qty = str(data.get("current_qty", "")).strip()
+        threshold = str(data.get("min_threshold", "")).strip()
+        uom = str(data.get("unit_of_measure", "UNITS")).strip() or "UNITS"
+        cid = str(data.get("consumable_id", "")).strip()
+        label = f"{name} ({sku})" if name and sku else (name or sku or "Consumable")
+        action_url = str(
+            data.get("action_url", "")
+            or (
+                f"/labops/inventory?consumable_id={cid}" if cid else "/labops/inventory"
+            )
+        ).strip()
+        return (
+            f"Low Stock Alert: {sku or label}",
+            (
+                f"{label} stock is {qty} {uom} (minimum threshold: {threshold} {uom})."
+                if qty and threshold
+                else f"{label} reached its minimum stock threshold."
+            ),
+            action_url,
+            str(event.idempotency_key),
+        )
     if ev.startswith(("auth.", "security.")):
         return (
             "Security Alert",
