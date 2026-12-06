@@ -91,8 +91,8 @@ Executed via parallel threads/connections (`ThreadPoolExecutor` / `asyncio` agai
 ## 6. Inventory Concurrency Testing
 
 1. **Simultaneous Stock Issues:** Ten concurrent threads issue `-5.000` units against an `inventory_balances.current_quantity = 20.000` row → `SELECT ... FOR UPDATE` serializes transactions cleanly: exactly 4 succeed (`balance_after = 15, 10, 5, 0`), 6 fail with `409 INSUFFICIENT_STOCK`; balance never goes negative and `SUM(stock_transactions.delta_quantity) == inventory_balances.current_quantity`.
-2. **Concurrent Receipts + Adjustments:** Parallel receipt and approved `stock_adjustments` preserve exact additive ledger integrity; rolled-back transactions leave zero partial `stock_transactions` or stale `balance_after`.
-3. **Idempotent Retry:** Replaying `POST /stock-transactions/` with identical `Idempotency-Key` returns cached `201` without deducting inventory twice.
+2. **Concurrent Receipts + Adjustments:** Parallel receipt and approved `stock_adjustments` (`GOV-038` dual-actor maker-checker verified at both service `403` and PostgreSQL `chk_stock_adj_distinct_approver`) preserve exact additive ledger integrity; rolled-back transactions leave zero partial `stock_transactions` or stale `balance_after`. Partial PO receipts support multiple bounded increments up to `purchase_records.quantity`, and migration `labops/0004` forward/fail-closed-reverse guards are exercised against real PG 16 as `labops_migrator`.
+3. **Idempotent Retry & Crash Recovery:** Across all 5 M4.5 mutating operations (`purchase-records/`, `stock-transactions/` direct & partial receipt, `stock-adjustments/`, `stock-adjustments/{id}/decide/`), suites verify missing/invalid `Idempotency-Key` (`400`, incl. whitespace/control chars), simulated pre-commit crash retry recovery (`500` rollback leaving key unpoisoned), replay (`X-Idempotent-Replay: true`), `422 IDEMPOTENCY_KEY_MISMATCH`, concurrent `Barrier` dedup, cross-endpoint isolation, and cross-tenant isolation. M4.6 bulk asset imports also verify `.xlsx` zip-bomb limits, `CWE-1236` neutralization, `GOV-003` quota rollback, and idempotent confirm.
 
 ---
 
@@ -166,7 +166,7 @@ Automated browser suite (desktop `1280×800` + mobile `390×844`):
 | 7. Security & Dependency Checks | `bandit`, `pip-audit`, `npm audit`, secret scan (`gitleaks`), Django `manage.py check --deploy` | **Blocking (Critical/High)** |
 | 8. API Contract Validation | `spectacular --validate --fail-on-warn`, `openapi` schema diff & TypeScript codegen freshness check | **Blocking** |
 | 9–10. App Builds | `next build` + backend container/package build | **Blocking** |
-| 11. E2E Playwright Suite | Critical 20 journeys on PRs to `main` / staging merge | **Blocking on Release/Main** |
+| 11. E2E Playwright Suite | Desktop + mobile Playwright + `@axe-core` suite executed initially and with `--repeat-each=3 --retries=0` using isolated per-spec/dynamic TOTP users (`CI` secrets masked via `::add-mask::`) | **Blocking on Release / Main / `feat/**`** |
 | 12–13. Artifacts & Deployment | Versioned container/image artifact + manual approval for Production | **Blocking** |
 
 *(Approved Coverage Gate (`GOV-014` **`APPROVED`** `2026-11-27`): `>= 85%` line/branch coverage across core backend service modules [`core`, `accounts`, `organizations`, `permissions`, `subscriptions`, `billing`, `documents`, `outbox`, `labops`, `researchops`, `industryops`] and `100%` of API endpoints covered by RBAC & PostgreSQL RLS isolation tests.)*

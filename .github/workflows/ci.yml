@@ -2,9 +2,20 @@ name: LabOps CI Pipeline (Phase 0+ Quality, Security & Real PostgreSQL 16 Gates)
 
 on:
   push:
-    branches: [main]
+    branches: [main, "feat/**"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      e2e_repeat_each:
+        description: "Playwright --repeat-each count for stability verification"
+        required: false
+        default: "1"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "3"
 
 permissions:
   contents: read
@@ -929,7 +940,7 @@ jobs:
           admin_password = f"E2EAdm-{os.urandom(8).hex()}!26"
           print(f"::add-mask::{owner_password}", flush=True)
           print(f"::add-mask::{admin_password}", flush=True)
-          admin_scopes = ("phase2", "phase3", "m43", "m45")
+          admin_scopes = ("phase2", "phase3", "m43", "m45", "m46")
           admin_accounts: dict[tuple[str, str], tuple[str, str]] = {}
           with tenant_context(t.id):
               campus = Campus.objects.create(tenant_id=t.id, name="Main Campus", code="MAIN", is_default=True)
@@ -981,6 +992,7 @@ jobs:
                       )
                       admin_accounts[(scope_name, tag)] = (email, secret)
           with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as fh:
+              fh.write("PLAYWRIGHT_E2E_TENANT_SLUG=e2e-ci-workspace\n")
               fh.write("PLAYWRIGHT_E2E_OWNER_DESKTOP_EMAIL=e2e-owner-desktop@labops.internal\n")
               fh.write("PLAYWRIGHT_E2E_OWNER_MOBILE_EMAIL=e2e-owner-mobile@labops.internal\n")
               fh.write(f"PLAYWRIGHT_E2E_OWNER_PASSWORD={owner_password}\n")
@@ -1015,7 +1027,19 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8000/health/ready/ | grep -q '"status":"ready"'
-          cd frontend && npm run test:e2e && npx playwright test --repeat-each=3 --retries=0
+          REPEAT_EACH="${{ inputs.e2e_repeat_each || '3' }}"
+          case "$REPEAT_EACH" in
+            1)
+              cd frontend && npm run test:e2e
+              ;;
+            2|3)
+              cd frontend && npm run test:e2e && npx playwright test --repeat-each="$REPEAT_EACH" --retries=0
+              ;;
+            *)
+              echo "Invalid e2e_repeat_each: $REPEAT_EACH" >&2
+              exit 1
+              ;;
+          esac
 
   secret-scan:
     name: Secret Detection (Gitleaks)

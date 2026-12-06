@@ -200,6 +200,7 @@ ALTER TABLE bookings
   1. When approving a `LABORATORY` booking where `laboratories.lock_contained_assets = true`: inside `@transaction.atomic()`, acquire `SELECT ... FOR UPDATE` on the laboratory row, query contained assets where `booking_mode = 'FOLLOW_LAB_LOCK'`, and verify zero conflicting `APPROVED`/`CHECKED_IN` bookings exist for those assets in `[starts_at, ends_at)` before updating `bookings.status = 'APPROVED'`.
   2. When approving an `ASSET` booking where `asset.booking_mode = 'FOLLOW_LAB_LOCK'`: lock the parent laboratory row `FOR UPDATE` and verify zero overlapping `APPROVED`/`CHECKED_IN` bookings exist for `asset.laboratory_id` (where `lock_contained_assets = true`) before committing.
   3. Assets explicitly marked `booking_mode = 'EXCLUSIVE_INDEPENDENT'` (e.g., portable equipment or shared cluster workstations) remain bookable independently of room-level locks.
+  4. **Decision Authorization Note:** Unlike inventory `stock_adjustments` (`GOV-038` dual-actor maker-checker), `bookings` permit an authorized non-`OWNED_ONLY` manager holding `labops.bookings.approve` to approve their own `PENDING` reservation (recorded with full requester/approver attribution in `booking_approvals` and `audit_logs`).
 
 ---
 
@@ -218,7 +219,7 @@ ALTER TABLE bookings
 2. **Stock Adjustments (`stock_adjustments`) — Mandatory Maker-Checker (`GOV-038`):** Only a distinct active peer member (`approved_by_membership_id <> requested_by_membership_id`, `labops.inventory.adjust`, in-scope location) can approve or reject a `PENDING` variance request; self-approval is blocked at both service (`403`) and PostgreSQL `CHECK` constraint `chk_stock_adj_distinct_approver` (`approved_by_membership_id IS NULL OR approved_by_membership_id <> requested_by_membership_id`). Approval runs the locked balance update and inserts an `ADJUSTMENT_IN` / `ADJUSTMENT_OUT` row into `stock_transactions`, storing its `stock_transaction_id`; rejection updates status to `REJECTED` without writing a ledger entry.
 3. **Purchase Records, Partial Receipts & Supplier Uniqueness:**
    - `purchase_records` enforces exclusive target via `chk_purchase_records_exclusive_target` (`consumable_id IS NOT NULL` XOR `asset_id IS NOT NULL`).
-   - `stock_transactions` indexes partial receipts via `(tenant_id, purchase_record_id) WHERE purchase_record_id IS NOT NULL` (`idx_stock_tx_purchase_record`), while service-layer row locking on `purchase_records` (`SELECT ... FOR UPDATE`) ensures cumulative `RECEIPT` quantities never exceed `purchase_records.quantity`.
+   - `stock_transactions` indexes partial receipts via `(tenant_id, purchase_record_id) WHERE purchase_record_id IS NOT NULL` (`idx_stock_tx_purchase_record`), while service-layer row locking on `purchase_records` (`SELECT ... FOR UPDATE`) ensures cumulative `RECEIPT` quantities never exceed `purchase_records.quantity`. Backward migration `labops/0004 -> 0003` fails closed whenever any purchase order has `> 1` stock receipt row, preserving immutable financial ledger history ([BACKUP_DISASTER_RECOVERY.md §7.1](../10-deployment/BACKUP_DISASTER_RECOVERY.md#71-labops-0004-partial-receipt--maker-checker-recovery-procedure)).
    - `suppliers` enforces per-tenant case- and whitespace-normalized uniqueness via `uq_suppliers_tenant_name_lower` on `(tenant_id, LOWER(BTRIM(name)))`.
 4. **Low-Stock Threshold:** Whenever `SUM(inventory_balances.current_quantity)` across active locations for a consumable drops at or below `consumables.minimum_threshold`, the service publishes `labops.inventory.low_stock` into `outbox_events`.
 
@@ -226,9 +227,9 @@ ALTER TABLE bookings
 
 ## 10. Immutable Transaction & Operational History
 
-To enforce non-repudiation (`stock_transactions`, `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history`, `funding_transactions`):
+To enforce non-repudiation (`stock_transactions`, `booking_approvals`, `asset_transfers`, `maintenance_records`, `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history`, `funding_transactions`):
 
-1. **Privilege Revocation:** `REVOKE UPDATE, DELETE ON stock_transactions, audit_logs, asset_status_history, project_status_history, mou_status_history, funding_transactions FROM labops_app;`
+1. **Privilege Revocation:** `REVOKE UPDATE, DELETE ON stock_transactions, booking_approvals, asset_transfers, maintenance_records, audit_logs, asset_status_history, project_status_history, mou_status_history, funding_transactions FROM labops_app;`
 2. **Defense-in-Depth Trigger (`Proposed Implementation Detail`):**
    ```sql
    CREATE OR REPLACE FUNCTION prevent_immutable_mutation()

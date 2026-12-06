@@ -1560,6 +1560,7 @@ def test_selectors_services_and_lifecycle_coverage_units() -> None:
             ) as m_matt,
             patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
             patch("apps.labops.services.documents.PurchaseRecord.objects") as m_po,
+            patch("apps.labops.services.documents.ImportJob.objects") as m_imp,
             patch("apps.labops.services.documents.create_presigned_upload") as m_req_up,
             patch(
                 "apps.labops.services.documents.create_download_url",
@@ -1578,6 +1579,9 @@ def test_selectors_services_and_lifecycle_coverage_units() -> None:
                 False
             )
             m_po.for_tenant.return_value.filter.return_value.exists.return_value = False
+            m_imp.for_tenant.return_value.filter.return_value.exists.return_value = (
+                False
+            )
             m_ast.for_tenant.return_value.filter.return_value.first.return_value = asset
             ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
             ast_lock.filter.return_value.first.return_value = asset
@@ -3914,6 +3918,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
             ) as m_matt,
             patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
             patch("apps.labops.services.documents.PurchaseRecord.objects") as m_po,
+            patch("apps.labops.services.documents.ImportJob.objects") as m_imp,
         ):
             m_adoc.for_tenant.return_value.filter.return_value.values_list.return_value = (  # noqa: E501
                 []
@@ -3925,6 +3930,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
                 []
             )
             m_po.for_tenant.return_value.filter.return_value = []
+            m_imp.for_tenant.return_value.filter.return_value = []
             authorize_labops_document_access(
                 DocumentAuthorizationContext(
                     tenant_id=tid,
@@ -3971,6 +3977,7 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
             ) as m_matt,
             patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
             patch("apps.labops.services.documents.PurchaseRecord.objects") as m_po,
+            patch("apps.labops.services.documents.ImportJob.objects") as m_imp,
         ):
             m_matt.for_tenant.return_value.filter.return_value.exists.return_value = (
                 False
@@ -3979,6 +3986,9 @@ def test_asset_document_attachment_and_authorizer_guards_units() -> None:
                 False
             )
             m_po.for_tenant.return_value.filter.return_value.exists.return_value = False
+            m_imp.for_tenant.return_value.filter.return_value.exists.return_value = (
+                False
+            )
             m_fr_sel = m_fr.for_tenant.return_value.select_for_update.return_value
             m_ast.for_tenant.return_value.filter.return_value.first.return_value = (
                 disposed_asset

@@ -1,17 +1,24 @@
 import { execFileSync } from "node:child_process";
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { expect, Page, TestInfo } from "@playwright/test";
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-export type E2EAdminScope = "phase2" | "phase3" | "m43" | "m45";
+export type E2EAdminScope = "phase2" | "phase3" | "m43" | "m45" | "m46";
 export type E2ERoleSlug =
   | "institution_owner"
   | "institution_admin"
   | "inventory_manager"
   | "lab_technician"
   | "read_only_user";
+
+export interface E2ETestAttemptContext {
+  project: { name: string };
+  repeatEachIndex?: number;
+  retry?: number;
+}
 
 export interface E2ECredentials {
   email: string;
@@ -21,6 +28,34 @@ export interface E2ECredentials {
   role?: E2ERoleSlug;
   tenantId?: string;
 }
+
+export interface E2EAdminCredentials {
+  email: string | undefined;
+  password: string | undefined;
+  secret: string | undefined;
+  source: "scoped-env" | "legacy-env" | "dynamic-db" | "missing";
+}
+
+export interface E2EOwnerCredentials {
+  email: string | undefined;
+  password: string | undefined;
+  source: "env" | "dynamic-db" | "missing";
+}
+
+export interface ProvisionedUserInput {
+  roleSlug: "institution_admin" | "institution_owner";
+  enrolled: boolean;
+  email: string;
+  password: string;
+  fullName: string;
+  tenantSlug: string;
+}
+
+export type DynamicUserProvisioner = (input: ProvisionedUserInput) => {
+  email: string;
+  password: string;
+  secret?: string;
+};
 
 export function emitCiSecretMasks(values: Array<string | undefined | null>): void {
   if (!process.env.CI) {
@@ -33,18 +68,15 @@ export function emitCiSecretMasks(values: Array<string | undefined | null>): voi
   }
 }
 
-export function computeTotp(secretBase32: string, forTimeMs = Date.now()): string {
-  const clean = secretBase32
-    .replace(/=+$/g, "")
-    .toUpperCase()
-    .replace(/[^A-Z2-7]/g, "");
+export function base32Decode(encoded: string): Buffer {
+  const clean = encoded.replace(/\s+/g, "").toUpperCase().replace(/=+$/g, "");
   let bits = 0;
   let value = 0;
   const bytes: number[] = [];
   for (const ch of clean) {
     const idx = BASE32_ALPHABET.indexOf(ch);
     if (idx === -1) {
-      continue;
+      throw new Error(`Invalid base32 character: ${ch}`);
     }
     value = (value << 5) | idx;
     bits += 5;
@@ -53,10 +85,15 @@ export function computeTotp(secretBase32: string, forTimeMs = Date.now()): strin
       bits -= 8;
     }
   }
+  return Buffer.from(bytes);
+}
+
+export function computeTotp(secretBase32: string, forTimeMs = Date.now()): string {
+  const key = base32Decode(secretBase32);
   const counter = Math.floor(forTimeMs / 1000 / 30);
   const counterBuf = Buffer.alloc(8);
-  counterBuf.writeBigUInt64BE(BigInt(counter));
-  const hmac = createHmac("sha1", Buffer.from(bytes)).update(counterBuf).digest();
+  counterBuf.writeBigUInt64BE(BigInt(counter), 0);
+  const hmac = createHmac("sha1", key).update(counterBuf).digest();
   const offset = (hmac.at(-1) ?? 0) & 0x0f;
   const binary =
     (((hmac.at(offset) ?? 0) & 0x7f) << 24) |
@@ -77,10 +114,24 @@ export async function waitForStableTotpWindow(minRemainingMs = 2000): Promise<vo
   }
 }
 
+function findFrontendRoot(): string {
+  const candidates = [process.cwd(), path.resolve(process.cwd(), "frontend")];
+  for (const candidate of candidates) {
+    if (fs.existsSync(path.join(candidate, "e2e", "helpers", "provision_e2e_user.py"))) {
+      return candidate;
+    }
+  }
+  return process.cwd();
+}
+
 export function isDynamicProvisioningAvailable(
   env: NodeJS.ProcessEnv = process.env
 ): boolean {
   return Boolean(env.DATABASE_HOST && env.DATABASE_NAME);
+}
+
+function canProvisionDynamicUser(env: Record<string, string | undefined>): boolean {
+  return Boolean(env.DATABASE_HOST && env.MFA_ENCRYPTION_KEY);
 }
 
 export function provisionIsolatedUser(options: {
@@ -89,12 +140,13 @@ export function provisionIsolatedUser(options: {
   prefix?: string;
 }): E2ECredentials {
   const scriptPath = path.resolve(
-    process.cwd(),
+    findFrontendRoot(),
     "e2e",
     "helpers",
     "provision_e2e_user.py"
   );
-  const pythonBin = process.env.PLAYWRIGHT_PYTHON_BIN || "python";
+  const pythonBin =
+    process.env.PLAYWRIGHT_PYTHON_BIN || process.env.LABOPS_PYTHON_BIN || "python";
   const stdout = execFileSync(
     pythonBin,
     [
@@ -128,6 +180,48 @@ export function provisionIsolatedUser(options: {
     role: parsed.role,
     tenantId: parsed.tenant_id,
   };
+}
+
+function defaultDynamicProvisioner(input: ProvisionedUserInput): {
+  email: string;
+  password: string;
+  secret?: string;
+} {
+  const scriptPath = path.resolve(
+    findFrontendRoot(),
+    "e2e",
+    "helpers",
+    "provision_e2e_user.py"
+  );
+  const pythonBin =
+    process.env.PLAYWRIGHT_PYTHON_BIN || process.env.LABOPS_PYTHON_BIN || "python";
+  const args = [
+    scriptPath,
+    "--tenant-slug",
+    input.tenantSlug,
+    "--role-slug",
+    input.roleSlug,
+    "--email",
+    input.email,
+    "--password",
+    input.password,
+    "--full-name",
+    input.fullName,
+  ];
+  if (input.enrolled) {
+    args.push("--enrolled");
+  }
+  const stdout = execFileSync(pythonBin, args, {
+    encoding: "utf-8",
+    env: process.env,
+  });
+  const parsed = JSON.parse(stdout.trim()) as {
+    email: string;
+    password: string;
+    secret?: string;
+  };
+  emitCiSecretMasks([parsed.password, parsed.secret]);
+  return parsed;
 }
 
 export function resolveSeededAdminCredentials(
@@ -199,6 +293,136 @@ export function getEnrolledAdminCredentials(
     }
   }
   return null;
+}
+
+/**
+ * Resolve isolated TOTP admin credentials per Playwright spec & project so parallel
+ * workers never collide on backend single-use RFC 6238 replay protection keys, and
+ * repeats/retries allocate ephemeral DB-backed users when DB env is present.
+ */
+export function resolveE2EAdminCredentials(
+  scope: E2EAdminScope,
+  testInfo: E2ETestAttemptContext,
+  options?: {
+    env?: Record<string, string | undefined>;
+    provisioner?: DynamicUserProvisioner;
+  }
+): E2EAdminCredentials {
+  const env = options?.env ?? process.env;
+  const projectTag = testInfo.project.name.toLowerCase().includes("mobile")
+    ? "MOBILE"
+    : "DESKTOP";
+  const scopeTag = scope.toUpperCase();
+  const repeatEachIndex = testInfo.repeatEachIndex ?? 0;
+  const retry = testInfo.retry ?? 0;
+  const password = env.PLAYWRIGHT_E2E_ADMIN_PASSWORD;
+
+  const shouldProvisionFresh =
+    repeatEachIndex > 0 || retry > 0 || env.PLAYWRIGHT_E2E_DYNAMIC_USERS === "1";
+
+  if (shouldProvisionFresh && password && canProvisionDynamicUser(env)) {
+    const provisioner = options?.provisioner ?? defaultDynamicProvisioner;
+    const uniqueSuffix = randomUUID().slice(0, 8);
+    const created = provisioner({
+      roleSlug: "institution_admin",
+      enrolled: true,
+      email: `e2e-admin-${scope}-${projectTag.toLowerCase()}-r${repeatEachIndex}-t${retry}-${uniqueSuffix}@labops.internal`,
+      password,
+      fullName: `E2E Enrolled Admin ${scopeTag} ${projectTag} ${uniqueSuffix}`,
+      tenantSlug: env.PLAYWRIGHT_E2E_TENANT_SLUG ?? "e2e-ci-workspace",
+    });
+    return {
+      email: created.email,
+      password: created.password,
+      secret: created.secret,
+      source: "dynamic-db",
+    };
+  }
+
+  const scopedEmail = env[`PLAYWRIGHT_E2E_ADMIN_${scopeTag}_${projectTag}_EMAIL`];
+  const scopedSecret = env[`PLAYWRIGHT_E2E_ADMIN_${scopeTag}_${projectTag}_SECRET`];
+  if (scopedEmail && scopedSecret && password) {
+    return {
+      email: scopedEmail,
+      password,
+      secret: scopedSecret,
+      source: "scoped-env",
+    };
+  }
+
+  const legacyEmail = env[`PLAYWRIGHT_E2E_ADMIN_${projectTag}_EMAIL`];
+  const legacySecret = env[`PLAYWRIGHT_E2E_ADMIN_${projectTag}_SECRET`];
+  if (legacyEmail && legacySecret && password && repeatEachIndex === 0 && retry === 0) {
+    return {
+      email: legacyEmail,
+      password,
+      secret: legacySecret,
+      source: "legacy-env",
+    };
+  }
+
+  return {
+    email: undefined,
+    password: undefined,
+    secret: undefined,
+    source: "missing",
+  };
+}
+
+/**
+ * Resolve pre-enrollment owner credentials for Phase 2 enrollment E2E flow.
+ * Repeats/retries provision a fresh pre-enrollment owner when DB env is available.
+ */
+export function resolveE2EOwnerCredentials(
+  testInfo: E2ETestAttemptContext,
+  options?: {
+    env?: Record<string, string | undefined>;
+    provisioner?: DynamicUserProvisioner;
+  }
+): E2EOwnerCredentials {
+  const env = options?.env ?? process.env;
+  const projectTag = testInfo.project.name.toLowerCase().includes("mobile")
+    ? "MOBILE"
+    : "DESKTOP";
+  const repeatEachIndex = testInfo.repeatEachIndex ?? 0;
+  const retry = testInfo.retry ?? 0;
+  const password = env.PLAYWRIGHT_E2E_OWNER_PASSWORD;
+
+  const shouldProvisionFresh =
+    repeatEachIndex > 0 || retry > 0 || env.PLAYWRIGHT_E2E_DYNAMIC_USERS === "1";
+
+  if (shouldProvisionFresh && password && canProvisionDynamicUser(env)) {
+    const provisioner = options?.provisioner ?? defaultDynamicProvisioner;
+    const uniqueSuffix = randomUUID().slice(0, 8);
+    const created = provisioner({
+      roleSlug: "institution_owner",
+      enrolled: false,
+      email: `e2e-owner-${projectTag.toLowerCase()}-r${repeatEachIndex}-t${retry}-${uniqueSuffix}@labops.internal`,
+      password,
+      fullName: `E2E Owner ${projectTag} ${uniqueSuffix}`,
+      tenantSlug: env.PLAYWRIGHT_E2E_TENANT_SLUG ?? "e2e-ci-workspace",
+    });
+    return {
+      email: created.email,
+      password: created.password,
+      source: "dynamic-db",
+    };
+  }
+
+  const email = env[`PLAYWRIGHT_E2E_OWNER_${projectTag}_EMAIL`];
+  if (email && password && repeatEachIndex === 0 && retry === 0) {
+    return {
+      email,
+      password,
+      source: "env",
+    };
+  }
+
+  return {
+    email: undefined,
+    password: undefined,
+    source: "missing",
+  };
 }
 
 export async function completePasswordAndMfaSignIn(

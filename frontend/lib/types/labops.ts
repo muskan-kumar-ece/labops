@@ -614,3 +614,272 @@ export interface PurchaseInvoiceDownloadResponse {
   download_url: string;
   expires_in: number;
 }
+
+export type BookingResourceType = "LABORATORY" | "ASSET";
+
+export type BookingStatus =
+  "PENDING" | "APPROVED" | "REJECTED" | "CHECKED_IN" | "COMPLETED" | "CANCELLED";
+
+export type BookingApprovalDecision = "APPROVED" | "REJECTED" | "CANCELLED";
+
+export type ImportJobStatus =
+  "VALIDATING" | "PREVIEW_READY" | "IMPORTING" | "COMPLETED" | "FAILED";
+
+export interface BookingConflictItem {
+  booking_id: string;
+  resource_type: BookingResourceType;
+  laboratory_id: string | null;
+  asset_id: string | null;
+  starts_at: string;
+  ends_at: string;
+  status: BookingStatus;
+  conflict_source: string;
+}
+
+export interface BookingAvailabilityResponse {
+  available: boolean;
+  resource_bookable: boolean;
+  follow_lab_lock_active: boolean;
+  resource_type: BookingResourceType;
+  laboratory_id: string | null;
+  asset_id: string | null;
+  reason: string;
+  blocking_conflict_count: number;
+  conflicts: BookingConflictItem[];
+}
+
+export interface BookingApprovalEntry {
+  id: string;
+  decision: BookingApprovalDecision;
+  remarks: string;
+  decided_at: string;
+  decided_by_membership_id: string;
+  decided_by_name: string;
+  decided_by_email: string;
+}
+
+export interface BookingTimelineEvent {
+  event_type: string;
+  timestamp: string;
+  actor_membership_id: string | null;
+  actor_name: string;
+  actor_email: string;
+  remarks: string;
+}
+
+export interface BookingRecord {
+  id: string;
+  tenant_id: string;
+  resource_type: BookingResourceType;
+  laboratory_id: string | null;
+  laboratory_code: string;
+  laboratory_name: string;
+  asset_id: string | null;
+  asset_code: string;
+  asset_name: string;
+  campus_id: string | null;
+  department_id: string | null;
+  research_project_id: string | null;
+  research_project_code: string;
+  research_project_title: string;
+  requested_by_membership_id: string;
+  requested_by_name: string;
+  requested_by_email: string;
+  starts_at: string;
+  ends_at: string;
+  purpose: string;
+  status: BookingStatus;
+  impact_flagged: boolean;
+  created_at: string;
+  updated_at: string;
+  approvals: BookingApprovalEntry[];
+  timeline: BookingTimelineEvent[];
+  existing_conflict_count: number;
+}
+
+export interface ImportQuotaPreview {
+  quota_key: string;
+  current_usage: number;
+  incoming_billable_count: number;
+  projected_usage: number;
+  limit_value: number | null;
+  would_exceed: boolean;
+  message: string;
+}
+
+export interface ImportRowError {
+  row_number: number;
+  asset_code: string;
+  field: string;
+  error_code: string;
+  message: string;
+}
+
+export interface ImportSampleAssetRow {
+  row_number: number;
+  asset_code: string;
+  name: string;
+  laboratory_code: string;
+  category_code: string;
+  operational_status: string;
+  condition: string;
+  purchase_cost_paise: number | null;
+}
+
+export interface ImportJobRecord {
+  id: string;
+  tenant_id: string;
+  import_type: string;
+  source_file_id: string;
+  source_filename: string;
+  source_size_bytes: number;
+  error_report_file_id: string | null;
+  error_report_filename: string;
+  initiated_by_membership_id: string;
+  initiated_by_name: string;
+  initiated_by_email: string;
+  status: ImportJobStatus;
+  total_rows: number;
+  valid_rows: number;
+  imported_rows: number;
+  failed_rows: number;
+  file_format: string;
+  detected_headers: string[];
+  column_mapping: Record<string, string>;
+  quota_preview: ImportQuotaPreview | null;
+  sample_valid_rows: ImportSampleAssetRow[];
+  row_errors: ImportRowError[];
+  errors_truncated: boolean;
+  fatal_error: string;
+  error_report_note: string;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface ImportErrorDownloadResponse {
+  import_job_id: string;
+  file_record_id: string;
+  original_filename: string;
+  mime_type: string;
+  size_bytes: number;
+  download_url: string;
+  expires_in: number;
+}
+
+export interface CanonicalImportFieldSpec {
+  key: string;
+  label: string;
+  required: boolean;
+  hint: string;
+}
+
+export const CANONICAL_ASSET_IMPORT_FIELDS: readonly CanonicalImportFieldSpec[] = [
+  {
+    key: "asset_code",
+    label: "Asset Code",
+    required: true,
+    hint: "Unique code (e.g. EQP-2026-001)",
+  },
+  {
+    key: "name",
+    label: "Asset Name",
+    required: true,
+    hint: "Equipment title",
+  },
+  {
+    key: "laboratory_code",
+    label: "Laboratory Code",
+    required: true,
+    hint: "Target lab code (e.g. ECE-101)",
+  },
+  {
+    key: "category_code",
+    label: "Category Code",
+    required: true,
+    hint: "Active AssetCategory code",
+  },
+  {
+    key: "campus_code",
+    label: "Campus Code",
+    required: false,
+    hint: "Disambiguates shared lab codes",
+  },
+  {
+    key: "supplier_name",
+    label: "Supplier Name",
+    required: false,
+    hint: "Unique active supplier name",
+  },
+  {
+    key: "supplier_id",
+    label: "Supplier UUID",
+    required: false,
+    hint: "Explicit supplier UUID",
+  },
+  {
+    key: "manufacturer",
+    label: "Manufacturer",
+    required: false,
+    hint: "OEM / maker",
+  },
+  {
+    key: "model_number",
+    label: "Model Number",
+    required: false,
+    hint: "Model code",
+  },
+  {
+    key: "serial_number",
+    label: "Serial Number",
+    required: false,
+    hint: "Manufacturer serial",
+  },
+  {
+    key: "purchase_date",
+    label: "Purchase Date",
+    required: false,
+    hint: "YYYY-MM-DD",
+  },
+  {
+    key: "purchase_cost_paise",
+    label: "Purchase Cost (Paise)",
+    required: false,
+    hint: "Integer paise >= 0",
+  },
+  {
+    key: "warranty_expiry",
+    label: "Warranty Expiry",
+    required: false,
+    hint: "YYYY-MM-DD",
+  },
+  {
+    key: "condition",
+    label: "Condition",
+    required: false,
+    hint: "EXCELLENT | GOOD | FAIR | POOR | DAMAGED",
+  },
+  {
+    key: "operational_status",
+    label: "Operational Status",
+    required: false,
+    hint: "ACTIVE | UNDER_MAINTENANCE | INACTIVE | DECOMMISSIONED",
+  },
+  {
+    key: "is_bookable",
+    label: "Bookable",
+    required: false,
+    hint: "true / false",
+  },
+  {
+    key: "booking_mode",
+    label: "Booking Mode",
+    required: false,
+    hint: "FOLLOW_LAB_LOCK | EXCLUSIVE_INDEPENDENT",
+  },
+  {
+    key: "specifications",
+    label: "Specifications",
+    required: false,
+    hint: "Technical notes",
+  },
+];

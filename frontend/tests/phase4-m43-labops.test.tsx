@@ -377,6 +377,78 @@ describe("M4.3 LabOps UI, QR Scanner & Safe Redirect Suite", () => {
     });
   });
 
+  it("MfaPage surfaces MFA_CODE_INVALID without hitting /auth/refresh/ and navigates once retry succeeds", async () => {
+    window.history.pushState({}, "", "/mfa?next=%2Flabops%2Fbookings");
+    mockNavState.searchParams = new URLSearchParams("next=%2Flabops%2Fbookings");
+    document.cookie = "csrftoken=csrf_mfa_token; path=/";
+
+    const requestedUrls: string[] = [];
+    let verifyAttempt = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: string) => {
+        const url = String(input);
+        requestedUrls.push(url);
+        if (url.includes("/auth/mfa/verify/")) {
+          verifyAttempt += 1;
+          if (verifyAttempt === 1) {
+            return new Response(
+              JSON.stringify({
+                error: {
+                  code: "MFA_CODE_INVALID",
+                  message: "Invalid 6-digit authenticator verification code.",
+                  status: 401,
+                  request_id: "req_mfa_retry_1",
+                  timestamp: "2026-12-05T16:44:51Z",
+                  details: {},
+                  field_errors: {},
+                },
+              }),
+              { status: 401, headers: { "Content-Type": "application/json" } }
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              mfa_verified: true,
+              user: { is_platform_admin: false },
+              active_tenant: { id: "ten-1" },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(JSON.stringify(buildLabopsAuth()), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      })
+    );
+
+    renderWithAuth(<MfaPage />);
+    fireEvent.change(screen.getByLabelText(/6-digit/i), {
+      target: { value: "111111" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Verify & Continue/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(/MFA verification error/i);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /Invalid 6-digit authenticator verification code\./i
+    );
+    expect(mockNavState.routerPush).not.toHaveBeenCalled();
+    expect(requestedUrls.some((url) => url.includes("/auth/refresh/"))).toBe(false);
+
+    fireEvent.change(screen.getByLabelText(/6-digit/i), {
+      target: { value: "222222" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Verify & Continue/i }));
+
+    await waitFor(() => {
+      expect(mockNavState.routerPush).toHaveBeenCalledWith("/labops/bookings");
+    });
+    expect(requestedUrls.some((url) => url.includes("/auth/refresh/"))).toBe(false);
+  });
+
   it("QrScannerWidget handles missing camera gracefully and resolves manual scans", async () => {
     const origMedia = navigator.mediaDevices;
     Object.defineProperty(navigator, "mediaDevices", {

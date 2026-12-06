@@ -797,3 +797,73 @@ def store_generated_file(
     except Exception:
         _delete_s3_object_safely(s3_key)
         raise
+
+
+def read_available_file_bytes(
+    *,
+    tenant_id: uuid.UUID,
+    file_record_id: uuid.UUID,
+    required_module: str | None = None,
+    max_bytes: int | None = None,
+) -> tuple[FileRecord, bytes]:
+    """Read an AVAILABLE, non-infected tenant FileRecord from private S3 storage."""
+    validated_tenant = coerce_uuid(tenant_id)
+    bound = active_tenant_id()
+    if bound is not None and coerce_uuid(bound) != validated_tenant:
+        raise PermissionDeniedDomainError("Tenant context mismatch reading file.")
+
+    record = cast(
+        FileRecord | None,
+        FileRecord.objects.for_tenant(validated_tenant)
+        .filter(id=coerce_uuid(file_record_id))
+        .first(),
+    )
+    if record is None:
+        raise ResourceNotFoundDomainError("Referenced file record was not found.")
+    if required_module is not None and record.module != required_module:
+        raise ValidationDomainError(
+            f"File record does not belong to the '{required_module}' module."
+        )
+    if record.upload_status != FileUploadStatus.AVAILABLE:
+        raise ValidationDomainError(
+            "File upload must be confirmed and scanned before reading."
+        )
+    if record.scan_status == FileScanStatus.INFECTED:
+        raise ValidationDomainError("Infected files cannot be processed.")
+    if max_bytes is not None and record.size_bytes > max_bytes:
+        raise FileTooLargeError(
+            f"File exceeds maximum allowed size ({max_bytes} bytes)."
+        )
+
+    cfg = get_object_storage_config()
+    if cfg is None:
+        raise ServiceUnavailableDomainError(
+            "Object storage is not configured; cannot read uploaded file."
+        )
+
+    client = create_s3_client(cfg)
+    try:
+        response = client.get_object(Bucket=cfg.bucket_name, Key=record.s3_key)
+    except ClientError as exc:
+        raise ResourceNotFoundDomainError(
+            "Stored object payload could not be retrieved from private storage."
+        ) from exc
+
+    body = response["Body"]
+    chunks: list[bytes] = []
+    total_read = 0
+    try:
+        while True:
+            chunk = body.read(65536)
+            if not chunk:
+                break
+            total_read += len(chunk)
+            if max_bytes is not None and total_read > max_bytes:
+                raise FileTooLargeError(
+                    "Stored file stream exceeds maximum allowed size "
+                    f"({max_bytes} bytes)."
+                )
+            chunks.append(chunk)
+    finally:
+        body.close()
+    return record, b"".join(chunks)

@@ -676,6 +676,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/labops/assets/imports/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped bulk asset import jobs or create & validate a new import job. */
+        get: operations["api_v1_labops_assets_imports_list"];
+        put?: never;
+        /** @description List scoped bulk asset import jobs or create & validate a new import job. */
+        post: operations["api_v1_labops_assets_imports_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/imports/{job_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve validation preview, column mapping, quota check & row errors. */
+        get: operations["api_v1_labops_assets_imports_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/imports/{job_id}/confirm/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Confirm atomic batch asset import under quota lock and duplicate guards. */
+        post: operations["api_v1_labops_assets_imports_confirm_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/imports/{job_id}/error-report/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue short-lived download URL for the job's sanitized CSV error report. */
+        get: operations["api_v1_labops_assets_imports_error_report_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/imports/{job_id}/retry/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Re-validate a FAILED or PREVIEW_READY bulk import job. */
+        post: operations["api_v1_labops_assets_imports_retry_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/imports/{job_id}/validate/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Re-validate an ImportJob after adjusting spreadsheet column mappings. */
+        post: operations["api_v1_labops_assets_imports_validate_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/imports/template/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Download formula-safe starter CSV or XLSX template for bulk asset import. */
+        get: operations["api_v1_labops_assets_imports_template_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/assets/imports/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue private presigned S3 upload URL for CSV/XLSX bulk asset sheets. */
+        post: operations["api_v1_labops_assets_imports_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/labops/assets/resolve-qr/": {
         parameters: {
             query?: never;
@@ -687,6 +824,144 @@ export interface paths {
         get: operations["api_v1_labops_assets_resolve_qr_retrieve"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/bookings/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped bookings or request a new laboratory/equipment reservation. */
+        get: operations["api_v1_labops_bookings_list"];
+        put?: never;
+        /** @description List scoped bookings or request a new laboratory/equipment reservation. */
+        post: operations["api_v1_labops_bookings_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/bookings/{booking_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve a single scoped booking with immutable approval & audit timeline. */
+        get: operations["api_v1_labops_bookings_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/bookings/{booking_id}/approve/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Approve PENDING booking under deterministic Lab -> Asset -> Booking lock. */
+        post: operations["api_v1_labops_bookings_approve_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/bookings/{booking_id}/cancel/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Cancel own PENDING/APPROVED booking (or manager override cancellation). */
+        post: operations["api_v1_labops_bookings_cancel_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/bookings/{booking_id}/check-in/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Check into an APPROVED booking before or during the scheduled window. */
+        post: operations["api_v1_labops_bookings_check_in_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/bookings/{booking_id}/complete/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Complete a CHECKED_IN booking & release future overlap constraints. */
+        post: operations["api_v1_labops_bookings_complete_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/bookings/{booking_id}/reject/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Reject a PENDING booking with mandatory remarks & immutable audit history. */
+        post: operations["api_v1_labops_bookings_reject_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/labops/bookings/availability/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Preview time slot availability including FOLLOW_LAB_LOCK parent rules. */
+        get: operations["api_v1_labops_bookings_availability_retrieve"];
+        put?: never;
+        /** @description Preview time slot availability including FOLLOW_LAB_LOCK parent rules. */
+        post: operations["api_v1_labops_bookings_availability_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2331,6 +2606,12 @@ export interface components {
             transfers: components["schemas"]["AssetTransfer"][];
             assignments: components["schemas"]["AssetAssignment"][];
         };
+        /** @description Presign upload request for CSV/XLSX bulk asset import sheets. */
+        AssetImportUploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+        };
         /** @description OpenAPI wrapper combining mutated asset, optional history ID & impacts. */
         AssetMutationResponse: {
             asset: components["schemas"]["Asset"];
@@ -2536,6 +2817,170 @@ export interface components {
             /** Format: date-time */
             readonly created_at: string;
             readonly payments: components["schemas"]["PaymentTransaction"][];
+        };
+        /** @description Hydrated Booking response with resource, project, requester & timeline. */
+        Booking: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            readonly resource_type: components["schemas"]["BookingResourceTypeEnum"];
+            /** Format: uuid */
+            readonly laboratory_id: string | null;
+            readonly laboratory_code: string;
+            readonly laboratory_name: string;
+            /** Format: uuid */
+            readonly asset_id: string | null;
+            readonly asset_code: string;
+            readonly asset_name: string;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            /** Format: uuid */
+            readonly research_project_id: string | null;
+            readonly research_project_code: string;
+            readonly research_project_title: string;
+            /** Format: uuid */
+            readonly requested_by_membership_id: string;
+            readonly requested_by_name: string;
+            readonly requested_by_email: string;
+            /** Format: date-time */
+            readonly starts_at: string;
+            /** Format: date-time */
+            readonly ends_at: string;
+            readonly purpose: string;
+            readonly status: components["schemas"]["BookingStatusEnum"];
+            readonly impact_flagged: boolean;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly approvals: components["schemas"]["BookingApprovalEntry"][];
+            readonly timeline: components["schemas"]["BookingTimelineEvent"][];
+            readonly existing_conflict_count: number;
+        };
+        /** @description Immutable append-only approval decision entry. */
+        BookingApprovalEntry: {
+            /** Format: uuid */
+            id: string;
+            decision: string;
+            remarks: string;
+            /** Format: date-time */
+            decided_at: string;
+            /** Format: uuid */
+            decided_by_membership_id: string;
+            decided_by_name: string;
+            decided_by_email: string;
+        };
+        /** @description Availability check input for time slot + FOLLOW_LAB_LOCK preview. */
+        BookingAvailabilityRequestRequest: {
+            resource_type: components["schemas"]["BookingResourceTypeEnum"];
+            /** Format: uuid */
+            laboratory_id?: string | null;
+            /** Format: uuid */
+            asset_id?: string | null;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            /** Format: uuid */
+            exclude_booking_id?: string | null;
+        };
+        /** @description Availability response with FOLLOW_LAB_LOCK & active overlap breakdown. */
+        BookingAvailabilityResponse: {
+            available: boolean;
+            resource_bookable: boolean;
+            follow_lab_lock_active: boolean;
+            resource_type: components["schemas"]["BookingResourceTypeEnum"];
+            /** Format: uuid */
+            laboratory_id: string | null;
+            /** Format: uuid */
+            asset_id: string | null;
+            reason: string;
+            blocking_conflict_count: number;
+            conflicts: components["schemas"]["BookingConflictItem"][];
+        };
+        /** @description Cancel payload accepting either remarks or reason plus optimistic lock. */
+        BookingCancelRequest: {
+            /** @default  */
+            remarks: string;
+            /** @default  */
+            reason: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /** @description Individual blocking reservation overlap item. */
+        BookingConflictItem: {
+            /** Format: uuid */
+            booking_id: string;
+            resource_type: components["schemas"]["BookingResourceTypeEnum"];
+            /** Format: uuid */
+            laboratory_id: string | null;
+            /** Format: uuid */
+            asset_id: string | null;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            status: components["schemas"]["BookingStatusEnum"];
+            conflict_source: string;
+        };
+        /** @description Approve or reject payload with optional remarks and optimistic lock. */
+        BookingDecisionRequest: {
+            /** @default  */
+            remarks: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /** @description Check-in or complete payload with optional notes and optimistic lock. */
+        BookingLifecycleRequest: {
+            /** @default  */
+            remarks: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /** @description Create payload for LABORATORY or ASSET booking request. */
+        BookingRequestCreateRequest: {
+            resource_type: components["schemas"]["BookingResourceTypeEnum"];
+            /** Format: uuid */
+            laboratory_id?: string | null;
+            /** Format: uuid */
+            asset_id?: string | null;
+            /** Format: uuid */
+            research_project_id?: string | null;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            purpose: string;
+        };
+        /**
+         * @description * `LABORATORY` - Laboratory
+         *     * `ASSET` - Asset
+         * @enum {string}
+         */
+        BookingResourceTypeEnum: "LABORATORY" | "ASSET";
+        /**
+         * @description * `PENDING` - Pending Approval
+         *     * `APPROVED` - Approved
+         *     * `REJECTED` - Rejected
+         *     * `CHECKED_IN` - Checked In
+         *     * `COMPLETED` - Completed
+         *     * `CANCELLED` - Cancelled
+         * @enum {string}
+         */
+        BookingStatusEnum: "PENDING" | "APPROVED" | "REJECTED" | "CHECKED_IN" | "COMPLETED" | "CANCELLED";
+        /** @description Chronological audit & decision timeline item for a booking. */
+        BookingTimelineEvent: {
+            event_type: string;
+            /** Format: date-time */
+            timestamp: string;
+            /** Format: uuid */
+            actor_membership_id: string | null;
+            actor_name: string;
+            actor_email: string;
+            remarks: string;
         };
         /** @description Scoped alert summary of due-soon, overdue & failed calibrations. */
         CalibrationAlertsResponse: {
@@ -2918,6 +3363,121 @@ export interface components {
             status: string;
             service: string;
             request_id: string;
+        };
+        /** @description Short-lived download URL response for CWE-1236 sanitized error CSV. */
+        ImportErrorDownloadUrlResponse: {
+            /** Format: uuid */
+            import_job_id: string;
+            /** Format: uuid */
+            file_record_id: string;
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+            /** Format: uri */
+            download_url: string;
+            expires_in: number;
+        };
+        /** @description Scoped ImportJob projection with validation preview, mapping & quota info. */
+        ImportJob: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            readonly import_type: string;
+            /** Format: uuid */
+            readonly source_file_id: string;
+            readonly source_filename: string;
+            readonly source_size_bytes: number;
+            /** Format: uuid */
+            readonly error_report_file_id: string | null;
+            readonly error_report_filename: string;
+            /** Format: uuid */
+            readonly initiated_by_membership_id: string;
+            readonly initiated_by_name: string;
+            readonly initiated_by_email: string;
+            readonly status: components["schemas"]["ImportJobStatusEnum"];
+            readonly total_rows: number;
+            readonly valid_rows: number;
+            readonly imported_rows: number;
+            readonly failed_rows: number;
+            readonly file_format: string;
+            readonly detected_headers: string[];
+            readonly column_mapping: {
+                [key: string]: string;
+            };
+            readonly quota_preview: components["schemas"]["ImportQuotaPreview"] | null;
+            readonly sample_valid_rows: components["schemas"]["ImportSampleAssetRow"][];
+            readonly row_errors: components["schemas"]["ImportRowError"][];
+            readonly errors_truncated: boolean;
+            readonly fatal_error: string;
+            readonly error_report_note: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly completed_at: string | null;
+        };
+        /** @description Confirm atomic commit for a PREVIEW_READY bulk import job. */
+        ImportJobConfirmRequest: {
+            /** @default false */
+            skip_invalid_rows: boolean;
+            /** @default false */
+            run_async: boolean;
+        };
+        /** @description Create and immediately validate a bulk import job for a FileRecord. */
+        ImportJobCreateRequest: {
+            /** Format: uuid */
+            source_file_id: string;
+            /** @default ASSETS */
+            import_type: string;
+            column_mapping?: {
+                [key: string]: string;
+            } | null;
+            /** @default false */
+            run_async: boolean;
+        };
+        /**
+         * @description * `VALIDATING` - Validating
+         *     * `PREVIEW_READY` - Preview Ready
+         *     * `IMPORTING` - Importing
+         *     * `COMPLETED` - Completed
+         *     * `FAILED` - Failed
+         * @enum {string}
+         */
+        ImportJobStatusEnum: "VALIDATING" | "PREVIEW_READY" | "IMPORTING" | "COMPLETED" | "FAILED";
+        /** @description Re-validate an ImportJob with updated canonical -> header mapping. */
+        ImportJobValidateRequest: {
+            column_mapping?: {
+                [key: string]: string;
+            } | null;
+        };
+        /** @description Non-retired asset quota projection reported during import validation. */
+        ImportQuotaPreview: {
+            quota_key: string;
+            current_usage: number;
+            incoming_billable_count: number;
+            projected_usage: number;
+            limit_value: number | null;
+            would_exceed: boolean;
+            message: string;
+        };
+        /** @description Bounded per-row validation error item. */
+        ImportRowError: {
+            row_number: number;
+            asset_code: string;
+            field: string;
+            error_code: string;
+            message: string;
+        };
+        /** @description Validated asset preview sample entry. */
+        ImportSampleAssetRow: {
+            row_number: number;
+            asset_code: string;
+            name: string;
+            laboratory_code: string;
+            category_code: string;
+            operational_status: string;
+            condition: string;
+            purchase_cost_paise: number | null;
         };
         /** @description Metadata-only university/college relationship view. */
         InstitutionRelationship: {
@@ -3675,6 +4235,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["BillingInvoice"][];
         };
+        PaginatedBookingList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Booking"][];
+        };
         PaginatedCalibrationProviderList: {
             /** @example 123 */
             count: number;
@@ -3764,6 +4339,21 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["Department"][];
+        };
+        PaginatedImportJobList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ImportJob"][];
         };
         PaginatedInstitutionRelationshipList: {
             /** @example 123 */
@@ -6402,6 +6992,244 @@ export interface operations {
             };
         };
     };
+    api_v1_labops_assets_imports_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedImportJobList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_imports_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportJobCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ImportJobCreateRequest"];
+                "multipart/form-data": components["schemas"]["ImportJobCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportJob"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportJob"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_imports_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportJob"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_imports_confirm_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ImportJobConfirmRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ImportJobConfirmRequest"];
+                "multipart/form-data": components["schemas"]["ImportJobConfirmRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportJob"];
+                };
+            };
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportJob"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_imports_error_report_download_url_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Download link expiry in seconds (60-900). */
+                expires_in?: number;
+            };
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportErrorDownloadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_imports_retry_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ImportJobValidateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ImportJobValidateRequest"];
+                "multipart/form-data": components["schemas"]["ImportJobValidateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportJob"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_imports_validate_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ImportJobValidateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ImportJobValidateRequest"];
+                "multipart/form-data": components["schemas"]["ImportJobValidateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportJob"];
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_imports_template_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Template format ('csv' or 'xlsx') */
+                file_format?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string;
+                };
+            };
+        };
+    };
+    api_v1_labops_assets_imports_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetImportUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["AssetImportUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["AssetImportUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetDocumentUploadUrlResponse"];
+                };
+            };
+        };
+    };
     api_v1_labops_assets_resolve_qr_retrieve: {
         parameters: {
             query: {
@@ -6420,6 +7248,262 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Asset"];
+                };
+            };
+        };
+    };
+    api_v1_labops_bookings_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedBookingList"];
+                };
+            };
+        };
+    };
+    api_v1_labops_bookings_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookingRequestCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["BookingRequestCreateRequest"];
+                "multipart/form-data": components["schemas"]["BookingRequestCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Booking"];
+                };
+            };
+        };
+    };
+    api_v1_labops_bookings_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Booking"];
+                };
+            };
+        };
+    };
+    api_v1_labops_bookings_approve_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BookingDecisionRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["BookingDecisionRequest"];
+                "multipart/form-data": components["schemas"]["BookingDecisionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Booking"];
+                };
+            };
+        };
+    };
+    api_v1_labops_bookings_cancel_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BookingCancelRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["BookingCancelRequest"];
+                "multipart/form-data": components["schemas"]["BookingCancelRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Booking"];
+                };
+            };
+        };
+    };
+    api_v1_labops_bookings_check_in_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BookingLifecycleRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["BookingLifecycleRequest"];
+                "multipart/form-data": components["schemas"]["BookingLifecycleRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Booking"];
+                };
+            };
+        };
+    };
+    api_v1_labops_bookings_complete_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BookingLifecycleRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["BookingLifecycleRequest"];
+                "multipart/form-data": components["schemas"]["BookingLifecycleRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Booking"];
+                };
+            };
+        };
+    };
+    api_v1_labops_bookings_reject_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                booking_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BookingDecisionRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["BookingDecisionRequest"];
+                "multipart/form-data": components["schemas"]["BookingDecisionRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Booking"];
+                };
+            };
+        };
+    };
+    api_v1_labops_bookings_availability_retrieve: {
+        parameters: {
+            query: {
+                asset_id?: string;
+                ends_at: string;
+                exclude_booking_id?: string;
+                laboratory_id?: string;
+                resource_type: string;
+                starts_at: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingAvailabilityResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_bookings_availability_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookingAvailabilityRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["BookingAvailabilityRequestRequest"];
+                "multipart/form-data": components["schemas"]["BookingAvailabilityRequestRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingAvailabilityResponse"];
                 };
             };
         };

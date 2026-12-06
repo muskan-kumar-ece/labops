@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cpu, Plus, QrCode, Search } from "lucide-react";
+import { Cpu, Plus, QrCode, Search, Upload } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -152,6 +152,16 @@ export default function AssetsPage() {
             <QrCode className="size-4" aria-hidden="true" />
             <span>Scan QR</span>
           </Link>
+          {can("labops.assets.import") &&
+          auth?.membership?.scope_level !== "OWNED_ONLY" ? (
+            <Link
+              href="/labops/assets/import"
+              className="inline-flex h-11 items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--card)] px-4 text-[14px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+            >
+              <Upload className="size-4" aria-hidden="true" />
+              <span>Bulk Import</span>
+            </Link>
+          ) : null}
           {canCreate ? (
             <Button
               type="button"

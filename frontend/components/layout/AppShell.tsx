@@ -3,6 +3,7 @@
 import {
   Bell,
   Building2,
+  CalendarDays,
   ClipboardCheck,
   Cpu,
   CreditCard,
@@ -20,6 +21,7 @@ import {
   ShieldCheck,
   Tags,
   Truck,
+  Upload,
   Users,
   Wrench,
 } from "lucide-react";
@@ -72,6 +74,25 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "QR Asset Scanner",
       icon: QrCode,
       visible: can("labops.assets.view"),
+    },
+    {
+      href: "/labops/assets/import",
+      label: "Bulk Asset Import",
+      icon: Upload,
+      visible:
+        can("labops.assets.import") && auth?.membership?.scope_level !== "OWNED_ONLY",
+    },
+    {
+      href: "/labops/bookings",
+      label: "Bookings",
+      icon: CalendarDays,
+      visible: canAny(
+        "labops.bookings.view",
+        "labops.bookings.request",
+        "labops.bookings.approve",
+        "labops.laboratories.view",
+        "labops.assets.view"
+      ),
     },
     {
       href: "/labops/taxonomy",
@@ -181,7 +202,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           pathname === item.href ||
           (item.href === "/labops/assets"
             ? pathname.startsWith("/labops/assets/") &&
-              !pathname.startsWith("/labops/assets/scan")
+              !pathname.startsWith("/labops/assets/scan") &&
+              !pathname.startsWith("/labops/assets/import")
             : item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
         const Icon = item.icon;
         return (

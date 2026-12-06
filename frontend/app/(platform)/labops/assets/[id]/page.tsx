@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRightLeft,
+  CalendarDays,
   ClipboardCheck,
   Download,
   Edit3,
@@ -272,6 +273,17 @@ export default function AssetDetailWorkbenchPage() {
 
         {asset ? (
           <div className="flex flex-wrap items-center gap-2">
+            {!isRetired &&
+            asset.effective_is_bookable &&
+            can("labops.bookings.request") ? (
+              <Link
+                href={`/labops/bookings?new=1&resource_type=ASSET&asset_id=${asset.id}`}
+                className="inline-flex h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[13px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+              >
+                <CalendarDays className="size-4" aria-hidden="true" />
+                <span>Book Equipment</span>
+              </Link>
+            ) : null}
             {!isRetired && can("labops.maintenance.create") ? (
               <Link
                 href={`/labops/maintenance?asset_id=${asset.id}&new=1`}

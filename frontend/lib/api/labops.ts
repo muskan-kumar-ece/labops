@@ -1,6 +1,7 @@
 /** Typed client API wrappers for LabOps M4.3 Laboratory & Asset Operations. */
 
-import { apiFetch } from "@/lib/api/client";
+import { apiFetch, refreshSessionWithCsrf } from "@/lib/api/client";
+import { isApiErrorEnvelope, LabOpsClientError } from "@/lib/api/errors";
 import { PaginatedResponse } from "@/lib/auth/types";
 import {
   AssetAssignmentRecord,
@@ -16,6 +17,10 @@ import {
   AssetQrRegenerateResponse,
   AssetRecord,
   AssetTransferResponse,
+  BookingAvailabilityResponse,
+  BookingRecord,
+  BookingResourceType,
+  BookingStatus,
   CalibrationAlertsResponse,
   CalibrationCertificateDownloadResponse,
   CalibrationListFilters,
@@ -24,6 +29,9 @@ import {
   CalibrationRecordItem,
   CalibrationResult,
   ConsumableRecord,
+  ImportErrorDownloadResponse,
+  ImportJobRecord,
+  ImportJobStatus,
   InventoryBalanceRecord,
   InventoryCategoryRecord,
   InventoryLocationRecord,
@@ -495,6 +503,7 @@ const LABOPS_EXT_TO_MIME: Record<string, string> = {
   ".jpeg": "image/jpeg",
   ".webp": "image/webp",
   ".csv": "text/csv",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
 
 const LABOPS_ALLOWED_MIMES_BY_EXT: Record<string, readonly string[]> = {
@@ -504,6 +513,10 @@ const LABOPS_ALLOWED_MIMES_BY_EXT: Record<string, readonly string[]> = {
   ".jpeg": ["image/jpeg"],
   ".webp": ["image/webp"],
   ".csv": ["text/csv", "application/csv", "text/plain"],
+  ".xlsx": [
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/vnd.ms-excel",
+  ],
 };
 
 export function validateLabopsUploadFile(
@@ -1426,5 +1439,317 @@ export function attachPurchaseInvoice(purchaseId: string, fileRecordId: string) 
 export function getPurchaseInvoiceDownloadUrl(purchaseId: string) {
   return apiFetch<PurchaseInvoiceDownloadResponse>(
     `/labops/purchase-records/${purchaseId}/invoice/download-url/`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// M4.6 Bookings & Bulk Asset Imports Client API
+// ---------------------------------------------------------------------------
+
+export function listBookings(params?: {
+  page?: number;
+  page_size?: number;
+  resource_type?: BookingResourceType;
+  status?: BookingStatus;
+  laboratory_id?: string;
+  asset_id?: string;
+  research_project_id?: string;
+  requested_by_membership_id?: string;
+  starts_after?: string;
+  ends_before?: string;
+  impact_flagged?: boolean;
+  search?: string;
+}) {
+  return apiFetch<PaginatedResponse<BookingRecord>>(
+    `/labops/bookings/${buildQuery(params ?? {})}`
+  );
+}
+
+export function getBooking(bookingId: string) {
+  return apiFetch<BookingRecord>(`/labops/bookings/${bookingId}/`);
+}
+
+export function checkBookingAvailability(body: {
+  resource_type: BookingResourceType;
+  laboratory_id?: string | null;
+  asset_id?: string | null;
+  starts_at: string;
+  ends_at: string;
+  exclude_booking_id?: string | null;
+}) {
+  return apiFetch<BookingAvailabilityResponse>("/labops/bookings/availability/", {
+    method: "POST",
+    body,
+  });
+}
+
+export function requestBooking(
+  body: {
+    resource_type: BookingResourceType;
+    laboratory_id?: string | null;
+    asset_id?: string | null;
+    research_project_id?: string | null;
+    starts_at: string;
+    ends_at: string;
+    purpose: string;
+  },
+  options?: { idempotencyKey?: string }
+) {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+  return apiFetch<BookingRecord>("/labops/bookings/", {
+    method: "POST",
+    body,
+    headers,
+  });
+}
+
+export function approveBooking(
+  bookingId: string,
+  body?: { remarks?: string; expected_updated_at?: string | null },
+  options?: { idempotencyKey?: string }
+) {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+  return apiFetch<BookingRecord>(`/labops/bookings/${bookingId}/approve/`, {
+    method: "POST",
+    body: body ?? {},
+    headers,
+  });
+}
+
+export function rejectBooking(
+  bookingId: string,
+  body?: { remarks?: string; expected_updated_at?: string | null },
+  options?: { idempotencyKey?: string }
+) {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+  return apiFetch<BookingRecord>(`/labops/bookings/${bookingId}/reject/`, {
+    method: "POST",
+    body: body ?? {},
+    headers,
+  });
+}
+
+export function cancelBooking(
+  bookingId: string,
+  body?: { remarks?: string; reason?: string; expected_updated_at?: string | null },
+  options?: { idempotencyKey?: string }
+) {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+  return apiFetch<BookingRecord>(`/labops/bookings/${bookingId}/cancel/`, {
+    method: "POST",
+    body: body ?? {},
+    headers,
+  });
+}
+
+export function checkInBooking(
+  bookingId: string,
+  body?: { remarks?: string; expected_updated_at?: string | null },
+  options?: { idempotencyKey?: string }
+) {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+  return apiFetch<BookingRecord>(`/labops/bookings/${bookingId}/check-in/`, {
+    method: "POST",
+    body: body ?? {},
+    headers,
+  });
+}
+
+export function completeBooking(
+  bookingId: string,
+  body?: { remarks?: string; expected_updated_at?: string | null },
+  options?: { idempotencyKey?: string }
+) {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+  return apiFetch<BookingRecord>(`/labops/bookings/${bookingId}/complete/`, {
+    method: "POST",
+    body: body ?? {},
+    headers,
+  });
+}
+
+export const LABOPS_ASSET_IMPORT_ALLOWED_EXTENSIONS = [".csv", ".xlsx"] as const;
+
+export function getAssetImportTemplatePath(fileFormat: "csv" | "xlsx"): string {
+  const base = (process.env.NEXT_PUBLIC_API_BASE_PATH ?? "/api/v1").replace(/\/+$/, "");
+  return `${base}/labops/assets/imports/template/?file_format=${fileFormat}`;
+}
+
+export async function downloadAssetImportTemplate(
+  fileFormat: "csv" | "xlsx"
+): Promise<void> {
+  const targetUrl = getAssetImportTemplatePath(fileFormat);
+  let res = await fetch(targetUrl, {
+    method: "GET",
+    credentials: "include",
+  });
+  if (res.status === 401) {
+    const refreshed = await refreshSessionWithCsrf();
+    if (refreshed) {
+      res = await fetch(targetUrl, {
+        method: "GET",
+        credentials: "include",
+      });
+    }
+  }
+  if (!res.ok) {
+    let payload: unknown = null;
+    try {
+      payload = await res.json();
+    } catch {
+      payload = null;
+    }
+    if (isApiErrorEnvelope(payload)) {
+      throw new LabOpsClientError(payload.error);
+    }
+    throw new LabOpsClientError({
+      code: res.status >= 500 ? "INTERNAL_SERVER_ERROR" : "REQUEST_ERROR",
+      message: "Unable to download asset import template.",
+      status: res.status,
+      request_id: res.headers.get("X-Request-ID") ?? "req_unknown",
+      timestamp: new Date().toISOString(),
+      details: {},
+      field_errors: {},
+    });
+  }
+  const blob = await res.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download =
+    fileFormat === "xlsx"
+      ? "labops-assets-import-template.xlsx"
+      : "labops-assets-import-template.csv";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
+}
+
+export async function uploadAssetImportFile(params: {
+  file: File;
+  mimeType?: string;
+}): Promise<FileRecordItem> {
+  const validated = validateLabopsUploadFile(
+    params.file,
+    LABOPS_ASSET_IMPORT_ALLOWED_EXTENSIONS
+  );
+  const resolvedMime = params.mimeType?.trim() || validated.mimeType;
+  const presigned = await apiFetch<UploadUrlResponse>(
+    "/labops/assets/imports/upload-url/",
+    {
+      method: "POST",
+      body: {
+        original_filename: params.file.name,
+        mime_type: resolvedMime,
+        size_bytes: params.file.size,
+      },
+    }
+  );
+  const putRes = await fetch(presigned.upload_url, {
+    method: "PUT",
+    headers: presigned.headers,
+    body: params.file,
+  });
+  if (!putRes.ok) {
+    throw new Error(`Object storage upload failed (${putRes.status}).`);
+  }
+  return apiFetch<FileRecordItem>(`/documents/${presigned.file_record_id}/confirm/`, {
+    method: "POST",
+  });
+}
+
+export function listImportJobs(params?: {
+  page?: number;
+  page_size?: number;
+  import_type?: string;
+  status?: ImportJobStatus;
+}) {
+  return apiFetch<PaginatedResponse<ImportJobRecord>>(
+    `/labops/assets/imports/${buildQuery(params ?? {})}`
+  );
+}
+
+export function getImportJob(jobId: string) {
+  return apiFetch<ImportJobRecord>(`/labops/assets/imports/${jobId}/`);
+}
+
+export function createImportJob(
+  body: {
+    source_file_id: string;
+    import_type?: string;
+    column_mapping?: Record<string, string> | null;
+    run_async?: boolean;
+  },
+  options?: { idempotencyKey?: string }
+) {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+  return apiFetch<ImportJobRecord>("/labops/assets/imports/", {
+    method: "POST",
+    body,
+    headers,
+  });
+}
+
+export function validateImportJob(
+  jobId: string,
+  body: { column_mapping?: Record<string, string> | null }
+) {
+  return apiFetch<ImportJobRecord>(`/labops/assets/imports/${jobId}/validate/`, {
+    method: "POST",
+    body,
+  });
+}
+
+export function confirmImportJob(
+  jobId: string,
+  body: { skip_invalid_rows?: boolean; run_async?: boolean },
+  options?: { idempotencyKey?: string }
+) {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey) {
+    headers["Idempotency-Key"] = options.idempotencyKey;
+  }
+  return apiFetch<ImportJobRecord>(`/labops/assets/imports/${jobId}/confirm/`, {
+    method: "POST",
+    body,
+    headers,
+  });
+}
+
+export function retryImportJob(
+  jobId: string,
+  body?: { column_mapping?: Record<string, string> | null }
+) {
+  return apiFetch<ImportJobRecord>(`/labops/assets/imports/${jobId}/retry/`, {
+    method: "POST",
+    body: body ?? {},
+  });
+}
+
+export function getImportErrorReportDownloadUrl(jobId: string) {
+  return apiFetch<ImportErrorDownloadResponse>(
+    `/labops/assets/imports/${jobId}/error-report/download-url/`
   );
 }

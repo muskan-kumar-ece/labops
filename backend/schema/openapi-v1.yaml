@@ -1239,6 +1239,275 @@ paths:
               schema:
                 $ref: '#/components/schemas/AssetAssignment'
           description: ''
+  /api/v1/labops/assets/imports/:
+    get:
+      operationId: api_v1_labops_assets_imports_list
+      description: List scoped bulk asset import jobs or create & validate a new import
+        job.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedImportJobList'
+          description: ''
+    post:
+      operationId: api_v1_labops_assets_imports_create
+      description: List scoped bulk asset import jobs or create & validate a new import
+        job.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportJobCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ImportJobCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImportJobCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+          description: ''
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+          description: ''
+  /api/v1/labops/assets/imports/{job_id}/:
+    get:
+      operationId: api_v1_labops_assets_imports_retrieve
+      description: Retrieve validation preview, column mapping, quota check & row
+        errors.
+      parameters:
+      - in: path
+        name: job_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+          description: ''
+  /api/v1/labops/assets/imports/{job_id}/confirm/:
+    post:
+      operationId: api_v1_labops_assets_imports_confirm_create
+      description: Confirm atomic batch asset import under quota lock and duplicate
+        guards.
+      parameters:
+      - in: path
+        name: job_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportJobConfirmRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ImportJobConfirmRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImportJobConfirmRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+          description: ''
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+          description: ''
+  /api/v1/labops/assets/imports/{job_id}/error-report/download-url/:
+    get:
+      operationId: api_v1_labops_assets_imports_error_report_download_url_retrieve
+      description: Issue short-lived download URL for the job's sanitized CSV error
+        report.
+      parameters:
+      - in: query
+        name: expires_in
+        schema:
+          type: integer
+        description: Download link expiry in seconds (60-900).
+      - in: path
+        name: job_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportErrorDownloadUrlResponse'
+          description: ''
+  /api/v1/labops/assets/imports/{job_id}/retry/:
+    post:
+      operationId: api_v1_labops_assets_imports_retry_create
+      description: Re-validate a FAILED or PREVIEW_READY bulk import job.
+      parameters:
+      - in: path
+        name: job_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportJobValidateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ImportJobValidateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImportJobValidateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+          description: ''
+  /api/v1/labops/assets/imports/{job_id}/validate/:
+    post:
+      operationId: api_v1_labops_assets_imports_validate_create
+      description: Re-validate an ImportJob after adjusting spreadsheet column mappings.
+      parameters:
+      - in: path
+        name: job_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ImportJobValidateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ImportJobValidateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ImportJobValidateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJob'
+          description: ''
+  /api/v1/labops/assets/imports/template/:
+    get:
+      operationId: api_v1_labops_assets_imports_template_retrieve
+      description: Download formula-safe starter CSV or XLSX template for bulk asset
+        import.
+      parameters:
+      - in: query
+        name: file_format
+        schema:
+          type: string
+        description: Template format ('csv' or 'xlsx')
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: string
+                format: binary
+          description: ''
+  /api/v1/labops/assets/imports/upload-url/:
+    post:
+      operationId: api_v1_labops_assets_imports_upload_url_create
+      description: Issue private presigned S3 upload URL for CSV/XLSX bulk asset sheets.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetImportUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AssetImportUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AssetImportUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetDocumentUploadUrlResponse'
+          description: ''
   /api/v1/labops/assets/resolve-qr/:
     get:
       operationId: api_v1_labops_assets_resolve_qr_retrieve
@@ -1260,6 +1529,321 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Asset'
+          description: ''
+  /api/v1/labops/bookings/:
+    get:
+      operationId: api_v1_labops_bookings_list
+      description: List scoped bookings or request a new laboratory/equipment reservation.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedBookingList'
+          description: ''
+    post:
+      operationId: api_v1_labops_bookings_create
+      description: List scoped bookings or request a new laboratory/equipment reservation.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingRequestCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BookingRequestCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BookingRequestCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+          description: ''
+  /api/v1/labops/bookings/{booking_id}/:
+    get:
+      operationId: api_v1_labops_bookings_retrieve
+      description: Retrieve a single scoped booking with immutable approval & audit
+        timeline.
+      parameters:
+      - in: path
+        name: booking_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+          description: ''
+  /api/v1/labops/bookings/{booking_id}/approve/:
+    post:
+      operationId: api_v1_labops_bookings_approve_create
+      description: Approve PENDING booking under deterministic Lab -> Asset -> Booking
+        lock.
+      parameters:
+      - in: path
+        name: booking_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingDecisionRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BookingDecisionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BookingDecisionRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+          description: ''
+  /api/v1/labops/bookings/{booking_id}/cancel/:
+    post:
+      operationId: api_v1_labops_bookings_cancel_create
+      description: Cancel own PENDING/APPROVED booking (or manager override cancellation).
+      parameters:
+      - in: path
+        name: booking_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingCancelRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BookingCancelRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BookingCancelRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+          description: ''
+  /api/v1/labops/bookings/{booking_id}/check-in/:
+    post:
+      operationId: api_v1_labops_bookings_check_in_create
+      description: Check into an APPROVED booking before or during the scheduled window.
+      parameters:
+      - in: path
+        name: booking_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingLifecycleRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BookingLifecycleRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BookingLifecycleRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+          description: ''
+  /api/v1/labops/bookings/{booking_id}/complete/:
+    post:
+      operationId: api_v1_labops_bookings_complete_create
+      description: Complete a CHECKED_IN booking & release future overlap constraints.
+      parameters:
+      - in: path
+        name: booking_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingLifecycleRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BookingLifecycleRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BookingLifecycleRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+          description: ''
+  /api/v1/labops/bookings/{booking_id}/reject/:
+    post:
+      operationId: api_v1_labops_bookings_reject_create
+      description: Reject a PENDING booking with mandatory remarks & immutable audit
+        history.
+      parameters:
+      - in: path
+        name: booking_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingDecisionRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BookingDecisionRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BookingDecisionRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+          description: ''
+  /api/v1/labops/bookings/availability/:
+    get:
+      operationId: api_v1_labops_bookings_availability_retrieve
+      description: Preview time slot availability including FOLLOW_LAB_LOCK parent
+        rules.
+      parameters:
+      - in: query
+        name: asset_id
+        schema:
+          type: string
+      - in: query
+        name: ends_at
+        schema:
+          type: string
+        required: true
+      - in: query
+        name: exclude_booking_id
+        schema:
+          type: string
+      - in: query
+        name: laboratory_id
+        schema:
+          type: string
+      - in: query
+        name: resource_type
+        schema:
+          type: string
+        required: true
+      - in: query
+        name: starts_at
+        schema:
+          type: string
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingAvailabilityResponse'
+          description: ''
+    post:
+      operationId: api_v1_labops_bookings_availability_create
+      description: Preview time slot availability including FOLLOW_LAB_LOCK parent
+        rules.
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingAvailabilityRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BookingAvailabilityRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BookingAvailabilityRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BookingAvailabilityResponse'
           description: ''
   /api/v1/labops/calibration/:
     get:
@@ -5657,6 +6241,26 @@ components:
       - assignments
       - status_history
       - transfers
+    AssetImportUploadUrlRequestRequest:
+      type: object
+      description: Presign upload request for CSV/XLSX bulk asset import sheets.
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          maximum: 20971520
+          minimum: 1
+      required:
+      - mime_type
+      - original_filename
+      - size_bytes
     AssetMutationResponse:
       type: object
       description: OpenAPI wrapper combining mutated asset, optional history ID &
@@ -6205,6 +6809,399 @@ components:
       - tax_inclusive
       - tenant_id
       - total_paise
+    Booking:
+      type: object
+      description: Hydrated Booking response with resource, project, requester & timeline.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        resource_type:
+          allOf:
+          - $ref: '#/components/schemas/BookingResourceTypeEnum'
+          readOnly: true
+        laboratory_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        laboratory_code:
+          type: string
+          readOnly: true
+        laboratory_name:
+          type: string
+          readOnly: true
+        asset_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        asset_code:
+          type: string
+          readOnly: true
+        asset_name:
+          type: string
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+          readOnly: true
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        research_project_code:
+          type: string
+          readOnly: true
+        research_project_title:
+          type: string
+          readOnly: true
+        requested_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        requested_by_name:
+          type: string
+          readOnly: true
+        requested_by_email:
+          type: string
+          readOnly: true
+        starts_at:
+          type: string
+          format: date-time
+          readOnly: true
+        ends_at:
+          type: string
+          format: date-time
+          readOnly: true
+        purpose:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/BookingStatusEnum'
+          readOnly: true
+        impact_flagged:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        approvals:
+          type: array
+          items:
+            $ref: '#/components/schemas/BookingApprovalEntry'
+          readOnly: true
+        timeline:
+          type: array
+          items:
+            $ref: '#/components/schemas/BookingTimelineEvent'
+          readOnly: true
+        existing_conflict_count:
+          type: integer
+          readOnly: true
+      required:
+      - approvals
+      - asset_code
+      - asset_id
+      - asset_name
+      - campus_id
+      - created_at
+      - department_id
+      - ends_at
+      - existing_conflict_count
+      - id
+      - impact_flagged
+      - laboratory_code
+      - laboratory_id
+      - laboratory_name
+      - purpose
+      - requested_by_email
+      - requested_by_membership_id
+      - requested_by_name
+      - research_project_code
+      - research_project_id
+      - research_project_title
+      - resource_type
+      - starts_at
+      - status
+      - tenant_id
+      - timeline
+      - updated_at
+    BookingApprovalEntry:
+      type: object
+      description: Immutable append-only approval decision entry.
+      properties:
+        id:
+          type: string
+          format: uuid
+        decision:
+          type: string
+        remarks:
+          type: string
+        decided_at:
+          type: string
+          format: date-time
+        decided_by_membership_id:
+          type: string
+          format: uuid
+        decided_by_name:
+          type: string
+        decided_by_email:
+          type: string
+      required:
+      - decided_at
+      - decided_by_email
+      - decided_by_membership_id
+      - decided_by_name
+      - decision
+      - id
+      - remarks
+    BookingAvailabilityRequestRequest:
+      type: object
+      description: Availability check input for time slot + FOLLOW_LAB_LOCK preview.
+      properties:
+        resource_type:
+          $ref: '#/components/schemas/BookingResourceTypeEnum'
+        laboratory_id:
+          type: string
+          format: uuid
+          nullable: true
+        asset_id:
+          type: string
+          format: uuid
+          nullable: true
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        exclude_booking_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - ends_at
+      - resource_type
+      - starts_at
+    BookingAvailabilityResponse:
+      type: object
+      description: Availability response with FOLLOW_LAB_LOCK & active overlap breakdown.
+      properties:
+        available:
+          type: boolean
+        resource_bookable:
+          type: boolean
+        follow_lab_lock_active:
+          type: boolean
+        resource_type:
+          $ref: '#/components/schemas/BookingResourceTypeEnum'
+        laboratory_id:
+          type: string
+          format: uuid
+          nullable: true
+        asset_id:
+          type: string
+          format: uuid
+          nullable: true
+        reason:
+          type: string
+        blocking_conflict_count:
+          type: integer
+        conflicts:
+          type: array
+          items:
+            $ref: '#/components/schemas/BookingConflictItem'
+      required:
+      - asset_id
+      - available
+      - blocking_conflict_count
+      - conflicts
+      - follow_lab_lock_active
+      - laboratory_id
+      - reason
+      - resource_bookable
+      - resource_type
+    BookingCancelRequest:
+      type: object
+      description: Cancel payload accepting either remarks or reason plus optimistic
+        lock.
+      properties:
+        remarks:
+          type: string
+          default: ''
+          maxLength: 2000
+        reason:
+          type: string
+          default: ''
+          maxLength: 2000
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    BookingConflictItem:
+      type: object
+      description: Individual blocking reservation overlap item.
+      properties:
+        booking_id:
+          type: string
+          format: uuid
+        resource_type:
+          $ref: '#/components/schemas/BookingResourceTypeEnum'
+        laboratory_id:
+          type: string
+          format: uuid
+          nullable: true
+        asset_id:
+          type: string
+          format: uuid
+          nullable: true
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/BookingStatusEnum'
+        conflict_source:
+          type: string
+      required:
+      - asset_id
+      - booking_id
+      - conflict_source
+      - ends_at
+      - laboratory_id
+      - resource_type
+      - starts_at
+      - status
+    BookingDecisionRequest:
+      type: object
+      description: Approve or reject payload with optional remarks and optimistic
+        lock.
+      properties:
+        remarks:
+          type: string
+          default: ''
+          maxLength: 2000
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    BookingLifecycleRequest:
+      type: object
+      description: Check-in or complete payload with optional notes and optimistic
+        lock.
+      properties:
+        remarks:
+          type: string
+          default: ''
+          maxLength: 2000
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    BookingRequestCreateRequest:
+      type: object
+      description: Create payload for LABORATORY or ASSET booking request.
+      properties:
+        resource_type:
+          $ref: '#/components/schemas/BookingResourceTypeEnum'
+        laboratory_id:
+          type: string
+          format: uuid
+          nullable: true
+        asset_id:
+          type: string
+          format: uuid
+          nullable: true
+        research_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+        purpose:
+          type: string
+          minLength: 1
+          maxLength: 255
+      required:
+      - ends_at
+      - purpose
+      - resource_type
+      - starts_at
+    BookingResourceTypeEnum:
+      enum:
+      - LABORATORY
+      - ASSET
+      type: string
+      description: |-
+        * `LABORATORY` - Laboratory
+        * `ASSET` - Asset
+    BookingStatusEnum:
+      enum:
+      - PENDING
+      - APPROVED
+      - REJECTED
+      - CHECKED_IN
+      - COMPLETED
+      - CANCELLED
+      type: string
+      description: |-
+        * `PENDING` - Pending Approval
+        * `APPROVED` - Approved
+        * `REJECTED` - Rejected
+        * `CHECKED_IN` - Checked In
+        * `COMPLETED` - Completed
+        * `CANCELLED` - Cancelled
+    BookingTimelineEvent:
+      type: object
+      description: Chronological audit & decision timeline item for a booking.
+      properties:
+        event_type:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        actor_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        actor_name:
+          type: string
+        actor_email:
+          type: string
+        remarks:
+          type: string
+      required:
+      - actor_email
+      - actor_membership_id
+      - actor_name
+      - event_type
+      - remarks
+      - timestamp
     CalibrationAlertsResponse:
       type: object
       description: Scoped alert summary of due-soon, overdue & failed calibrations.
@@ -7128,6 +8125,304 @@ components:
       - request_id
       - service
       - status
+    ImportErrorDownloadUrlResponse:
+      type: object
+      description: Short-lived download URL response for CWE-1236 sanitized error
+        CSV.
+      properties:
+        import_job_id:
+          type: string
+          format: uuid
+        file_record_id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+        mime_type:
+          type: string
+        size_bytes:
+          type: integer
+        download_url:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+      required:
+      - download_url
+      - expires_in
+      - file_record_id
+      - import_job_id
+      - mime_type
+      - original_filename
+      - size_bytes
+    ImportJob:
+      type: object
+      description: Scoped ImportJob projection with validation preview, mapping &
+        quota info.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        import_type:
+          type: string
+          readOnly: true
+        source_file_id:
+          type: string
+          format: uuid
+          readOnly: true
+        source_filename:
+          type: string
+          readOnly: true
+        source_size_bytes:
+          type: integer
+          readOnly: true
+        error_report_file_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        error_report_filename:
+          type: string
+          readOnly: true
+        initiated_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        initiated_by_name:
+          type: string
+          readOnly: true
+        initiated_by_email:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ImportJobStatusEnum'
+          readOnly: true
+        total_rows:
+          type: integer
+          readOnly: true
+        valid_rows:
+          type: integer
+          readOnly: true
+        imported_rows:
+          type: integer
+          readOnly: true
+        failed_rows:
+          type: integer
+          readOnly: true
+        file_format:
+          type: string
+          readOnly: true
+        detected_headers:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        column_mapping:
+          type: object
+          additionalProperties:
+            type: string
+          readOnly: true
+        quota_preview:
+          allOf:
+          - $ref: '#/components/schemas/ImportQuotaPreview'
+          nullable: true
+          readOnly: true
+        sample_valid_rows:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportSampleAssetRow'
+          readOnly: true
+        row_errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportRowError'
+          readOnly: true
+        errors_truncated:
+          type: boolean
+          readOnly: true
+        fatal_error:
+          type: string
+          readOnly: true
+        error_report_note:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+      required:
+      - column_mapping
+      - completed_at
+      - created_at
+      - detected_headers
+      - error_report_file_id
+      - error_report_filename
+      - error_report_note
+      - errors_truncated
+      - failed_rows
+      - fatal_error
+      - file_format
+      - id
+      - import_type
+      - imported_rows
+      - initiated_by_email
+      - initiated_by_membership_id
+      - initiated_by_name
+      - quota_preview
+      - row_errors
+      - sample_valid_rows
+      - source_file_id
+      - source_filename
+      - source_size_bytes
+      - status
+      - tenant_id
+      - total_rows
+      - valid_rows
+    ImportJobConfirmRequest:
+      type: object
+      description: Confirm atomic commit for a PREVIEW_READY bulk import job.
+      properties:
+        skip_invalid_rows:
+          type: boolean
+          default: false
+        run_async:
+          type: boolean
+          default: false
+    ImportJobCreateRequest:
+      type: object
+      description: Create and immediately validate a bulk import job for a FileRecord.
+      properties:
+        source_file_id:
+          type: string
+          format: uuid
+        import_type:
+          type: string
+          minLength: 1
+          default: ASSETS
+          maxLength: 32
+        column_mapping:
+          type: object
+          additionalProperties:
+            type: string
+            maxLength: 120
+          nullable: true
+        run_async:
+          type: boolean
+          default: false
+      required:
+      - source_file_id
+    ImportJobStatusEnum:
+      enum:
+      - VALIDATING
+      - PREVIEW_READY
+      - IMPORTING
+      - COMPLETED
+      - FAILED
+      type: string
+      description: |-
+        * `VALIDATING` - Validating
+        * `PREVIEW_READY` - Preview Ready
+        * `IMPORTING` - Importing
+        * `COMPLETED` - Completed
+        * `FAILED` - Failed
+    ImportJobValidateRequest:
+      type: object
+      description: Re-validate an ImportJob with updated canonical -> header mapping.
+      properties:
+        column_mapping:
+          type: object
+          additionalProperties:
+            type: string
+            maxLength: 120
+          nullable: true
+    ImportQuotaPreview:
+      type: object
+      description: Non-retired asset quota projection reported during import validation.
+      properties:
+        quota_key:
+          type: string
+        current_usage:
+          type: integer
+        incoming_billable_count:
+          type: integer
+        projected_usage:
+          type: integer
+        limit_value:
+          type: integer
+          nullable: true
+        would_exceed:
+          type: boolean
+        message:
+          type: string
+      required:
+      - current_usage
+      - incoming_billable_count
+      - limit_value
+      - message
+      - projected_usage
+      - quota_key
+      - would_exceed
+    ImportRowError:
+      type: object
+      description: Bounded per-row validation error item.
+      properties:
+        row_number:
+          type: integer
+        asset_code:
+          type: string
+        field:
+          type: string
+        error_code:
+          type: string
+        message:
+          type: string
+      required:
+      - asset_code
+      - error_code
+      - field
+      - message
+      - row_number
+    ImportSampleAssetRow:
+      type: object
+      description: Validated asset preview sample entry.
+      properties:
+        row_number:
+          type: integer
+        asset_code:
+          type: string
+        name:
+          type: string
+        laboratory_code:
+          type: string
+        category_code:
+          type: string
+        operational_status:
+          type: string
+        condition:
+          type: string
+        purchase_cost_paise:
+          type: integer
+          nullable: true
+      required:
+      - asset_code
+      - category_code
+      - condition
+      - laboratory_code
+      - name
+      - operational_status
+      - purchase_cost_paise
+      - row_number
     InstitutionRelationship:
       type: object
       description: Metadata-only university/college relationship view.
@@ -8929,6 +10224,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BillingInvoice'
+    PaginatedBookingList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Booking'
     PaginatedCalibrationProviderList:
       type: object
       required:
@@ -9067,6 +10385,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Department'
+    PaginatedImportJobList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportJob'
     PaginatedInstitutionRelationshipList:
       type: object
       required:

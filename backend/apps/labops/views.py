@@ -8,8 +8,11 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, cast
 
+from django.conf import settings
 from django.db.models import Count
+from django.http import HttpResponse
 from django.utils.dateparse import parse_date, parse_datetime
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -33,8 +36,10 @@ from apps.labops.models import (
     Supplier,
 )
 from apps.labops.selectors import (
+    build_booking_context,
     build_calibration_record_context,
     build_consumable_context,
+    build_import_job_context,
     build_inventory_balance_context,
     build_inventory_location_context,
     build_maintenance_ticket_context,
@@ -44,9 +49,11 @@ from apps.labops.selectors import (
     get_asset_category,
     get_asset_for_scope,
     get_asset_history,
+    get_booking_for_scope,
     get_calibration_provider,
     get_calibration_record_for_scope,
     get_consumable,
+    get_import_job_for_scope,
     get_inventory_category,
     get_inventory_location_for_scope,
     get_laboratory_for_scope,
@@ -59,10 +66,12 @@ from apps.labops.selectors import (
     list_active_suppliers,
     list_asset_categories,
     list_assets,
+    list_bookings,
     list_calibration_alerts,
     list_calibration_providers,
     list_calibration_records,
     list_consumables,
+    list_import_jobs,
     list_inventory_balances,
     list_inventory_categories,
     list_inventory_locations,
@@ -91,6 +100,7 @@ from apps.labops.serializers import (
     AssetDocumentUploadUrlRequestSerializer,
     AssetDocumentUploadUrlResponseSerializer,
     AssetHistorySerializer,
+    AssetImportUploadUrlRequestSerializer,
     AssetMutationResponseSerializer,
     AssetReactivateSerializer,
     AssetRegenerateQrResponseSerializer,
@@ -101,6 +111,13 @@ from apps.labops.serializers import (
     AssetTransitionStatusSerializer,
     AssetUnassignSerializer,
     AssetUpdateSerializer,
+    BookingAvailabilityRequestSerializer,
+    BookingAvailabilityResponseSerializer,
+    BookingCancelSerializer,
+    BookingDecisionSerializer,
+    BookingLifecycleSerializer,
+    BookingRequestCreateSerializer,
+    BookingSerializer,
     CalibrationAlertsResponseSerializer,
     CalibrationCertificateDownloadUrlResponseSerializer,
     CalibrationCertificateUploadUrlRequestSerializer,
@@ -112,6 +129,11 @@ from apps.labops.serializers import (
     ConsumableCreateSerializer,
     ConsumableSerializer,
     ConsumableUpdateSerializer,
+    ImportErrorDownloadUrlResponseSerializer,
+    ImportJobConfirmSerializer,
+    ImportJobCreateSerializer,
+    ImportJobSerializer,
+    ImportJobValidateSerializer,
     InventoryBalanceSerializer,
     InventoryCategorySerializer,
     InventoryCategoryWriteSerializer,
@@ -161,20 +183,29 @@ from apps.labops.serializers import (
 from apps.labops.services import (
     MaintenanceMutationResult,
     add_maintenance_record,
+    approve_booking,
     assign_asset_custodian,
     assign_maintenance_technician,
     attach_asset_document,
     attach_maintenance_attachment,
     attach_purchase_invoice,
+    cancel_booking,
     cancel_maintenance_ticket,
+    check_booking_availability,
+    check_in_booking,
     close_maintenance_ticket,
+    complete_booking,
+    confirm_import_job,
     create_asset_category,
     create_asset_document_download_url,
     create_asset_document_upload_url,
+    create_asset_import_error_download_url,
+    create_asset_import_upload_url,
     create_calibration_certificate_download_url,
     create_calibration_certificate_upload_url,
     create_calibration_provider,
     create_consumable,
+    create_import_job,
     create_inventory_category,
     create_inventory_location,
     create_laboratory,
@@ -197,12 +228,16 @@ from apps.labops.services import (
     delete_supplier,
     detach_asset_document,
     detach_maintenance_attachment,
+    generate_asset_import_template,
     reactivate_asset,
     record_calibration,
     record_stock_movement,
     regenerate_asset_qr,
     register_asset,
+    reject_booking,
+    request_booking,
     request_stock_adjustment,
+    retry_import_job,
     transfer_asset,
     transition_asset_status,
     transition_maintenance_ticket,
@@ -217,6 +252,7 @@ from apps.labops.services import (
     update_laboratory,
     update_laboratory_type,
     update_supplier,
+    validate_import_job,
 )
 from apps.organizations.models import Campus, Department, Membership
 from apps.permissions.evaluator import (
@@ -4293,6 +4329,958 @@ class PurchaseInvoiceDownloadUrlView(TenantBoundAPIView):
         return Response(
             {
                 "purchase_id": str(res.purchase.id),
+                "file_record_id": str(res.download.file_record.id),
+                "original_filename": res.download.file_record.original_filename,
+                "mime_type": res.download.file_record.mime_type,
+                "size_bytes": res.download.file_record.size_bytes,
+                "download_url": res.download.download_url,
+                "expires_in": res.download.expires_in,
+            },
+            status=200,
+        )
+
+
+# ---------------------------------------------------------------------------
+# M4.6 Bookings & Bulk Asset Imports Views
+# ---------------------------------------------------------------------------
+
+
+def _booking_read_perms() -> tuple[str, ...]:
+    base = (
+        "labops.bookings.request",
+        "labops.bookings.approve",
+        "labops.laboratories.view",
+        "labops.assets.view",
+    )
+    if bool(getattr(settings, "LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS", False)):
+        return ("labops.bookings.view", *base)
+    return base
+
+
+def _booking_work_perms() -> tuple[str, ...]:
+    return ("labops.bookings.approve", "labops.bookings.request")
+
+
+def _import_read_perms() -> tuple[str, ...]:
+    return ("labops.assets.import",)
+
+
+def _caller_perm_codes(request: Request) -> frozenset[str]:
+    evaluated = _rbac_obj(request)
+    if evaluated is None:
+        return frozenset()
+    return frozenset(evaluated.permissions)
+
+
+def _coerce_optional_datetime(
+    raw_value: str | None, *, param_name: str
+) -> datetime | None:
+    if raw_value is None or raw_value.strip() == "":
+        return None
+    parsed = parse_datetime(raw_value.strip())
+    if parsed is None:
+        raise ValidationDomainError(f"{param_name} must be a valid ISO-8601 datetime.")
+    return parsed
+
+
+def _serialize_booking_single(
+    *,
+    tenant_id: uuid.UUID,
+    booking: Any,
+    existing_conflict_count: int = 0,
+) -> dict[str, Any]:
+    ctx = build_booking_context(tenant_id=tenant_id, bookings=[booking])
+    ctx["existing_conflict_counts"] = {booking.id: existing_conflict_count}
+    return dict(BookingSerializer(booking, context=ctx).data)
+
+
+def _serialize_import_job_single(
+    *,
+    tenant_id: uuid.UUID,
+    job: Any,
+) -> dict[str, Any]:
+    ctx = build_import_job_context(tenant_id=tenant_id, jobs=[job])
+    return dict(ImportJobSerializer(job, context=ctx).data)
+
+
+def _run_idempotent_post(
+    *,
+    request: Request,
+    tenant_id: uuid.UUID,
+    endpoint: str,
+    request_payload: dict[str, Any],
+    handler: Any,
+) -> Response:
+    idem_key = str(request.headers.get("Idempotency-Key", "") or "").strip()
+    if idem_key:
+        status_code, body, replayed = execute_idempotent_operation(
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            idempotency_key=idem_key,
+            request_payload=request_payload,
+            handler=handler,
+        )
+        resp = Response(body, status=status_code)
+        if replayed:
+            resp["X-Idempotent-Replay"] = "true"
+        return resp
+    status_code, body = handler()
+    return Response(body, status=status_code)
+
+
+class BookingListCreateView(TenantBoundAPIView):
+    """List scoped bookings or request a new laboratory/equipment reservation."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = BookingSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=_booking_read_perms())(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=("labops.bookings.request",))(),
+        ]
+
+    @extend_schema(responses={200: BookingSerializer(many=True)})
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_bookings(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            resource_type=request.query_params.get("resource_type") or None,
+            status=request.query_params.get("status") or None,
+            laboratory_id=_coerce_optional_uuid(
+                request.query_params.get("laboratory_id"), param_name="laboratory_id"
+            ),
+            asset_id=_coerce_optional_uuid(
+                request.query_params.get("asset_id"), param_name="asset_id"
+            ),
+            research_project_id=_coerce_optional_uuid(
+                request.query_params.get("research_project_id"),
+                param_name="research_project_id",
+            ),
+            requested_by_membership_id=_coerce_optional_uuid(
+                request.query_params.get("requested_by_membership_id"),
+                param_name="requested_by_membership_id",
+            ),
+            starts_after=_coerce_optional_datetime(
+                request.query_params.get("starts_after"), param_name="starts_after"
+            ),
+            ends_before=_coerce_optional_datetime(
+                request.query_params.get("ends_before"), param_name="ends_before"
+            ),
+            impact_flagged=_coerce_optional_bool(
+                request.query_params.get("impact_flagged"), param_name="impact_flagged"
+            ),
+            search=str(request.query_params.get("search") or ""),
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        ctx = build_booking_context(tenant_id=tenant_id, bookings=items)
+        serialized = BookingSerializer(items, many=True, context=ctx).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        request=BookingRequestCreateSerializer,
+        responses={201: BookingSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "An active institutional membership is required."
+            )
+        serializer = BookingRequestCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        client_ip = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            res = request_booking(
+                tenant_id=tenant_id,
+                resource_type=str(data["resource_type"]),
+                laboratory_id=data.get("laboratory_id"),
+                asset_id=data.get("asset_id"),
+                starts_at=data["starts_at"],
+                ends_at=data["ends_at"],
+                purpose=str(data["purpose"]),
+                research_project_id=data.get("research_project_id"),
+                scope=_scope_obj(request),
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=client_ip,
+                user_agent=ua,
+            )
+            return 201, _serialize_booking_single(
+                tenant_id=tenant_id,
+                booking=res.booking,
+                existing_conflict_count=res.existing_conflict_count,
+            )
+
+        payload = {
+            "resource_type": str(data["resource_type"]),
+            "laboratory_id": (
+                str(data["laboratory_id"]) if data.get("laboratory_id") else None
+            ),
+            "asset_id": str(data["asset_id"]) if data.get("asset_id") else None,
+            "research_project_id": (
+                str(data["research_project_id"])
+                if data.get("research_project_id")
+                else None
+            ),
+            "starts_at": data["starts_at"].isoformat(),
+            "ends_at": data["ends_at"].isoformat(),
+            "purpose": str(data["purpose"]).strip(),
+        }
+        return _run_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/bookings/",
+            request_payload=payload,
+            handler=_execute,
+        )
+
+
+class BookingAvailabilityView(TenantBoundAPIView):
+    """Preview time slot availability including FOLLOW_LAB_LOCK parent rules."""
+
+    serializer_class = BookingAvailabilityRequestSerializer
+
+    def get_permissions(self) -> list[Any]:
+        perms = _booking_read_perms()
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=perms, write=perms)(),
+        ]
+
+    def _run_check(self, request: Request, raw_data: Any) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        serializer = BookingAvailabilityRequestSerializer(data=raw_data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        result = check_booking_availability(
+            tenant_id=tenant_id,
+            resource_type=str(data["resource_type"]),
+            laboratory_id=data.get("laboratory_id"),
+            asset_id=data.get("asset_id"),
+            starts_at=data["starts_at"],
+            ends_at=data["ends_at"],
+            scope=_scope_obj(request),
+            exclude_booking_id=data.get("exclude_booking_id"),
+        )
+        out = {
+            "available": result.available,
+            "resource_bookable": result.resource_bookable,
+            "follow_lab_lock_active": result.follow_lab_lock_active,
+            "resource_type": result.resource_type,
+            "laboratory_id": result.laboratory_id,
+            "asset_id": result.asset_id,
+            "reason": result.reason,
+            "blocking_conflict_count": len(result.conflicts),
+            "conflicts": [
+                {
+                    "booking_id": c.booking_id,
+                    "resource_type": c.resource_type,
+                    "laboratory_id": c.laboratory_id,
+                    "asset_id": c.asset_id,
+                    "starts_at": c.starts_at,
+                    "ends_at": c.ends_at,
+                    "status": c.status,
+                    "conflict_source": c.conflict_source,
+                }
+                for c in result.conflicts
+            ],
+        }
+        return Response(
+            BookingAvailabilityResponseSerializer(out).data,
+            status=200,
+        )
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(name="resource_type", required=True, type=str),
+            OpenApiParameter(name="laboratory_id", required=False, type=str),
+            OpenApiParameter(name="asset_id", required=False, type=str),
+            OpenApiParameter(name="starts_at", required=True, type=str),
+            OpenApiParameter(name="ends_at", required=True, type=str),
+            OpenApiParameter(name="exclude_booking_id", required=False, type=str),
+        ],
+        responses={200: BookingAvailabilityResponseSerializer},
+    )
+    def get(self, request: Request) -> Response:
+        params: dict[str, Any] = {
+            "resource_type": request.query_params.get("resource_type"),
+            "starts_at": request.query_params.get("starts_at"),
+            "ends_at": request.query_params.get("ends_at"),
+        }
+        if request.query_params.get("laboratory_id"):
+            params["laboratory_id"] = request.query_params.get("laboratory_id")
+        if request.query_params.get("asset_id"):
+            params["asset_id"] = request.query_params.get("asset_id")
+        if request.query_params.get("exclude_booking_id"):
+            params["exclude_booking_id"] = request.query_params.get(
+                "exclude_booking_id"
+            )
+        return self._run_check(request, params)
+
+    @extend_schema(
+        request=BookingAvailabilityRequestSerializer,
+        responses={200: BookingAvailabilityResponseSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        return self._run_check(request, request.data)
+
+
+class BookingDetailView(TenantBoundAPIView):
+    """Retrieve a single scoped booking with immutable approval & audit timeline."""
+
+    serializer_class = BookingSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=_booking_read_perms())(),
+        ]
+
+    @extend_schema(responses={200: BookingSerializer})
+    def get(self, request: Request, booking_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        booking = get_booking_for_scope(
+            tenant_id=tenant_id,
+            booking_id=coerce_uuid(booking_id),
+            scope=_scope_obj(request),
+        )
+        return Response(
+            _serialize_booking_single(tenant_id=tenant_id, booking=booking),
+            status=200,
+        )
+
+
+class BookingApproveView(TenantBoundAPIView):
+    """Approve PENDING booking under deterministic Lab -> Asset -> Booking lock."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.bookings.approve",)),
+    ]
+    serializer_class = BookingDecisionSerializer
+
+    @extend_schema(
+        request=BookingDecisionSerializer,
+        responses={200: BookingSerializer},
+    )
+    def post(self, request: Request, booking_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "An active institutional membership is required."
+            )
+        serializer = BookingDecisionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        b_id = coerce_uuid(booking_id)
+        client_ip = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            res = approve_booking(
+                tenant_id=tenant_id,
+                booking_id=b_id,
+                remarks=str(data.get("remarks") or ""),
+                expected_updated_at=data.get("expected_updated_at"),
+                scope=_scope_obj(request),
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=client_ip,
+                user_agent=ua,
+            )
+            return 200, _serialize_booking_single(
+                tenant_id=tenant_id, booking=res.booking
+            )
+
+        return _run_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/bookings/{id}/approve/",
+            request_payload={
+                "booking_id": str(b_id),
+                "remarks": str(data.get("remarks") or "").strip(),
+            },
+            handler=_execute,
+        )
+
+
+class BookingRejectView(TenantBoundAPIView):
+    """Reject a PENDING booking with mandatory remarks & immutable audit history."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.bookings.approve",)),
+    ]
+    serializer_class = BookingDecisionSerializer
+
+    @extend_schema(
+        request=BookingDecisionSerializer,
+        responses={200: BookingSerializer},
+    )
+    def post(self, request: Request, booking_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "An active institutional membership is required."
+            )
+        serializer = BookingDecisionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        b_id = coerce_uuid(booking_id)
+        client_ip = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            res = reject_booking(
+                tenant_id=tenant_id,
+                booking_id=b_id,
+                remarks=str(data.get("remarks") or ""),
+                expected_updated_at=data.get("expected_updated_at"),
+                scope=_scope_obj(request),
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=client_ip,
+                user_agent=ua,
+            )
+            return 200, _serialize_booking_single(
+                tenant_id=tenant_id, booking=res.booking
+            )
+
+        return _run_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/bookings/{id}/reject/",
+            request_payload={
+                "booking_id": str(b_id),
+                "remarks": str(data.get("remarks") or "").strip(),
+            },
+            handler=_execute,
+        )
+
+
+class BookingCancelView(TenantBoundAPIView):
+    """Cancel own PENDING/APPROVED booking (or manager override cancellation)."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=_booking_work_perms()),
+    ]
+    serializer_class = BookingCancelSerializer
+
+    @extend_schema(
+        request=BookingCancelSerializer,
+        responses={200: BookingSerializer},
+    )
+    def post(self, request: Request, booking_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "An active institutional membership is required."
+            )
+        serializer = BookingCancelSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        b_id = coerce_uuid(booking_id)
+        clean_remarks = str(data.get("remarks") or data.get("reason") or "").strip()
+        client_ip = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            res = cancel_booking(
+                tenant_id=tenant_id,
+                booking_id=b_id,
+                remarks=clean_remarks,
+                expected_updated_at=data.get("expected_updated_at"),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_perm_codes(request),
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=client_ip,
+                user_agent=ua,
+            )
+            return 200, _serialize_booking_single(
+                tenant_id=tenant_id, booking=res.booking
+            )
+
+        return _run_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/bookings/{id}/cancel/",
+            request_payload={"booking_id": str(b_id), "remarks": clean_remarks},
+            handler=_execute,
+        )
+
+
+class BookingCheckInView(TenantBoundAPIView):
+    """Check into an APPROVED booking before or during the scheduled window."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=_booking_work_perms()),
+    ]
+    serializer_class = BookingLifecycleSerializer
+
+    @extend_schema(
+        request=BookingLifecycleSerializer,
+        responses={200: BookingSerializer},
+    )
+    def post(self, request: Request, booking_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "An active institutional membership is required."
+            )
+        serializer = BookingLifecycleSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        b_id = coerce_uuid(booking_id)
+        client_ip = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            res = check_in_booking(
+                tenant_id=tenant_id,
+                booking_id=b_id,
+                remarks=str(data.get("remarks") or ""),
+                expected_updated_at=data.get("expected_updated_at"),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_perm_codes(request),
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=client_ip,
+                user_agent=ua,
+            )
+            return 200, _serialize_booking_single(
+                tenant_id=tenant_id, booking=res.booking
+            )
+
+        return _run_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/bookings/{id}/check-in/",
+            request_payload={
+                "booking_id": str(b_id),
+                "remarks": str(data.get("remarks") or "").strip(),
+            },
+            handler=_execute,
+        )
+
+
+class BookingCompleteView(TenantBoundAPIView):
+    """Complete a CHECKED_IN booking & release future overlap constraints."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=_booking_work_perms()),
+    ]
+    serializer_class = BookingLifecycleSerializer
+
+    @extend_schema(
+        request=BookingLifecycleSerializer,
+        responses={200: BookingSerializer},
+    )
+    def post(self, request: Request, booking_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "An active institutional membership is required."
+            )
+        serializer = BookingLifecycleSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        b_id = coerce_uuid(booking_id)
+        client_ip = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            res = complete_booking(
+                tenant_id=tenant_id,
+                booking_id=b_id,
+                remarks=str(data.get("remarks") or ""),
+                expected_updated_at=data.get("expected_updated_at"),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_perm_codes(request),
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=client_ip,
+                user_agent=ua,
+            )
+            return 200, _serialize_booking_single(
+                tenant_id=tenant_id, booking=res.booking
+            )
+
+        return _run_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/bookings/{id}/complete/",
+            request_payload={
+                "booking_id": str(b_id),
+                "remarks": str(data.get("remarks") or "").strip(),
+            },
+            handler=_execute,
+        )
+
+
+class AssetImportTemplateDownloadView(TenantBoundAPIView):
+    """Download formula-safe starter CSV or XLSX template for bulk asset import."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=("labops.assets.import",)),
+    ]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="file_format",
+                description="Template format ('csv' or 'xlsx')",
+                required=False,
+                type=str,
+            )
+        ],
+        responses={200: OpenApiTypes.BINARY},
+    )
+    def get(self, request: Request) -> HttpResponse:
+        file_format = str(request.query_params.get("file_format") or "csv")
+        payload, content_type, filename = generate_asset_import_template(
+            file_format=file_format
+        )
+        response = HttpResponse(payload, content_type=content_type, status=200)
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
+
+
+class AssetImportUploadUrlView(TenantBoundAPIView):
+    """Issue private presigned S3 upload URL for CSV/XLSX bulk asset sheets."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.assets.import",)),
+    ]
+    serializer_class = AssetImportUploadUrlRequestSerializer
+
+    @extend_schema(
+        request=AssetImportUploadUrlRequestSerializer,
+        responses={201: AssetDocumentUploadUrlResponseSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "An active institutional membership is required."
+            )
+        client_ip = extract_client_ip(request._request)
+        enforce_rate_limit(
+            scope="labops_asset_import",
+            identifier=f"{tenant_id}:{member_id}:{client_ip}",
+            max_attempts=20,
+            window_seconds=60,
+        )
+        serializer = AssetImportUploadUrlRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        res = create_asset_import_upload_url(
+            tenant_id=tenant_id,
+            original_filename=str(data["original_filename"]),
+            mime_type=str(data["mime_type"]),
+            size_bytes=int(data["size_bytes"]),
+            uploaded_by_membership_id=member_id,
+            scope=_scope_obj(request),
+            actor_user_id=user_id,
+            caller_permissions=_caller_perm_codes(request),
+            ip_address=client_ip,
+            user_agent=_ua(request),
+        )
+        return Response(
+            {
+                "file_record_id": str(res.file_record.id),
+                "upload_url": res.upload_url,
+                "headers": res.headers,
+                "expires_in": res.expires_in,
+                "s3_key": res.file_record.s3_key,
+            },
+            status=201,
+        )
+
+
+class AssetImportJobListCreateView(TenantBoundAPIView):
+    """List scoped bulk asset import jobs or create & validate a new import job."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = ImportJobSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=_import_read_perms())(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=("labops.assets.import",))(),
+        ]
+
+    @extend_schema(responses={200: ImportJobSerializer(many=True)})
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        jobs = list_import_jobs(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            import_type=request.query_params.get("import_type") or None,
+            status=request.query_params.get("status") or None,
+        )
+        page = self.paginate_queryset(jobs)
+        items = list(page) if page is not None else jobs
+        ctx = build_import_job_context(tenant_id=tenant_id, jobs=items)
+        serialized = ImportJobSerializer(items, many=True, context=ctx).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        request=ImportJobCreateSerializer,
+        responses={201: ImportJobSerializer, 202: ImportJobSerializer},
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "An active institutional membership is required."
+            )
+        client_ip = extract_client_ip(request._request)
+        enforce_rate_limit(
+            scope="labops_asset_import",
+            identifier=f"{tenant_id}:{member_id}:{client_ip}",
+            max_attempts=20,
+            window_seconds=60,
+        )
+        serializer = ImportJobCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        run_async = bool(data.get("run_async", False))
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            job = create_import_job(
+                tenant_id=tenant_id,
+                import_type=str(data.get("import_type") or "ASSETS"),
+                source_file_id=data["source_file_id"],
+                column_mapping=data.get("column_mapping"),
+                scope=_scope_obj(request),
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                run_async=run_async,
+                ip_address=client_ip,
+                user_agent=ua,
+            )
+            return (
+                202 if run_async else 201,
+                _serialize_import_job_single(tenant_id=tenant_id, job=job),
+            )
+
+        return _run_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/assets/imports/",
+            request_payload={
+                "source_file_id": str(data["source_file_id"]),
+                "import_type": str(data.get("import_type") or "ASSETS").upper(),
+                "column_mapping": data.get("column_mapping") or {},
+                "run_async": run_async,
+            },
+            handler=_execute,
+        )
+
+
+class AssetImportJobDetailView(TenantBoundAPIView):
+    """Retrieve validation preview, column mapping, quota check & row errors."""
+
+    serializer_class = ImportJobSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=_import_read_perms())(),
+        ]
+
+    @extend_schema(responses={200: ImportJobSerializer})
+    def get(self, request: Request, job_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        job = get_import_job_for_scope(
+            tenant_id=tenant_id,
+            job_id=coerce_uuid(job_id),
+            scope=_scope_obj(request),
+        )
+        return Response(
+            _serialize_import_job_single(tenant_id=tenant_id, job=job),
+            status=200,
+        )
+
+
+class AssetImportJobValidateView(TenantBoundAPIView):
+    """Re-validate an ImportJob after adjusting spreadsheet column mappings."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.assets.import",)),
+    ]
+    serializer_class = ImportJobValidateSerializer
+
+    @extend_schema(
+        request=ImportJobValidateSerializer,
+        responses={200: ImportJobSerializer},
+    )
+    def post(self, request: Request, job_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        serializer = ImportJobValidateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        job = validate_import_job(
+            tenant_id=tenant_id,
+            job_id=coerce_uuid(job_id),
+            column_mapping=data.get("column_mapping"),
+            scope=_scope_obj(request),
+        )
+        return Response(
+            _serialize_import_job_single(tenant_id=tenant_id, job=job),
+            status=200,
+        )
+
+
+class AssetImportJobConfirmView(TenantBoundAPIView):
+    """Confirm atomic batch asset import under quota lock and duplicate guards."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.assets.import",)),
+    ]
+    serializer_class = ImportJobConfirmSerializer
+
+    @extend_schema(
+        request=ImportJobConfirmSerializer,
+        responses={200: ImportJobSerializer, 202: ImportJobSerializer},
+    )
+    def post(self, request: Request, job_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        if member_id is None:
+            raise ValidationDomainError(
+                "An active institutional membership is required."
+            )
+        serializer = ImportJobConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        j_id = coerce_uuid(job_id)
+        skip_invalid = bool(data.get("skip_invalid_rows", False))
+        run_async = bool(data.get("run_async", False))
+        client_ip = extract_client_ip(request._request)
+        ua = _ua(request)
+
+        def _execute() -> tuple[int, dict[str, Any]]:
+            job = confirm_import_job(
+                tenant_id=tenant_id,
+                job_id=j_id,
+                skip_invalid_rows=skip_invalid,
+                run_async=run_async,
+                scope=_scope_obj(request),
+                actor_user_id=user_id,
+                actor_membership_id=member_id,
+                ip_address=client_ip,
+                user_agent=ua,
+            )
+            return (
+                202 if run_async else 200,
+                _serialize_import_job_single(tenant_id=tenant_id, job=job),
+            )
+
+        return _run_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST:/api/v1/labops/assets/imports/{id}/confirm/",
+            request_payload={
+                "job_id": str(j_id),
+                "skip_invalid_rows": skip_invalid,
+                "run_async": run_async,
+            },
+            handler=_execute,
+        )
+
+
+class AssetImportJobRetryView(TenantBoundAPIView):
+    """Re-validate a FAILED or PREVIEW_READY bulk import job."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=("labops.assets.import",)),
+    ]
+    serializer_class = ImportJobValidateSerializer
+
+    @extend_schema(
+        request=ImportJobValidateSerializer,
+        responses={200: ImportJobSerializer},
+    )
+    def post(self, request: Request, job_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        serializer = ImportJobValidateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        job = retry_import_job(
+            tenant_id=tenant_id,
+            job_id=coerce_uuid(job_id),
+            column_mapping=data.get("column_mapping"),
+            scope=_scope_obj(request),
+        )
+        return Response(
+            _serialize_import_job_single(tenant_id=tenant_id, job=job),
+            status=200,
+        )
+
+
+class AssetImportErrorDownloadUrlView(TenantBoundAPIView):
+    """Issue short-lived download URL for the job's sanitized CSV error report."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=("labops.assets.import",)),
+    ]
+    serializer_class = ImportErrorDownloadUrlResponseSerializer
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="expires_in",
+                description="Download link expiry in seconds (60-900).",
+                required=False,
+                type=int,
+            )
+        ],
+        responses={200: ImportErrorDownloadUrlResponseSerializer},
+    )
+    def get(self, request: Request, job_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        res = create_asset_import_error_download_url(
+            tenant_id=tenant_id,
+            job_id=coerce_uuid(job_id),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_perm_codes(request),
+            expires_in=_parse_download_ttl(request),
+        )
+        return Response(
+            {
+                "import_job_id": str(res.job.id),
                 "file_record_id": str(res.download.file_record.id),
                 "original_filename": res.download.file_record.original_filename,
                 "mime_type": res.download.file_record.mime_type,

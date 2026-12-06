@@ -2,42 +2,22 @@
 
 from __future__ import annotations
 
-import csv
 import io
 import json
 import re
 import zipfile
 from typing import Any
 
-_FORMULA_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@", "\t", "\r", "\n")
+from apps.core.csv_safety import render_csv_bytes, sanitize_csv_cell
+
+__all__ = [
+    "render_csv_bytes",
+    "render_summary_pdf_bytes",
+    "render_zip_json_archive",
+    "sanitize_csv_cell",
+]
+
 _WS_RE = re.compile(r"[\r\n\t]+")
-
-
-def sanitize_csv_cell(value: Any) -> str:
-    """Neutralize spreadsheet formula triggers on exported CSV cells (CWE-1236)."""
-    if value is None:
-        return ""
-    raw = str(value)
-    if not raw:
-        return ""
-    stripped = raw.lstrip()
-    if (
-        raw[0] in _FORMULA_PREFIXES
-        or stripped[:1] in _FORMULA_PREFIXES
-        or any(line.lstrip()[:1] in _FORMULA_PREFIXES for line in raw.splitlines()[1:])
-    ):
-        return f"'{raw}"
-    return raw
-
-
-def render_csv_bytes(headers: list[str], rows: list[list[Any]]) -> bytes:
-    """Serialize sanitized UTF-8 CSV rows without unsafe spreadsheet formulas."""
-    buf = io.StringIO()
-    writer = csv.writer(buf, quoting=csv.QUOTE_MINIMAL)
-    writer.writerow([sanitize_csv_cell(h) for h in headers])
-    for row in rows:
-        writer.writerow([sanitize_csv_cell(col) for col in row])
-    return buf.getvalue().encode("utf-8")
 
 
 def _escape_pdf_text(text: str) -> str:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Provision an isolated E2E user & institutional membership for Playwright retries/repeats."""
+"""Provision an isolated E2E user & institutional membership for Playwright runs."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Provision isolated E2E user")
     parser.add_argument(
         "--role",
-        default="institution_admin",
+        default=None,
         choices=(
             "institution_owner",
             "institution_admin",
@@ -42,6 +42,12 @@ def main() -> int:
         choices=("enrolled", "unenrolled"),
     )
     parser.add_argument("--prefix", default="e2e-iso")
+    parser.add_argument("--tenant-slug", default="e2e-ci-workspace")
+    parser.add_argument("--role-slug", default=None)
+    parser.add_argument("--email", default=None)
+    parser.add_argument("--password", default=None)
+    parser.add_argument("--full-name", default=None)
+    parser.add_argument("--enrolled", action="store_true")
     args = parser.parse_args()
 
     _bootstrap_django()
@@ -65,10 +71,13 @@ def main() -> int:
     from config.db_routers import platform_admin_db_context
     from django.db import transaction
 
+    role_slug = args.role_slug or args.role or "institution_admin"
+    is_enrolled = args.enrolled or (args.mode == "enrolled" and args.role_slug is None)
+
     with platform_admin_db_context():
-        tenant = Tenant.objects.filter(slug="e2e-ci-workspace").first()
+        tenant = Tenant.objects.filter(slug=args.tenant_slug).first()
     if tenant is None:
-        raise RuntimeError("Seeded E2E tenant 'e2e-ci-workspace' was not found.")
+        raise RuntimeError(f"Seeded E2E tenant '{args.tenant_slug}' was not found.")
 
     clean_prefix = (
         "".join(
@@ -77,17 +86,23 @@ def main() -> int:
         or "e2e-iso"
     )
     suffix = uuid.uuid4().hex[:10]
-    email = f"{clean_prefix}-{suffix}@labops.internal"
-    password = f"E2E-{secrets.token_urlsafe(12)}!9a"
+    email = args.email or f"{clean_prefix}-{suffix}@labops.internal"
+    password = args.password or f"E2E-{secrets.token_urlsafe(12)}!9a"
+    default_name = (
+        f"E2E {role_slug.replace('_', ' ').title()} {suffix[:6]}"
+        if is_enrolled
+        else f"E2E Unenrolled {role_slug.replace('_', ' ').title()} {suffix[:6]}"
+    )
+    full_name = args.full_name or default_name
 
     secret = ""
-    if args.mode == "enrolled":
+    if is_enrolled:
         secret = generate_totp_secret()
         _, recovery_hashes = generate_backup_codes()
         user = User.objects.create_user(
             email=email,
             password=password,
-            full_name=f"E2E {args.role.replace('_', ' ').title()} {suffix[:6]}",
+            full_name=full_name,
             mfa_enabled=True,
             mfa_secret_encrypted=encrypt_totp_secret(secret),
             mfa_recovery_hashes=recovery_hashes,
@@ -96,7 +111,7 @@ def main() -> int:
         user = User.objects.create_user(
             email=email,
             password=password,
-            full_name=f"E2E Unenrolled Owner {suffix[:6]}",
+            full_name=full_name,
             mfa_enabled=False,
         )
 
@@ -123,13 +138,13 @@ def main() -> int:
                 name="Chemistry Department",
                 code="CHEM",
             )
-        role = Role.objects.filter(tenant_id=tenant.id, slug=args.role).first()
+        role = Role.objects.filter(tenant_id=tenant.id, slug=role_slug).first()
         if role is None:
-            role = seed_tenant_default_roles(tenant.id).roles_by_slug[args.role]
+            role = seed_tenant_default_roles(tenant.id).roles_by_slug[role_slug]
 
         scope_level = (
             ScopeLevel.DEPARTMENT
-            if args.role in {"lab_technician", "read_only_user"}
+            if role_slug in {"lab_technician", "read_only_user"}
             else ScopeLevel.TENANT
         )
         membership = Membership.objects.create(
@@ -158,7 +173,7 @@ def main() -> int:
                 "password": password,
                 "secret": secret,
                 "membership_id": str(membership.id),
-                "role": args.role,
+                "role": role_slug,
                 "tenant_id": str(tenant.id),
             }
         )

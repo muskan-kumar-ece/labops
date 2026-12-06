@@ -13,6 +13,15 @@ from apps.labops.services.assets import (
     transition_asset_status,
     update_asset,
 )
+from apps.labops.services.bookings import (
+    approve_booking,
+    cancel_booking,
+    check_booking_availability,
+    check_in_booking,
+    complete_booking,
+    reject_booking,
+    request_booking,
+)
 from apps.labops.services.calibration import (
     create_calibration_provider,
     delete_calibration_provider,
@@ -29,6 +38,8 @@ from apps.labops.services.documents import (
     authorize_labops_document_access,
     create_asset_document_download_url,
     create_asset_document_upload_url,
+    create_asset_import_error_download_url,
+    create_asset_import_upload_url,
     create_calibration_certificate_download_url,
     create_calibration_certificate_upload_url,
     create_maintenance_attachment_download_url,
@@ -37,6 +48,14 @@ from apps.labops.services.documents import (
     create_purchase_invoice_upload_url,
     detach_asset_document,
     detach_maintenance_attachment,
+)
+from apps.labops.services.imports import (
+    confirm_import_job,
+    create_import_job,
+    execute_import_job,
+    generate_asset_import_template,
+    retry_import_job,
+    validate_import_job,
 )
 from apps.labops.services.inventory import (
     StockAdjustmentDecisionResult,
@@ -93,6 +112,21 @@ from apps.labops.services.transfers import (
 )
 
 __all__ = [
+    "approve_booking",
+    "cancel_booking",
+    "check_booking_availability",
+    "check_in_booking",
+    "complete_booking",
+    "confirm_import_job",
+    "create_asset_import_error_download_url",
+    "create_asset_import_upload_url",
+    "create_import_job",
+    "execute_import_job",
+    "generate_asset_import_template",
+    "reject_booking",
+    "request_booking",
+    "retry_import_job",
+    "validate_import_job",
     "AssetDocumentDownloadResult",
     "AssetMutationResult",
     "AssetTransferResult",

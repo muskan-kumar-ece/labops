@@ -831,7 +831,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 4.24 `booking_approvals`
 - **Domain / Module:** LabOps (`labops.bookings`)
-- **Purpose:** Immutable decision audit trail for booking approvals, rejections, and cancellations.
+- **Purpose:** Immutable decision audit trail (`REVOKE UPDATE, DELETE` + `prevent_immutable_mutation()`) for booking approvals, rejections, and cancellations.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
 - **PK:** `id` | **Check:** `decision IN ('APPROVED', 'REJECTED', 'CANCELLED')` | **Index:** `(tenant_id, booking_id, decided_at DESC)`
 

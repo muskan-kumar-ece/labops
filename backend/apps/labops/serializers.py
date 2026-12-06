@@ -17,6 +17,8 @@ from apps.labops.enums import (
     AssetCondition,
     AssetDocumentType,
     AssetOperationalStatus,
+    BookingResourceType,
+    BookingStatus,
     CalibrationResult,
     LaboratoryStatus,
     MaintenancePriority,
@@ -30,9 +32,11 @@ from apps.labops.models import (
     AssetCategory,
     AssetStatusHistory,
     AssetTransfer,
+    Booking,
     CalibrationProvider,
     CalibrationRecord,
     Consumable,
+    ImportJob,
     InventoryBalance,
     InventoryCategory,
     InventoryLocation,
@@ -2209,6 +2213,574 @@ class PurchaseInvoiceDownloadUrlResponseSerializer(
     """Scoped short-lived download URL response for purchase bill files."""
 
     purchase_id = serializers.UUIDField()
+    file_record_id = serializers.UUIDField()
+    original_filename = serializers.CharField()
+    mime_type = serializers.CharField()
+    size_bytes = serializers.IntegerField()
+    download_url = serializers.URLField()
+    expires_in = serializers.IntegerField()
+
+
+# ---------------------------------------------------------------------------
+# M4.6 Bookings & Bulk Imports Serializers
+# ---------------------------------------------------------------------------
+
+
+def _format_membership_identity(membership: Any | None) -> tuple[str, str]:
+    if membership is None:
+        return "", ""
+    user = getattr(membership, "user", None)
+    if user is None:
+        return "", ""
+    email = str(getattr(user, "email", "") or "")
+    full_name = str(getattr(user, "full_name", "") or "").strip()
+    if not full_name:
+        full_name = (
+            f"{getattr(user, 'first_name', '')} {getattr(user, 'last_name', '')}"
+        ).strip()
+    return full_name or email, email
+
+
+class BookingConflictItemSerializer(serializers.Serializer[dict[str, Any]]):
+    """Individual blocking reservation overlap item."""
+
+    booking_id = serializers.UUIDField()
+    resource_type = serializers.ChoiceField(choices=BookingResourceType.choices)
+    laboratory_id = serializers.UUIDField(allow_null=True)
+    asset_id = serializers.UUIDField(allow_null=True)
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    status = serializers.ChoiceField(choices=BookingStatus.choices)
+    conflict_source = serializers.CharField()
+
+
+class BookingApprovalEntrySerializer(serializers.Serializer[dict[str, Any]]):
+    """Immutable append-only approval decision entry."""
+
+    id = serializers.UUIDField()
+    decision = serializers.CharField()
+    remarks = serializers.CharField()
+    decided_at = serializers.DateTimeField()
+    decided_by_membership_id = serializers.UUIDField()
+    decided_by_name = serializers.CharField()
+    decided_by_email = serializers.CharField()
+
+
+class BookingTimelineEventSerializer(serializers.Serializer[dict[str, Any]]):
+    """Chronological audit & decision timeline item for a booking."""
+
+    event_type = serializers.CharField()
+    timestamp = serializers.DateTimeField()
+    actor_membership_id = serializers.UUIDField(allow_null=True)
+    actor_name = serializers.CharField()
+    actor_email = serializers.CharField()
+    remarks = serializers.CharField()
+
+
+class BookingSerializer(serializers.ModelSerializer[Booking]):
+    """Hydrated Booking response with resource, project, requester & timeline."""
+
+    laboratory_code = serializers.SerializerMethodField()
+    laboratory_name = serializers.SerializerMethodField()
+    asset_code = serializers.SerializerMethodField()
+    asset_name = serializers.SerializerMethodField()
+    campus_id = serializers.SerializerMethodField()
+    department_id = serializers.SerializerMethodField()
+    research_project_code = serializers.SerializerMethodField()
+    research_project_title = serializers.SerializerMethodField()
+    requested_by_name = serializers.SerializerMethodField()
+    requested_by_email = serializers.SerializerMethodField()
+    approvals = serializers.SerializerMethodField()
+    timeline = serializers.SerializerMethodField()
+    existing_conflict_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Booking
+        fields = (
+            "id",
+            "tenant_id",
+            "resource_type",
+            "laboratory_id",
+            "laboratory_code",
+            "laboratory_name",
+            "asset_id",
+            "asset_code",
+            "asset_name",
+            "campus_id",
+            "department_id",
+            "research_project_id",
+            "research_project_code",
+            "research_project_title",
+            "requested_by_membership_id",
+            "requested_by_name",
+            "requested_by_email",
+            "starts_at",
+            "ends_at",
+            "purpose",
+            "status",
+            "impact_flagged",
+            "created_at",
+            "updated_at",
+            "approvals",
+            "timeline",
+            "existing_conflict_count",
+        )
+        read_only_fields = fields
+
+    def _resolve_lab(self, obj: Booking) -> Laboratory | None:
+        labs: dict[uuid.UUID, Laboratory] = self.context.get("laboratories", {})
+        if obj.laboratory_id is not None:
+            return labs.get(obj.laboratory_id)
+        if obj.asset_id is not None:
+            asset = self.context.get("assets", {}).get(obj.asset_id)
+            if asset is not None:
+                return labs.get(asset.laboratory_id)
+        return None
+
+    def get_laboratory_code(self, obj: Booking) -> str:
+        lab = self._resolve_lab(obj)
+        return lab.code if lab is not None else ""
+
+    def get_laboratory_name(self, obj: Booking) -> str:
+        lab = self._resolve_lab(obj)
+        return lab.name if lab is not None else ""
+
+    def get_asset_code(self, obj: Booking) -> str:
+        if obj.asset_id is None:
+            return ""
+        asset = self.context.get("assets", {}).get(obj.asset_id)
+        return asset.asset_code if asset is not None else ""
+
+    def get_asset_name(self, obj: Booking) -> str:
+        if obj.asset_id is None:
+            return ""
+        asset = self.context.get("assets", {}).get(obj.asset_id)
+        return asset.name if asset is not None else ""
+
+    @extend_schema_field(serializers.UUIDField(allow_null=True))
+    def get_campus_id(self, obj: Booking) -> uuid.UUID | None:
+        lab = self._resolve_lab(obj)
+        return lab.campus_id if lab is not None else None
+
+    @extend_schema_field(serializers.UUIDField(allow_null=True))
+    def get_department_id(self, obj: Booking) -> uuid.UUID | None:
+        lab = self._resolve_lab(obj)
+        return lab.department_id if lab is not None else None
+
+    def get_research_project_code(self, obj: Booking) -> str:
+        if obj.research_project_id is None:
+            return ""
+        proj = self.context.get("research_projects", {}).get(obj.research_project_id)
+        return str(getattr(proj, "project_code", "") or "")
+
+    def get_research_project_title(self, obj: Booking) -> str:
+        if obj.research_project_id is None:
+            return ""
+        proj = self.context.get("research_projects", {}).get(obj.research_project_id)
+        return str(getattr(proj, "title", "") or "")
+
+    def get_requested_by_name(self, obj: Booking) -> str:
+        mem = self.context.get("memberships", {}).get(obj.requested_by_membership_id)
+        name, _ = _format_membership_identity(mem)
+        return name
+
+    def get_requested_by_email(self, obj: Booking) -> str:
+        mem = self.context.get("memberships", {}).get(obj.requested_by_membership_id)
+        _, email = _format_membership_identity(mem)
+        return email
+
+    @extend_schema_field(BookingApprovalEntrySerializer(many=True))
+    def get_approvals(self, obj: Booking) -> list[dict[str, Any]]:
+        memberships = self.context.get("memberships", {})
+        entries: list[dict[str, Any]] = []
+        for appr in self.context.get("approvals", {}).get(obj.id, []):
+            mem = memberships.get(appr.decided_by_membership_id)
+            name, email = _format_membership_identity(mem)
+            entries.append(
+                {
+                    "id": appr.id,
+                    "decision": appr.decision,
+                    "remarks": appr.remarks,
+                    "decided_at": appr.decided_at,
+                    "decided_by_membership_id": appr.decided_by_membership_id,
+                    "decided_by_name": name,
+                    "decided_by_email": email,
+                }
+            )
+        return entries
+
+    @extend_schema_field(BookingTimelineEventSerializer(many=True))
+    def get_timeline(self, obj: Booking) -> list[dict[str, Any]]:
+        memberships = self.context.get("memberships", {})
+        req_name, req_email = _format_membership_identity(
+            memberships.get(obj.requested_by_membership_id)
+        )
+        timeline: list[dict[str, Any]] = [
+            {
+                "event_type": "REQUESTED",
+                "timestamp": obj.created_at,
+                "actor_membership_id": obj.requested_by_membership_id,
+                "actor_name": req_name,
+                "actor_email": req_email,
+                "remarks": obj.purpose,
+            }
+        ]
+        for appr in self.context.get("approvals", {}).get(obj.id, []):
+            name, email = _format_membership_identity(
+                memberships.get(appr.decided_by_membership_id)
+            )
+            timeline.append(
+                {
+                    "event_type": appr.decision,
+                    "timestamp": appr.decided_at,
+                    "actor_membership_id": appr.decided_by_membership_id,
+                    "actor_name": name,
+                    "actor_email": email,
+                    "remarks": appr.remarks,
+                }
+            )
+        action_labels = {
+            "labops.booking.checked_in": "CHECKED_IN",
+            "labops.booking.completed": "COMPLETED",
+            "labops.booking.impact_flagged": "IMPACT_FLAGGED",
+        }
+        for evt in self.context.get("audit_events", {}).get(obj.id, []):
+            label = action_labels.get(evt.action)
+            if not label:
+                continue
+            name, email = _format_membership_identity(
+                memberships.get(evt.actor_membership_id)
+            )
+            changes = evt.changes if isinstance(evt.changes, dict) else {}
+            remarks = str(changes.get("remarks", "") or changes.get("reason", "") or "")
+            timeline.append(
+                {
+                    "event_type": label,
+                    "timestamp": evt.created_at,
+                    "actor_membership_id": evt.actor_membership_id,
+                    "actor_name": name,
+                    "actor_email": email,
+                    "remarks": remarks,
+                }
+            )
+        timeline.sort(key=lambda item: item["timestamp"])
+        return timeline
+
+    def get_existing_conflict_count(self, obj: Booking) -> int:
+        counts = self.context.get("existing_conflict_counts", {})
+        return int(counts.get(obj.id, 0) or 0)
+
+
+class BookingRequestCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create payload for LABORATORY or ASSET booking request."""
+
+    resource_type = serializers.ChoiceField(choices=BookingResourceType.choices)
+    laboratory_id = serializers.UUIDField(required=False, allow_null=True)
+    asset_id = serializers.UUIDField(required=False, allow_null=True)
+    research_project_id = serializers.UUIDField(required=False, allow_null=True)
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    purpose = serializers.CharField(max_length=255)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        r_type = attrs.get("resource_type")
+        lab_id = attrs.get("laboratory_id")
+        asset_id = attrs.get("asset_id")
+        if r_type == BookingResourceType.LABORATORY and (
+            lab_id is None or asset_id is not None
+        ):
+            raise ValidationDomainError(
+                "LABORATORY bookings require laboratory_id and must omit asset_id."
+            )
+        if r_type == BookingResourceType.ASSET and (
+            asset_id is None or lab_id is not None
+        ):
+            raise ValidationDomainError(
+                "ASSET bookings require asset_id and must omit laboratory_id."
+            )
+        if attrs["ends_at"] <= attrs["starts_at"]:
+            raise ValidationDomainError("ends_at must be strictly after starts_at.")
+        if not str(attrs.get("purpose") or "").strip():
+            raise ValidationDomainError("Booking purpose is required.")
+        return attrs
+
+
+class BookingAvailabilityRequestSerializer(serializers.Serializer[dict[str, Any]]):
+    """Availability check input for time slot + FOLLOW_LAB_LOCK preview."""
+
+    resource_type = serializers.ChoiceField(choices=BookingResourceType.choices)
+    laboratory_id = serializers.UUIDField(required=False, allow_null=True)
+    asset_id = serializers.UUIDField(required=False, allow_null=True)
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    exclude_booking_id = serializers.UUIDField(required=False, allow_null=True)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        r_type = attrs.get("resource_type")
+        lab_id = attrs.get("laboratory_id")
+        asset_id = attrs.get("asset_id")
+        if r_type == BookingResourceType.LABORATORY and (
+            lab_id is None or asset_id is not None
+        ):
+            raise ValidationDomainError(
+                "LABORATORY checks require laboratory_id and must omit asset_id."
+            )
+        if r_type == BookingResourceType.ASSET and (
+            asset_id is None or lab_id is not None
+        ):
+            raise ValidationDomainError(
+                "ASSET checks require asset_id and must omit laboratory_id."
+            )
+        if attrs["ends_at"] <= attrs["starts_at"]:
+            raise ValidationDomainError("ends_at must be strictly after starts_at.")
+        return attrs
+
+
+class BookingAvailabilityResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """Availability response with FOLLOW_LAB_LOCK & active overlap breakdown."""
+
+    available = serializers.BooleanField()
+    resource_bookable = serializers.BooleanField()
+    follow_lab_lock_active = serializers.BooleanField()
+    resource_type = serializers.ChoiceField(choices=BookingResourceType.choices)
+    laboratory_id = serializers.UUIDField(allow_null=True)
+    asset_id = serializers.UUIDField(allow_null=True)
+    reason = serializers.CharField()
+    blocking_conflict_count = serializers.IntegerField()
+    conflicts = BookingConflictItemSerializer(many=True)
+
+
+class BookingDecisionSerializer(serializers.Serializer[dict[str, Any]]):
+    """Approve or reject payload with optional remarks and optimistic lock."""
+
+    remarks = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=2000
+    )
+    expected_updated_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+class BookingCancelSerializer(serializers.Serializer[dict[str, Any]]):
+    """Cancel payload accepting either remarks or reason plus optimistic lock."""
+
+    remarks = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=2000
+    )
+    reason = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=2000
+    )
+    expected_updated_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+class BookingLifecycleSerializer(serializers.Serializer[dict[str, Any]]):
+    """Check-in or complete payload with optional notes and optimistic lock."""
+
+    remarks = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=2000
+    )
+    expected_updated_at = serializers.DateTimeField(required=False, allow_null=True)
+
+
+class ImportQuotaPreviewSerializer(serializers.Serializer[dict[str, Any]]):
+    """Non-retired asset quota projection reported during import validation."""
+
+    quota_key = serializers.CharField()
+    current_usage = serializers.IntegerField()
+    incoming_billable_count = serializers.IntegerField()
+    projected_usage = serializers.IntegerField()
+    limit_value = serializers.IntegerField(allow_null=True)
+    would_exceed = serializers.BooleanField()
+    message = serializers.CharField()
+
+
+class ImportRowErrorSerializer(serializers.Serializer[dict[str, Any]]):
+    """Bounded per-row validation error item."""
+
+    row_number = serializers.IntegerField()
+    asset_code = serializers.CharField()
+    field = serializers.CharField()
+    error_code = serializers.CharField()
+    message = serializers.CharField()
+
+
+class ImportSampleAssetRowSerializer(serializers.Serializer[dict[str, Any]]):
+    """Validated asset preview sample entry."""
+
+    row_number = serializers.IntegerField()
+    asset_code = serializers.CharField()
+    name = serializers.CharField()
+    laboratory_code = serializers.CharField()
+    category_code = serializers.CharField()
+    operational_status = serializers.CharField()
+    condition = serializers.CharField()
+    purchase_cost_paise = serializers.IntegerField(allow_null=True)
+
+
+class ImportJobSerializer(serializers.ModelSerializer[ImportJob]):
+    """Scoped ImportJob projection with validation preview, mapping & quota info."""
+
+    source_filename = serializers.SerializerMethodField()
+    source_size_bytes = serializers.SerializerMethodField()
+    error_report_filename = serializers.SerializerMethodField()
+    initiated_by_name = serializers.SerializerMethodField()
+    initiated_by_email = serializers.SerializerMethodField()
+    file_format = serializers.SerializerMethodField()
+    detected_headers = serializers.SerializerMethodField()
+    column_mapping = serializers.SerializerMethodField()
+    quota_preview = serializers.SerializerMethodField()
+    sample_valid_rows = serializers.SerializerMethodField()
+    row_errors = serializers.SerializerMethodField()
+    errors_truncated = serializers.SerializerMethodField()
+    fatal_error = serializers.SerializerMethodField()
+    error_report_note = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ImportJob
+        fields = (
+            "id",
+            "tenant_id",
+            "import_type",
+            "source_file_id",
+            "source_filename",
+            "source_size_bytes",
+            "error_report_file_id",
+            "error_report_filename",
+            "initiated_by_membership_id",
+            "initiated_by_name",
+            "initiated_by_email",
+            "status",
+            "total_rows",
+            "valid_rows",
+            "imported_rows",
+            "failed_rows",
+            "file_format",
+            "detected_headers",
+            "column_mapping",
+            "quota_preview",
+            "sample_valid_rows",
+            "row_errors",
+            "errors_truncated",
+            "fatal_error",
+            "error_report_note",
+            "created_at",
+            "completed_at",
+        )
+        read_only_fields = fields
+
+    def _summary(self, obj: ImportJob) -> dict[str, Any]:
+        return obj.error_summary if isinstance(obj.error_summary, dict) else {}
+
+    def get_source_filename(self, obj: ImportJob) -> str:
+        rec = self.context.get("files", {}).get(obj.source_file_id)
+        return str(rec.original_filename) if rec is not None else ""
+
+    def get_source_size_bytes(self, obj: ImportJob) -> int:
+        rec = self.context.get("files", {}).get(obj.source_file_id)
+        return int(rec.size_bytes) if rec is not None else 0
+
+    def get_error_report_filename(self, obj: ImportJob) -> str:
+        if obj.error_report_file_id is None:
+            return ""
+        rec = self.context.get("files", {}).get(obj.error_report_file_id)
+        return str(rec.original_filename) if rec is not None else ""
+
+    def get_initiated_by_name(self, obj: ImportJob) -> str:
+        mem = self.context.get("memberships", {}).get(obj.initiated_by_membership_id)
+        name, _ = _format_membership_identity(mem)
+        return name
+
+    def get_initiated_by_email(self, obj: ImportJob) -> str:
+        mem = self.context.get("memberships", {}).get(obj.initiated_by_membership_id)
+        _, email = _format_membership_identity(mem)
+        return email
+
+    def get_file_format(self, obj: ImportJob) -> str:
+        return str(self._summary(obj).get("file_format", "") or "")
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_detected_headers(self, obj: ImportJob) -> list[str]:
+        raw = self._summary(obj).get("detected_headers")
+        return [str(h) for h in raw] if isinstance(raw, list) else []
+
+    @extend_schema_field(serializers.DictField(child=serializers.CharField()))
+    def get_column_mapping(self, obj: ImportJob) -> dict[str, str]:
+        raw = self._summary(obj).get("column_mapping")
+        return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+
+    @extend_schema_field(ImportQuotaPreviewSerializer(allow_null=True))
+    def get_quota_preview(self, obj: ImportJob) -> dict[str, Any] | None:
+        raw = self._summary(obj).get("quota_preview")
+        return dict(raw) if isinstance(raw, dict) else None
+
+    @extend_schema_field(ImportSampleAssetRowSerializer(many=True))
+    def get_sample_valid_rows(self, obj: ImportJob) -> list[dict[str, Any]]:
+        raw = self._summary(obj).get("sample_valid_rows")
+        return (
+            [dict(r) for r in raw if isinstance(r, dict)]
+            if isinstance(raw, list)
+            else []
+        )
+
+    @extend_schema_field(ImportRowErrorSerializer(many=True))
+    def get_row_errors(self, obj: ImportJob) -> list[dict[str, Any]]:
+        raw = self._summary(obj).get("errors")
+        return (
+            [dict(e) for e in raw if isinstance(e, dict)]
+            if isinstance(raw, list)
+            else []
+        )
+
+    def get_errors_truncated(self, obj: ImportJob) -> bool:
+        return bool(self._summary(obj).get("errors_truncated", False))
+
+    def get_fatal_error(self, obj: ImportJob) -> str:
+        return str(self._summary(obj).get("fatal_error", "") or "")
+
+    def get_error_report_note(self, obj: ImportJob) -> str:
+        return str(self._summary(obj).get("error_report_note", "") or "")
+
+
+class AssetImportUploadUrlRequestSerializer(serializers.Serializer[dict[str, Any]]):
+    """Presign upload request for CSV/XLSX bulk asset import sheets."""
+
+    original_filename = serializers.CharField(max_length=255)
+    mime_type = serializers.CharField(max_length=120)
+    size_bytes = _StrictIntegerField(min_value=1, max_value=20 * 1024 * 1024)
+
+
+class ImportJobCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create and immediately validate a bulk import job for a FileRecord."""
+
+    source_file_id = serializers.UUIDField()
+    import_type = serializers.CharField(required=False, default="ASSETS", max_length=32)
+    column_mapping = serializers.DictField(
+        child=serializers.CharField(allow_blank=True, max_length=120),
+        required=False,
+        allow_null=True,
+    )
+    run_async = serializers.BooleanField(required=False, default=False)
+
+
+class ImportJobValidateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Re-validate an ImportJob with updated canonical -> header mapping."""
+
+    column_mapping = serializers.DictField(
+        child=serializers.CharField(allow_blank=True, max_length=120),
+        required=False,
+        allow_null=True,
+    )
+
+
+class ImportJobConfirmSerializer(serializers.Serializer[dict[str, Any]]):
+    """Confirm atomic commit for a PREVIEW_READY bulk import job."""
+
+    skip_invalid_rows = serializers.BooleanField(required=False, default=False)
+    run_async = serializers.BooleanField(required=False, default=False)
+
+
+class ImportErrorDownloadUrlResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """Short-lived download URL response for CWE-1236 sanitized error CSV."""
+
+    import_job_id = serializers.UUIDField()
     file_record_id = serializers.UUIDField()
     original_filename = serializers.CharField()
     mime_type = serializers.CharField()
