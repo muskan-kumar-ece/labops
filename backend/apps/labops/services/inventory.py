@@ -1583,12 +1583,12 @@ def decide_stock_adjustment(
     ip_address: str | None = None,
     user_agent: str = "",
 ) -> StockAdjustmentDecisionResult:
-    """Lock adjustment row, prevent duplicate decisions & atomically post ledger.
+    """Lock adjustment row, enforce GOV-038 maker-checker, & atomically post ledger.
 
-    M45-F08 Policy: Authorized managers holding `labops.inventory.adjust` within
-    location scope may decide their own `PENDING` adjustment request so single-
-    manager stores are never deadlocked; `requested_by_membership_id`,
-    `approved_by_membership_id`, and immutable audit logs preserve accountability.
+    GOV-038 Policy: A requester (`requested_by_membership_id`) cannot approve or
+    reject their own `PENDING` stock adjustment. Decisions require a distinct
+    eligible active membership (`MembershipStatus.ACTIVE`, `UserStatus.ACTIVE`)
+    holding `labops.inventory.adjust` with valid tenant and location scope.
     """
     validated_tenant = require_matching_tenant(tenant_id)
     if actor_membership_id is None:
