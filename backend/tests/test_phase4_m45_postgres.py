@@ -4162,7 +4162,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             cast(Mapping[str, Any], connections),
             expected_test_db_name=expected_db,
         )
-        tag = generate_uuid7().hex[:8]
+        tag = generate_uuid7().hex[-10:]
 
         now = timezone.now()
         with platform_admin_db_context():
