@@ -1005,20 +1005,28 @@ describe("LabOps M4.5 Inventory, Adjustments, Suppliers & Purchases UI", () => {
     supView.unmount();
   });
 
-  it("supports partial PO receipts on SuppliersPage and auto-generates mandatory Idempotency-Key headers", async () => {
+  it("supports sequential partial PO receipts on SuppliersPage without stale remaining quantity and auto-injects Idempotency-Key", async () => {
     mockNavState.pathname = "/labops/suppliers";
     mockNavState.searchParams = new URLSearchParams();
-    const partialPo: PurchaseRecordItem = {
+    const unreceivedPo: PurchaseRecordItem = {
       ...SAMPLE_PURCHASE,
       id: "po-partial",
       invoice_reference: "INV-PARTIAL-01",
       quantity: "10.000",
+      received_quantity: "0.000",
+      remaining_quantity: "10.000",
+      receipt_status: "UNRECEIVED",
+      linked_receipt_count: 0,
+      is_stock_received: false,
+    };
+    const partialPo: PurchaseRecordItem = {
+      ...unreceivedPo,
       received_quantity: "4.000",
       remaining_quantity: "6.000",
       receipt_status: "PARTIALLY_RECEIVED",
       linked_receipt_count: 1,
-      is_stock_received: false,
     };
+    let currentPo: PurchaseRecordItem = unreceivedPo;
 
     vi.spyOn(labopsApi, "listSuppliers").mockResolvedValue({
       count: 1,
@@ -1026,12 +1034,12 @@ describe("LabOps M4.5 Inventory, Adjustments, Suppliers & Purchases UI", () => {
       previous: null,
       results: [SAMPLE_SUPPLIER],
     });
-    vi.spyOn(labopsApi, "listPurchaseRecords").mockResolvedValue({
+    vi.spyOn(labopsApi, "listPurchaseRecords").mockImplementation(async () => ({
       count: 1,
       next: null,
       previous: null,
-      results: [partialPo],
-    });
+      results: [currentPo],
+    }));
     vi.spyOn(labopsApi, "listConsumables").mockResolvedValue({
       count: 1,
       next: null,
@@ -1050,25 +1058,40 @@ describe("LabOps M4.5 Inventory, Adjustments, Suppliers & Purchases UI", () => {
       previous: null,
       results: [],
     });
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(SAMPLE_TX), {
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      currentPo = partialPo;
+      return new Response(JSON.stringify(SAMPLE_TX), {
         status: 201,
         headers: { "Content-Type": "application/json" },
-      })
-    );
+      });
+    });
     vi.stubGlobal("fetch", fetchMock);
     document.cookie = "csrftoken=csrf_tok_m45; path=/";
 
     const view = renderWithAuth(<SuppliersPage />);
+    expect(await screen.findByText("INV-PARTIAL-01")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Receive Stock$/i }));
+    await waitFor(() =>
+      expect(screen.getByLabelText(/Link to Open Purchase Record/i)).toBeInTheDocument()
+    );
+    const qtyInput1 = screen.getByLabelText(/^Quantity \(/i) as HTMLInputElement;
+    expect(qtyInput1.value).toBe("10.000");
+
+    fireEvent.change(qtyInput1, { target: { value: "4.000" } });
+    fireEvent.click(screen.getByRole("button", { name: /Commit Transaction/i }));
+
     expect(await screen.findByText(/Partial \(4\.000\/10\.000\)/i)).toBeInTheDocument();
     const recvBtn = screen.getByRole("button", { name: /Receive Remaining/i });
     fireEvent.click(recvBtn);
     await waitFor(() =>
       expect(screen.getByLabelText(/Link to Open Purchase Record/i)).toBeInTheDocument()
     );
+    const qtyInput2 = screen.getByLabelText(/^Quantity \(/i) as HTMLInputElement;
+    expect(qtyInput2.value).toBe("6.000");
     view.unmount();
 
     // Direct API helper calls without options still inject non-empty Idempotency-Key
+    fetchMock.mockClear();
     await labopsApi.createStockTransaction({
       consumable_id: "cons-1",
       location_id: "loc-1",

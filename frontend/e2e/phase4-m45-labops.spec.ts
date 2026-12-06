@@ -425,6 +425,7 @@ test.describe("M4.5 Inventory Ledger & Procurement Real Workflows & Accessibilit
 
       // Confirm resulting balance is 7.000
       await checkerPage.getByRole("tab", { name: /^Store Balances/i }).click();
+      await checkerPage.getByLabel("Search store balances").fill(`MCLOC-${tag}`);
       await expect(
         checkerPage.locator("tr", { hasText: `MCLOC-${tag}` }).getByText("7.000")
       ).toBeVisible();

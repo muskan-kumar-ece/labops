@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 
 import { ErrorState } from "@/components/shared/ErrorState";
@@ -46,6 +46,7 @@ function StockMovementForm({
   defaultLocationId,
   defaultType,
   defaultPurchaseRecordId,
+  defaultRemainingQuantity,
   onSuccess,
 }: {
   onClose: () => void;
@@ -55,9 +56,11 @@ function StockMovementForm({
   defaultLocationId?: string;
   defaultType?: P0PublicMovementType;
   defaultPurchaseRecordId?: string;
+  defaultRemainingQuantity?: string;
   onSuccess: (tx: StockTransactionRecord) => void;
 }) {
   const { auth } = useAuth();
+  const queryClient = useQueryClient();
   const tenantId = auth?.active_tenant?.id ?? "";
   const activeConsumables = consumables.filter((c) => c.is_active);
   const activeLocations = locations.filter((l) => l.is_active);
@@ -73,7 +76,9 @@ function StockMovementForm({
     consumableId || defaultConsumableId || activeConsumables[0]?.id || "";
   const effectiveLocationId =
     locationId || defaultLocationId || activeLocations[0]?.id || "";
-  const [quantityInput, setQuantityInput] = useState("1.000");
+  const [quantityInput, setQuantityInput] = useState(
+    defaultRemainingQuantity?.trim() ? defaultRemainingQuantity.trim() : "1.000"
+  );
   const [quantityTouched, setQuantityTouched] = useState(false);
   const [researchProjectId, setResearchProjectId] = useState("");
   const [purchaseRecordId, setPurchaseRecordId] = useState(defaultPurchaseRecordId ?? "");
@@ -97,6 +102,7 @@ function StockMovementForm({
         consumable_id: effectiveConsumableId || undefined,
       }),
     enabled: Boolean(tenantId) && txType === "RECEIPT",
+    refetchOnMount: "always",
   });
 
   const selectedConsumable = consumables.find((c) => c.id === effectiveConsumableId);
@@ -117,8 +123,13 @@ function StockMovementForm({
   );
   const selectedPurchase = pendingReceiptPurchases.find((p) => p.id === purchaseRecordId);
   const effectiveQuantityInput =
-    !quantityTouched && defaultPurchaseRecordId && selectedPurchase
-      ? selectedPurchase.remaining_quantity || selectedPurchase.quantity
+    !quantityTouched &&
+    defaultPurchaseRecordId &&
+    purchaseRecordId === defaultPurchaseRecordId
+      ? defaultRemainingQuantity ||
+        selectedPurchase?.remaining_quantity ||
+        selectedPurchase?.quantity ||
+        quantityInput
       : quantityInput;
 
   function resetKey() {
@@ -145,6 +156,9 @@ function StockMovementForm({
       );
     },
     onSuccess: (saved) => {
+      void queryClient.invalidateQueries({
+        queryKey: ["labops-inv-unlinked-purchases"],
+      });
       onSuccess(saved);
       onClose();
     },
@@ -165,15 +179,19 @@ function StockMovementForm({
       });
       return;
     }
-    if (txType === "RECEIPT" && selectedPurchase) {
-      const remQty = Number(
-        selectedPurchase.remaining_quantity ?? selectedPurchase.quantity
-      );
-      if (Number(cleanQty) > remQty) {
-        setError({
-          message: `Receipt quantity cannot exceed remaining PO quantity (${selectedPurchase.remaining_quantity || selectedPurchase.quantity}).`,
-        });
-        return;
+    if (txType === "RECEIPT" && purchaseRecordId) {
+      const remStr =
+        purchaseRecordId === defaultPurchaseRecordId && defaultRemainingQuantity
+          ? defaultRemainingQuantity
+          : (selectedPurchase?.remaining_quantity ?? selectedPurchase?.quantity);
+      if (remStr !== undefined) {
+        const remQty = Number(remStr);
+        if (Number(cleanQty) > remQty) {
+          setError({
+            message: `Receipt quantity cannot exceed remaining PO quantity (${remStr}).`,
+          });
+          return;
+        }
       }
     }
     mutation.mutate();
@@ -423,6 +441,7 @@ export function StockMovementDialog({
   defaultLocationId,
   defaultType,
   defaultPurchaseRecordId,
+  defaultRemainingQuantity,
   onSuccess,
 }: {
   open: boolean;
@@ -433,6 +452,7 @@ export function StockMovementDialog({
   defaultLocationId?: string;
   defaultType?: P0PublicMovementType;
   defaultPurchaseRecordId?: string;
+  defaultRemainingQuantity?: string;
   onSuccess: (tx: StockTransactionRecord) => void;
 }) {
   return (
@@ -445,7 +465,7 @@ export function StockMovementDialog({
     >
       {open ? (
         <StockMovementForm
-          key={`${defaultConsumableId ?? "any"}-${defaultLocationId ?? "any"}-${defaultType ?? "ISSUE"}-${defaultPurchaseRecordId ?? "none"}`}
+          key={`${defaultConsumableId ?? "any"}-${defaultLocationId ?? "any"}-${defaultType ?? "ISSUE"}-${defaultPurchaseRecordId ?? "none"}-${defaultRemainingQuantity ?? "auto"}`}
           onClose={onClose}
           consumables={consumables}
           locations={locations}
@@ -453,6 +473,7 @@ export function StockMovementDialog({
           defaultLocationId={defaultLocationId}
           defaultType={defaultType}
           defaultPurchaseRecordId={defaultPurchaseRecordId}
+          defaultRemainingQuantity={defaultRemainingQuantity}
           onSuccess={onSuccess}
         />
       ) : null}

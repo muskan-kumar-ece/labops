@@ -200,6 +200,7 @@ function SuppliersProcurementContent() {
       "labops-inv-consumables",
       "labops-inv-balances",
       "labops-inv-ledger",
+      "labops-inv-unlinked-purchases",
     ];
     for (const k of keys) {
       void queryClient.invalidateQueries({
@@ -800,6 +801,9 @@ function SuppliersProcurementContent() {
         defaultConsumableId={receivingPurchase?.consumable_id ?? undefined}
         defaultType="RECEIPT"
         defaultPurchaseRecordId={receivingPurchase?.id}
+        defaultRemainingQuantity={
+          receivingPurchase?.remaining_quantity ?? receivingPurchase?.quantity
+        }
         onSuccess={(tx) =>
           refreshProcurement(
             `Received ${tx.delta_quantity} ${tx.unit_of_measure} of ${tx.consumable_sku} into ${tx.location_code}.`

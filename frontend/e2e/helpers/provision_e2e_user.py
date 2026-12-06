@@ -62,9 +62,11 @@ def main() -> int:
     )
     from apps.permissions.models import MembershipRole, Role
     from apps.permissions.role_services import seed_tenant_default_roles
+    from config.db_routers import platform_admin_db_context
     from django.db import transaction
 
-    tenant = Tenant.objects.filter(slug="e2e-ci-workspace").first()
+    with platform_admin_db_context():
+        tenant = Tenant.objects.filter(slug="e2e-ci-workspace").first()
     if tenant is None:
         raise RuntimeError("Seeded E2E tenant 'e2e-ci-workspace' was not found.")
 
