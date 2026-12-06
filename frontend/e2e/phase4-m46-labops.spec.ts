@@ -155,13 +155,16 @@ test.describe("M4.6 Bookings & Bulk Asset Imports E2E & Accessibility", () => {
     expect(xlsxBytes.subarray(0, 2).toString("latin1")).toBe("PK");
 
     // 3c. Client-side .txt rejection & live upload error handling on /labops/assets/import
+    const importErrorAlert = page.locator(
+      '[role="alert"]:not(#__next-route-announcer__)'
+    );
     const fileInput = page.getByLabel("Spreadsheet File");
     await fileInput.setInputFiles({
       name: "invalid-notes.txt",
       mimeType: "text/plain",
       buffer: Buffer.from("invalid\n"),
     });
-    await expect(page.getByRole("alert")).toContainText(/csv|xlsx/i);
+    await expect(importErrorAlert).toContainText(/csv|xlsx/i);
     await expect(
       page.getByRole("button", { name: /Upload & Validate Sheet/i })
     ).toBeDisabled();
@@ -173,10 +176,11 @@ test.describe("M4.6 Bookings & Bulk Asset Imports E2E & Accessibility", () => {
         `asset_code,name,laboratory_code,category_code\nE2E-${tag},Probe,LAB-${tag},CAT1\n`
       ),
     });
+    await expect(importErrorAlert).toBeHidden();
     const uploadBtn = page.getByRole("button", { name: /Upload & Validate Sheet/i });
     await expect(uploadBtn).toBeEnabled();
     await uploadBtn.click();
-    await expect(page.getByRole("alert")).toBeVisible({ timeout: 15_000 });
+    await expect(importErrorAlert).toBeVisible({ timeout: 15_000 });
     await assertAccessible(page);
 
     // 4. Booking overlap availability warning & required rejection remarks workflow
