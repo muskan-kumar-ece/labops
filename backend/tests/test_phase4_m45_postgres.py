@@ -2897,7 +2897,15 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
         from apps.labops.migrations import __name__ as _mig_pkg  # noqa: F401
         from apps.labops.services.inventory import decide_stock_adjustment
 
-        assert_live_connections_are_disposable_test_db()
+        expected_db = assert_disposable_postgres_test_environment(
+            check_live_db_name=True
+        )
+        assert_live_connections_are_disposable_test_db(
+            cast(Mapping[str, Any], connections),
+            expected_test_db_name=expected_db,
+        )
+        self._cleanup_tenants: list[uuid.UUID] = []
+        self._cleanup_users: list[uuid.UUID] = []
         tag = uuid.uuid4().hex[:6]
 
         with platform_admin_db_context():
