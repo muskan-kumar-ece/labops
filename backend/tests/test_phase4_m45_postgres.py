@@ -2249,7 +2249,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             cli = _auth_client_for_member(
                 user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
             )
-            barrier.wait()
+            barrier.wait(timeout=15)
             try:
                 resp = cli.post(
                     "/api/v1/labops/purchase-records/",
@@ -2270,7 +2270,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             futs = [pool.submit(_race_create, i) for i in range(2)]
-            race_statuses = sorted(fut.result() for fut in futs)
+            race_statuses = sorted(fut.result(timeout=30) for fut in futs)
         assert race_statuses == [201, 409]
 
         # ------------------------------------------------------------------
@@ -2431,7 +2431,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             cli = _auth_client_for_member(
                 user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
             )
-            race_sup_barrier.wait()
+            race_sup_barrier.wait(timeout=15)
             try:
                 return cli.post(
                     "/api/v1/labops/suppliers/",
@@ -2446,7 +2446,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 pool.submit(_race_supplier, nm)
                 for nm in ("Gamma Reagents", "gamma reagents")
             ]
-            assert sorted(f.result() for f in futs) == [201, 409]
+            assert sorted(f.result(timeout=30) for f in futs) == [201, 409]
 
         # M45-F05: Partial unique index on stock_transactions(tenant_id, po_id)
         r_po_race = c_inv_mgr.post(
@@ -2468,7 +2468,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             cli = _auth_client_for_member(
                 user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
             )
-            race_rx_barrier.wait()
+            race_rx_barrier.wait(timeout=15)
             try:
                 return cli.post(
                     "/api/v1/labops/stock-transactions/",
@@ -2486,7 +2486,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             futs = [pool.submit(_race_po_receipt) for _ in range(2)]
-            assert sorted(f.result() for f in futs) == [201, 409]
+            assert sorted(f.result(timeout=30) for f in futs) == [201, 409]
 
         with tenant_context(tenant_a.id):
             assert (
@@ -2547,7 +2547,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             cli = _auth_client_for_member(
                 user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
             )
-            race_cat_barrier.wait()
+            race_cat_barrier.wait(timeout=15)
             try:
                 return cli.delete(
                     f"/api/v1/labops/inventory-categories/{tmp_cat_id}/"
@@ -2559,7 +2559,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             cli = _auth_client_for_member(
                 user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
             )
-            race_cat_barrier.wait()
+            race_cat_barrier.wait(timeout=15)
             try:
                 return cli.post(
                     "/api/v1/labops/consumables/",
@@ -2575,7 +2575,9 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 connections.close_all()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            cat_pair = (pool.submit(_del_cat).result(), pool.submit(_add_cons).result())
+            fut_del_cat = pool.submit(_del_cat)
+            fut_add_cons = pool.submit(_add_cons)
+            cat_pair = (fut_del_cat.result(timeout=30), fut_add_cons.result(timeout=30))
         assert cat_pair in {(204, 404), (409, 201)}
 
         race_sup_del_barrier = Barrier(2)
@@ -2584,7 +2586,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             cli = _auth_client_for_member(
                 user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
             )
-            race_sup_del_barrier.wait()
+            race_sup_del_barrier.wait(timeout=15)
             try:
                 return cli.delete(f"/api/v1/labops/suppliers/{tmp_sup_id}/").status_code
             finally:
@@ -2594,7 +2596,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             cli = _auth_client_for_member(
                 user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
             )
-            race_sup_del_barrier.wait()
+            race_sup_del_barrier.wait(timeout=15)
             try:
                 return cli.post(
                     "/api/v1/labops/purchase-records/",
@@ -2611,7 +2613,9 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 connections.close_all()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            sup_pair = (pool.submit(_del_sup).result(), pool.submit(_add_po).result())
+            fut_del_sup = pool.submit(_del_sup)
+            fut_add_po = pool.submit(_add_po)
+            sup_pair = (fut_del_sup.result(timeout=30), fut_add_po.result(timeout=30))
         assert sup_pair in {(204, 404), (409, 201)}
 
         race_loc_barrier = Barrier(2)
@@ -2620,7 +2624,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             cli = _auth_client_for_member(
                 user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
             )
-            race_loc_barrier.wait()
+            race_loc_barrier.wait(timeout=15)
             try:
                 return cli.delete(
                     f"/api/v1/labops/inventory-locations/{tmp_loc_id}/"
@@ -2632,7 +2636,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             cli = _auth_client_for_member(
                 user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
             )
-            race_loc_barrier.wait()
+            race_loc_barrier.wait(timeout=15)
             try:
                 return cli.post(
                     "/api/v1/labops/stock-adjustments/",
@@ -2649,7 +2653,9 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 connections.close_all()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            loc_pair = (pool.submit(_del_loc).result(), pool.submit(_add_adj).result())
+            fut_del_loc = pool.submit(_del_loc)
+            fut_add_adj = pool.submit(_add_adj)
+            loc_pair = (fut_del_loc.result(timeout=30), fut_add_adj.result(timeout=30))
         assert loc_pair in {(204, 404), (409, 201)}
 
         # ------------------------------------------------------------------
