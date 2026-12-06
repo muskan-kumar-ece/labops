@@ -4,7 +4,7 @@
 **Target Phase:** `PHASE-4` — **LabOps MVP (Module A)** ([IMPLEMENTATION_ROADMAP.md §3](./IMPLEMENTATION_ROADMAP.md))  
 **Upstream Baseline:** Phase-3 Formally Closed (`PASS` at CI-verified HEAD `471a8d87c1f033aae9a28746e07694a7d7929652`, closure commit `dec118acabc72c290b72ff5ba923c96bd128038e`, GitHub Actions Run [`46480466827`](https://github.com/muskan-kumar-ece/labops/actions/runs/46480466827))  
 **Master PRD (`docs/labops-master-prd-architecture.md`):** **UNCHANGED** (`E1E42ACE48537281A15A95CDB0BC2067B063673E3FC3628EFE852A2C87F0E1C1`)  
-**Phase Status:** **`PLANNED — NOT STARTED — IMPLEMENTATION NOT AUTHORIZED`**  
+**Phase Status:** **`M4.1`–`M4.6` IMPLEMENTED ON FEATURE BRANCHES (`M4.7` & FORMAL PHASE-4 CLOSURE NOT STARTED)**  
 **Primary Sources:** [labops-master-prd-architecture.md](../labops-master-prd-architecture.md) · [GOVERNANCE_DECISION_REGISTER.md](./GOVERNANCE_DECISION_REGISTER.md) (`GOV-003`, `GOV-009`, `GOV-010`, `GOV-014`, `GOV-032`–`037`) · [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md) · [MODULE_DEPENDENCIES.md](../01-architecture/MODULE_DEPENDENCIES.md) · [DATA_DICTIONARY.md §4](../02-database/DATA_DICTIONARY.md) · [LABOPS_SPECIFICATION.md](../04-modules/LABOPS_SPECIFICATION.md) · [SUBSCRIPTION_BILLING_SPECIFICATION.md §3](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md) · [ANALYTICS_REPORTING_SPECIFICATION.md](../08-analytics/ANALYTICS_REPORTING_SPECIFICATION.md) · [ACCEPTANCE_CRITERIA.md §3](../09-quality/ACCEPTANCE_CRITERIA.md)
 
 ---
@@ -203,7 +203,7 @@ To prevent conflating engineering readiness with commercial/production launch ap
 
 ## 6. Reassessed Readiness Verdict
 
-- **Phase-4 Execution State:** **`PLANNED — NOT STARTED — IMPLEMENTATION NOT AUTHORIZED`**
-- **Technical Readiness Recommendation:** **`GO FOR AUTHORIZED PHASE-4 ENGINEERING EXECUTION`** *(Conditional on explicit Product Owner Phase-4 authorization; **`HOLD` on Production Deployment & Commercial Launch**)*
+- **Phase-4 Execution State:** **`M4.1`–`M4.6` IMPLEMENTED ON FEATURE BRANCHES (`M4.7` NOT STARTED)**
+- **Milestone Readiness:** `M4.5` (`feat/labops-m4.5-inventory-ledger` @ `d2979f23f32a1b9eef5a66ea220db34597c67ff3`, CI Run [`47650263702`](https://github.com/muskan-kumar-ece/labops/actions/runs/47650263702)) and `M4.6` (`feat/labops-m4.6-bookings-bulk-imports` integrated @ `8f9190d0343ac4b3e77e0b3e674107fe5b901a81`, CI Run [`47651767060`](https://github.com/muskan-kumar-ece/labops/actions/runs/47651767060)) are implemented and verified in CI, pending independent GitHub PR review approval (`READY FOR INDEPENDENT REVIEW` — see [M4_5_M4_6_FINAL_RELEASE_REPORT.md](./M4_5_M4_6_FINAL_RELEASE_REPORT.md)). **`M4.7`, Phase-4 closure, Phases `5`–`10`, and production launch remain `HOLD` / not started.**
 
 **Evidence Justification:** All three architectural and governance questions raised prior to Phase-4 readiness (`research_projects` FK sequencing, dashboard scope split / `AC-LAB-10`, and `max_assets` non-retired counting) are now formally approved and documented (`GOV-036`, `GOV-037`, `GOV-003` sub-decision). Every Phase-3 shared service dependency is CI-verified on real PostgreSQL `16.16` and Redis `7` (`Run 46480466827`), and `M4.1`–`M4.7` includes explicit security, concurrency, and independent audit gates. Implementation may begin cleanly once the Product Owner explicitly authorizes Phase-4 kickoff; until then, Phase 4 remains un-started and unauthorized.
