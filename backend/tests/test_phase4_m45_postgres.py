@@ -13,7 +13,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import DatabaseError, connections, transaction
+from django.db import DatabaseError, IntegrityError, connections, transaction
 from django.db.models import Sum
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
@@ -39,6 +39,7 @@ from apps.labops.models import (
     PurchaseRecord,
     StockAdjustment,
     StockTransaction,
+    Supplier,
 )
 from apps.notifications.models import Notification
 from apps.organizations.auth import ACCESS_COOKIE_NAME
@@ -488,6 +489,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "reference_note": "Initial count",
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-open-1",
             ).status_code
             == 201
         )
@@ -503,6 +505,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "delta_quantity": "-1.000",
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-bad-xfer-1",
             ).status_code
             == 400
         )
@@ -516,6 +519,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "delta_quantity": "-1.000",
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-bad-adj-1",
             ).status_code
             == 400
         )
@@ -531,6 +535,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "delta_quantity": "-1.000",
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-d2-scope-1",
             ).status_code
             == 403
         )
@@ -544,6 +549,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "delta_quantity": "-1.000",
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-tenantb-404",
             ).status_code
             == 404
         )
@@ -559,6 +565,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "research_project_id": str(proj_b.id),
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-projb-404",
             ).status_code
             == 404
         )
@@ -575,6 +582,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 "reference_note": "HPLC gradient wash",
             },
             format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-pg-issue-low-1",
         )
         assert r_issue.status_code == 201, r_issue.json()
         assert r_issue.json()["balance_after"] == "4.000"
@@ -596,6 +604,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "delta_quantity": "-1.000",
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-issue-low-2",
             ).status_code
             == 201
         )
@@ -683,6 +692,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "delta_quantity": "15.000",
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-restock-15",
             ).status_code
             == 201
         )  # Current balance at loc_1 is now exactly 20.000
@@ -707,6 +717,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                         "reference_note": f"Concurrent draw {worker_idx}",
                     },
                     format="json",
+                    HTTP_IDEMPOTENCY_KEY=f"m45-pg-race-iss-{worker_idx}",
                 )
                 return resp.status_code, resp.json()
             finally:
@@ -753,6 +764,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                         "reference_note": f"First shelf drop {worker_idx}",
                     },
                     format="json",
+                    HTTP_IDEMPOTENCY_KEY=f"m45-pg-race-first-{worker_idx}",
                 )
                 return resp.status_code
             finally:
@@ -850,6 +862,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "delta_quantity": "10.000",
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-pre-adj-10",
             ).status_code
             == 201
         )
@@ -864,6 +877,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 "justification": "Bottle cracked during transfer",
             },
             format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-pg-adj-req-1",
         )
         assert r_adj_1.status_code == 201, r_adj_1.json()
         adj_1_id = r_adj_1.json()["id"]
@@ -875,6 +889,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 f"/api/v1/labops/stock-adjustments/{adj_1_id}/decide/",
                 {"decision": "APPROVED"},
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-adj-deny-tech",
             ).status_code
             == 403
         )
@@ -883,6 +898,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 f"/api/v1/labops/stock-adjustments/{adj_1_id}/decide/",
                 {"decision": "APPROVED"},
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-adj-deny-d2",
             ).status_code
             == 403
         )
@@ -898,6 +914,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 "justification": "Physical recount discrepancy",
             },
             format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-pg-adj-bad-req",
         )
         assert r_adj_bad.status_code == 201
         adj_bad_id = r_adj_bad.json()["id"]
@@ -906,6 +923,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 f"/api/v1/labops/stock-adjustments/{adj_bad_id}/decide/",
                 {"decision": "APPROVED"},
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-adj-bad-409",
             ).status_code
             == 409
         )
@@ -914,6 +932,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 f"/api/v1/labops/stock-adjustments/{adj_bad_id}/decide/",
                 {"decision": "REJECTED", "review_note": "Typo in count"},
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-adj-bad-rej",
             ).status_code
             == 200
         )
@@ -943,6 +962,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 f"/api/v1/labops/stock-adjustments/{adj_1_id}/decide/",
                 {"decision": "REJECTED"},
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-adj-second-dec",
             ).status_code
             == 409
         )
@@ -951,6 +971,51 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             assert InventoryBalance.objects.for_tenant(tenant_a.id).get(
                 consumable_id=cons_id, location_id=loc_1_id
             ).current_quantity == Decimal("6.000")
+
+        # M45-F03: Stock adjustment request supports Idempotency-Key replay & 422
+        r_adj_idem_1 = c_tech_d1.post(
+            "/api/v1/labops/stock-adjustments/",
+            {
+                "consumable_id": cons_id,
+                "location_id": loc_1_id,
+                "adjustment_quantity": "-1.000",
+                "reason_code": "COUNT",
+                "justification": "Retry safe count",
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-adj-req-key-1",
+        )
+        assert r_adj_idem_1.status_code == 201, r_adj_idem_1.json()
+        r_adj_idem_2 = c_tech_d1.post(
+            "/api/v1/labops/stock-adjustments/",
+            {
+                "consumable_id": cons_id,
+                "location_id": loc_1_id,
+                "adjustment_quantity": "-1.000",
+                "reason_code": "COUNT",
+                "justification": "Retry safe count",
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-adj-req-key-1",
+        )
+        assert r_adj_idem_2.status_code == 201
+        assert r_adj_idem_2.get("X-Idempotent-Replay") == "true"
+        assert r_adj_idem_2.json()["id"] == r_adj_idem_1.json()["id"]
+        assert (
+            c_tech_d1.post(
+                "/api/v1/labops/stock-adjustments/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "adjustment_quantity": "-2.000",
+                    "reason_code": "COUNT",
+                    "justification": "Retry safe count",
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-adj-req-key-1",
+            ).status_code
+            == 422
+        )
 
         # ------------------------------------------------------------------
         # 7. AC-LAB-07 Suppliers, Purchases, Atomic Receipt & Invoice Bills
@@ -990,6 +1055,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "total_cost_paise": -100,
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-po-neg-cost",
             ).status_code
             == 400
         )
@@ -1027,6 +1093,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             )
 
             # Atomic consumable purchase + loc_1_id receipt (6.000 + 8.000 = 14.000)
+            # M45-F02: supports Idempotency-Key replay & 422 payload mismatch
             r_po_cons = c_inv_mgr.post(
                 "/api/v1/labops/purchase-records/",
                 {
@@ -1040,6 +1107,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "invoice_file_id": inv_file_id,
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-po-create-key-1",
             )
             assert r_po_cons.status_code == 201, r_po_cons.json()
             po_cons_data = r_po_cons.json()
@@ -1047,7 +1115,44 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             assert po_cons_data["is_stock_received"] is True
             assert po_cons_data["total_cost_paise"] == 125050
 
-            # Duplicate receipt for same purchase_record_id blocked -> 409
+            r_po_replay = c_inv_mgr.post(
+                "/api/v1/labops/purchase-records/",
+                {
+                    "supplier_id": sup_id,
+                    "consumable_id": cons_id,
+                    "location_id": loc_1_id,
+                    "invoice_reference": "INV-2026-099",
+                    "purchase_date": "2026-12-03",
+                    "quantity": "8.000",
+                    "total_cost_paise": 125050,
+                    "invoice_file_id": inv_file_id,
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-po-create-key-1",
+            )
+            assert r_po_replay.status_code == 201
+            assert r_po_replay.get("X-Idempotent-Replay") == "true"
+            assert r_po_replay.json()["id"] == po_cons_id
+            assert (
+                c_inv_mgr.post(
+                    "/api/v1/labops/purchase-records/",
+                    {
+                        "supplier_id": sup_id,
+                        "consumable_id": cons_id,
+                        "location_id": loc_1_id,
+                        "invoice_reference": "INV-2026-099",
+                        "purchase_date": "2026-12-03",
+                        "quantity": "8.000",
+                        "total_cost_paise": 999999,
+                        "invoice_file_id": inv_file_id,
+                    },
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY="m45-po-create-key-1",
+                ).status_code
+                == 422
+            )
+
+            # Fulfilled purchase record cannot accept another receipt -> 409
             assert (
                 c_inv_mgr.post(
                     "/api/v1/labops/stock-transactions/",
@@ -1059,6 +1164,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                         "purchase_record_id": po_cons_id,
                     },
                     format="json",
+                    HTTP_IDEMPOTENCY_KEY="m45-pg-po-dup-rx-409",
                 ).status_code
                 == 409
             )
@@ -1075,6 +1181,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "total_cost_paise": 950000,
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-pg-po-asset-1",
             )
             assert r_po_asset.status_code == 201
             po_asset_id = r_po_asset.json()["id"]
@@ -1891,10 +1998,12 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
         assert c_tech_d1.get("/api/v1/labops/suppliers/selector/").status_code == 404
 
         # Seed stock across D1 (3), D2 (20), C2 (50) -> total 73 across tenant
-        for loc_id, qty in (
-            (loc_d1_id, "3.000"),
-            (loc_d2_id, "20.000"),
-            (loc_c2_id, "50.000"),
+        for loc_idx, (loc_id, qty) in enumerate(
+            (
+                (loc_d1_id, "3.000"),
+                (loc_d2_id, "20.000"),
+                (loc_c2_id, "50.000"),
+            )
         ):
             assert (
                 c_inv_mgr.post(
@@ -1906,6 +2015,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                         "delta_quantity": qty,
                     },
                     format="json",
+                    HTTP_IDEMPOTENCY_KEY=f"m45-scope-seed-{loc_idx}",
                 ).status_code
                 == 201
             )
@@ -1921,6 +2031,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 "justification": "Bench spill",
             },
             format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-scope-tech-adj-req",
         )
         assert r_adj.status_code == 201
         assert (
@@ -1928,6 +2039,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 f"/api/v1/labops/stock-adjustments/{r_adj.json()['id']}/decide/",
                 {"decision": "APPROVED"},
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-scope-tech-adj-dec",
             ).status_code
             == 403
         )
@@ -2010,6 +2122,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "research_project_id": str(proj_d2.id),
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-scope-proj-d2-403",
             ).status_code
             == 403
         )
@@ -2030,6 +2143,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 "total_cost_paise": 5000,
             },
             format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-scope-po-unrec",
         ).json()["id"]
         po_d1_then_d2 = c_mgr_d1.post(
             "/api/v1/labops/purchase-records/",
@@ -2041,6 +2155,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 "total_cost_paise": 9000,
             },
             format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-scope-po-d1d2",
         ).json()["id"]
         # TENANT unreceived PO never leaks via primary_department_id
         d1_list = [
@@ -2067,6 +2182,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                     "purchase_record_id": po_d1_then_d2,
                 },
                 format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-scope-po-d1d2-rx",
             ).status_code
             == 201
         )
@@ -2098,6 +2214,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                 "total_cost_paise": 75000,
             },
             format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-scope-po-asset-owned",
         ).json()["id"]
         assert [
             p["id"]
@@ -2164,7 +2281,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
             cli = _auth_client_for_member(
                 user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
             )
-            barrier.wait()
+            barrier.wait(timeout=15)
             try:
                 resp = cli.post(
                     "/api/v1/labops/purchase-records/",
@@ -2178,6 +2295,7 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
                         "invoice_file_id": race_file_id,
                     },
                     format="json",
+                    HTTP_IDEMPOTENCY_KEY=f"m45-scope-race-inv-{idx}",
                 )
                 return resp.status_code
             finally:
@@ -2185,5 +2303,1832 @@ class TestPhase4M45PostgresIntegration(TransactionTestCase):
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             futs = [pool.submit(_race_create, i) for i in range(2)]
-            race_statuses = sorted(fut.result() for fut in futs)
+            race_statuses = sorted(fut.result(timeout=30) for fut in futs)
         assert race_statuses == [201, 409]
+
+        # ------------------------------------------------------------------
+        # M45-F01 Regression: Cross-dept PO hijack & private invoice leak blocked
+        # ------------------------------------------------------------------
+        with (
+            override_settings(MALWARE_SCAN_ENABLED=False),
+            patch(
+                "apps.documents.services.get_object_storage_config",
+                return_value=_s3_test_cfg(),
+            ),
+            patch("apps.documents.services.create_s3_client", return_value=s3_mock),
+        ):
+            r_priv_up = c_mgr_d1.post(
+                "/api/v1/labops/purchase-records/invoices/upload-url/",
+                {
+                    "original_filename": "dept1-private-bill.pdf",
+                    "mime_type": "application/pdf",
+                    "size_bytes": 24,
+                },
+                format="json",
+            )
+            assert r_priv_up.status_code == 201, r_priv_up.json()
+            priv_file_id = r_priv_up.json()["file_record_id"]
+            assert (
+                c_mgr_d1.post(
+                    f"/api/v1/documents/{priv_file_id}/confirm/", {}, format="json"
+                ).status_code
+                == 200
+            )
+            r_po_priv = c_mgr_d1.post(
+                "/api/v1/labops/purchase-records/",
+                {
+                    "supplier_id": sup_id,
+                    "consumable_id": cons_id,
+                    "invoice_reference": "D1-PRIVATE-PO",
+                    "purchase_date": "2026-12-03",
+                    "quantity": "3.000",
+                    "total_cost_paise": 33000,
+                    "invoice_file_id": priv_file_id,
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-scope-po-priv-1",
+            )
+            assert r_po_priv.status_code == 201, r_po_priv.json()
+            po_d1_priv_id = r_po_priv.json()["id"]
+
+            # Dept 2 manager (has suppliers.manage & transact) tries to hijack D1 PO
+            r_hijack = c_mgr_d2.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d2_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "3.000",
+                    "purchase_record_id": po_d1_priv_id,
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-scope-po-hijack",
+            )
+            assert r_hijack.status_code == 403
+
+            # Same-dept lab technician without labops.suppliers.manage also blocked
+            r_tech_link = c_tech_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "3.000",
+                    "purchase_record_id": po_d1_priv_id,
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-scope-po-tech-link",
+            )
+            assert r_tech_link.status_code == 403
+
+            # Private invoice download remains accessible ONLY to Dept 1 / TENANT,
+            # never leaked to Dept 2 or unauthorized caller
+            assert (
+                c_mgr_d2.get(
+                    f"/api/v1/labops/purchase-records/{po_d1_priv_id}/"
+                    "invoice/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_mgr_d2.get(
+                    f"/api/v1/documents/{priv_file_id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_mgr_d1.get(
+                    f"/api/v1/labops/purchase-records/{po_d1_priv_id}/"
+                    "invoice/download-url/"
+                ).status_code
+                == 200
+            )
+            assert (
+                c_mgr_d1.get(
+                    f"/api/v1/documents/{priv_file_id}/download-url/"
+                ).status_code
+                == 200
+            )
+
+        # In-scope Dept 1 manager WITH labops.suppliers.manage succeeds cleanly
+        assert (
+            c_mgr_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "3.000",
+                    "purchase_record_id": po_d1_priv_id,
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-scope-po-d1-allow",
+            ).status_code
+            == 201
+        )
+
+        # ------------------------------------------------------------------
+        # M45-F04, M45-F05, M45-F06 Regression: PG Constraints & Concurrency
+        # ------------------------------------------------------------------
+        # M45-F05: Case-insensitive supplier uniqueness + concurrent rename/create 409
+        r_sup_a = c_inv_mgr.post(
+            "/api/v1/labops/suppliers/",
+            {"name": "Alpha Analytical"},
+            format="json",
+        )
+        assert r_sup_a.status_code == 201
+        r_sup_b = c_inv_mgr.post(
+            "/api/v1/labops/suppliers/",
+            {"name": "Beta Instruments"},
+            format="json",
+        )
+        assert r_sup_b.status_code == 201
+        sup_b_id = r_sup_b.json()["id"]
+        assert (
+            c_inv_mgr.patch(
+                f"/api/v1/labops/suppliers/{sup_b_id}/",
+                {"name": "alpha analytical"},
+                format="json",
+            ).status_code
+            == 409
+        )
+        with (
+            tenant_context(tenant_a.id),
+            pytest.raises(IntegrityError),
+            transaction.atomic(),
+        ):
+            Supplier.objects.create(
+                tenant_id=tenant_a.id,
+                name="ALPHA ANALYTICAL",
+            )
+
+        race_sup_barrier = Barrier(2)
+
+        def _race_supplier(vendor_name: str) -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_sup_barrier.wait(timeout=15)
+            try:
+                return cli.post(
+                    "/api/v1/labops/suppliers/",
+                    {"name": vendor_name},
+                    format="json",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futs = [
+                pool.submit(_race_supplier, nm)
+                for nm in ("Gamma Reagents", "gamma reagents")
+            ]
+            assert sorted(f.result(timeout=30) for f in futs) == [201, 409]
+
+        # M45-F06 / F11: Concurrent PO receipt over-exhaustion serialized (201 vs 409)
+        r_po_race = c_inv_mgr.post(
+            "/api/v1/labops/purchase-records/",
+            {
+                "supplier_id": sup_id,
+                "consumable_id": cons_id,
+                "purchase_date": "2026-12-03",
+                "quantity": "2.000",
+                "total_cost_paise": 2000,
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-scope-po-race-create",
+        )
+        assert r_po_race.status_code == 201
+        po_race_id = r_po_race.json()["id"]
+        race_rx_barrier = Barrier(2)
+
+        def _race_po_receipt(worker_idx: int) -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_rx_barrier.wait(timeout=15)
+            try:
+                return cli.post(
+                    "/api/v1/labops/stock-transactions/",
+                    {
+                        "consumable_id": cons_id,
+                        "location_id": loc_d1_id,
+                        "transaction_type": StockTransactionType.RECEIPT,
+                        "delta_quantity": "2.000",
+                        "purchase_record_id": po_race_id,
+                    },
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY=f"m45-scope-po-race-rx-{worker_idx}",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futs = [pool.submit(_race_po_receipt, i) for i in range(2)]
+            assert sorted(f.result(timeout=30) for f in futs) == [201, 409]
+
+        with tenant_context(tenant_a.id):
+            assert (
+                StockTransaction.objects.for_tenant(tenant_a.id)
+                .filter(purchase_record_id=po_race_id)
+                .count()
+                == 1
+            )
+            # M45-F06: DB CHECK enforces exclusive target on purchase_records
+            with pytest.raises(IntegrityError), transaction.atomic():
+                PurchaseRecord.objects.create(
+                    tenant_id=tenant_a.id,
+                    supplier_id=uuid.UUID(sup_id),
+                    consumable_id=None,
+                    asset_id=None,
+                    purchase_date="2026-12-03",
+                    quantity=Decimal("1.000"),
+                    total_cost_paise=100,
+                    recorded_by_membership_id=m_inv_mgr.id,
+                )
+            with pytest.raises(IntegrityError), transaction.atomic():
+                PurchaseRecord.objects.create(
+                    tenant_id=tenant_a.id,
+                    supplier_id=uuid.UUID(sup_id),
+                    consumable_id=uuid.UUID(cons_id),
+                    asset_id=asset_owned_d1.id,
+                    purchase_date="2026-12-03",
+                    quantity=Decimal("1.000"),
+                    total_cost_paise=100,
+                    recorded_by_membership_id=m_inv_mgr.id,
+                )
+
+        # M45-F04: Parent delete vs child create races return clean 2xx/4xx, never 500
+        tmp_cat_id = c_inv_mgr.post(
+            "/api/v1/labops/inventory-categories/",
+            {"code": "RACECAT", "name": "Race Category"},
+            format="json",
+        ).json()["id"]
+        tmp_sup_id = c_inv_mgr.post(
+            "/api/v1/labops/suppliers/",
+            {"name": "Race Delete Vendor"},
+            format="json",
+        ).json()["id"]
+        tmp_loc_id = c_inv_mgr.post(
+            "/api/v1/labops/inventory-locations/",
+            {
+                "campus_id": str(campus_1.id),
+                "department_id": str(dept_1.id),
+                "code": "RACE-LOC",
+                "name": "Race Store",
+            },
+            format="json",
+        ).json()["id"]
+
+        race_cat_barrier = Barrier(2)
+
+        def _del_cat() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_cat_barrier.wait(timeout=15)
+            try:
+                return cli.delete(
+                    f"/api/v1/labops/inventory-categories/{tmp_cat_id}/"
+                ).status_code
+            finally:
+                connections.close_all()
+
+        def _add_cons() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_cat_barrier.wait(timeout=15)
+            try:
+                return cli.post(
+                    "/api/v1/labops/consumables/",
+                    {
+                        "category_id": tmp_cat_id,
+                        "sku": "RACE-SKU-1",
+                        "name": "Race Reagent",
+                        "minimum_threshold": "1.000",
+                    },
+                    format="json",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_del_cat = pool.submit(_del_cat)
+            fut_add_cons = pool.submit(_add_cons)
+            cat_pair = (fut_del_cat.result(timeout=30), fut_add_cons.result(timeout=30))
+        assert cat_pair in {(204, 404), (409, 201)}
+
+        race_sup_del_barrier = Barrier(2)
+
+        def _del_sup() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_sup_del_barrier.wait(timeout=15)
+            try:
+                return cli.delete(f"/api/v1/labops/suppliers/{tmp_sup_id}/").status_code
+            finally:
+                connections.close_all()
+
+        def _add_po() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_sup_del_barrier.wait(timeout=15)
+            try:
+                return cli.post(
+                    "/api/v1/labops/purchase-records/",
+                    {
+                        "supplier_id": tmp_sup_id,
+                        "consumable_id": cons_id,
+                        "purchase_date": "2026-12-03",
+                        "quantity": "1.000",
+                        "total_cost_paise": 500,
+                    },
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY="m45-scope-race-sup-po",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_del_sup = pool.submit(_del_sup)
+            fut_add_po = pool.submit(_add_po)
+            sup_pair = (fut_del_sup.result(timeout=30), fut_add_po.result(timeout=30))
+        assert sup_pair in {(204, 404), (409, 201)}
+
+        race_loc_barrier = Barrier(2)
+
+        def _del_loc() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_loc_barrier.wait(timeout=15)
+            try:
+                return cli.delete(
+                    f"/api/v1/labops/inventory-locations/{tmp_loc_id}/"
+                ).status_code
+            finally:
+                connections.close_all()
+
+        def _add_adj() -> int:
+            cli = _auth_client_for_member(
+                user=inv_mgr_u, tenant_id=tenant_a.id, membership=m_inv_mgr
+            )
+            race_loc_barrier.wait(timeout=15)
+            try:
+                return cli.post(
+                    "/api/v1/labops/stock-adjustments/",
+                    {
+                        "consumable_id": cons_id,
+                        "location_id": tmp_loc_id,
+                        "adjustment_quantity": "1.000",
+                        "reason_code": "COUNT",
+                        "justification": "Race check",
+                    },
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY="m45-scope-race-loc-adj",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fut_del_loc = pool.submit(_del_loc)
+            fut_add_adj = pool.submit(_add_adj)
+            loc_pair = (fut_del_loc.result(timeout=30), fut_add_adj.result(timeout=30))
+        assert loc_pair in {(204, 404), (409, 201)}
+
+        # ------------------------------------------------------------------
+        # M45-F07 & M45-F08 Regression: Multi-Dept Low Stock & Self-Approval
+        # ------------------------------------------------------------------
+        f07_cons_id = c_inv_mgr.post(
+            "/api/v1/labops/consumables/",
+            {
+                "category_id": cat_id,
+                "sku": "F07-REAG",
+                "name": "Multi-Dept Buffer",
+                "unit_of_measure": "LITRE",
+                "minimum_threshold": "5.000",
+            },
+            format="json",
+        ).json()["id"]
+        assert (
+            c_mgr_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": f07_cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.OPENING,
+                    "delta_quantity": "3.000",
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-f07-d1-open",
+            ).status_code
+            == 201
+        )
+        assert (
+            c_mgr_d2.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": f07_cons_id,
+                    "location_id": loc_d2_id,
+                    "transaction_type": StockTransactionType.OPENING,
+                    "delta_quantity": "5.000",
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-f07-d2-open",
+            ).status_code
+            == 201
+        )
+
+        # Dept 2 issue drops total 8.000 -> 4.000 <= 5.000 -> notifies BOTH D1 & D2
+        assert (
+            c_mgr_d2.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": f07_cons_id,
+                    "location_id": loc_d2_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-4.000",
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-f07-d2-issue1",
+            ).status_code
+            == 201
+        )
+        # Repeat issue while still below threshold (4.000 -> 3.000) deduplicates
+        assert (
+            c_mgr_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": f07_cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-1.000",
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-f07-d1-issue2",
+            ).status_code
+            == 201
+        )
+        for _ in range(5):
+            if dispatch_outbox_batch(limit=50, jitter=False).claimed == 0:
+                break
+        with tenant_context(tenant_a.id):
+            assert (
+                Notification.objects.filter(
+                    recipient_membership_id=m_mgr_d1.id,
+                    event_type="labops.inventory.low_stock",
+                    title__contains="F07-REAG",
+                ).count()
+                == 1
+            )
+            assert (
+                Notification.objects.filter(
+                    recipient_membership_id=m_mgr_d2.id,
+                    event_type="labops.inventory.low_stock",
+                    title__contains="F07-REAG",
+                ).count()
+                == 1
+            )
+
+        # Same-day restock above threshold (3 -> 13) then re-deplete (13 -> 4) fires c2
+        assert (
+            c_mgr_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": f07_cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "10.000",
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-f07-d1-restock",
+            ).status_code
+            == 201
+        )
+        assert (
+            c_mgr_d1.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": f07_cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-9.000",
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-f07-d1-redep",
+            ).status_code
+            == 201
+        )
+        for _ in range(5):
+            if dispatch_outbox_batch(limit=50, jitter=False).claimed == 0:
+                break
+        with tenant_context(tenant_a.id):
+            assert (
+                Notification.objects.filter(
+                    recipient_membership_id=m_mgr_d1.id,
+                    event_type="labops.inventory.low_stock",
+                    title__contains="F07-REAG",
+                ).count()
+                == 2
+            )
+            assert (
+                Notification.objects.filter(
+                    recipient_membership_id=m_mgr_d2.id,
+                    event_type="labops.inventory.low_stock",
+                    title__contains="F07-REAG",
+                ).count()
+                == 2
+            )
+
+        # M45-F08 (GOV-038 Option B): Mandatory Maker-Checker enforces distinct approver
+        r_self_adj = c_mgr_d1.post(
+            "/api/v1/labops/stock-adjustments/",
+            {
+                "consumable_id": f07_cons_id,
+                "location_id": loc_d1_id,
+                "adjustment_quantity": "-1.000",
+                "reason_code": "COUNT",
+                "justification": "Physical bin count variance",
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-f08-d1-req",
+        )
+        assert r_self_adj.status_code == 201
+        self_adj_id = r_self_adj.json()["id"]
+        assert (
+            c_mgr_d2.post(
+                f"/api/v1/labops/stock-adjustments/{self_adj_id}/decide/",
+                {"decision": "APPROVED"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-f08-d2-403",
+            ).status_code
+            == 403
+        )
+        assert (
+            c_mgr_d1.post(
+                f"/api/v1/labops/stock-adjustments/{self_adj_id}/decide/",
+                {"decision": "APPROVED", "review_note": "Self approve blocked"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="m45-f08-self-app-403",
+            ).status_code
+            == 403
+        )
+        r_peer_dec = c_inv_mgr.post(
+            f"/api/v1/labops/stock-adjustments/{self_adj_id}/decide/",
+            {"decision": "APPROVED", "review_note": "Verified by distinct peer"},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="m45-f08-peer-app-200",
+        )
+        assert r_peer_dec.status_code == 200
+        assert r_peer_dec.json()["requested_by_membership_id"] == str(m_mgr_d1.id)
+        assert r_peer_dec.json()["approved_by_membership_id"] == str(m_inv_mgr.id)
+
+    def test_m45_f08_maker_checker_f06_partial_receipts_f10_idempotency_and_f09_filters(
+        self,
+    ) -> None:
+        """Exhaustive PG16 checks for F08 maker-checker, partial receipts & filters."""
+        from django.apps import apps as django_apps
+        from django.db import connection
+
+        from apps.core.exceptions import PermissionDeniedDomainError
+        from apps.labops.migrations import __name__ as _mig_pkg  # noqa: F401
+        from apps.labops.services.inventory import decide_stock_adjustment
+
+        expected_db = assert_disposable_postgres_test_environment(
+            check_live_db_name=True
+        )
+        assert_live_connections_are_disposable_test_db(
+            cast(Mapping[str, Any], connections),
+            expected_test_db_name=expected_db,
+        )
+        self._cleanup_tenants: list[uuid.UUID] = []
+        self._cleanup_users: list[uuid.UUID] = []
+        tag = uuid.uuid4().hex[:6]
+        now = timezone.now()
+
+        with platform_admin_db_context():
+            tenant = Tenant.objects.create(
+                name=f"M45 Hardening {tag}",
+                slug=f"m45-hard-{tag}",
+                institution_type=InstitutionType.PRIVATE_UNIVERSITY,
+                legal_name=f"M45 Hardening Trust {tag}",
+                billing_email=f"m45h-{tag}@example.edu",
+                status=TenantStatus.ACTIVE,
+            )
+            plan = SubscriptionPlan.objects.create(
+                code=f"GROWTH_H_{tag}",
+                name="Growth",
+                billing_interval=BillingInterval.ANNUAL,
+                is_active=True,
+                base_price_paise=100000,
+                default_limits={
+                    EntitlementKey.MAX_CAMPUSES: 5,
+                    EntitlementKey.MAX_LABORATORIES: 20,
+                    EntitlementKey.MAX_ASSETS: 200,
+                    EntitlementKey.MAX_STAFF_USERS: 50,
+                },
+            )
+            sub = Subscription.objects.create(
+                tenant_id=tenant.id,
+                plan=plan,
+                status=SubscriptionStatus.ACTIVE,
+                starts_at=now - timedelta(days=1),
+                expires_at=now + timedelta(days=90),
+            )
+            for key, lim in (
+                (EntitlementKey.MAX_CAMPUSES, 5),
+                (EntitlementKey.MAX_LABORATORIES, 20),
+                (EntitlementKey.MAX_ASSETS, 200),
+                (EntitlementKey.MAX_STAFF_USERS, 50),
+            ):
+                SubscriptionEntitlement.objects.create(
+                    tenant_id=tenant.id,
+                    subscription=sub,
+                    entitlement_key=key,
+                    limit_value=lim,
+                    is_unlimited=False,
+                )
+            invalidate_subscription_cache(tenant.id)
+
+            def _mk_user(pfx: str, status: str = UserStatus.ACTIVE) -> User:
+                u = User.objects.create_user(
+                    email=f"{pfx}-{tag}@example.edu",
+                    password="StrongPassword!123",
+                    full_name=f"{pfx} User",
+                    mfa_enabled=True,
+                )
+                if status != UserStatus.ACTIVE:
+                    u.status = status
+                    u.save(update_fields=["status"])
+                return u
+
+            maker_u = _mk_user("maker")
+            peer1_u = _mk_user("peer1")
+            peer2_u = _mk_user("peer2")
+            tech_u = _mk_user("tech")
+            other_dept_u = _mk_user("d2mgr")
+            inactive_m_u = _mk_user("inact-m")
+            inactive_u_u = _mk_user("inact-u", status=UserStatus.DISABLED)
+
+        self._cleanup_tenants.append(tenant.id)
+        self._cleanup_users.extend(
+            [
+                maker_u.id,
+                peer1_u.id,
+                peer2_u.id,
+                tech_u.id,
+                other_dept_u.id,
+                inactive_m_u.id,
+                inactive_u_u.id,
+            ]
+        )
+
+        with tenant_context(tenant.id):
+            seeded = seed_tenant_default_roles(tenant.id)
+            campus = Campus.objects.create(
+                tenant_id=tenant.id, name="Campus H", code="CH", is_default=True
+            )
+            dept_1 = Department.objects.create(
+                tenant_id=tenant.id, campus_id=campus.id, name="Chem", code="CHM"
+            )
+            dept_2 = Department.objects.create(
+                tenant_id=tenant.id, campus_id=campus.id, name="Phys", code="PHY"
+            )
+
+            def _mk_member(
+                user: User,
+                role_slug: str,
+                scope_lvl: str,
+                dept: Department,
+                status: str = MembershipStatus.ACTIVE,
+            ) -> Membership:
+                m = Membership.objects.create(
+                    tenant_id=tenant.id,
+                    user=user,
+                    scope_level=scope_lvl,
+                    status=status,
+                    primary_campus_id=campus.id,
+                    primary_department_id=dept.id,
+                    scoped_department_ids=(
+                        [str(dept.id)] if scope_lvl == ScopeLevel.DEPARTMENT else []
+                    ),
+                )
+                MembershipRole.objects.create(
+                    tenant_id=tenant.id,
+                    membership_id=m.id,
+                    role_id=seeded.roles_by_slug[role_slug].id,
+                )
+                return m
+
+            m_maker = _mk_member(maker_u, "lab_manager", ScopeLevel.DEPARTMENT, dept_1)
+            m_peer1 = _mk_member(peer1_u, "lab_manager", ScopeLevel.DEPARTMENT, dept_1)
+            m_peer2 = _mk_member(
+                peer2_u, "inventory_manager", ScopeLevel.TENANT, dept_1
+            )
+            m_tech = _mk_member(tech_u, "lab_technician", ScopeLevel.DEPARTMENT, dept_1)
+            m_d2 = _mk_member(
+                other_dept_u, "lab_manager", ScopeLevel.DEPARTMENT, dept_2
+            )
+            m_inact_m = _mk_member(
+                inactive_m_u,
+                "inventory_manager",
+                ScopeLevel.TENANT,
+                dept_1,
+                status=MembershipStatus.SUSPENDED,
+            )
+            m_inact_u = _mk_member(
+                inactive_u_u, "inventory_manager", ScopeLevel.TENANT, dept_1
+            )
+
+            MembershipPermission.objects.create(
+                tenant_id=tenant.id,
+                membership_id=m_maker.id,
+                permission=Permission.objects.get(code="labops.suppliers.manage"),
+                effect=PermissionOverrideEffect.GRANT,
+            )
+
+        c_maker = _auth_client_for_member(
+            user=maker_u, tenant_id=tenant.id, membership=m_maker
+        )
+        c_peer1 = _auth_client_for_member(
+            user=peer1_u, tenant_id=tenant.id, membership=m_peer1
+        )
+        c_peer2 = _auth_client_for_member(
+            user=peer2_u, tenant_id=tenant.id, membership=m_peer2
+        )
+        c_tech = _auth_client_for_member(
+            user=tech_u, tenant_id=tenant.id, membership=m_tech
+        )
+        c_d2 = _auth_client_for_member(
+            user=other_dept_u, tenant_id=tenant.id, membership=m_d2
+        )
+
+        # Catalog & stores
+        cat_id = c_peer2.post(
+            "/api/v1/labops/inventory-categories/",
+            {"code": "REAGH", "name": "Hardening Reagents"},
+            format="json",
+        ).json()["id"]
+        loc_d1_id = c_peer2.post(
+            "/api/v1/labops/inventory-locations/",
+            {
+                "campus_id": str(campus.id),
+                "department_id": str(dept_1.id),
+                "code": "HD-D1",
+                "name": "Dept 1 Store",
+            },
+            format="json",
+        ).json()["id"]
+        loc_d2_id = c_peer2.post(
+            "/api/v1/labops/inventory-locations/",
+            {
+                "campus_id": str(campus.id),
+                "department_id": str(dept_2.id),
+                "code": "HD-D2",
+                "name": "Dept 2 Store",
+            },
+            format="json",
+        ).json()["id"]
+        cons_id = c_peer2.post(
+            "/api/v1/labops/consumables/",
+            {
+                "category_id": cat_id,
+                "sku": "HD-SKU-1",
+                "name": "Hardening Acetone",
+                "unit_of_measure": "LITRE",
+                "minimum_threshold": "2.000",
+            },
+            format="json",
+        ).json()["id"]
+        assert (
+            c_peer2.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.OPENING,
+                    "delta_quantity": "20.000",
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=f"f08-open-{tag}",
+            ).status_code
+            == 201
+        )
+
+        # ------------------------------------------------------------------
+        # F09: Unsupported / unknown query parameter fails closed (400)
+        # ------------------------------------------------------------------
+        for bad_url in (
+            "/api/v1/labops/consumables/?lowstock=true",
+            "/api/v1/labops/stock-transactions/?foo=bar",
+            "/api/v1/labops/stock-adjustments/?unknown=1",
+            "/api/v1/labops/purchase-records/?bogus=yes",
+            "/api/v1/labops/suppliers/?extra_param=1",
+        ):
+            assert c_peer2.get(bad_url).status_code == 400
+
+        # ------------------------------------------------------------------
+        # F10: Missing Idempotency-Key returns 400 with zero side effects;
+        #      error does not poison key; concurrent identical key replays once
+        # ------------------------------------------------------------------
+        for url, payload in (
+            (
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-1.000",
+                },
+            ),
+            (
+                "/api/v1/labops/stock-adjustments/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d1_id,
+                    "adjustment_quantity": "-1.000",
+                    "justification": "Missing key check",
+                },
+            ),
+            (
+                "/api/v1/labops/purchase-records/",
+                {
+                    "supplier_id": str(generate_uuid7()),
+                    "consumable_id": cons_id,
+                    "purchase_date": "2026-12-03",
+                    "quantity": "5.000",
+                    "total_cost_paise": 1000,
+                },
+            ),
+        ):
+            assert c_peer2.post(url, payload, format="json").status_code == 400
+
+        # Rollback on domain error preserves key cleanly for corrected retry
+        poison_key = f"non-poison-{tag}"
+        assert (
+            c_peer2.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-999.000",
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=poison_key,
+            ).status_code
+            == 409
+        )
+        assert (
+            c_peer2.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.ISSUE,
+                    "delta_quantity": "-1.000",
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=poison_key,
+            ).status_code
+            == 201
+        )
+
+        # Concurrent identical Idempotency-Key creates only 1 adjustment row
+        idem_barrier = Barrier(2)
+        idem_race_key = f"idem-race-adj-{tag}"
+
+        def _concurrent_idem_adj() -> tuple[int, str]:
+            cli = _auth_client_for_member(
+                user=maker_u, tenant_id=tenant.id, membership=m_maker
+            )
+            idem_barrier.wait(timeout=15)
+            try:
+                r = cli.post(
+                    "/api/v1/labops/stock-adjustments/",
+                    {
+                        "consumable_id": cons_id,
+                        "location_id": loc_d1_id,
+                        "adjustment_quantity": "-2.000",
+                        "justification": "Concurrent idem key race",
+                    },
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY=idem_race_key,
+                )
+                return r.status_code, r.json()["id"]
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            res_race = [
+                f.result(timeout=30)
+                for f in [pool.submit(_concurrent_idem_adj) for _ in range(2)]
+            ]
+        assert res_race[0] == (201, res_race[0][1])
+        assert res_race[1] == (201, res_race[0][1])
+        adj_a_id = res_race[0][1]
+
+        # ------------------------------------------------------------------
+        # F08 (ALL 11 Mandatory PostgreSQL Maker-Checker Scenarios)
+        # ------------------------------------------------------------------
+        # Missing Idempotency-Key on /decide/ returns 400
+        assert (
+            c_peer1.post(
+                f"/api/v1/labops/stock-adjustments/{adj_a_id}/decide/",
+                {"decision": "APPROVED"},
+                format="json",
+            ).status_code
+            == 400
+        )
+
+        # (1) & (2) Requester with .adjust & scope blocked from self-approve/reject
+        for dec in ("APPROVED", "REJECTED"):
+            assert (
+                c_maker.post(
+                    f"/api/v1/labops/stock-adjustments/{adj_a_id}/decide/",
+                    {"decision": dec},
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY=f"f08-self-{dec}-{tag}",
+                ).status_code
+                == 403
+            )
+
+        # (3) Direct service-layer call by requester (even scope=None) -> 403
+        with (
+            tenant_context(tenant.id),
+            pytest.raises(PermissionDeniedDomainError, match="Maker-checker"),
+        ):
+            decide_stock_adjustment(
+                tenant_id=tenant.id,
+                adjustment_id=uuid.UUID(adj_a_id),
+                decision="APPROVED",
+                scope=None,
+                actor_user_id=maker_u.id,
+                actor_membership_id=m_maker.id,
+            )
+
+        # (7) Peer without .adjust blocked at API AND direct service(scope=None)
+        assert (
+            c_tech.post(
+                f"/api/v1/labops/stock-adjustments/{adj_a_id}/decide/",
+                {"decision": "APPROVED"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=f"f08-tech-api-{tag}",
+            ).status_code
+            == 403
+        )
+        with (
+            tenant_context(tenant.id),
+            pytest.raises(PermissionDeniedDomainError, match="inventory\\.adjust"),
+        ):
+            decide_stock_adjustment(
+                tenant_id=tenant.id,
+                adjustment_id=uuid.UUID(adj_a_id),
+                decision="APPROVED",
+                scope=None,
+                actor_user_id=tech_u.id,
+                actor_membership_id=m_tech.id,
+            )
+
+        # (8) Peer in another department blocked at API AND direct service(scope=None)
+        assert (
+            c_d2.post(
+                f"/api/v1/labops/stock-adjustments/{adj_a_id}/decide/",
+                {"decision": "APPROVED"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=f"f08-d2-{tag}",
+            ).status_code
+            == 403
+        )
+        with (
+            tenant_context(tenant.id),
+            pytest.raises(PermissionDeniedDomainError, match="institutional scope"),
+        ):
+            decide_stock_adjustment(
+                tenant_id=tenant.id,
+                adjustment_id=uuid.UUID(adj_a_id),
+                decision="APPROVED",
+                scope=None,
+                actor_user_id=other_dept_u.id,
+                actor_membership_id=m_d2.id,
+            )
+
+        # (9) Inactive Membership & Inactive User blocked in service layer
+        with (
+            tenant_context(tenant.id),
+            pytest.raises(PermissionDeniedDomainError, match="active institutional"),
+        ):
+            decide_stock_adjustment(
+                tenant_id=tenant.id,
+                adjustment_id=uuid.UUID(adj_a_id),
+                decision="APPROVED",
+                scope=None,
+                actor_user_id=inactive_m_u.id,
+                actor_membership_id=m_inact_m.id,
+            )
+        with (
+            tenant_context(tenant.id),
+            pytest.raises(PermissionDeniedDomainError, match="active institutional"),
+        ):
+            decide_stock_adjustment(
+                tenant_id=tenant.id,
+                adjustment_id=uuid.UUID(adj_a_id),
+                decision="APPROVED",
+                scope=None,
+                actor_user_id=inactive_u_u.id,
+                actor_membership_id=m_inact_u.id,
+            )
+
+        # (4) & (6) Concurrent peer approvals race cleanly (Barrier(2)) -> [200, 409]
+        decide_barrier = Barrier(2)
+
+        def _concurrent_peer_decide(idx: int) -> int:
+            cli = _auth_client_for_member(
+                user=peer1_u if idx == 0 else peer2_u,
+                tenant_id=tenant.id,
+                membership=m_peer1 if idx == 0 else m_peer2,
+            )
+            decide_barrier.wait(timeout=15)
+            try:
+                return cli.post(
+                    f"/api/v1/labops/stock-adjustments/{adj_a_id}/decide/",
+                    {"decision": "APPROVED", "review_note": f"Peer {idx}"},
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY=f"f08-race-dec-{idx}-{tag}",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            dec_statuses = sorted(
+                f.result(timeout=30)
+                for f in [pool.submit(_concurrent_peer_decide, i) for i in range(2)]
+            )
+        assert dec_statuses == [200, 409]
+
+        # (11) Verify distinct requester & approver in API projection & AuditLog
+        adj_a_detail = c_maker.get(
+            f"/api/v1/labops/stock-adjustments/{adj_a_id}/"
+        ).json()
+        assert adj_a_detail["status"] == StockAdjustmentStatus.APPROVED
+        assert adj_a_detail["requested_by_membership_id"] == str(m_maker.id)
+        assert adj_a_detail["approved_by_membership_id"] in {
+            str(m_peer1.id),
+            str(m_peer2.id),
+        }
+        assert (
+            adj_a_detail["requested_by_membership_id"]
+            != adj_a_detail["approved_by_membership_id"]
+        )
+        assert adj_a_detail["stock_transaction_id"] is not None
+        with tenant_context(tenant.id):
+            assert (
+                StockTransaction.objects.for_tenant(tenant.id)
+                .filter(id=adj_a_detail["stock_transaction_id"])
+                .count()
+                == 1
+            )
+            audit_ev = (
+                AuditLog.objects.for_tenant(tenant.id)
+                .filter(
+                    action="labops.stock_adjustment.approved",
+                    resource_id=uuid.UUID(adj_a_id),
+                )
+                .first()
+            )
+            assert audit_ev is not None
+            assert audit_ev.changes["requested_by_membership_id"] == str(m_maker.id)
+            assert (
+                audit_ev.changes["approved_by_membership_id"]
+                == adj_a_detail["approved_by_membership_id"]
+            )
+
+        # (5) Distinct peer REJECTS another adjustment -> REJECTED, no ledger tx
+        adj_rej_id = c_maker.post(
+            "/api/v1/labops/stock-adjustments/",
+            {
+                "consumable_id": cons_id,
+                "location_id": loc_d1_id,
+                "adjustment_quantity": "-1.000",
+                "justification": "Disputed variance",
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"f08-rej-req-{tag}",
+        ).json()["id"]
+        r_rej = c_peer1.post(
+            f"/api/v1/labops/stock-adjustments/{adj_rej_id}/decide/",
+            {"decision": "REJECTED", "review_note": "Recount matched ledger"},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"f08-rej-dec-{tag}",
+        )
+        assert r_rej.status_code == 200
+        assert r_rej.json()["status"] == StockAdjustmentStatus.REJECTED
+        assert r_rej.json()["stock_transaction_id"] is None
+        assert r_rej.json()["approved_by_membership_id"] == str(m_peer1.id)
+
+        # (10) PG CHECK constraint chk_stock_adj_distinct_approver blocks self-approval
+        with (
+            tenant_context(tenant.id),
+            pytest.raises(IntegrityError),
+            transaction.atomic(),
+        ):
+            StockAdjustment.objects.create(
+                tenant_id=tenant.id,
+                consumable_id=uuid.UUID(cons_id),
+                location_id=uuid.UUID(loc_d1_id),
+                adjustment_quantity=Decimal("-1.000"),
+                reason_code="COUNT",
+                justification="Direct DB bypass attempt",
+                status=StockAdjustmentStatus.APPROVED,
+                requested_by_membership_id=m_maker.id,
+                approved_by_membership_id=m_maker.id,
+                decided_at=timezone.now(),
+            )
+
+        # ------------------------------------------------------------------
+        # F06 / F11 / F01: Multi-Partial PO Receipts + Concurrent Over-Receipt & Scope
+        # ------------------------------------------------------------------
+        sup_id = c_peer2.post(
+            "/api/v1/labops/suppliers/",
+            {"name": "   Analytical    India   Ltd "},
+            format="json",
+        ).json()["id"]
+        # F05 normalized duplicate blocked -> 409
+        assert (
+            c_peer2.post(
+                "/api/v1/labops/suppliers/",
+                {"name": "analytical india ltd"},
+                format="json",
+            ).status_code
+            == 409
+        )
+
+        r_po_part = c_maker.post(
+            "/api/v1/labops/purchase-records/",
+            {
+                "supplier_id": sup_id,
+                "consumable_id": cons_id,
+                "invoice_reference": f"PO-PART-{tag}",
+                "purchase_date": "2026-12-03",
+                "quantity": "10.000",
+                "total_cost_paise": 50000,
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"f06-po-{tag}",
+        )
+        assert r_po_part.status_code == 201
+        po_part_id = r_po_part.json()["id"]
+        assert r_po_part.json()["receipt_status"] == "UNRECEIVED"
+        assert r_po_part.json()["remaining_quantity"] == "10.000"
+        assert r_po_part.json()["is_stock_received"] is False
+
+        # Batch 1: Receive 4.000 into loc_d1 -> PARTIALLY_RECEIVED (remaining 6.000)
+        assert (
+            c_maker.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "4.000",
+                    "purchase_record_id": po_part_id,
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=f"f06-rx1-{tag}",
+            ).status_code
+            == 201
+        )
+        po_mid = c_maker.get(f"/api/v1/labops/purchase-records/{po_part_id}/").json()
+        assert po_mid["received_quantity"] == "4.000"
+        assert po_mid["remaining_quantity"] == "6.000"
+        assert po_mid["receipt_status"] == "PARTIALLY_RECEIVED"
+        assert po_mid["linked_receipt_count"] == 1
+        assert po_mid["is_stock_received"] is False
+
+        # Over-receipt (7.000 > remaining 6.000) -> 400
+        assert (
+            c_maker.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d1_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "7.000",
+                    "purchase_record_id": po_part_id,
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=f"f06-over-{tag}",
+            ).status_code
+            == 400
+        )
+
+        # Concurrent partial receipts (4.000 each on remaining 6.000) -> [201, 400]
+        part_barrier = Barrier(2)
+
+        def _concurrent_partial_rx(idx: int) -> int:
+            cli = _auth_client_for_member(
+                user=maker_u if idx == 0 else peer2_u,
+                tenant_id=tenant.id,
+                membership=m_maker if idx == 0 else m_peer2,
+            )
+            part_barrier.wait(timeout=15)
+            try:
+                return cli.post(
+                    "/api/v1/labops/stock-transactions/",
+                    {
+                        "consumable_id": cons_id,
+                        "location_id": loc_d1_id,
+                        "transaction_type": StockTransactionType.RECEIPT,
+                        "delta_quantity": "4.000",
+                        "purchase_record_id": po_part_id,
+                    },
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY=f"f06-race-rx-{idx}-{tag}",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            part_statuses = sorted(
+                f.result(timeout=30)
+                for f in [pool.submit(_concurrent_partial_rx, i) for i in range(2)]
+            )
+        assert part_statuses == [201, 400]
+
+        # Finalize remaining 2.000 into loc_d2 (TENANT inv_mgr) -> RECEIVED (3 batches)
+        assert (
+            c_peer2.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d2_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "2.000",
+                    "purchase_record_id": po_part_id,
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=f"f06-rx3-d2-{tag}",
+            ).status_code
+            == 201
+        )
+        po_done = c_peer2.get(f"/api/v1/labops/purchase-records/{po_part_id}/").json()
+        assert po_done["received_quantity"] == "10.000"
+        assert po_done["remaining_quantity"] == "0.000"
+        assert po_done["receipt_status"] == "RECEIVED"
+        assert po_done["linked_receipt_count"] == 3
+        assert po_done["is_stock_received"] is True
+        # Dept 1 maker can no longer view multi-dept PO spanning D1 + D2
+        assert (
+            c_maker.get(f"/api/v1/labops/purchase-records/{po_part_id}/").status_code
+            == 403
+        )
+        assert po_part_id not in [
+            r["id"]
+            for r in c_maker.get("/api/v1/labops/purchase-records/").json()["results"]
+        ]
+        # Further receipt on fulfilled PO blocked with 409
+        assert (
+            c_peer2.post(
+                "/api/v1/labops/stock-transactions/",
+                {
+                    "consumable_id": cons_id,
+                    "location_id": loc_d2_id,
+                    "transaction_type": StockTransactionType.RECEIPT,
+                    "delta_quantity": "1.000",
+                    "purchase_record_id": po_part_id,
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=f"f06-full-409-{tag}",
+            ).status_code
+            == 409
+        )
+
+        # F05: Verify functional unique index + migration 0003 helper under FORCE RLS
+        import importlib
+
+        with connection.cursor() as cur:
+            cur.execute(
+                """
+                SELECT indexdef
+                FROM pg_indexes
+                WHERE schemaname = 'public'
+                  AND tablename = 'suppliers'
+                  AND indexname = 'uq_suppliers_tenant_name_lower';
+                """
+            )
+            idx_row = cur.fetchone()
+        assert idx_row is not None
+        idx_def_lower = idx_row[0].lower()
+        assert "lower(trim(" in idx_def_lower or "lower(btrim(" in idx_def_lower
+
+        with (
+            tenant_context(tenant.id),
+            pytest.raises(IntegrityError),
+            transaction.atomic(),
+        ):
+            Supplier.objects.create(
+                tenant_id=tenant.id,
+                name="  ANALYTICAL INDIA LTD  ",
+            )
+
+        mig_0003 = importlib.import_module(
+            "apps.labops.migrations.0003_labops_m45_review_constraints"
+        )
+        from django.db import connections as django_conns
+
+        schema_ed = django_conns["default"].schema_editor()
+        mig_0003._deduplicate_suppliers_for_unique_name(django_apps, schema_ed)
+
+    def test_m45_idempotency_all_five_ops_retry_cross_tenant_and_0004_guards(
+        self,
+    ) -> None:
+        """Verify all 9 idempotency behaviors across all 5 ops + 0004 PG16 guards."""
+        import importlib
+
+        from django.apps import apps as django_apps
+
+        from apps.labops.models import Consumable, InventoryCategory, InventoryLocation
+
+        expected_db = assert_disposable_postgres_test_environment(
+            check_live_db_name=True
+        )
+        assert_live_connections_are_disposable_test_db(
+            cast(Mapping[str, Any], connections),
+            expected_test_db_name=expected_db,
+        )
+        self._cleanup_tenants = []
+        self._cleanup_users = []
+
+        tag = generate_uuid7().hex[-8:]
+        now = timezone.now()
+
+        with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+            plan = SubscriptionPlan.objects.create(
+                code=f"M45I-{tag}",
+                name="M45 Idem Plan",
+                billing_interval=BillingInterval.ANNUAL,
+                base_price_paise=100000,
+                default_limits={
+                    EntitlementKey.MAX_CAMPUSES: 5,
+                    EntitlementKey.MAX_LABORATORIES: 20,
+                    EntitlementKey.MAX_ASSETS: 50,
+                    EntitlementKey.MAX_STORAGE_BYTES: 100 * 1024 * 1024,
+                },
+            )
+            tenant_a = Tenant.objects.create(
+                name=f"M45 Idem Alpha {tag}",
+                slug=f"m45-idem-a-{tag}",
+                institution_type=InstitutionType.PRIVATE_UNIVERSITY,
+                legal_name="M45 Idem Alpha",
+                billing_email=f"m45-idem-a-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            tenant_b = Tenant.objects.create(
+                name=f"M45 Idem Beta {tag}",
+                slug=f"m45-idem-b-{tag}",
+                institution_type=InstitutionType.PRIVATE_UNIVERSITY,
+                legal_name="M45 Idem Beta",
+                billing_email=f"m45-idem-b-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            for ten in (tenant_a, tenant_b):
+                sub = Subscription.objects.create(
+                    tenant_id=ten.id,
+                    plan=plan,
+                    status=SubscriptionStatus.ACTIVE,
+                    starts_at=now - timedelta(days=1),
+                    expires_at=now + timedelta(days=30),
+                )
+                for key, limit_val in (
+                    (EntitlementKey.MAX_CAMPUSES, 5),
+                    (EntitlementKey.MAX_LABORATORIES, 20),
+                    (EntitlementKey.MAX_ASSETS, 50),
+                    (EntitlementKey.MAX_STORAGE_BYTES, 100 * 1024 * 1024),
+                ):
+                    SubscriptionEntitlement.objects.create(
+                        tenant_id=ten.id,
+                        subscription=sub,
+                        entitlement_key=key,
+                        limit_value=limit_val,
+                        is_unlimited=False,
+                    )
+
+            def _u(prefix: str) -> User:
+                return User.objects.create_user(
+                    email=f"{prefix}-{tag}@labops.internal",
+                    password="StrongPass!4509",
+                    full_name=f"{prefix} User",
+                    status=UserStatus.ACTIVE,
+                    mfa_enabled=True,
+                )
+
+            u_a1 = _u("idem-a1")
+            u_a2 = _u("idem-a2")
+            u_b1 = _u("idem-b1")
+
+        self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
+        self._cleanup_users.extend([u_a1.id, u_a2.id, u_b1.id])
+
+        def _provision_ten(
+            ten: Tenant,
+            users: list[User],
+            suffix: str,
+        ) -> tuple[list[Membership], uuid.UUID, uuid.UUID, uuid.UUID]:
+            mems: list[Membership] = []
+            with tenant_context(ten.id):
+                seeded = seed_tenant_default_roles(ten.id)
+                campus = Campus.objects.create(
+                    tenant_id=ten.id,
+                    name=f"Campus {suffix}",
+                    code=f"C{suffix}",
+                    is_default=True,
+                )
+                dept = Department.objects.create(
+                    tenant_id=ten.id,
+                    campus_id=campus.id,
+                    name=f"Chem {suffix}",
+                    code=f"CHM{suffix}",
+                )
+                for usr in users:
+                    mem = Membership.objects.create(
+                        tenant_id=ten.id,
+                        user=usr,
+                        scope_level=ScopeLevel.TENANT,
+                        status=MembershipStatus.ACTIVE,
+                        primary_campus_id=campus.id,
+                        primary_department_id=dept.id,
+                    )
+                    MembershipRole.objects.create(
+                        tenant_id=ten.id,
+                        membership_id=mem.id,
+                        role_id=seeded.roles_by_slug["inventory_manager"].id,
+                    )
+                    mems.append(mem)
+                sup = Supplier.objects.create(
+                    tenant_id=ten.id, name=f"Supplier {suffix} {tag}"
+                )
+                icat = InventoryCategory.objects.create(
+                    tenant_id=ten.id, name="Reagents", code=f"CAT{suffix}"
+                )
+                cons = Consumable.objects.create(
+                    tenant_id=ten.id,
+                    category_id=icat.id,
+                    sku=f"SKU-{suffix}-{tag}",
+                    name="Acetone",
+                )
+                loc = InventoryLocation.objects.create(
+                    tenant_id=ten.id,
+                    campus_id=campus.id,
+                    department_id=dept.id,
+                    name=f"Store {suffix}",
+                    code=f"STR{suffix}",
+                )
+                InventoryBalance.objects.create(
+                    tenant_id=ten.id,
+                    consumable_id=cons.id,
+                    location_id=loc.id,
+                    current_quantity=Decimal("10.000"),
+                )
+            return mems, sup.id, cons.id, loc.id
+
+        a_mems, a_sup_id, a_cons_id, a_loc_id = _provision_ten(
+            tenant_a, [u_a1, u_a2], "A"
+        )
+        b_mems, b_sup_id, b_cons_id, b_loc_id = _provision_ten(tenant_b, [u_b1], "B")
+
+        c_a1 = _auth_client_for_member(
+            user=u_a1, tenant_id=tenant_a.id, membership=a_mems[0]
+        )
+        c_a2 = _auth_client_for_member(
+            user=u_a2, tenant_id=tenant_a.id, membership=a_mems[1]
+        )
+        c_b1 = _auth_client_for_member(
+            user=u_b1, tenant_id=tenant_b.id, membership=b_mems[0]
+        )
+
+        # Op 1 (PO Create) -> Op 2 (Direct Stock Tx) -> Op 3 (Adj Create)
+        # -> Op 4 (Adj Decide) -> Op 5 (Partial Receipt)
+        po_url = "/api/v1/labops/purchase-records/"
+        tx_url = "/api/v1/labops/stock-transactions/"
+        adj_url = "/api/v1/labops/stock-adjustments/"
+
+        po_payload = {
+            "supplier_id": str(a_sup_id),
+            "consumable_id": str(a_cons_id),
+            "invoice_reference": f"INV-IDEM-{tag}",
+            "purchase_date": "2026-12-03",
+            "quantity": "8.000",
+            "total_cost_paise": 80000,
+        }
+        tx_payload = {
+            "consumable_id": str(a_cons_id),
+            "location_id": str(a_loc_id),
+            "transaction_type": StockTransactionType.RECEIPT,
+            "delta_quantity": "2.000",
+            "reference_note": "Direct receipt",
+        }
+        adj_payload = {
+            "consumable_id": str(a_cons_id),
+            "location_id": str(a_loc_id),
+            "adjustment_quantity": "-1.000",
+            "reason_code": "COUNT",
+            "justification": "Idempotency verification recount",
+        }
+
+        def _assert_missing_and_invalid(
+            client: APIClient,
+            url: str,
+            payload: dict[str, Any],
+        ) -> None:
+            r_miss = client.post(url, payload, format="json")
+            assert r_miss.status_code == 400
+            for bad_k in ("   ", "bad key", "k" * 161):
+                r_bad = client.post(
+                    url,
+                    payload,
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY=bad_k,
+                )
+                assert r_bad.status_code == 400
+
+        def _assert_interrupt_then_retry_replay_mismatch_concurrent(
+            client: APIClient,
+            url: str,
+            payload: dict[str, Any],
+            alt_payload: dict[str, Any],
+            *,
+            key_prefix: str,
+            expected_status: int,
+        ) -> dict[str, Any]:
+            _assert_missing_and_invalid(client, url, payload)
+            retry_key = f"{key_prefix}-retry"
+            with patch(
+                "apps.audit.services.AuditService.log_tenant_event",
+                side_effect=RuntimeError("simulated crash before commit"),
+            ):
+                r_crash = client.post(
+                    url,
+                    payload,
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY=retry_key,
+                )
+            assert r_crash.status_code == 500
+            assert r_crash.json()["error"]["code"] == "INTERNAL_SERVER_ERROR"
+
+            r_ok = client.post(
+                url,
+                payload,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=retry_key,
+            )
+            assert r_ok.status_code == expected_status, r_ok.json()
+            assert r_ok.get("X-Idempotent-Replay") is None
+            first_body = cast(dict[str, Any], r_ok.json())
+
+            r_rep = client.post(
+                url,
+                payload,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=retry_key,
+            )
+            assert r_rep.status_code == expected_status
+            assert r_rep.get("X-Idempotent-Replay") == "true"
+            assert r_rep.json()["id"] == first_body["id"]
+
+            r_mis = client.post(
+                url,
+                alt_payload,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=retry_key,
+            )
+            assert r_mis.status_code == 422
+            assert r_mis.json()["error"]["code"] == "IDEMPOTENCY_KEY_MISMATCH"
+            return first_body
+
+        po_body = _assert_interrupt_then_retry_replay_mismatch_concurrent(
+            c_a1,
+            po_url,
+            po_payload,
+            {**po_payload, "quantity": "9.000"},
+            key_prefix="po",
+            expected_status=201,
+        )
+        po_id = po_body["id"]
+
+        _assert_interrupt_then_retry_replay_mismatch_concurrent(
+            c_a1,
+            tx_url,
+            tx_payload,
+            {**tx_payload, "delta_quantity": "5.000"},
+            key_prefix="tx",
+            expected_status=201,
+        )
+
+        adj_body = _assert_interrupt_then_retry_replay_mismatch_concurrent(
+            c_a1,
+            adj_url,
+            adj_payload,
+            {**adj_payload, "adjustment_quantity": "-2.000"},
+            key_prefix="adj",
+            expected_status=201,
+        )
+        adj_id = adj_body["id"]
+
+        dec_url = f"/api/v1/labops/stock-adjustments/{adj_id}/decide/"
+        dec_payload = {"decision": "APPROVED", "review_note": "Dual control ok"}
+        _assert_interrupt_then_retry_replay_mismatch_concurrent(
+            c_a2,
+            dec_url,
+            dec_payload,
+            {"decision": "REJECTED"},
+            key_prefix="dec",
+            expected_status=200,
+        )
+
+        rx1_payload = {
+            "consumable_id": str(a_cons_id),
+            "location_id": str(a_loc_id),
+            "transaction_type": StockTransactionType.RECEIPT,
+            "delta_quantity": "3.000",
+            "purchase_record_id": po_id,
+            "reference_note": "Partial batch 1",
+        }
+        _assert_interrupt_then_retry_replay_mismatch_concurrent(
+            c_a1,
+            tx_url,
+            rx1_payload,
+            {**rx1_payload, "delta_quantity": "4.000"},
+            key_prefix="rx1",
+            expected_status=201,
+        )
+
+        # Balance after: 10 (init) + 2 (tx) - 1 (adj) + 3 (rx1) = 14.000
+        with tenant_context(tenant_a.id):
+            assert InventoryBalance.objects.for_tenant(tenant_a.id).get(
+                consumable_id=a_cons_id, location_id=a_loc_id
+            ).current_quantity == Decimal("14.000")
+
+        # Concurrent identical submission across all 5 ops using Barrier(2)
+        adj2_resp = c_a1.post(
+            adj_url,
+            adj_payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="adj-for-race",
+        )
+        assert adj2_resp.status_code == 201
+        adj2_id = adj2_resp.json()["id"]
+
+        def _race_identical(
+            client: APIClient,
+            url: str,
+            payload: dict[str, Any],
+            key: str,
+        ) -> list[tuple[int, str, str | None]]:
+            barrier = Barrier(2)
+
+            def _worker() -> tuple[int, str, str | None]:
+                try:
+                    barrier.wait(timeout=10)
+                    r = client.post(
+                        url,
+                        payload,
+                        format="json",
+                        HTTP_IDEMPOTENCY_KEY=key,
+                    )
+                    return (
+                        r.status_code,
+                        str(r.json().get("id", "")),
+                        r.get("X-Idempotent-Replay"),
+                    )
+                finally:
+                    connections.close_all()
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futs = [pool.submit(_worker), pool.submit(_worker)]
+                return [f.result() for f in futs]
+
+        r_po_race = _race_identical(
+            c_a1,
+            po_url,
+            {**po_payload, "invoice_reference": f"INV-RACE-{tag}"},
+            "race-po",
+        )
+        assert {s for s, _, _ in r_po_race} == {201}
+        assert len({rid for _, rid, _ in r_po_race}) == 1
+
+        r_tx_race = _race_identical(c_a1, tx_url, tx_payload, "race-tx")
+        assert {s for s, _, _ in r_tx_race} == {201}
+        assert len({rid for _, rid, _ in r_tx_race}) == 1
+
+        r_adj_race = _race_identical(c_a1, adj_url, adj_payload, "race-adj")
+        assert {s for s, _, _ in r_adj_race} == {201}
+        assert len({rid for _, rid, _ in r_adj_race}) == 1
+
+        r_dec_race = _race_identical(
+            c_a2,
+            f"/api/v1/labops/stock-adjustments/{adj2_id}/decide/",
+            dec_payload,
+            "race-dec",
+        )
+        assert {s for s, _, _ in r_dec_race} == {200}
+        assert len({rid for _, rid, _ in r_dec_race}) == 1
+
+        rx2_payload = {
+            **rx1_payload,
+            "delta_quantity": "2.000",
+            "reference_note": "Partial batch 2",
+        }
+        r_rx_race = _race_identical(c_a1, tx_url, rx2_payload, "race-rx2")
+        assert {s for s, _, _ in r_rx_race} == {201}
+        assert len({rid for _, rid, _ in r_rx_race}) == 1
+
+        # Balance after races: 14 + 2 (race-tx) - 1 (race-dec) + 2 (race-rx2) = 17.000
+        with tenant_context(tenant_a.id):
+            assert InventoryBalance.objects.for_tenant(tenant_a.id).get(
+                consumable_id=a_cons_id, location_id=a_loc_id
+            ).current_quantity == Decimal("17.000")
+
+        # Same key across DIFFERENT endpoints succeeds cleanly without 422 collision
+        adj3_resp = c_a1.post(
+            adj_url,
+            adj_payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="k-shared-ep",
+        )
+        assert adj3_resp.status_code == 201
+        adj3_id = adj3_resp.json()["id"]
+        assert (
+            c_a1.post(
+                po_url,
+                {**po_payload, "invoice_reference": f"INV-EP-{tag}"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="k-shared-ep",
+            ).status_code
+            == 201
+        )
+        assert (
+            c_a1.post(
+                tx_url,
+                tx_payload,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="k-shared-ep",
+            ).status_code
+            == 201
+        )
+        assert (
+            c_a2.post(
+                f"/api/v1/labops/stock-adjustments/{adj3_id}/decide/",
+                dec_payload,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="k-shared-ep",
+            ).status_code
+            == 200
+        )
+
+        # Same key across Tenant A and Tenant B succeeds cleanly (isolated per tenant)
+        b_po_payload = {
+            "supplier_id": str(b_sup_id),
+            "consumable_id": str(b_cons_id),
+            "invoice_reference": f"INV-B-{tag}",
+            "purchase_date": "2026-12-03",
+            "quantity": "4.000",
+            "total_cost_paise": 40000,
+        }
+        r_a_xt = c_a1.post(
+            po_url,
+            {**po_payload, "invoice_reference": f"INV-XT-A-{tag}"},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="k-xtenant",
+        )
+        r_b_xt = c_b1.post(
+            po_url,
+            b_po_payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="k-xtenant",
+        )
+        assert r_a_xt.status_code == 201
+        assert r_b_xt.status_code == 201
+        assert r_b_xt.get("X-Idempotent-Replay") is None
+        assert r_a_xt.json()["id"] != r_b_xt.json()["id"]
+
+        # Phase B2: PG16 0004 guards preserve multi-partial-receipt ledger rows
+        mig_0004 = importlib.import_module(
+            "apps.labops.migrations.0004_labops_m45_partial_receipts_and_maker_checker"
+        )
+        schema_ed = connections["default"].schema_editor()
+        with tenant_context(tenant_a.id):
+            mig_0004._verify_safe_forward_0004(django_apps, schema_ed)
+            with pytest.raises(RuntimeError, match="multiple partial-receipt"):
+                mig_0004._verify_safe_downgrade_from_0004(django_apps, schema_ed)
+            assert (
+                StockTransaction.objects.for_tenant(tenant_a.id)
+                .filter(purchase_record_id=uuid.UUID(po_id))
+                .count()
+                == 2
+            )
+            assert InventoryBalance.objects.for_tenant(tenant_a.id).get(
+                consumable_id=a_cons_id, location_id=a_loc_id
+            ).current_quantity == Decimal("18.000")

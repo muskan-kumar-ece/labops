@@ -5,8 +5,7 @@ const UNSAFE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const UNAUTHENTICATED_AUTH_PATHS = [
   "/auth/refresh/",
   "/auth/login/",
-  "/auth/mfa/enroll/",
-  "/auth/mfa/verify/",
+  "/auth/mfa/",
   "/auth/password-reset/",
 ] as const;
 
@@ -16,8 +15,11 @@ export function shouldSkipAuthRefresh(path: string, explicitSkip?: boolean): boo
   }
   const withoutOrigin = path.replace(/^https?:\/\/[^/]+/i, "");
   const cleanPath = (withoutOrigin.split(/[?#]/, 1)[0] ?? "").replace(/\/+$/, "");
-  const normalized = `${cleanPath}/`;
-  return UNAUTHENTICATED_AUTH_PATHS.some((suffix) => normalized.endsWith(suffix));
+  const normalized = cleanPath ? `${cleanPath}/` : "/";
+  const withoutApiPrefix = normalized.startsWith("/api/v1/")
+    ? normalized.slice("/api/v1".length)
+    : normalized;
+  return UNAUTHENTICATED_AUTH_PATHS.some((prefix) => withoutApiPrefix.startsWith(prefix));
 }
 
 let inflightRefreshPromise: Promise<boolean> | null = null;
@@ -167,7 +169,8 @@ export async function apiFetch<TResponse>(
 
   let response = await execute();
 
-  if (response.status === 401 && !shouldSkipAuthRefresh(path, options.skipAuthRefresh)) {
+  const skipRefresh = shouldSkipAuthRefresh(path, options.skipAuthRefresh);
+  if (response.status === 401 && !skipRefresh) {
     const refreshed = await refreshSessionSingleFlight();
     if (refreshed) {
       response = await execute();

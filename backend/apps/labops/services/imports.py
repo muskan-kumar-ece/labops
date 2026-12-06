@@ -1023,7 +1023,7 @@ def _store_error_csv_if_needed(
             content=csv_bytes,
             uploaded_by_membership_id=job.initiated_by_membership_id,
         )
-        return cast(uuid.UUID, err_file.id)
+        return err_file.id
     except ServiceUnavailableDomainError:
         if get_object_storage_config() is not None:
             raise

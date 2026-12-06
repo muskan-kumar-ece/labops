@@ -115,7 +115,11 @@ describe("Frontend API Client & Query Namespacing", () => {
     expect(shouldSkipAuthRefresh("/auth/mfa/verify/")).toBe(true);
     expect(shouldSkipAuthRefresh("/auth/mfa/enroll/")).toBe(true);
     expect(shouldSkipAuthRefresh("/auth/password-reset/")).toBe(true);
+    expect(shouldSkipAuthRefresh("/auth/password-reset/confirm/")).toBe(true);
+    expect(shouldSkipAuthRefresh("/auth/refresh/")).toBe(true);
     expect(shouldSkipAuthRefresh("/auth/me/")).toBe(false);
+    expect(shouldSkipAuthRefresh("/labops/inventory/")).toBe(false);
+    expect(shouldSkipAuthRefresh("/labops/inventory/", true)).toBe(true);
 
     for (const authPath of ["/auth/login/", "/auth/mfa/enroll/", "/auth/mfa/verify/"]) {
       const fetchMock = vi.fn().mockResolvedValue(

@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation
 from typing import cast
 
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -35,6 +35,7 @@ from apps.labops.models import (
     StockTransaction,
 )
 from apps.labops.selectors import resolve_members_with_any_permission
+from apps.labops.services.documents import purchase_allowed_in_scope
 from apps.labops.services.maintenance import resolve_scoped_lab_recipients
 from apps.labops.services.taxonomy import assert_tenant_admin_scope
 from apps.organizations.models import (
@@ -46,7 +47,7 @@ from apps.organizations.models import (
 )
 from apps.outbox.models import OutboxEvent
 from apps.outbox.services import OutboxService
-from apps.permissions.evaluator import ScopeResolver
+from apps.permissions.evaluator import ScopeResolver, evaluate_membership_rbac
 from apps.researchops.selectors import require_linkable_research_project
 
 _ALLOWED_INVENTORY_MANAGE_SCOPES: frozenset[str] = frozenset(
@@ -261,11 +262,11 @@ def _lock_or_create_inventory_balance(
         )
 
 
-def _resolve_low_stock_recipients(
+def _resolve_location_low_stock_recipients(
     *,
     tenant_id: uuid.UUID,
     location: InventoryLocation,
-) -> list[uuid.UUID]:
+) -> set[uuid.UUID]:
     explicit: tuple[uuid.UUID | None, ...] = ()
     if location.laboratory_id is not None:
         lab = (
@@ -278,12 +279,14 @@ def _resolve_low_stock_recipients(
             explicit = (lab.incharge_membership_id,)
 
     if location.department_id is not None:
-        return resolve_scoped_lab_recipients(
-            tenant_id=tenant_id,
-            campus_id=location.campus_id,
-            department_id=location.department_id,
-            permission_codes=("labops.inventory.adjust",),
-            explicit_membership_ids=explicit,
+        return set(
+            resolve_scoped_lab_recipients(
+                tenant_id=tenant_id,
+                campus_id=location.campus_id,
+                department_id=location.department_id,
+                permission_codes=("labops.inventory.adjust",),
+                explicit_membership_ids=explicit,
+            )
         )
 
     # Central campus store (department_id IS NULL): notify tenant/campus inventory
@@ -303,7 +306,7 @@ def _resolve_low_stock_recipients(
         )
     )
     if not active_members:
-        return []
+        return set()
     members_by_id = {m.id: m for m in active_members}
     candidates: set[uuid.UUID] = {
         mid for mid in explicit if mid is not None and mid in members_by_id
@@ -320,7 +323,74 @@ def _resolve_low_stock_recipients(
         ).allows_location(campus_id=location.campus_id, department_id=None)
         if member.scope_level == ScopeLevel.TENANT or is_campus_match:
             candidates.add(mid)
-    return sorted(candidates, key=str)
+    return candidates
+
+
+def _resolve_low_stock_recipients(
+    *,
+    tenant_id: uuid.UUID,
+    location: InventoryLocation,
+    consumable_id: uuid.UUID | None = None,
+) -> list[uuid.UUID]:
+    locations: list[InventoryLocation] = [location]
+    if consumable_id is not None:
+        bal_location_ids = list(
+            InventoryBalance.objects.for_tenant(tenant_id)
+            .filter(consumable_id=consumable_id)
+            .values_list("location_id", flat=True)
+        )
+        if bal_location_ids:
+            locations.extend(
+                InventoryLocation.objects.for_tenant(tenant_id)
+                .filter(id__in=bal_location_ids, is_active=True)
+                .exclude(id=location.id)
+            )
+
+    seen_scopes: set[tuple[uuid.UUID | None, uuid.UUID | None, uuid.UUID | None]] = (
+        set()
+    )
+    recipients: set[uuid.UUID] = set()
+    for loc in locations:
+        scope_key = (loc.campus_id, loc.department_id, loc.laboratory_id)
+        if scope_key in seen_scopes:
+            continue
+        seen_scopes.add(scope_key)
+        recipients |= _resolve_location_low_stock_recipients(
+            tenant_id=tenant_id,
+            location=loc,
+        )
+    return sorted(recipients, key=str)
+
+
+def _resolve_low_stock_idempotency_key(
+    *,
+    tenant_id: uuid.UUID,
+    consumable: Consumable,
+    delta: Decimal,
+    total_after: Decimal,
+    date_bucket: str,
+) -> str:
+    """Compute per-depletion-cycle key so same-day restock then re-deplete alerts."""
+    base_key = f"inv_low:{consumable.id}:{date_bucket}"
+    total_before = (total_after - delta).quantize(_QUANTUM_3DP)
+    crossed_down = total_before > consumable.minimum_threshold
+    existing_count = (
+        OutboxEvent.objects.for_tenant(tenant_id)
+        .filter(
+            event_type="labops.inventory.low_stock",
+            aggregate_type="consumable",
+            aggregate_id=consumable.id,
+        )
+        .filter(
+            Q(idempotency_key=base_key) | Q(idempotency_key__startswith=f"{base_key}:c")
+        )
+        .count()
+    )
+    if existing_count == 0:
+        return base_key
+    if crossed_down:
+        return f"{base_key}:c{existing_count + 1}"
+    return base_key if existing_count == 1 else f"{base_key}:c{existing_count}"
 
 
 # ---------------------------------------------------------------------------
@@ -501,7 +571,14 @@ def delete_inventory_category(
                 "deactivate it instead."
             )
         snapshot = {"code": cat.code, "name": cat.name}
-        cat.delete()
+        try:
+            with transaction.atomic():
+                cat.delete()
+        except IntegrityError as exc:
+            raise InvalidStateTransitionError(
+                "Inventory category is referenced by consumables; "
+                "deactivate it instead."
+            ) from exc
         AuditService.log_tenant_event(
             tenant_id=validated_tenant,
             action="labops.inventory_category_deleted",
@@ -555,6 +632,7 @@ def create_consumable(
     with transaction.atomic():
         category = (
             InventoryCategory.objects.for_tenant(validated_tenant)
+            .select_for_update()
             .filter(id=category_id)
             .first()
         )
@@ -645,18 +723,31 @@ def update_consumable(
         if expected_updated_at is not None:
             from datetime import datetime
 
+            from django.utils.dateparse import parse_datetime
+
+            parsed_expected: datetime | None
             if isinstance(expected_updated_at, datetime):
-                assert_expected_updated_at(
-                    current_updated_at=consumable.updated_at,
-                    expected_updated_at=expected_updated_at,
-                    resource_type="Consumable",
-                    resource_id=consumable.id,
+                parsed_expected = expected_updated_at
+            elif isinstance(expected_updated_at, str):
+                parsed_expected = parse_datetime(expected_updated_at.strip())
+            else:
+                parsed_expected = None
+            if parsed_expected is None:
+                raise ValidationDomainError(
+                    "expected_updated_at must be a valid ISO-8601 datetime."
                 )
+            assert_expected_updated_at(
+                current_updated_at=consumable.updated_at,
+                expected_updated_at=parsed_expected,
+                resource_type="Consumable",
+                resource_id=consumable.id,
+            )
 
         changes: dict[str, object] = {}
         if category_id is not None and category_id != consumable.category_id:
             cat = (
                 InventoryCategory.objects.for_tenant(validated_tenant)
+                .select_for_update()
                 .filter(id=category_id)
                 .first()
             )
@@ -737,7 +828,8 @@ def update_consumable(
 
         consumable.full_clean()
         try:
-            consumable.save()
+            with transaction.atomic():
+                consumable.save()
         except IntegrityError as exc:
             raise DuplicateResourceError(
                 "Consumable SKU conflicts with an existing item."
@@ -1067,7 +1159,14 @@ def delete_inventory_location(
                 "Location has stock history; deactivate it instead of deleting."
             )
         snapshot = {"code": loc.code, "name": loc.name}
-        loc.delete()
+        try:
+            with transaction.atomic():
+                loc.delete()
+        except IntegrityError as exc:
+            raise InvalidStateTransitionError(
+                "Location has stock history or adjustments; "
+                "deactivate it instead of deleting."
+            ) from exc
         AuditService.log_tenant_event(
             tenant_id=validated_tenant,
             action="labops.inventory_location_deleted",
@@ -1102,6 +1201,7 @@ def record_stock_movement(
     ip_address: str | None = None,
     user_agent: str = "",
     allow_adjustment_types: bool = False,
+    caller_permissions: Iterable[str] | None = None,
 ) -> StockMovementResult:
     """Atomically lock balance, validate non-negative stock, append ledger & alert."""
     validated_tenant = require_matching_tenant(tenant_id)
@@ -1149,10 +1249,18 @@ def record_stock_movement(
             scope=scope,
         )
 
-    if purchase_record_id is not None and tx_type != StockTransactionType.RECEIPT:
-        raise ValidationDomainError(
-            "purchase_record_id linkage is only supported on RECEIPT transactions."
-        )
+    if purchase_record_id is not None:
+        if tx_type != StockTransactionType.RECEIPT:
+            raise ValidationDomainError(
+                "purchase_record_id linkage is only supported on RECEIPT transactions."
+            )
+        if caller_permissions is None or "labops.suppliers.manage" not in set(
+            caller_permissions
+        ):
+            raise PermissionDeniedDomainError(
+                "Linking a purchase record to a stock receipt requires "
+                "labops.suppliers.manage permission."
+            )
 
     clean_note = (reference_note or "").strip()[:255]
 
@@ -1183,22 +1291,43 @@ def record_stock_movement(
                 raise ResourceNotFoundDomainError(
                     "Referenced purchase record was not found."
                 )
+            if scope is not None and not purchase_allowed_in_scope(
+                tenant_id=validated_tenant,
+                purchase=purchase,
+                scope=scope,
+            ):
+                raise PermissionDeniedDomainError(
+                    "Linking this purchase record lies outside your "
+                    "institutional scope."
+                )
             if purchase.consumable_id != consumable.id:
                 raise ValidationDomainError(
                     "Purchase record does not reference this consumable."
                 )
-            if delta > Decimal(purchase.quantity):
-                raise ValidationDomainError(
-                    "Receipt quantity cannot exceed purchased quantity on the invoice."
-                )
-            if (
+            already_received = Decimal(
                 StockTransaction.objects.for_tenant(validated_tenant)
-                .filter(purchase_record_id=purchase.id)
-                .exists()
-            ):
+                .filter(
+                    purchase_record_id=purchase.id,
+                    transaction_type=StockTransactionType.RECEIPT,
+                )
+                .aggregate(total=Coalesce(Sum("delta_quantity"), Decimal("0.000")))[
+                    "total"
+                ]
+                or Decimal("0.000")
+            ).quantize(Decimal("0.001"))
+            purchased_qty = Decimal(purchase.quantity).quantize(Decimal("0.001"))
+            remaining_qty = (purchased_qty - already_received).quantize(
+                Decimal("0.001")
+            )
+            if remaining_qty <= Decimal("0.000"):
                 raise DuplicateResourceError(
-                    "A stock receipt has already been recorded for this "
-                    "purchase record."
+                    "Purchase record quantity has already been fully received "
+                    "into stock."
+                )
+            if delta > remaining_qty:
+                raise ValidationDomainError(
+                    f"Receipt quantity ({delta:.3f}) exceeds remaining unreceived "
+                    f"purchase quantity ({remaining_qty:.3f})."
                 )
 
         location = (
@@ -1242,21 +1371,30 @@ def record_stock_movement(
         balance.current_quantity = new_qty
         balance.save(update_fields=["current_quantity", "updated_at"])
 
-        tx = cast(
-            StockTransaction,
-            StockTransaction.objects.create(
-                tenant_id=validated_tenant,
-                consumable_id=consumable.id,
-                location_id=location.id,
-                transaction_type=tx_type,
-                delta_quantity=delta,
-                balance_after=new_qty,
-                research_project_id=research_project_id,
-                purchase_record_id=purchase_record_id,
-                performed_by_membership_id=actor_membership_id,
-                reference_note=clean_note,
-            ),
-        )
+        try:
+            with transaction.atomic():
+                tx = cast(
+                    StockTransaction,
+                    StockTransaction.objects.create(
+                        tenant_id=validated_tenant,
+                        consumable_id=consumable.id,
+                        location_id=location.id,
+                        transaction_type=tx_type,
+                        delta_quantity=delta,
+                        balance_after=new_qty,
+                        research_project_id=research_project_id,
+                        purchase_record_id=purchase_record_id,
+                        performed_by_membership_id=actor_membership_id,
+                        reference_note=clean_note,
+                    ),
+                )
+        except IntegrityError as exc:
+            if purchase_record_id is not None:
+                raise DuplicateResourceError(
+                    "A stock receipt has already been recorded for this "
+                    "purchase record."
+                ) from exc
+            raise
 
         total_after = _compute_active_total_stock(
             tenant_id=validated_tenant, consumable_id=consumable.id
@@ -1267,8 +1405,16 @@ def record_stock_movement(
             recipients = _resolve_low_stock_recipients(
                 tenant_id=validated_tenant,
                 location=location,
+                consumable_id=consumable.id,
             )
             date_bucket = timezone.localdate().isoformat()
+            low_stock_key = _resolve_low_stock_idempotency_key(
+                tenant_id=validated_tenant,
+                consumable=consumable,
+                delta=delta,
+                total_after=total_after,
+                date_bucket=date_bucket,
+            )
             low_stock_event = OutboxService.publish(
                 event_type="labops.inventory.low_stock",
                 aggregate_type="consumable",
@@ -1276,7 +1422,7 @@ def record_stock_movement(
                 tenant_id=validated_tenant,
                 actor_user_id=actor_user_id,
                 actor_membership_id=actor_membership_id,
-                idempotency_key=f"inv_low:{consumable.id}:{date_bucket}",
+                idempotency_key=low_stock_key,
                 data={
                     "consumable_id": str(consumable.id),
                     "consumable_name": consumable.name,
@@ -1361,8 +1507,10 @@ def request_stock_adjustment(
         )
 
     with transaction.atomic():
+        # Match record_stock_movement lock order: Consumable -> InventoryLocation.
         consumable = (
             Consumable.objects.for_tenant(validated_tenant)
+            .select_for_update()
             .filter(id=consumable_id)
             .first()
         )
@@ -1375,6 +1523,7 @@ def request_stock_adjustment(
 
         location = (
             InventoryLocation.objects.for_tenant(validated_tenant)
+            .select_for_update()
             .filter(id=location_id)
             .first()
         )
@@ -1434,8 +1583,18 @@ def decide_stock_adjustment(
     ip_address: str | None = None,
     user_agent: str = "",
 ) -> StockAdjustmentDecisionResult:
-    """Lock adjustment row, prevent duplicate decisions & atomically post ledger."""
+    """Lock adjustment row, prevent duplicate decisions & atomically post ledger.
+
+    M45-F08 Policy: Authorized managers holding `labops.inventory.adjust` within
+    location scope may decide their own `PENDING` adjustment request so single-
+    manager stores are never deadlocked; `requested_by_membership_id`,
+    `approved_by_membership_id`, and immutable audit logs preserve accountability.
+    """
     validated_tenant = require_matching_tenant(tenant_id)
+    if actor_membership_id is None:
+        raise PermissionDeniedDomainError(
+            "Active institutional membership is required to decide stock adjustments."
+        )
     clean_decision = (decision or "").strip().upper()
     if clean_decision not in {
         StockAdjustmentStatus.APPROVED,
@@ -1448,6 +1607,35 @@ def decide_stock_adjustment(
     clean_review = (review_note or "").strip()
 
     with transaction.atomic():
+        approver_membership = (
+            Membership.objects.select_related("user")
+            .filter(tenant_id=validated_tenant, id=actor_membership_id)
+            .first()
+        )
+        if (
+            approver_membership is None
+            or approver_membership.status != MembershipStatus.ACTIVE
+            or approver_membership.user.status != UserStatus.ACTIVE
+        ):
+            raise PermissionDeniedDomainError(
+                "Only active institutional members can decide stock adjustments."
+            )
+        if approver_membership.user_id != actor_user_id:
+            raise PermissionDeniedDomainError(
+                "Approver identity does not match the active membership."
+            )
+        evaluated_rbac = evaluate_membership_rbac(approver_membership)
+        if "labops.inventory.adjust" not in evaluated_rbac.permissions:
+            raise PermissionDeniedDomainError(
+                "Deciding stock adjustments requires the "
+                "labops.inventory.adjust permission."
+            )
+        if scope is not None and scope.membership.id != approver_membership.id:
+            raise PermissionDeniedDomainError(
+                "Caller scope does not match the deciding membership."
+            )
+        effective_scope = scope or ScopeResolver(approver_membership)
+
         adjustment = (
             StockAdjustment.objects.for_tenant(validated_tenant)
             .select_for_update()
@@ -1467,8 +1655,14 @@ def decide_stock_adjustment(
                 "Referenced inventory location was not found."
             )
         _assert_location_in_scope(
-            location, scope, action_label="Deciding stock adjustments"
+            location, effective_scope, action_label="Deciding stock adjustments"
         )
+
+        if actor_membership_id == adjustment.requested_by_membership_id:
+            raise PermissionDeniedDomainError(
+                "Maker-checker policy forbids deciding your own stock adjustment "
+                "request."
+            )
 
         if adjustment.status != StockAdjustmentStatus.PENDING:
             raise InvalidStateTransitionError(
@@ -1495,7 +1689,7 @@ def decide_stock_adjustment(
                 transaction_type=tx_type,
                 delta_quantity=adjustment.adjustment_quantity,
                 reference_note=" | ".join(note_parts)[:255],
-                scope=scope,
+                scope=effective_scope,
                 actor_user_id=actor_user_id,
                 actor_membership_id=actor_membership_id,
                 ip_address=ip_address,
@@ -1540,6 +1734,10 @@ def decide_stock_adjustment(
                 "consumable_id": str(adjustment.consumable_id),
                 "location_id": str(adjustment.location_id),
                 "adjustment_quantity": f"{adjustment.adjustment_quantity:.3f}",
+                "requested_by_membership_id": str(
+                    adjustment.requested_by_membership_id
+                ),
+                "approved_by_membership_id": str(actor_membership_id),
                 "stock_transaction_id": (
                     str(adjustment.stock_transaction_id)
                     if adjustment.stock_transaction_id

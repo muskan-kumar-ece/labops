@@ -558,6 +558,18 @@ export interface SupplierRecord extends SupplierSummaryRecord {
   created_at: string;
 }
 
+export type PurchaseReceiptStatus =
+  "ASSET" | "UNRECEIVED" | "PARTIALLY_RECEIVED" | "RECEIVED";
+
+export interface PurchaseLinkedReceiptSummary {
+  id: string;
+  location_id: string;
+  location_code: string;
+  location_name: string;
+  delta_quantity: string;
+  created_at: string;
+}
+
 export interface PurchaseRecordItem {
   id: string;
   tenant_id: string;
@@ -581,6 +593,11 @@ export interface PurchaseRecordItem {
   invoice_filename: string;
   invoice_mime_type: string;
   recorded_by_name: string;
+  received_quantity: string;
+  remaining_quantity: string;
+  receipt_status: PurchaseReceiptStatus;
+  linked_receipt_count: number;
+  linked_receipts: PurchaseLinkedReceiptSummary[];
   linked_stock_transaction_id: string | null;
   linked_location_id: string | null;
   linked_location_code: string;

@@ -14,6 +14,7 @@ import {
   LABOPS_PURCHASE_INVOICE_ALLOWED_EXTENSIONS,
   attachPurchaseInvoice,
   createPurchaseRecord,
+  createSubmissionIdempotencyKey,
   createSupplier,
   rupeesInputToPaise,
   updateSupplier,
@@ -288,6 +289,9 @@ function PurchaseRecordForm({
   const [supplierId, setSupplierId] = useState(activeSuppliers[0]?.id ?? "");
   const [consumableId, setConsumableId] = useState(activeConsumables[0]?.id ?? "");
   const [assetId, setAssetId] = useState(assets[0]?.id ?? "");
+  const effectiveSupplierId = supplierId || activeSuppliers[0]?.id || "";
+  const effectiveConsumableId = consumableId || activeConsumables[0]?.id || "";
+  const effectiveAssetId = assetId || assets[0]?.id || "";
   const [locationId, setLocationId] = useState("");
   const [invoiceRef, setInvoiceRef] = useState("");
   const [purchaseDate, setPurchaseDate] = useState(() =>
@@ -298,9 +302,14 @@ function PurchaseRecordForm({
   const [invoiceFileId, setInvoiceFileId] = useState<string | null>(null);
   const [uploadedFilename, setUploadedFilename] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState(createSubmissionIdempotencyKey);
   const [error, setError] = useState<{ message: string; requestId?: string } | null>(
     null
   );
+
+  function resetKey() {
+    setIdempotencyKey(createSubmissionIdempotencyKey());
+  }
 
   async function handleInvoiceUpload(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -314,6 +323,7 @@ function PurchaseRecordForm({
       const confirmed = await uploadPurchaseInvoice({ file });
       setInvoiceFileId(confirmed.id);
       setUploadedFilename(confirmed.original_filename);
+      resetKey();
     } catch (err) {
       setError(toFormError(err, "Unable to upload purchase invoice PDF."));
     } finally {
@@ -324,17 +334,20 @@ function PurchaseRecordForm({
   const mutation = useMutation({
     mutationFn: () => {
       const totalPaise = rupeesInputToPaise(costRupees);
-      return createPurchaseRecord({
-        supplier_id: supplierId,
-        consumable_id: itemKind === "CONSUMABLE" ? consumableId : null,
-        asset_id: itemKind === "ASSET" ? assetId : null,
-        location_id: itemKind === "CONSUMABLE" && locationId ? locationId : null,
-        invoice_reference: invoiceRef.trim(),
-        purchase_date: purchaseDate,
-        quantity: quantity.trim(),
-        total_cost_paise: totalPaise,
-        invoice_file_id: invoiceFileId,
-      });
+      return createPurchaseRecord(
+        {
+          supplier_id: effectiveSupplierId,
+          consumable_id: itemKind === "CONSUMABLE" ? effectiveConsumableId : null,
+          asset_id: itemKind === "ASSET" ? effectiveAssetId : null,
+          location_id: itemKind === "CONSUMABLE" && locationId ? locationId : null,
+          invoice_reference: invoiceRef.trim(),
+          purchase_date: purchaseDate,
+          quantity: quantity.trim(),
+          total_cost_paise: totalPaise,
+          invoice_file_id: invoiceFileId,
+        },
+        { idempotencyKey }
+      );
     },
     onSuccess: (saved) => {
       onSuccess(saved);
@@ -346,15 +359,15 @@ function PurchaseRecordForm({
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!supplierId || !purchaseDate) {
+    if (!effectiveSupplierId || !purchaseDate) {
       setError({ message: "Supplier and purchase date are required." });
       return;
     }
-    if (itemKind === "CONSUMABLE" && !consumableId) {
+    if (itemKind === "CONSUMABLE" && !effectiveConsumableId) {
       setError({ message: "Select a consumable item." });
       return;
     }
-    if (itemKind === "ASSET" && !assetId) {
+    if (itemKind === "ASSET" && !effectiveAssetId) {
       setError({ message: "Select an equipment asset." });
       return;
     }
@@ -365,9 +378,15 @@ function PurchaseRecordForm({
       });
       return;
     }
-    const parsedCost = Number(costRupees.trim() || "0");
-    if (!Number.isFinite(parsedCost) || parsedCost < 0) {
-      setError({ message: "Total cost cannot be negative." });
+    try {
+      rupeesInputToPaise(costRupees);
+    } catch (err) {
+      setError({
+        message:
+          err instanceof Error
+            ? err.message
+            : "Total cost in INR must be a valid non-negative amount.",
+      });
       return;
     }
     mutation.mutate();
@@ -397,6 +416,7 @@ function PurchaseRecordForm({
             onChange={(e) => {
               setItemKind(e.target.value as "CONSUMABLE" | "ASSET");
               setLocationId("");
+              resetKey();
             }}
           >
             <option value="CONSUMABLE">Consumable Stock</option>
@@ -413,8 +433,11 @@ function PurchaseRecordForm({
           </label>
           <Select
             id="po-supplier"
-            value={supplierId}
-            onChange={(e) => setSupplierId(e.target.value)}
+            value={effectiveSupplierId}
+            onChange={(e) => {
+              setSupplierId(e.target.value);
+              resetKey();
+            }}
             required
           >
             <option value="">Select supplier...</option>
@@ -438,8 +461,11 @@ function PurchaseRecordForm({
             </label>
             <Select
               id="po-consumable"
-              value={consumableId}
-              onChange={(e) => setConsumableId(e.target.value)}
+              value={effectiveConsumableId}
+              onChange={(e) => {
+                setConsumableId(e.target.value);
+                resetKey();
+              }}
               required
             >
               <option value="">Select consumable...</option>
@@ -460,7 +486,10 @@ function PurchaseRecordForm({
             <Select
               id="po-location"
               value={locationId}
-              onChange={(e) => setLocationId(e.target.value)}
+              onChange={(e) => {
+                setLocationId(e.target.value);
+                resetKey();
+              }}
             >
               <option value="">Record PO only (receive later)</option>
               {activeLocations.map((l) => (
@@ -481,8 +510,11 @@ function PurchaseRecordForm({
           </label>
           <Select
             id="po-asset"
-            value={assetId}
-            onChange={(e) => setAssetId(e.target.value)}
+            value={effectiveAssetId}
+            onChange={(e) => {
+              setAssetId(e.target.value);
+              resetKey();
+            }}
             required
           >
             <option value="">Select equipment asset...</option>
@@ -507,7 +539,10 @@ function PurchaseRecordForm({
             id="po-date"
             type="date"
             value={purchaseDate}
-            onChange={(e) => setPurchaseDate(e.target.value)}
+            onChange={(e) => {
+              setPurchaseDate(e.target.value);
+              resetKey();
+            }}
             required
           />
         </div>
@@ -521,7 +556,10 @@ function PurchaseRecordForm({
           <Input
             id="po-qty"
             value={quantity}
-            onChange={(e) => setQuantity(e.target.value)}
+            onChange={(e) => {
+              setQuantity(e.target.value);
+              resetKey();
+            }}
             placeholder="10.000"
             required
           />
@@ -536,7 +574,10 @@ function PurchaseRecordForm({
           <Input
             id="po-cost"
             value={costRupees}
-            onChange={(e) => setCostRupees(e.target.value)}
+            onChange={(e) => {
+              setCostRupees(e.target.value);
+              resetKey();
+            }}
             placeholder="4500.00"
             required
           />
@@ -553,7 +594,10 @@ function PurchaseRecordForm({
         <Input
           id="po-ref"
           value={invoiceRef}
-          onChange={(e) => setInvoiceRef(e.target.value)}
+          onChange={(e) => {
+            setInvoiceRef(e.target.value);
+            resetKey();
+          }}
           maxLength={100}
           placeholder="PO-2026-0142"
         />

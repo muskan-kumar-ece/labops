@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from django.db import models
 from uuid_utils import uuid7 as _raw_uuid7
@@ -19,13 +19,22 @@ def generate_uuid7() -> uuid.UUID:
     return uuid.UUID(bytes=_raw_uuid7().bytes)
 
 
-class UUID7Field(models.UUIDField):  # type: ignore[type-arg]
-    """UUID primary key field defaulting to Python-generated UUIDv7."""
+if TYPE_CHECKING:
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        kwargs.setdefault("default", generate_uuid7)
-        kwargs.setdefault("editable", False)
-        super().__init__(*args, **kwargs)
+    class UUID7Field(models.UUIDField[str | uuid.UUID, uuid.UUID]):
+        """UUID primary key field defaulting to Python-generated UUIDv7."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None: ...
+
+else:
+
+    class UUID7Field(models.UUIDField):
+        """UUID primary key field defaulting to Python-generated UUIDv7."""
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            kwargs.setdefault("default", generate_uuid7)
+            kwargs.setdefault("editable", False)
+            super().__init__(*args, **kwargs)
 
 
 def extract_save_flags(

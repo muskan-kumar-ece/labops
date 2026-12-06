@@ -136,26 +136,27 @@ def purchase_allowed_in_scope(
     if scope.scope_level == ScopeLevel.OWNED_ONLY:
         return bool(purchase.recorded_by_membership_id == caller_mid)
 
-    linked_tx = (
+    linked_loc_ids = list(
         StockTransaction.objects.for_tenant(tenant_id)
         .filter(purchase_record_id=purchase.id)
-        .only("location_id")
-        .first()
+        .values_list("location_id", flat=True)
     )
-    if linked_tx is not None:
-        loc = (
-            InventoryLocation.objects.for_tenant(tenant_id)
-            .filter(id=linked_tx.location_id)
-            .only("campus_id", "department_id")
-            .first()
-        )
-        if loc is None:
+    if linked_loc_ids:
+        unique_loc_ids = set(linked_loc_ids)
+        locs = {
+            loc.id: loc
+            for loc in InventoryLocation.objects.for_tenant(tenant_id)
+            .filter(id__in=unique_loc_ids)
+            .only("id", "campus_id", "department_id")
+        }
+        if len(locs) != len(unique_loc_ids):
             return False
-        return bool(
+        return all(
             scope.allows_location(
                 campus_id=loc.campus_id,
                 department_id=loc.department_id,
             )
+            for loc in locs.values()
         )
 
     if purchase.recorded_by_membership_id == caller_mid:
@@ -193,31 +194,66 @@ def _ticket_allowed_in_scope(
     )
 
 
+_PURCHASE_RESOURCE_TYPES: frozenset[str] = frozenset(
+    {
+        "purchase",
+        "purchases",
+        "purchase_record",
+        "purchase_records",
+        "purchase_invoice",
+        "purchase_invoices",
+    }
+)
+_PURCHASE_VIEW_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        "labops.inventory.view",
+        "labops.suppliers.manage",
+    }
+)
+
+
 def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> None:
     """Enforce campus/department ScopeResolver on generic /api/v1/documents/ routes."""
+    if (
+        auth_ctx.write
+        and auth_ctx.resource_type.lower() in _PURCHASE_RESOURCE_TYPES
+        and auth_ctx.caller_permissions is not None
+        and "labops.suppliers.manage" not in auth_ctx.caller_permissions
+    ):
+        raise PermissionDeniedDomainError(
+            "Uploading purchase invoices requires labops.suppliers.manage permission."
+        )
+
     scope = cast(ScopeResolver | None, auth_ctx.caller_scope)
     if scope is None or scope.scope_level == ScopeLevel.TENANT:
+        if (
+            not auth_ctx.write
+            and auth_ctx.file_record is not None
+            and auth_ctx.caller_permissions is not None
+            and not (_PURCHASE_VIEW_PERMISSIONS & auth_ctx.caller_permissions)
+            and PurchaseRecord.objects.for_tenant(auth_ctx.tenant_id)
+            .filter(invoice_file_id=auth_ctx.file_record.id)
+            .exists()
+        ):
+            raise PermissionDeniedDomainError(
+                "Viewing or downloading purchase invoices requires "
+                "labops.inventory.view or labops.suppliers.manage permission."
+            )
         return
 
     if auth_ctx.write:
         rtype = auth_ctx.resource_type.lower()
         if auth_ctx.resource_id is None:
             if (
-                rtype
+                rtype in _PURCHASE_RESOURCE_TYPES
+                or rtype
                 in {
-                    "purchase",
-                    "purchases",
-                    "purchase_record",
-                    "purchase_records",
-                    "purchase_invoice",
-                    "purchase_invoices",
                     "asset_import",
                     "asset_imports",
                     "import_job",
                     "import_jobs",
                 }
-                and scope.scope_level == ScopeLevel.OWNED_ONLY
-            ):
+            ) and scope.scope_level == ScopeLevel.OWNED_ONLY:
                 raise PermissionDeniedDomainError(
                     "Uploading purchase invoices or bulk imports requires department, "
                     "campus, or tenant scope."
@@ -262,14 +298,7 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
                     "your scope."
                 )
             return
-        if rtype in {
-            "purchase",
-            "purchases",
-            "purchase_record",
-            "purchase_records",
-            "purchase_invoice",
-            "purchase_invoices",
-        }:
+        if rtype in _PURCHASE_RESOURCE_TYPES:
             purchase = (
                 PurchaseRecord.objects.for_tenant(auth_ctx.tenant_id)
                 .filter(id=auth_ctx.resource_id)
@@ -424,6 +453,13 @@ def authorize_labops_document_access(auth_ctx: DocumentAuthorizationContext) -> 
         )
     )
     if purchase_links:
+        if auth_ctx.caller_permissions is not None and not (
+            _PURCHASE_VIEW_PERMISSIONS & auth_ctx.caller_permissions
+        ):
+            raise PermissionDeniedDomainError(
+                "Viewing or downloading purchase invoices requires "
+                "labops.inventory.view or labops.suppliers.manage permission."
+            )
         for purch in purchase_links:
             if not purchase_allowed_in_scope(
                 tenant_id=auth_ctx.tenant_id, purchase=purch, scope=scope

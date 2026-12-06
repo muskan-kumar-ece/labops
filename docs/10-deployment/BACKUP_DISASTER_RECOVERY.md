@@ -96,6 +96,18 @@ For any **SEV-1 / SEV-2** incident:
 2. **Expand-and-Contract Pattern:** New columns/tables start backward-compatible (nullable or fast default); breaking column removals happen only in the **subsequent** release after old containers have retired.
 3. **No Blind Destructive Migration Rollbacks:** If a newly deployed release fails *after* an additive migration runs, roll back **application containers** to the previous image tag (compatible with the expanded schema) rather than executing destructive `DOWN` migrations (`DROP COLUMN` / `DROP TABLE`) against live production data. Fix schema issues via forward-only corrective migrations.
 
+### 7.1 LabOps `0004` Partial-Receipt & Maker-Checker Recovery Procedure
+
+`backend/apps/labops/migrations/0004_labops_m45_partial_receipts_and_maker_checker.py` drops the legacy one-receipt-per-PO unique constraint (`uq_stock_tx_tenant_purchase_record`), creates `idx_stock_tx_purchase_record`, and enforces DB-level maker-checker (`chk_stock_adj_distinct_approver` per `GOV-038`):
+
+1. **Forward Upgrade Safety (`0003 -> 0004`):** `_verify_safe_forward_0004` scans `stock_adjustments` under `FORCE RLS` before adding `chk_stock_adj_distinct_approver`. If any legacy self-approved adjustment exists (`approved_by_membership_id == requested_by_membership_id`), the migration **fails closed** inside its atomic transaction without deleting or rewriting audit/ledger history; resolve flagged rows via dual-control review before re-running `manage.py migrate`.
+2. **Fail-Closed Reverse Guard (`0004 -> 0003`):** `_verify_safe_downgrade_from_0004` runs before touching constraints or indexes during a reverse migration. If any purchase order has multiple partial-receipt `stock_transactions` rows (`COUNT(*) > 1`), the downgrade **fails closed** and aborts the transaction while preserving `labops/0004`, `idx_stock_tx_purchase_record`, `chk_stock_adj_distinct_approver`, and 100% of append-only `stock_transactions` ledger rows (never deleting or coalescing financial ledger history, per `GOV-035`).
+3. **Production Recovery When Multi-Receipt POs Exist:**
+   - **Application issue with valid data:** Keep schema at `labops/0004` and roll back application containers to the previous release image, or deploy a forward-only corrective migration (`0005+`).
+   - **Pre-deploy rollback required (discarding transactions recorded after deployment):** Restore PostgreSQL using the pre-deploy snapshot + WAL Point-in-Time Recovery (PITR §4/§5) to the timestamp immediately before `labops/0004` deployment.
+   - **Bad operational receipt recorded after `0004`:** Do **not** delete rows from `stock_transactions`; record an authorized compensating stock adjustment (`GOV-038` dual-control) so the immutable ledger and `inventory_balances` remain reconciled.
+   - **Clean empty/single-receipt environment (`<= 1` receipt per PO):** Reverse migration `0004 -> 0003` succeeds automatically and re-establishes `uq_stock_tx_tenant_purchase_record`.
+
 ---
 
 ## 8. Disaster Recovery Drills (`Pre-Launch Gate` + `Monthly`)

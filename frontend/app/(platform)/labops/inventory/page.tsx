@@ -52,7 +52,6 @@ import {
   PaginationLimitExceededError,
   deleteInventoryCategory,
   deleteInventoryLocation,
-  fetchAllPages,
   listConsumables,
   listInventoryBalances,
   listInventoryCategories,
@@ -111,6 +110,7 @@ function InventoryContent() {
   const canAdjust = can("labops.inventory.adjust") && !writeRestricted;
   const canRequestAdjustment = canTransact || canAdjust;
   const canManageCatalog = canAdjust && auth?.membership?.scope_level === "TENANT";
+  const activeMembershipId = auth?.membership?.id ?? null;
 
   const paramConsumableId = searchParams.get("consumable_id")?.trim() ?? "";
   const paramTab = searchParams.get("tab")?.trim() ?? "";
@@ -210,28 +210,65 @@ function InventoryContent() {
   const [deletingCategory, setDeletingCategory] =
     useState<InventoryCategoryRecord | null>(null);
 
-  // Reference catalogs for dropdowns & summary counts
+  // Reference catalogs for dropdowns (lazy-loaded bounded selector pages)
+  const needsLocationDropdown =
+    movementDialogOpen ||
+    adjustmentRequestOpen ||
+    activeTab === "balances" ||
+    activeTab === "ledger" ||
+    activeTab === "adjustments";
+  const needsConsumableDropdown =
+    movementDialogOpen ||
+    adjustmentRequestOpen ||
+    activeTab === "ledger" ||
+    activeTab === "adjustments";
+
   const allCategoriesQuery = useQuery({
     queryKey: tenantQueryKey(tenantId, "labops-inv-categories-all"),
-    queryFn: () =>
-      fetchAllPages((page) => listInventoryCategories({ page, page_size: 100 })),
-    enabled: Boolean(tenantId) && canView,
+    queryFn: () => listInventoryCategories({ page: 1, page_size: 100 }),
+    enabled:
+      Boolean(tenantId) &&
+      canView &&
+      (activeTab === "consumables" || activeTab === "categories" || consumableDialogOpen),
   });
 
   const allLocationsQuery = useQuery({
     queryKey: tenantQueryKey(tenantId, "labops-inv-locations-all"),
-    queryFn: () =>
-      fetchAllPages((page) => listInventoryLocations({ page, page_size: 100 })),
-    enabled: Boolean(tenantId) && canView,
+    queryFn: () => listInventoryLocations({ page: 1, page_size: 100 }),
+    enabled: Boolean(tenantId) && canView && needsLocationDropdown,
   });
 
   const allConsumablesQuery = useQuery({
     queryKey: tenantQueryKey(tenantId, "labops-inv-consumables-all"),
-    queryFn: () => fetchAllPages((page) => listConsumables({ page, page_size: 100 })),
+    queryFn: () => listConsumables({ page: 1, page_size: 100 }),
+    enabled: Boolean(tenantId) && canView && needsConsumableDropdown,
+  });
+
+  // Lightweight KPI summary count queries (page_size=1 avoids full catalog scans)
+  const activeConsumablesCountQuery = useQuery({
+    queryKey: tenantQueryKey(tenantId, "labops-inv-active-consumables-summary"),
+    queryFn: () => listConsumables({ page: 1, page_size: 1, is_active: true }),
     enabled: Boolean(tenantId) && canView,
   });
 
-  // Summary count queries
+  const totalConsumablesCountQuery = useQuery({
+    queryKey: tenantQueryKey(tenantId, "labops-inv-total-consumables-summary"),
+    queryFn: () => listConsumables({ page: 1, page_size: 1 }),
+    enabled: Boolean(tenantId) && canView,
+  });
+
+  const activeLocationsCountQuery = useQuery({
+    queryKey: tenantQueryKey(tenantId, "labops-inv-active-locations-summary"),
+    queryFn: () => listInventoryLocations({ page: 1, page_size: 1, is_active: true }),
+    enabled: Boolean(tenantId) && canView,
+  });
+
+  const totalLocationsCountQuery = useQuery({
+    queryKey: tenantQueryKey(tenantId, "labops-inv-total-locations-summary"),
+    queryFn: () => listInventoryLocations({ page: 1, page_size: 1 }),
+    enabled: Boolean(tenantId) && canView,
+  });
+
   const lowStockCountQuery = useQuery({
     queryKey: tenantQueryKey(tenantId, "labops-inv-low-stock-summary"),
     queryFn: () => listConsumables({ page: 1, page_size: 1, low_stock: true }),
@@ -263,7 +300,7 @@ function InventoryContent() {
         low_stock: lowStockOnly ? true : undefined,
         is_active: includeInactiveConsumables ? undefined : true,
       }),
-    enabled: Boolean(tenantId) && canView,
+    enabled: Boolean(tenantId) && canView && activeTab === "consumables",
   });
 
   const balancesQuery = useQuery({
@@ -284,7 +321,7 @@ function InventoryContent() {
         location_id: balanceLocationFilter || undefined,
         non_zero_only: nonZeroOnly ? true : undefined,
       }),
-    enabled: Boolean(tenantId) && canView,
+    enabled: Boolean(tenantId) && canView && activeTab === "balances",
   });
 
   const ledgerQuery = useQuery({
@@ -305,7 +342,7 @@ function InventoryContent() {
         transaction_type: ledgerTypeFilter || undefined,
         location_id: ledgerLocationFilter || undefined,
       }),
-    enabled: Boolean(tenantId) && canView,
+    enabled: Boolean(tenantId) && canView && activeTab === "ledger",
   });
 
   const adjustmentsQuery = useQuery({
@@ -326,7 +363,7 @@ function InventoryContent() {
         status: adjustmentStatusFilter || undefined,
         location_id: adjustmentLocationFilter || undefined,
       }),
-    enabled: Boolean(tenantId) && canView,
+    enabled: Boolean(tenantId) && canView && activeTab === "adjustments",
   });
 
   const locationsQuery = useQuery({
@@ -344,7 +381,7 @@ function InventoryContent() {
         is_active:
           locationActiveFilter === "" ? undefined : locationActiveFilter === "true",
       }),
-    enabled: Boolean(tenantId) && canView,
+    enabled: Boolean(tenantId) && canView && activeTab === "locations",
   });
 
   const categoriesQuery = useQuery({
@@ -362,7 +399,7 @@ function InventoryContent() {
         is_active:
           categoryActiveFilter === "" ? undefined : categoryActiveFilter === "true",
       }),
-    enabled: Boolean(tenantId) && canView,
+    enabled: Boolean(tenantId) && canView && activeTab === "categories",
   });
 
   function refreshInventory(msg?: string) {
@@ -377,6 +414,10 @@ function InventoryContent() {
       "labops-inv-locations-all",
       "labops-inv-consumables",
       "labops-inv-consumables-all",
+      "labops-inv-active-consumables-summary",
+      "labops-inv-total-consumables-summary",
+      "labops-inv-active-locations-summary",
+      "labops-inv-total-locations-summary",
       "labops-inv-low-stock-summary",
       "labops-inv-pending-adjustments-summary",
       "labops-inv-balances",
@@ -444,12 +485,14 @@ function InventoryContent() {
     );
   }
 
-  const allCategories = allCategoriesQuery.data ?? [];
-  const allLocations = allLocationsQuery.data ?? [];
-  const allConsumables = allConsumablesQuery.data ?? [];
-
   const consumablesRows = consumablesQuery.data?.results ?? [];
   const consumablesTotal = consumablesQuery.data?.count ?? consumablesRows.length;
+
+  const allCategories = allCategoriesQuery.data?.results ?? [];
+  const allLocations = allLocationsQuery.data?.results ?? [];
+  const rawAllConsumables = allConsumablesQuery.data?.results ?? [];
+  const allConsumables =
+    rawAllConsumables.length > 0 ? rawAllConsumables : consumablesRows;
 
   const balancesRows = balancesQuery.data?.results ?? [];
   const balancesTotal = balancesQuery.data?.count ?? balancesRows.length;
@@ -466,11 +509,11 @@ function InventoryContent() {
   const categoryRows = categoriesQuery.data?.results ?? [];
   const categoriesTotal = categoriesQuery.data?.count ?? categoryRows.length;
 
-  const activeConsumableCount = allConsumables.filter((c) => c.is_active).length;
-  const activeLocationCount = allLocations.filter((l) => l.is_active).length;
-  const lowStockCount =
-    lowStockCountQuery.data?.count ??
-    allConsumables.filter((c) => c.is_active && c.is_low_stock).length;
+  const activeConsumableCount = activeConsumablesCountQuery.data?.count ?? 0;
+  const totalConsumableCount = totalConsumablesCountQuery.data?.count ?? 0;
+  const activeLocationCount = activeLocationsCountQuery.data?.count ?? 0;
+  const totalLocationCount = totalLocationsCountQuery.data?.count ?? 0;
+  const lowStockCount = lowStockCountQuery.data?.count ?? 0;
   const pendingAdjustmentsCount = pendingAdjustmentsCountQuery.data?.count ?? 0;
 
   const consumableColumns: DataTableColumn<ConsumableRecord>[] = [
@@ -815,8 +858,35 @@ function InventoryContent() {
       id: "actions",
       header: "Decision",
       align: "right",
-      cell: (row) =>
-        row.status === "PENDING" && canAdjust ? (
+      cell: (row) => {
+        if (row.status !== "PENDING" || !canAdjust) {
+          return <span className="text-[12px] text-[var(--muted-foreground)]">—</span>;
+        }
+        const isOwnRequest = Boolean(
+          activeMembershipId && row.requested_by_membership_id === activeMembershipId
+        );
+        if (isOwnRequest) {
+          return (
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              <Badge
+                variant="neutral"
+                title="Maker-checker policy forbids deciding your own stock adjustment request."
+              >
+                Awaiting Peer Review
+              </Badge>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled
+                title="Maker-checker policy forbids self-approval"
+              >
+                <span>Approve</span>
+              </Button>
+            </div>
+          );
+        }
+        return (
           <div className="flex flex-wrap justify-end gap-1.5">
             <Button
               type="button"
@@ -849,9 +919,8 @@ function InventoryContent() {
               <span>Reject</span>
             </Button>
           </div>
-        ) : (
-          <span className="text-[12px] text-[var(--muted-foreground)]">—</span>
-        ),
+        );
+      },
     },
   ];
 
@@ -1093,20 +1162,24 @@ function InventoryContent() {
         <StatCard
           label="Active Consumables"
           value={activeConsumableCount}
-          helperText={`${allConsumables.length} total SKUs configured`}
-          isLoading={allConsumablesQuery.isLoading}
+          helperText={`${totalConsumableCount} total SKUs configured`}
+          isLoading={
+            activeConsumablesCountQuery.isLoading || totalConsumablesCountQuery.isLoading
+          }
         />
         <StatCard
           label="Low-Stock Alerts"
           value={lowStockCount}
           helperText="At or below minimum threshold"
-          isLoading={lowStockCountQuery.isLoading && allConsumablesQuery.isLoading}
+          isLoading={lowStockCountQuery.isLoading}
         />
         <StatCard
           label="Active Stores"
           value={activeLocationCount}
-          helperText={`${allLocations.length} storage locations`}
-          isLoading={allLocationsQuery.isLoading}
+          helperText={`${totalLocationCount} storage locations`}
+          isLoading={
+            activeLocationsCountQuery.isLoading || totalLocationsCountQuery.isLoading
+          }
         />
         <StatCard
           label="Pending Adjustments"
@@ -1118,16 +1191,38 @@ function InventoryContent() {
 
       <Tabs
         tabs={[
-          { id: "consumables", label: "Consumables Register", count: consumablesTotal },
-          { id: "balances", label: "Store Balances", count: balancesTotal },
-          { id: "ledger", label: "Stock Ledger", count: ledgerTotal },
+          {
+            id: "consumables",
+            label: "Consumables Register",
+            count: consumablesQuery.data?.count,
+          },
+          {
+            id: "balances",
+            label: "Store Balances",
+            count: balancesQuery.data?.count,
+          },
+          {
+            id: "ledger",
+            label: "Stock Ledger",
+            count: ledgerQuery.data?.count,
+          },
           {
             id: "adjustments",
             label: "Adjustments",
-            count: pendingAdjustmentsCount || adjustmentsTotal,
+            count:
+              adjustmentsQuery.data?.count ??
+              (pendingAdjustmentsCount > 0 ? pendingAdjustmentsCount : undefined),
           },
-          { id: "locations", label: "Storage Locations", count: locationsTotal },
-          { id: "categories", label: "Categories", count: categoriesTotal },
+          {
+            id: "locations",
+            label: "Storage Locations",
+            count: locationsQuery.data?.count,
+          },
+          {
+            id: "categories",
+            label: "Categories",
+            count: categoriesQuery.data?.count,
+          },
         ]}
         activeTab={activeTab}
         onChange={(id) => setActiveTab(id as InventoryTab)}

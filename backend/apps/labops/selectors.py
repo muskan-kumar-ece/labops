@@ -1953,12 +1953,9 @@ def resolve_unreceived_purchase_recorder_ids(
     ):
         return {scope.membership.id}
 
-    dept_campus_ids: dict[str, str] = {
-        str(did): str(cid)
-        for did, cid in Department.objects.for_tenant(tenant_id).values_list(
-            "id", "campus_id"
-        )
-    }
+    if scope is not None and scope.scope_level == ScopeLevel.OWNED_ONLY:
+        return set()
+
     allowed_campuses: set[str] | None = (
         {str(cid) for cid in scope.campus_ids}
         if scope is not None and scope.scope_level == ScopeLevel.CAMPUS
@@ -1969,8 +1966,6 @@ def resolve_unreceived_purchase_recorder_ids(
         if scope is not None and scope.scope_level == ScopeLevel.DEPARTMENT
         else None
     )
-    if scope is not None and scope.scope_level == ScopeLevel.OWNED_ONLY:
-        return set()
 
     if campus_id is not None:
         c_set = {str(campus_id)}
@@ -1981,9 +1976,33 @@ def resolve_unreceived_purchase_recorder_ids(
         d_set = {str(department_id)}
         allowed_depts = d_set if allowed_depts is None else (allowed_depts & d_set)
 
+    if (allowed_campuses is not None and not allowed_campuses) or (
+        allowed_depts is not None and not allowed_depts
+    ):
+        return set()
+
     need_dept_only = allowed_depts is not None
+    # Skip Department query unless campus-level department parent resolution is needed.
+    dept_campus_ids: dict[str, str] = (
+        {
+            str(did): str(cid)
+            for did, cid in Department.objects.for_tenant(tenant_id).values_list(
+                "id", "campus_id"
+            )
+        }
+        if allowed_campuses is not None
+        else {}
+    )
+    # Push scope_level filtering into SQL so TENANT and OWNED_ONLY members are skipped.
+    target_scopes = (
+        (ScopeLevel.DEPARTMENT,)
+        if need_dept_only
+        else (ScopeLevel.CAMPUS, ScopeLevel.DEPARTMENT)
+    )
     matched: set[uuid.UUID] = set()
-    for member in Membership.objects.filter(tenant_id=tenant_id).only(
+    for member in Membership.objects.filter(
+        tenant_id=tenant_id, scope_level__in=target_scopes
+    ).only(
         "id",
         "scope_level",
         "primary_campus_id",
@@ -2064,10 +2083,10 @@ def _scoped_purchase_records_queryset(
             purchase_record_id=OuterRef("id")
         )
     )
-    scoped_tx_purchase_ids = (
+    has_out_of_scope_tx = Exists(
         StockTransaction.objects.for_tenant(tenant_id)
-        .filter(purchase_record_id__isnull=False, location_id__in=scoped_loc_ids)
-        .values_list("purchase_record_id", flat=True)
+        .filter(purchase_record_id=OuterRef("id"))
+        .exclude(location_id__in=scoped_loc_ids)
     )
     fallback_mids = resolve_unreceived_purchase_recorder_ids(
         tenant_id=tenant_id, scope=scope
@@ -2075,7 +2094,7 @@ def _scoped_purchase_records_queryset(
 
     return qs.filter(
         Q(asset_id__in=scoped_asset_ids)
-        | (Q(asset_id__isnull=True) & Q(id__in=scoped_tx_purchase_ids))
+        | (Q(asset_id__isnull=True) & has_any_tx & ~has_out_of_scope_tx)
         | (
             Q(asset_id__isnull=True)
             & ~has_any_tx
@@ -2157,6 +2176,8 @@ def list_purchase_records(
             raise ValidationDomainError(
                 "item_kind filter must be 'CONSUMABLE' or 'ASSET'."
             )
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise ValidationDomainError("date_from cannot be later than date_to.")
     if date_from is not None:
         qs = qs.filter(purchase_date__gte=date_from)
     if date_to is not None:
@@ -2228,6 +2249,8 @@ def build_purchase_record_context(
             "files": {},
             "memberships": {},
             "linked_transactions": {},
+            "linked_transactions_by_purchase": {},
+            "received_quantities": {},
             "locations": {},
         }
     p_ids = [p.id for p in purchases]
@@ -2262,12 +2285,30 @@ def build_purchase_record_context(
         ).select_related("user")
     }
     linked_transactions: dict[uuid.UUID, StockTransaction] = {}
+    linked_transactions_by_purchase: dict[uuid.UUID, list[StockTransaction]] = {
+        pid: [] for pid in p_ids
+    }
+    received_quantities: dict[uuid.UUID, Decimal] = {
+        pid: Decimal("0.000") for pid in p_ids
+    }
     loc_ids: set[uuid.UUID] = set()
-    for tx in StockTransaction.objects.for_tenant(tenant_id).filter(
-        purchase_record_id__in=p_ids
+    for tx in (
+        StockTransaction.objects.for_tenant(tenant_id)
+        .filter(
+            purchase_record_id__in=p_ids,
+            transaction_type=StockTransactionType.RECEIPT,
+        )
+        .order_by("created_at", "id")
     ):
         if tx.purchase_record_id is not None:
             linked_transactions[tx.purchase_record_id] = tx
+            linked_transactions_by_purchase.setdefault(
+                tx.purchase_record_id, []
+            ).append(tx)
+            received_quantities[tx.purchase_record_id] = (
+                received_quantities.get(tx.purchase_record_id, Decimal("0.000"))
+                + Decimal(tx.delta_quantity)
+            ).quantize(Decimal("0.001"))
             loc_ids.add(tx.location_id)
     locations = (
         {
@@ -2286,6 +2327,8 @@ def build_purchase_record_context(
         "files": files,
         "memberships": memberships,
         "linked_transactions": linked_transactions,
+        "linked_transactions_by_purchase": linked_transactions_by_purchase,
+        "received_quantities": received_quantities,
         "locations": locations,
     }
 

@@ -75,6 +75,14 @@ def _validate_supplier_email(raw: str) -> str:
     return clean
 
 
+def normalize_supplier_name(raw_name: str) -> str:
+    """Trim and collapse internal whitespace for case-insensitive vendor matching."""
+    clean = " ".join((raw_name or "").split())
+    if not clean or len(clean) > 180:
+        raise ValidationDomainError("Supplier name must be 1-180 characters.")
+    return clean
+
+
 def _normalize_gstin(raw: str | None) -> str | None:
     if raw is None:
         return None
@@ -112,9 +120,7 @@ def create_supplier(
     """Create a tenant-scoped supplier record while guarding duplicate names."""
     validated_tenant = require_matching_tenant(tenant_id)
     _assert_procurement_scope(scope, action_label="Managing suppliers")
-    clean_name = (name or "").strip()
-    if not clean_name or len(clean_name) > 180:
-        raise ValidationDomainError("Supplier name must be 1-180 characters.")
+    clean_name = normalize_supplier_name(name)
     clean_gstin = _normalize_gstin(gstin)
     clean_email = _validate_supplier_email(email)
 
@@ -193,9 +199,7 @@ def update_supplier(
 
         changes: dict[str, object] = {}
         if name is not None:
-            clean_name = name.strip()
-            if not clean_name or len(clean_name) > 180:
-                raise ValidationDomainError("Supplier name must be 1-180 characters.")
+            clean_name = normalize_supplier_name(name)
             if (
                 clean_name.lower() != supplier.name.lower()
                 and Supplier.objects.for_tenant(validated_tenant)
@@ -250,7 +254,13 @@ def update_supplier(
             supplier.is_active = bool(is_active)
 
         supplier.full_clean()
-        supplier.save()
+        try:
+            with transaction.atomic():
+                supplier.save()
+        except IntegrityError as exc:
+            raise DuplicateResourceError(
+                f"Supplier '{supplier.name}' already exists."
+            ) from exc
         AuditService.log_tenant_event(
             tenant_id=validated_tenant,
             action="labops.supplier_updated",
@@ -304,7 +314,14 @@ def delete_supplier(
             )
 
         snapshot = {"name": supplier.name, "gstin": supplier.gstin}
-        supplier.delete()
+        try:
+            with transaction.atomic():
+                supplier.delete()
+        except IntegrityError as exc:
+            raise InvalidStateTransitionError(
+                "Supplier is referenced by assets or purchase records; "
+                "deactivate it instead of deleting."
+            ) from exc
         AuditService.log_tenant_event(
             tenant_id=validated_tenant,
             action="labops.supplier_deleted",
@@ -373,19 +390,11 @@ def create_purchase_record(
     clean_ref = (invoice_reference or "").strip()[:100]
 
     with transaction.atomic():
-        supplier = (
-            Supplier.objects.for_tenant(validated_tenant).filter(id=supplier_id).first()
-        )
-        if supplier is None:
-            raise ResourceNotFoundDomainError("Referenced supplier was not found.")
-        if not supplier.is_active:
-            raise ValidationDomainError(
-                f"Supplier '{supplier.name}' is inactive and cannot be selected."
-            )
-
+        # Lock order: Consumable/Asset -> Supplier -> FileRecord -> PurchaseRecord.
         if consumable_id is not None:
             consumable = (
                 Consumable.objects.for_tenant(validated_tenant)
+                .select_for_update()
                 .filter(id=consumable_id)
                 .first()
             )
@@ -400,7 +409,10 @@ def create_purchase_record(
 
         if asset_id is not None:
             asset = (
-                Asset.objects.for_tenant(validated_tenant).filter(id=asset_id).first()
+                Asset.objects.for_tenant(validated_tenant)
+                .select_for_update()
+                .filter(id=asset_id)
+                .first()
             )
             if asset is None:
                 raise ResourceNotFoundDomainError(
@@ -411,6 +423,19 @@ def create_purchase_record(
                     "Recording a purchase for this equipment asset lies "
                     "outside your scope."
                 )
+
+        supplier = (
+            Supplier.objects.for_tenant(validated_tenant)
+            .select_for_update()
+            .filter(id=supplier_id)
+            .first()
+        )
+        if supplier is None:
+            raise ResourceNotFoundDomainError("Referenced supplier was not found.")
+        if not supplier.is_active:
+            raise ValidationDomainError(
+                f"Supplier '{supplier.name}' is inactive and cannot be selected."
+            )
 
         if invoice_file_id is not None:
             validate_labops_file_for_linking(
@@ -454,6 +479,7 @@ def create_purchase_record(
                 actor_membership_id=actor_membership_id,
                 ip_address=ip_address,
                 user_agent=user_agent,
+                caller_permissions=("labops.suppliers.manage",),
             )
 
         AuditService.log_tenant_event(

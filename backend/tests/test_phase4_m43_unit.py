@@ -2575,7 +2575,7 @@ def test_asset_update_metadata_clears_bookability_and_lifecycle_guards_units() -
                     actor_membership_id=mid,
                 )
             cat_flt.first.return_value = active_cat
-            m_sup.for_tenant.return_value.filter.return_value.exists.return_value = (
+            m_sup.for_tenant.return_value.select_for_update.return_value.filter.return_value.exists.return_value = (  # noqa: E501
                 False
             )
             with pytest.raises(ResourceNotFoundDomainError):
@@ -2670,7 +2670,9 @@ def test_asset_update_metadata_clears_bookability_and_lifecycle_guards_units() -
                     id=cat2_id, tenant_id=tid, code="C2", name="Cat 2", is_active=True
                 )
             )
-            m_sup.for_tenant.return_value.filter.return_value.exists.return_value = True
+            m_sup.for_tenant.return_value.select_for_update.return_value.filter.return_value.exists.return_value = (  # noqa: E501
+                True
+            )
             bkg_id = generate_uuid7()
             m_blk.return_value = BookingImpactSummary(1, (bkg_id,), (mid,))
 

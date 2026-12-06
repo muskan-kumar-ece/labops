@@ -1,7 +1,11 @@
 import { expect, test } from "@playwright/test";
 
 import { assertAccessible } from "./helpers/accessibility";
-import { computeTotp, resolveE2EAdminCredentials } from "./helpers/auth";
+import {
+  computeTotp,
+  resolveE2EAdminCredentials,
+  waitForStableTotpWindow,
+} from "./helpers/auth";
 
 test.describe("M4.6 Bookings & Bulk Asset Imports E2E & Accessibility", () => {
   test("SSR gate preserves /labops/bookings & /labops/assets/import deep links with zero Axe violations", async ({
@@ -33,6 +37,7 @@ test.describe("M4.6 Bookings & Bulk Asset Imports E2E & Accessibility", () => {
     await page.getByRole("button", { name: /^Sign In$/i }).click();
 
     await page.waitForURL(/\/mfa\?next=%2Flabops%2Fbookings/);
+    await waitForStableTotpWindow();
     await page.locator("#mfa-code").fill(computeTotp(secret!));
     await page.getByRole("button", { name: /Verify & Continue/i }).click();
 

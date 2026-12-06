@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.conf import settings
+from django.db import IntegrityError
 from django.test import override_settings
 from freezegun import freeze_time
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -79,6 +80,7 @@ from apps.labops.services.documents import (
     purchase_allowed_in_scope,
 )
 from apps.labops.services.inventory import (
+    _resolve_low_stock_idempotency_key,
     _resolve_low_stock_recipients,
     create_consumable,
     create_inventory_category,
@@ -269,6 +271,7 @@ def test_record_stock_movement_rules_atomic_balances_and_insufficient_stock() ->
         patch("apps.labops.services.inventory.InventoryLocation.objects") as m_loc,
         patch("apps.labops.services.inventory.InventoryBalance.objects") as m_bal,
         patch("apps.labops.services.inventory.StockTransaction.objects") as m_tx,
+        patch("apps.labops.services.inventory.OutboxEvent.objects") as m_outbox_qs,
         patch("apps.labops.services.inventory.OutboxService.publish") as m_outbox,
         patch(
             "apps.labops.services.inventory.AuditService.log_tenant_event"
@@ -409,6 +412,9 @@ def test_record_stock_movement_rules_atomic_balances_and_insufficient_stock() ->
         m_bal.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             balance
         )
+        m_outbox_qs.for_tenant.return_value.filter.return_value.filter.return_value.count.return_value = (  # noqa: E501
+            0
+        )
         m_tx.create.side_effect = lambda **kw: StockTransaction(
             id=generate_uuid7(), **kw
         )
@@ -452,7 +458,8 @@ def test_record_stock_movement_rules_atomic_balances_and_insufficient_stock() ->
         assert balance.current_quantity == Decimal("10.000")
         m_outbox.assert_not_called()
 
-        # 6. Duplicate purchase_record_id on RECEIPT is blocked with 409
+        # 6. Purchase linking fails closed without .suppliers.manage, enforces
+        # partial receipt cumulative limits (400), and blocks 409 when full
         po_id = generate_uuid7()
         with patch("apps.labops.services.inventory.PurchaseRecord.objects") as m_po:
             m_po.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = PurchaseRecord(  # noqa: E501
@@ -465,18 +472,57 @@ def test_record_stock_movement_rules_atomic_balances_and_insufficient_stock() ->
                 total_cost_paise=100000,
                 recorded_by_membership_id=mid,
             )
-            m_tx.for_tenant.return_value.filter.return_value.exists.return_value = True
-            with pytest.raises(DuplicateResourceError, match="already been recorded"):
+            with pytest.raises(PermissionDeniedDomainError, match="suppliers\\.manage"):
                 record_stock_movement(
                     tenant_id=tid,
                     consumable_id=consumable.id,
                     location_id=location.id,
                     transaction_type=StockTransactionType.RECEIPT,
-                    delta_quantity="5.000",
+                    delta_quantity="2.000",
                     purchase_record_id=po_id,
                     scope=scope,
                     actor_user_id=uid,
                     actor_membership_id=mid,
+                    caller_permissions=None,
+                )
+
+            m_tx.for_tenant.return_value.filter.return_value.values_list.return_value = (  # noqa: E501
+                []
+            )
+            m_tx.for_tenant.return_value.filter.return_value.aggregate.return_value = {
+                "total": Decimal("2.000")
+            }
+            with pytest.raises(ValidationDomainError, match="exceeds remaining"):
+                record_stock_movement(
+                    tenant_id=tid,
+                    consumable_id=consumable.id,
+                    location_id=location.id,
+                    transaction_type=StockTransactionType.RECEIPT,
+                    delta_quantity="4.000",
+                    purchase_record_id=po_id,
+                    scope=scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                    caller_permissions=("labops.suppliers.manage",),
+                )
+
+            m_tx.for_tenant.return_value.filter.return_value.aggregate.return_value = {
+                "total": Decimal("5.000")
+            }
+            with pytest.raises(
+                DuplicateResourceError, match="already been fully received"
+            ):
+                record_stock_movement(
+                    tenant_id=tid,
+                    consumable_id=consumable.id,
+                    location_id=location.id,
+                    transaction_type=StockTransactionType.RECEIPT,
+                    delta_quantity="1.000",
+                    purchase_record_id=po_id,
+                    scope=scope,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                    caller_permissions=("labops.suppliers.manage",),
                 )
 
 
@@ -505,6 +551,7 @@ def test_low_stock_outbox_threshold_edge_and_notification_formatter() -> None:
         patch("apps.labops.services.inventory.InventoryLocation.objects") as m_loc,
         patch("apps.labops.services.inventory.InventoryBalance.objects") as m_bal,
         patch("apps.labops.services.inventory.StockTransaction.objects") as m_tx,
+        patch("apps.labops.services.inventory.OutboxEvent.objects") as m_outbox_qs,
         patch("apps.labops.services.inventory.OutboxService.publish") as m_outbox,
         patch("apps.labops.services.inventory.AuditService.log_tenant_event"),
         patch(
@@ -520,11 +567,15 @@ def test_low_stock_outbox_threshold_edge_and_notification_formatter() -> None:
         m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             consumable
         )
+        m_loc.for_tenant.return_value.filter.return_value.first.return_value = location
         m_loc.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             location
         )
         m_bal.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             balance
+        )
+        m_outbox_qs.for_tenant.return_value.filter.return_value.filter.return_value.count.return_value = (  # noqa: E501
+            0
         )
         m_tx.create.side_effect = lambda **kw: StockTransaction(
             id=generate_uuid7(), **kw
@@ -626,10 +677,13 @@ def test_stock_adjustments_decision_guards_and_view_governance_contracts() -> No
                 actor_membership_id=mid,
             )
 
-        m_cons.for_tenant.return_value.filter.return_value.first.return_value = (
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             consumable
         )
         m_loc.for_tenant.return_value.filter.return_value.first.return_value = location
+        m_loc.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            location
+        )
         m_adj.create.side_effect = lambda **kw: StockAdjustment(
             id=generate_uuid7(), **kw
         )
@@ -647,9 +701,25 @@ def test_stock_adjustments_decision_guards_and_view_governance_contracts() -> No
         assert created.reason_code == "SPILLAGE"
         assert created.status == StockAdjustmentStatus.PENDING
 
-        # Approve pending adjustment atomically posts ADJUSTMENT_OUT
+        # Approve pending adjustment atomically posts ADJUSTMENT_OUT (peer checker)
         m_adj.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             pending_adj
+        )
+        mgr_uid = generate_uuid7()
+        mgr_scope = _scope(
+            ScopeLevel.DEPARTMENT, dept_ids=[str(did)], member_id=mgr_mid
+        )
+        mgr_member = SimpleNamespace(
+            id=mgr_mid,
+            tenant_id=tid,
+            user_id=mgr_uid,
+            status="ACTIVE",
+            scope_level=ScopeLevel.DEPARTMENT,
+            primary_campus_id=cid,
+            primary_department_id=did,
+            scoped_campus_ids=[],
+            scoped_department_ids=[str(did)],
+            user=SimpleNamespace(id=mgr_uid, status="ACTIVE"),
         )
         fake_tx = StockTransaction(
             id=generate_uuid7(),
@@ -662,19 +732,29 @@ def test_stock_adjustments_decision_guards_and_view_governance_contracts() -> No
             performed_by_membership_id=mgr_mid,
         )
         with (
+            patch("apps.labops.services.inventory.Membership.objects") as m_mem,
+            patch(
+                "apps.labops.services.inventory.evaluate_membership_rbac",
+                return_value=SimpleNamespace(
+                    permissions=frozenset({"labops.inventory.adjust"})
+                ),
+            ),
             patch(
                 "apps.labops.services.inventory.record_stock_movement",
                 return_value=SimpleNamespace(transaction=fake_tx),
             ) as m_move,
             patch.object(StockAdjustment, "save"),
         ):
+            m_mem.select_related.return_value.filter.return_value.first.return_value = (
+                mgr_member
+            )
             decided = decide_stock_adjustment(
                 tenant_id=tid,
                 adjustment_id=pending_adj.id,
                 decision="APPROVED",
                 review_note="Verified logbook",
-                scope=scope,
-                actor_user_id=uid,
+                scope=mgr_scope,
+                actor_user_id=mgr_uid,
                 actor_membership_id=mgr_mid,
             )
             assert decided.adjustment.status == StockAdjustmentStatus.APPROVED
@@ -687,16 +767,16 @@ def test_stock_adjustments_decision_guards_and_view_governance_contracts() -> No
                 == StockTransactionType.ADJUSTMENT_OUT
             )
 
-        # Second decision on already-APPROVED row must fail
-        with pytest.raises(InvalidStateTransitionError, match="already 'APPROVED'"):
-            decide_stock_adjustment(
-                tenant_id=tid,
-                adjustment_id=pending_adj.id,
-                decision="REJECTED",
-                scope=scope,
-                actor_user_id=uid,
-                actor_membership_id=mgr_mid,
-            )
+            # Second decision on already-APPROVED row must fail
+            with pytest.raises(InvalidStateTransitionError, match="already 'APPROVED'"):
+                decide_stock_adjustment(
+                    tenant_id=tid,
+                    adjustment_id=pending_adj.id,
+                    decision="REJECTED",
+                    scope=mgr_scope,
+                    actor_user_id=mgr_uid,
+                    actor_membership_id=mgr_mid,
+                )
 
     # Serializer contract rejects direct internal/P1 types on public ledger API
     bad_tx_ser = StockTransactionCreateSerializer(
@@ -966,8 +1046,10 @@ def test_suppliers_purchases_atomic_receipt_and_invoice_authorization() -> None:
                 )
 
         # 5. Atomic consumable purchase + optional location_id creates 1 PO + 1 RECEIPT
-        m_sup.for_tenant.return_value.filter.return_value.first.return_value = supplier
-        m_cons.for_tenant.return_value.filter.return_value.first.return_value = (
+        m_sup.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            supplier
+        )
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             consumable
         )
         m_po.create.side_effect = lambda **kw: PurchaseRecord(id=generate_uuid7(), **kw)
@@ -1730,9 +1812,7 @@ def test_purchase_scope_parity_filters_and_invoice_locking() -> None:
             return_value={dept1_mgr_id},
         ),
     ):
-        m_tx.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
-            None
-        )
+        m_tx.for_tenant.return_value.filter.return_value.values_list.return_value = []
         assert (
             purchase_allowed_in_scope(
                 tenant_id=tid, purchase=unreceived_tenant_po, scope=dept1_scope
@@ -1751,18 +1831,33 @@ def test_purchase_scope_parity_filters_and_invoice_locking() -> None:
         total_cost_paise=1000,
         recorded_by_membership_id=dept1_mgr_id,
     )
+    loc_d1 = _make_location(tid, c1, d1, code="D1-S1")
     loc_d2 = _make_location(tid, c1, d2, code="D2-S1")
     with (
         _fake_tenant_ctx(tid),
         patch("apps.labops.services.documents.StockTransaction.objects") as m_tx,
         patch("apps.labops.services.documents.InventoryLocation.objects") as m_loc,
     ):
-        m_tx.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
-            SimpleNamespace(location_id=loc_d2.id)
+        m_tx.for_tenant.return_value.filter.return_value.values_list.return_value = [
+            loc_d2.id
+        ]
+        m_loc.for_tenant.return_value.filter.return_value.only.return_value = [loc_d2]
+        assert (
+            purchase_allowed_in_scope(
+                tenant_id=tid, purchase=received_d2_po, scope=dept1_scope
+            )
+            is False
         )
-        m_loc.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
-            loc_d2
-        )
+
+        # Partial receipt into BOTH d1 and d2 stores must still hide PO from d1
+        m_tx.for_tenant.return_value.filter.return_value.values_list.return_value = [
+            loc_d1.id,
+            loc_d2.id,
+        ]
+        m_loc.for_tenant.return_value.filter.return_value.only.return_value = [
+            loc_d1,
+            loc_d2,
+        ]
         assert (
             purchase_allowed_in_scope(
                 tenant_id=tid, purchase=received_d2_po, scope=dept1_scope
@@ -1896,8 +1991,12 @@ def test_purchase_scope_parity_filters_and_invoice_locking() -> None:
         patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
         patch("apps.labops.services.documents.ImportJob.objects") as m_imp,
     ):
-        m_sup.for_tenant.return_value.filter.return_value.first.return_value = sup
-        m_con.for_tenant.return_value.filter.return_value.first.return_value = cons
+        m_sup.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            sup
+        )
+        m_con.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            cons
+        )
         m_po.create.return_value = po
         m_po.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             po
@@ -2158,8 +2257,12 @@ def test_create_purchase_record_strict_integer_cost_validation() -> None:
         patch("apps.labops.services.procurement.record_stock_movement") as m_move,
         patch("apps.labops.services.procurement.AuditService.log_tenant_event"),
     ):
-        m_sup.for_tenant.return_value.filter.return_value.first.return_value = sup
-        m_cons.for_tenant.return_value.filter.return_value.first.return_value = cons
+        m_sup.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            sup
+        )
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            cons
+        )
         m_po.create.side_effect = lambda **kw: PurchaseRecord(id=generate_uuid7(), **kw)
 
         # 1 & 2. Zero and positive integers accepted
@@ -2282,11 +2385,17 @@ def test_purchase_record_serializer_and_api_strict_cost_validation() -> None:
     loc.id = loc_id
     sup_perms = frozenset({"labops.inventory.view", "labops.suppliers.manage"})
 
-    def _authed_post(body: dict[str, object]):  # noqa: ANN202
+    def _authed_post(body: dict[str, object], *, idem_key: str | None = None):  # noqa: ANN202
+        extra_headers = (
+            {"HTTP_IDEMPOTENCY_KEY": idem_key or f"cost-val-{generate_uuid7()}"}
+            if idem_key != ""
+            else {}
+        )
         raw = factory.post(
             "/api/v1/labops/purchase-records/",
             json.dumps(body),
             content_type="application/json",
+            **extra_headers,
         )
         user = SimpleNamespace(
             id=uid,
@@ -2329,6 +2438,10 @@ def test_purchase_record_serializer_and_api_strict_cost_validation() -> None:
             "apps.subscriptions.guards.resolve_subscription_state",
             return_value=SimpleNamespace(is_write_restricted=False),
         ),
+        patch(
+            "apps.labops.views.execute_idempotent_operation",
+            side_effect=lambda *, handler, **kw: (*handler(), False),
+        ),
         patch("apps.labops.services.procurement.transaction.atomic", _noop_tx),
         patch("apps.labops.services.procurement.Supplier.objects") as m_sup,
         patch("apps.labops.services.procurement.Consumable.objects") as m_cons,
@@ -2343,13 +2456,18 @@ def test_purchase_record_serializer_and_api_strict_cost_validation() -> None:
                 "assets": {},
                 "files": {},
                 "memberships": {},
-                "linked_transactions": {},
+                "linked_transactions_by_purchase": {},
+                "received_quantities": {},
                 "locations": {},
             },
         ),
     ):
-        m_sup.for_tenant.return_value.filter.return_value.first.return_value = sup
-        m_cons.for_tenant.return_value.filter.return_value.first.return_value = cons
+        m_sup.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            sup
+        )
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            cons
+        )
         m_po.create.side_effect = lambda **kw: PurchaseRecord(
             id=generate_uuid7(),
             created_at=datetime(2026, 12, 3, 12, 0, tzinfo=UTC),
@@ -2550,7 +2668,8 @@ def test_inventory_catalog_and_location_crud_validations() -> None:
                 actor_membership_id=mid,
             )
 
-        m_cat.for_tenant.return_value.filter.return_value.first.return_value = None
+        cat_upd_locked = m_cat.for_tenant.return_value.select_for_update.return_value
+        cat_upd_locked.filter.return_value.first.return_value = None
         with pytest.raises(ResourceNotFoundDomainError, match="category"):
             update_consumable(
                 tenant_id=tid,
@@ -2561,9 +2680,7 @@ def test_inventory_catalog_and_location_crud_validations() -> None:
                 actor_membership_id=mid,
             )
 
-        m_cat.for_tenant.return_value.filter.return_value.first.return_value = (
-            inactive_cat
-        )
+        cat_upd_locked.filter.return_value.first.return_value = inactive_cat
         with pytest.raises(ValidationDomainError, match="inactive"):
             update_consumable(
                 tenant_id=tid,
@@ -2574,9 +2691,7 @@ def test_inventory_catalog_and_location_crud_validations() -> None:
                 actor_membership_id=mid,
             )
 
-        m_cat.for_tenant.return_value.filter.return_value.first.return_value = (
-            active_cat
-        )
+        cat_upd_locked.filter.return_value.first.return_value = active_cat
         sku_dup = m_cons.for_tenant.return_value.filter.return_value
         sku_dup.exclude.return_value.exists.return_value = True
         with pytest.raises(DuplicateResourceError, match="SKU"):
@@ -3014,3 +3129,1141 @@ def test_supplier_update_delete_and_selector_edge_guards() -> None:
                 get_stock_adjustment_for_scope(
                     tenant_id=tid, adjustment_id=adj_other.id, scope=other_dept_scope
                 )
+
+
+def test_m45_f01_purchase_link_requires_procurement_perm_and_scope() -> None:
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    dept1_id = generate_uuid7()
+    dept2_id = generate_uuid7()
+    campus_id = generate_uuid7()
+
+    dept2_scope = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(dept2_id)], member_id=mid)
+    tenant_scope = _scope(ScopeLevel.TENANT, member_id=mid)
+    consumable = Consumable(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        category_id=generate_uuid7(),
+        sku="REAG-F01",
+        name="Acetonitrile",
+        is_active=True,
+    )
+    loc_d2 = InventoryLocation(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=campus_id,
+        department_id=dept2_id,
+        name="Dept 2 Store",
+        code="D2-STR",
+        is_active=True,
+    )
+    po_d1 = PurchaseRecord(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        supplier_id=generate_uuid7(),
+        consumable_id=consumable.id,
+        purchase_date=date(2026, 12, 3),
+        quantity=Decimal("5.000"),
+        total_cost_paise=50000,
+        invoice_file_id=generate_uuid7(),
+        recorded_by_membership_id=generate_uuid7(),
+    )
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.inventory.Consumable.objects") as m_cons,
+        patch("apps.labops.services.inventory.PurchaseRecord.objects") as m_po,
+        patch(
+            "apps.labops.services.inventory.purchase_allowed_in_scope",
+            return_value=False,
+        ) as m_po_scope,
+    ):
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            consumable
+        )
+        m_po.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            po_d1
+        )
+
+        # 1. Technician without labops.suppliers.manage cannot link purchase_record_id
+        with pytest.raises(PermissionDeniedDomainError, match="suppliers\\.manage"):
+            record_stock_movement(
+                tenant_id=tid,
+                consumable_id=consumable.id,
+                location_id=loc_d2.id,
+                transaction_type=StockTransactionType.RECEIPT,
+                delta_quantity="5.000",
+                purchase_record_id=po_d1.id,
+                scope=dept2_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+                caller_permissions=frozenset(
+                    {"labops.inventory.view", "labops.inventory.transact"}
+                ),
+            )
+
+        # 2. Dept 2 manager holding suppliers.manage still blocked on Dept 1 PO
+        with pytest.raises(PermissionDeniedDomainError, match="institutional scope"):
+            record_stock_movement(
+                tenant_id=tid,
+                consumable_id=consumable.id,
+                location_id=loc_d2.id,
+                transaction_type=StockTransactionType.RECEIPT,
+                delta_quantity="5.000",
+                purchase_record_id=po_d1.id,
+                scope=dept2_scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+                caller_permissions=frozenset(
+                    {"labops.inventory.transact", "labops.suppliers.manage"}
+                ),
+            )
+        m_po_scope.assert_called_once()
+
+    # 3. Generic /documents/ access to private invoice requires purchase view perms
+    inv_file = FileRecord(
+        id=po_d1.invoice_file_id,
+        tenant_id=tid,
+        module=DocumentModule.LABOPS,
+        original_filename="secret-invoice.pdf",
+        s3_key="tenants/t/labops/secret-invoice.pdf",
+        mime_type="application/pdf",
+        size_bytes=512,
+        upload_status=FileUploadStatus.AVAILABLE,
+        uploaded_by_membership_id=generate_uuid7(),
+    )
+    with patch("apps.labops.services.documents.PurchaseRecord.objects") as m_doc_po:
+        m_doc_po.for_tenant.return_value.filter.return_value.exists.return_value = True
+        with pytest.raises(
+            PermissionDeniedDomainError, match="labops\\.inventory\\.view"
+        ):
+            authorize_labops_document_access(
+                DocumentAuthorizationContext(
+                    tenant_id=tid,
+                    module=DocumentModule.LABOPS,
+                    caller_membership_id=mid,
+                    caller_scope=tenant_scope,
+                    write=False,
+                    file_record=inv_file,
+                    caller_permissions=frozenset({"labops.assets.view"}),
+                )
+            )
+        with pytest.raises(PermissionDeniedDomainError, match="suppliers\\.manage"):
+            authorize_labops_document_access(
+                DocumentAuthorizationContext(
+                    tenant_id=tid,
+                    module=DocumentModule.LABOPS,
+                    caller_membership_id=mid,
+                    caller_scope=tenant_scope,
+                    write=True,
+                    resource_type="purchase_invoices",
+                    caller_permissions=frozenset({"labops.assets.create"}),
+                )
+            )
+        # Department scope without purchase view permissions also blocked
+        po_qs = MagicMock()
+        po_qs.__iter__.side_effect = lambda: iter([po_d1])
+        m_doc_po.for_tenant.return_value.filter.return_value = po_qs
+        with (
+            patch("apps.labops.services.documents.AssetDocument.objects") as m_ad,
+            patch(
+                "apps.labops.services.documents.MaintenanceAttachment.objects"
+            ) as m_ma,
+            patch("apps.labops.services.documents.CalibrationRecord.objects") as m_cal,
+        ):
+            m_ad.for_tenant.return_value.filter.return_value.values_list.return_value = (  # noqa: E501
+                []
+            )
+            m_ma.for_tenant.return_value.filter.return_value.values_list.return_value = (  # noqa: E501
+                []
+            )
+            m_cal.for_tenant.return_value.filter.return_value.values_list.return_value = (  # noqa: E501
+                []
+            )
+            with pytest.raises(
+                PermissionDeniedDomainError, match="labops\\.inventory\\.view"
+            ):
+                authorize_labops_document_access(
+                    DocumentAuthorizationContext(
+                        tenant_id=tid,
+                        module=DocumentModule.LABOPS,
+                        caller_membership_id=dept1_id,
+                        caller_scope=dept2_scope,
+                        write=False,
+                        file_record=inv_file,
+                        caller_permissions=frozenset({"labops.assets.view"}),
+                    )
+                )
+
+
+def test_m45_f02_f03_purchase_and_adjustment_idempotency() -> None:
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    sup_id = generate_uuid7()
+    cons_id = generate_uuid7()
+    loc_id = generate_uuid7()
+    inv_id = generate_uuid7()
+
+    factory = APIRequestFactory()
+    verified_ctx = VerifiedRequestTenantContext(
+        tenant_id=tid,
+        user=SimpleNamespace(id=uid),  # type: ignore[arg-type]
+        membership=SimpleNamespace(id=mid, scope_level=ScopeLevel.TENANT),  # type: ignore[arg-type]
+    )
+
+    po_payload = {
+        "supplier_id": str(sup_id),
+        "consumable_id": str(cons_id),
+        "location_id": str(loc_id),
+        "invoice_reference": "  PO-2026-F02  ",
+        "purchase_date": "2026-12-03",
+        "quantity": "4.5",
+        "total_cost_paise": 25000,
+        "invoice_file_id": str(inv_id),
+    }
+    po_drf = factory.post(
+        "/api/v1/labops/purchase-records/",
+        po_payload,
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="m45-f02-key",
+    )
+    po_req = SimpleNamespace(
+        _request=po_drf,
+        headers={"Idempotency-Key": "m45-f02-key", "User-Agent": "pytest"},
+        data=po_payload,
+        user=SimpleNamespace(id=uid),
+    )
+
+    adj_payload = {
+        "consumable_id": str(cons_id),
+        "location_id": str(loc_id),
+        "adjustment_quantity": "-1.5",
+        "reason_code": "count",
+        "justification": "  Shelf recount discrepancy  ",
+    }
+    adj_drf = factory.post(
+        "/api/v1/labops/stock-adjustments/",
+        adj_payload,
+        format="json",
+        HTTP_IDEMPOTENCY_KEY="m45-f03-key",
+    )
+    adj_req = SimpleNamespace(
+        _request=adj_drf,
+        headers={"Idempotency-Key": "m45-f03-key", "User-Agent": "pytest"},
+        data=adj_payload,
+        user=SimpleNamespace(id=uid),
+    )
+
+    with patch(
+        "apps.permissions.org_views.get_verified_request_context",
+        return_value=verified_ctx,
+    ):
+        with patch(
+            "apps.labops.views.execute_idempotent_operation",
+            return_value=(201, {"id": str(generate_uuid7())}, True),
+        ) as m_po_idem:
+            resp_po = PurchaseRecordListCreateView().post(po_req)  # type: ignore[arg-type]
+            assert resp_po.status_code == 201
+            assert resp_po["X-Idempotent-Replay"] == "true"
+            assert m_po_idem.call_args.kwargs["endpoint"] == (
+                "POST:/api/v1/labops/purchase-records/"
+            )
+            assert m_po_idem.call_args.kwargs["idempotency_key"] == "m45-f02-key"
+            assert m_po_idem.call_args.kwargs["request_payload"] == {
+                "supplier_id": str(sup_id),
+                "consumable_id": str(cons_id),
+                "asset_id": None,
+                "location_id": str(loc_id),
+                "invoice_reference": "PO-2026-F02",
+                "purchase_date": "2026-12-03",
+                "quantity": "4.500",
+                "total_cost_paise": 25000,
+                "invoice_file_id": str(inv_id),
+            }
+
+        with patch(
+            "apps.labops.views.execute_idempotent_operation",
+            return_value=(201, {"id": str(generate_uuid7())}, True),
+        ) as m_adj_idem:
+            resp_adj = StockAdjustmentListCreateView().post(adj_req)  # type: ignore[arg-type]
+            assert resp_adj.status_code == 201
+            assert resp_adj["X-Idempotent-Replay"] == "true"
+            assert m_adj_idem.call_args.kwargs["endpoint"] == (
+                "POST:/api/v1/labops/stock-adjustments/"
+            )
+            assert m_adj_idem.call_args.kwargs["idempotency_key"] == "m45-f03-key"
+            assert m_adj_idem.call_args.kwargs["request_payload"] == {
+                "consumable_id": str(cons_id),
+                "location_id": str(loc_id),
+                "adjustment_quantity": "-1.500",
+                "reason_code": "COUNT",
+                "justification": "Shelf recount discrepancy",
+            }
+
+
+def test_m45_f04_f05_f06_integrity_error_handlers_and_constraints() -> None:
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    scope = _scope(ScopeLevel.TENANT, member_id=mid)
+
+    cat = InventoryCategory(id=generate_uuid7(), tenant_id=tid, code="C1", name="Cat")
+    cat.delete = MagicMock(side_effect=IntegrityError("fk violation"))  # type: ignore[method-assign]
+    loc = InventoryLocation(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=generate_uuid7(),
+        department_id=generate_uuid7(),
+        code="L1",
+        name="Loc",
+    )
+    loc.delete = MagicMock(side_effect=IntegrityError("fk violation"))  # type: ignore[method-assign]
+    sup = Supplier(id=generate_uuid7(), tenant_id=tid, name="Acme Labs")
+    sup.save = MagicMock(side_effect=IntegrityError("uq_suppliers_tenant_name_lower"))  # type: ignore[method-assign]
+    sup.delete = MagicMock(side_effect=IntegrityError("fk violation"))  # type: ignore[method-assign]
+    cons = Consumable(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        category_id=cat.id,
+        sku="SKU-F04",
+        name="Reagent",
+        is_active=True,
+    )
+    bal = InventoryBalance(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        consumable_id=cons.id,
+        location_id=loc.id,
+        current_quantity=Decimal("0.000"),
+    )
+    bal.save = MagicMock()  # type: ignore[method-assign]
+    po = PurchaseRecord(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        supplier_id=sup.id,
+        consumable_id=cons.id,
+        purchase_date=date(2026, 12, 3),
+        quantity=Decimal("5.000"),
+        total_cost_paise=1000,
+        recorded_by_membership_id=mid,
+    )
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.procurement.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.inventory.InventoryCategory.objects") as m_cat,
+        patch("apps.labops.services.inventory.Consumable.objects") as m_cons,
+        patch("apps.labops.services.inventory.InventoryLocation.objects") as m_loc,
+        patch("apps.labops.services.inventory.InventoryBalance.objects") as m_bal,
+        patch("apps.labops.services.inventory.StockTransaction.objects") as m_tx,
+        patch("apps.labops.services.inventory.PurchaseRecord.objects") as m_po,
+        patch(
+            "apps.labops.services.inventory._location_has_stock_history",
+            return_value=False,
+        ),
+        patch("apps.labops.services.procurement.Supplier.objects") as m_sup,
+        patch("apps.labops.services.procurement.Asset.objects") as m_ast,
+        patch("apps.labops.services.inventory.AuditService.log_tenant_event"),
+        patch("apps.labops.services.procurement.AuditService.log_tenant_event"),
+    ):
+        m_cat.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            cat
+        )
+        m_cons.for_tenant.return_value.filter.return_value.exists.return_value = False
+        with pytest.raises(InvalidStateTransitionError, match="referenced by"):
+            delete_inventory_category(
+                tenant_id=tid,
+                category_id=cat.id,
+                scope=scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_loc.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            loc
+        )
+        with pytest.raises(InvalidStateTransitionError, match="stock history"):
+            delete_inventory_location(
+                tenant_id=tid,
+                location_id=loc.id,
+                scope=scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_sup.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            sup
+        )
+        m_ast.for_tenant.return_value.filter.return_value.exists.return_value = False
+        m_po.for_tenant.return_value.filter.return_value.exists.return_value = False
+        with pytest.raises(InvalidStateTransitionError, match="referenced by"):
+            delete_supplier(
+                tenant_id=tid,
+                supplier_id=sup.id,
+                scope=scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        sup.full_clean = MagicMock()  # type: ignore[method-assign]
+        m_sup.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
+            False
+        )
+        with pytest.raises(DuplicateResourceError, match="already exists"):
+            update_supplier(
+                tenant_id=tid,
+                supplier_id=sup.id,
+                name="Concurrent Vendor",
+                scope=scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            cons
+        )
+        m_po.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            po
+        )
+        m_loc.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            loc
+        )
+        m_tx.for_tenant.return_value.filter.return_value.values_list.return_value = []
+        m_tx.for_tenant.return_value.filter.return_value.aggregate.return_value = {
+            "total": Decimal("5.000")
+        }
+        m_bal.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            bal
+        )
+        with pytest.raises(DuplicateResourceError, match="already been fully received"):
+            record_stock_movement(
+                tenant_id=tid,
+                consumable_id=cons.id,
+                location_id=loc.id,
+                transaction_type=StockTransactionType.RECEIPT,
+                delta_quantity="5.000",
+                purchase_record_id=po.id,
+                scope=scope,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+                caller_permissions=("labops.suppliers.manage",),
+            )
+
+    sup_constraints = {c.name for c in Supplier._meta.constraints}
+    tx_constraints = {c.name for c in StockTransaction._meta.constraints}
+    tx_indexes = {idx.name for idx in StockTransaction._meta.indexes}
+    adj_constraints = {c.name for c in StockAdjustment._meta.constraints}
+    po_constraints = {c.name for c in PurchaseRecord._meta.constraints}
+    assert "uq_suppliers_tenant_name_lower" in sup_constraints
+    assert "uq_stock_tx_tenant_purchase_record" not in tx_constraints
+    assert "idx_stock_tx_purchase_record" in tx_indexes
+    assert "chk_stock_adj_distinct_approver" in adj_constraints
+    assert "chk_purchase_records_exclusive_target" in po_constraints
+
+
+def test_m45_f07_f08_multi_dept_low_stock_cycles_and_self_approval_policy() -> None:
+    tid = generate_uuid7()
+    c1 = generate_uuid7()
+    d1, d2 = generate_uuid7(), generate_uuid7()
+    cons = _make_consumable(tid, min_threshold=Decimal("5.000"))
+    loc_d1 = _make_location(tid, c1, d1, code="D1-S")
+    loc_d2 = _make_location(tid, c1, d2, code="D2-S")
+    mgr_d1 = generate_uuid7()
+    mgr_d2 = generate_uuid7()
+    inv_mgr = generate_uuid7()
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.OutboxEvent.objects") as m_outbox_qs,
+        patch("apps.labops.services.inventory.InventoryBalance.objects") as m_bal,
+        patch("apps.labops.services.inventory.InventoryLocation.objects") as m_loc,
+        patch(
+            "apps.labops.services.inventory._resolve_location_low_stock_recipients"
+        ) as m_loc_rec,
+    ):
+        # First depletion crossing 8 -> 4 (< 5): emits base key
+        count_mock = (
+            m_outbox_qs.for_tenant.return_value.filter.return_value.filter.return_value
+        )
+        count_mock.count.return_value = 0
+        assert (
+            _resolve_low_stock_idempotency_key(
+                tenant_id=tid,
+                consumable=cons,
+                delta=Decimal("-4.000"),
+                total_after=Decimal("4.000"),
+                date_bucket="2026-12-05",
+            )
+            == f"inv_low:{cons.id}:2026-12-05"
+        )
+
+        # Consecutive issue while already low (4 -> 3): reuses active key -> deduped
+        count_mock.count.return_value = 1
+        assert (
+            _resolve_low_stock_idempotency_key(
+                tenant_id=tid,
+                consumable=cons,
+                delta=Decimal("-1.000"),
+                total_after=Decimal("3.000"),
+                date_bucket="2026-12-05",
+            )
+            == f"inv_low:{cons.id}:2026-12-05"
+        )
+
+        # Same-day restock above threshold (3 -> 13) then re-deplete (13 -> 4): c2 key
+        assert (
+            _resolve_low_stock_idempotency_key(
+                tenant_id=tid,
+                consumable=cons,
+                delta=Decimal("-9.000"),
+                total_after=Decimal("4.000"),
+                date_bucket="2026-12-05",
+            )
+            == f"inv_low:{cons.id}:2026-12-05:c2"
+        )
+
+        # Multi-dept consumable balance locations union both dept custodians
+        m_bal.for_tenant.return_value.filter.return_value.values_list.return_value = [
+            loc_d1.id,
+            loc_d2.id,
+        ]
+        m_loc.for_tenant.return_value.filter.return_value.exclude.return_value = [
+            loc_d2
+        ]
+        m_loc_rec.side_effect = lambda **kw: (
+            {inv_mgr, mgr_d1}
+            if kw["location"].department_id == d1
+            else {inv_mgr, mgr_d2}
+        )
+        recipients = _resolve_low_stock_recipients(
+            tenant_id=tid, location=loc_d1, consumable_id=cons.id
+        )
+        assert set(recipients) == {inv_mgr, mgr_d1, mgr_d2}
+
+    # M45-F08 (GOV-038 Option B): Mandatory Maker-Checker Unit Guards
+    maker_uid = generate_uuid7()
+    checker_uid = generate_uuid7()
+    peer_d1 = generate_uuid7()
+    adj = StockAdjustment(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        consumable_id=cons.id,
+        location_id=loc_d1.id,
+        adjustment_quantity=Decimal("-1.000"),
+        reason_code="COUNT",
+        justification="Cycle variance verified",
+        status=StockAdjustmentStatus.PENDING,
+        requested_by_membership_id=mgr_d1,
+    )
+    fake_tx = StockTransaction(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        consumable_id=cons.id,
+        location_id=loc_d1.id,
+        transaction_type=StockTransactionType.ADJUSTMENT_OUT,
+        delta_quantity=Decimal("-1.000"),
+        balance_after=Decimal("3.000"),
+        performed_by_membership_id=peer_d1,
+    )
+    d1_scope = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(d1)], member_id=mgr_d1)
+    peer_scope = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(d1)], member_id=peer_d1)
+    maker_member = SimpleNamespace(
+        id=mgr_d1,
+        tenant_id=tid,
+        user_id=maker_uid,
+        status="ACTIVE",
+        scope_level=ScopeLevel.DEPARTMENT,
+        primary_campus_id=c1,
+        primary_department_id=d1,
+        scoped_campus_ids=[],
+        scoped_department_ids=[str(d1)],
+        user=SimpleNamespace(id=maker_uid, status="ACTIVE"),
+    )
+    peer_member = SimpleNamespace(
+        id=peer_d1,
+        tenant_id=tid,
+        user_id=checker_uid,
+        status="ACTIVE",
+        scope_level=ScopeLevel.DEPARTMENT,
+        primary_campus_id=c1,
+        primary_department_id=d1,
+        scoped_campus_ids=[],
+        scoped_department_ids=[str(d1)],
+        user=SimpleNamespace(id=checker_uid, status="ACTIVE"),
+    )
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.inventory.StockAdjustment.objects") as m_adj,
+        patch("apps.labops.services.inventory.InventoryLocation.objects") as m_loc,
+        patch("apps.labops.services.inventory.Membership.objects") as m_mem,
+        patch("apps.labops.services.inventory.evaluate_membership_rbac") as m_eval,
+        patch(
+            "apps.labops.services.inventory.AuditService.log_tenant_event"
+        ) as m_adj_audit,
+        patch(
+            "apps.labops.services.inventory.record_stock_movement",
+            return_value=SimpleNamespace(transaction=fake_tx),
+        ),
+        patch.object(StockAdjustment, "save"),
+    ):
+        m_adj.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            adj
+        )
+        m_loc.for_tenant.return_value.filter.return_value.first.return_value = loc_d1
+        m_eval.return_value = SimpleNamespace(
+            permissions=frozenset({"labops.inventory.adjust"})
+        )
+
+        # 1. Self-decision blocked even when maker holds .adjust in scope
+        m_mem.select_related.return_value.filter.return_value.first.return_value = (
+            maker_member
+        )
+        with pytest.raises(PermissionDeniedDomainError, match="Maker-checker"):
+            decide_stock_adjustment(
+                tenant_id=tid,
+                adjustment_id=adj.id,
+                decision="APPROVED",
+                review_note="Attempt self-approval",
+                scope=d1_scope,
+                actor_user_id=maker_uid,
+                actor_membership_id=mgr_d1,
+            )
+
+        # 2. Peer missing labops.inventory.adjust blocked by service RBAC check
+        m_mem.select_related.return_value.filter.return_value.first.return_value = (
+            peer_member
+        )
+        m_eval.return_value = SimpleNamespace(
+            permissions=frozenset({"labops.inventory.transact"})
+        )
+        with pytest.raises(PermissionDeniedDomainError, match="inventory\\.adjust"):
+            decide_stock_adjustment(
+                tenant_id=tid,
+                adjustment_id=adj.id,
+                decision="APPROVED",
+                scope=peer_scope,
+                actor_user_id=checker_uid,
+                actor_membership_id=peer_d1,
+            )
+
+        # 3. Inactive membership / user blocked
+        inactive_peer = SimpleNamespace(
+            **{**peer_member.__dict__, "status": "INACTIVE"}
+        )
+        m_mem.select_related.return_value.filter.return_value.first.return_value = (
+            inactive_peer
+        )
+        m_eval.return_value = SimpleNamespace(
+            permissions=frozenset({"labops.inventory.adjust"})
+        )
+        with pytest.raises(PermissionDeniedDomainError, match="active institutional"):
+            decide_stock_adjustment(
+                tenant_id=tid,
+                adjustment_id=adj.id,
+                decision="APPROVED",
+                scope=None,
+                actor_user_id=checker_uid,
+                actor_membership_id=peer_d1,
+            )
+
+        # 4. Active peer checker with scope & .adjust succeeds cleanly
+        m_mem.select_related.return_value.filter.return_value.first.return_value = (
+            peer_member
+        )
+        decided = decide_stock_adjustment(
+            tenant_id=tid,
+            adjustment_id=adj.id,
+            decision="APPROVED",
+            review_note="Verified by peer",
+            scope=peer_scope,
+            actor_user_id=checker_uid,
+            actor_membership_id=peer_d1,
+        )
+        assert decided.adjustment.status == StockAdjustmentStatus.APPROVED
+        assert decided.adjustment.requested_by_membership_id == mgr_d1
+        assert decided.adjustment.approved_by_membership_id == peer_d1
+        assert m_adj_audit.call_args.kwargs["changes"][
+            "requested_by_membership_id"
+        ] == str(mgr_d1)
+        assert m_adj_audit.call_args.kwargs["changes"][
+            "approved_by_membership_id"
+        ] == str(peer_d1)
+
+
+def test_m45_phase5_selector_sql_pushdown_and_consumable_optimistic_lock_type() -> None:
+    """Verify selector SQL pushdown & strict expected_updated_at validation."""
+    from pathlib import Path
+
+    import yaml
+
+    tid = generate_uuid7()
+    c1 = generate_uuid7()
+    d1 = generate_uuid7()
+    m_id = generate_uuid7()
+
+    owned_scope = _scope(ScopeLevel.OWNED_ONLY, member_id=m_id)
+    dept_scope = _scope(
+        ScopeLevel.DEPARTMENT,
+        campus_ids=[str(c1)],
+        dept_ids=[str(d1)],
+        member_id=m_id,
+    )
+    campus_scope = _scope(
+        ScopeLevel.CAMPUS,
+        campus_ids=[str(c1)],
+        member_id=m_id,
+    )
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.selectors.Department.objects") as m_dept,
+        patch("apps.labops.selectors.Membership.objects") as m_mem,
+    ):
+        assert resolve_unreceived_purchase_recorder_ids(
+            tenant_id=tid, scope=owned_scope
+        ) == {m_id}
+        assert (
+            resolve_unreceived_purchase_recorder_ids(
+                tenant_id=tid, scope=owned_scope, campus_id=c1
+            )
+            == set()
+        )
+        m_dept.for_tenant.assert_not_called()
+        m_mem.filter.assert_not_called()
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.selectors.Department.objects") as m_dept,
+        patch("apps.labops.selectors.Membership.objects") as m_mem,
+    ):
+        m_mem.filter.return_value.only.return_value = []
+        assert (
+            resolve_unreceived_purchase_recorder_ids(tenant_id=tid, scope=dept_scope)
+            == set()
+        )
+        m_dept.for_tenant.assert_not_called()
+        m_mem.filter.assert_called_once_with(
+            tenant_id=tid, scope_level__in=(ScopeLevel.DEPARTMENT,)
+        )
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.selectors.Department.objects") as m_dept,
+        patch("apps.labops.selectors.Membership.objects") as m_mem,
+    ):
+        m_dept.for_tenant.return_value.values_list.return_value = [(d1, c1)]
+        m_mem.filter.return_value.only.return_value = []
+        assert (
+            resolve_unreceived_purchase_recorder_ids(tenant_id=tid, scope=campus_scope)
+            == set()
+        )
+        m_dept.for_tenant.assert_called_once()
+        m_mem.filter.assert_called_once_with(
+            tenant_id=tid,
+            scope_level__in=(ScopeLevel.CAMPUS, ScopeLevel.DEPARTMENT),
+        )
+
+    cons = _make_consumable(tid)
+    cons.updated_at = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+    tenant_scope = _scope(ScopeLevel.TENANT, member_id=m_id)
+    uid = generate_uuid7()
+    for bad_ts in ("not-a-timestamp", 12345):
+        with (
+            _fake_tenant_ctx(tid),
+            patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+            patch("apps.labops.services.inventory.Consumable.objects") as m_cons,
+        ):
+            m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+                cons
+            )
+            with pytest.raises(
+                ValidationDomainError, match="expected_updated_at must be a valid"
+            ):
+                update_consumable(
+                    tenant_id=tid,
+                    consumable_id=cons.id,
+                    expected_updated_at=bad_ts,
+                    name="New Name",
+                    scope=tenant_scope,
+                    actor_user_id=uid,
+                    actor_membership_id=m_id,
+                )
+
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
+        patch("apps.labops.services.inventory.Consumable.objects") as m_cons,
+    ):
+        m_cons.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+            cons
+        )
+        with pytest.raises(ConcurrentModificationError):
+            update_consumable(
+                tenant_id=tid,
+                consumable_id=cons.id,
+                expected_updated_at="2026-12-05T09:00:00Z",
+                name="New Name",
+                scope=tenant_scope,
+                actor_user_id=uid,
+                actor_membership_id=m_id,
+            )
+
+    schema_path = Path(__file__).resolve().parents[1] / "schema" / "openapi-v1.yaml"
+    doc = yaml.safe_load(schema_path.read_text(encoding="utf-8"))
+    expected_params: dict[str, set[str]] = {
+        "/api/v1/labops/suppliers/": {"is_active", "include_inactive", "search"},
+        "/api/v1/labops/inventory-categories/": {"is_active", "search"},
+        "/api/v1/labops/inventory-locations/": {
+            "campus_id",
+            "department_id",
+            "laboratory_id",
+            "is_active",
+            "search",
+        },
+        "/api/v1/labops/consumables/": {
+            "category_id",
+            "is_active",
+            "low_stock",
+            "location_id",
+            "search",
+        },
+        "/api/v1/labops/inventory-balances/": {
+            "consumable_id",
+            "location_id",
+            "campus_id",
+            "department_id",
+            "non_zero_only",
+            "search",
+        },
+        "/api/v1/labops/inventory/linkable-projects/": {"campus_id", "department_id"},
+        "/api/v1/labops/stock-transactions/": {
+            "consumable_id",
+            "location_id",
+            "transaction_type",
+            "research_project_id",
+            "purchase_record_id",
+            "search",
+        },
+        "/api/v1/labops/stock-adjustments/": {
+            "status",
+            "consumable_id",
+            "location_id",
+            "reason_code",
+            "search",
+        },
+        "/api/v1/labops/purchase-records/": {
+            "supplier_id",
+            "consumable_id",
+            "asset_id",
+            "campus_id",
+            "department_id",
+            "item_kind",
+            "date_from",
+            "date_to",
+            "search",
+        },
+    }
+    for path_key, required_names in expected_params.items():
+        op_params = {
+            p["name"] for p in doc["paths"][path_key]["get"].get("parameters", [])
+        }
+        assert required_names <= op_params
+
+    assert (
+        "409"
+        in doc["paths"]["/api/v1/labops/consumables/{consumable_id}/"]["patch"][
+            "responses"
+        ]
+    )
+    assert (
+        "409"
+        in doc["paths"]["/api/v1/labops/suppliers/{supplier_id}/"]["patch"]["responses"]
+    )
+    assert (
+        "409"
+        in doc["paths"]["/api/v1/labops/suppliers/{supplier_id}/"]["delete"][
+            "responses"
+        ]
+    )
+    assert (
+        "409"
+        in doc["paths"]["/api/v1/labops/purchase-records/{purchase_id}/invoice/"][
+            "post"
+        ]["responses"]
+    )
+    # F10: Mandatory Idempotency-Key + 400 + 422 on all 4 mutating endpoints
+    for idem_path in (
+        "/api/v1/labops/stock-transactions/",
+        "/api/v1/labops/stock-adjustments/",
+        "/api/v1/labops/stock-adjustments/{adjustment_id}/decide/",
+        "/api/v1/labops/purchase-records/",
+    ):
+        op = doc["paths"][idem_path]["post"]
+        idem_param = next(p for p in op["parameters"] if p["name"] == "Idempotency-Key")
+        assert idem_param["required"] is True
+        assert "400" in op["responses"]
+        assert "422" in op["responses"]
+
+    # F11: Partial receipt fields declared on PurchaseRecord schema
+    po_props = doc["components"]["schemas"]["PurchaseRecord"]["properties"]
+    assert {
+        "received_quantity",
+        "remaining_quantity",
+        "receipt_status",
+        "linked_receipt_count",
+        "linked_receipts",
+    } <= set(po_props.keys())
+
+
+def test_m45_f01_f05_f06_f09_f10_additional_unit_contracts() -> None:
+    """Verify multi-receipt scope, supplier norm, keys & unknown filters."""
+    from apps.labops.services.documents import purchase_allowed_in_scope
+    from apps.labops.services.procurement import normalize_supplier_name
+    from apps.labops.views import (
+        ConsumableListCreateView,
+        PurchaseRecordListCreateView,
+        StockAdjustmentDecideView,
+        StockAdjustmentListCreateView,
+        StockTransactionListCreateView,
+    )
+
+    # F05 whitespace normalization
+    assert normalize_supplier_name("   Acme   Analytical   India  ") == (
+        "Acme Analytical India"
+    )
+
+    # F01 + F06: PO with partial receipts spanning D1 & D2 rejected for D1 scope
+    tid = generate_uuid7()
+    c1 = generate_uuid7()
+    d1, d2 = generate_uuid7(), generate_uuid7()
+    po = PurchaseRecord(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        supplier_id=generate_uuid7(),
+        consumable_id=generate_uuid7(),
+        purchase_date=date(2026, 12, 3),
+        quantity=Decimal("10.000"),
+        total_cost_paise=10000,
+        recorded_by_membership_id=generate_uuid7(),
+    )
+    loc1 = _make_location(tid, c1, d1)
+    loc2 = _make_location(tid, c1, d2)
+    d1_scope = _scope(ScopeLevel.DEPARTMENT, dept_ids=[str(d1)])
+    t_scope = _scope(ScopeLevel.TENANT)
+
+    assert purchase_allowed_in_scope(tenant_id=tid, purchase=po, scope=t_scope) is True
+    with (
+        patch("apps.labops.services.documents.StockTransaction.objects") as m_stx,
+        patch("apps.labops.services.documents.InventoryLocation.objects") as m_iloc,
+    ):
+        m_stx.for_tenant.return_value.filter.return_value.values_list.return_value = [
+            loc1.id,
+            loc2.id,
+        ]
+        m_iloc.for_tenant.return_value.filter.return_value.only.return_value = [
+            loc1,
+            loc2,
+        ]
+        assert (
+            purchase_allowed_in_scope(tenant_id=tid, purchase=po, scope=d1_scope)
+            is False
+        )
+
+    # F09: Unsupported query parameter raises ValidationDomainError (400)
+    factory = APIRequestFactory()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    verified_ctx = VerifiedRequestTenantContext(
+        tenant_id=tid,
+        user=SimpleNamespace(id=uid),  # type: ignore[arg-type]
+        membership=SimpleNamespace(id=mid, scope_level=ScopeLevel.TENANT),  # type: ignore[arg-type]
+    )
+    bad_get = factory.get("/api/v1/labops/consumables/?lowstock=true")
+    bad_req = SimpleNamespace(
+        _request=bad_get,
+        query_params=bad_get.GET,
+        headers={},
+        user=SimpleNamespace(id=uid),
+    )
+    with (
+        patch(
+            "apps.permissions.org_views.get_verified_request_context",
+            return_value=verified_ctx,
+        ),
+        pytest.raises(ValidationDomainError, match="Unsupported query parameter"),
+    ):
+        ConsumableListCreateView().get(bad_req)  # type: ignore[arg-type]
+
+    # F10: Missing Idempotency-Key fails closed (400) across all 4 mutating M4.5 POSTs
+    uid1 = str(generate_uuid7())
+    uid2 = str(generate_uuid7())
+    for view_obj, body_data, kwargs in (
+        (
+            StockTransactionListCreateView(),
+            {
+                "consumable_id": uid1,
+                "location_id": uid2,
+                "transaction_type": "RECEIPT",
+                "delta_quantity": "2.000",
+            },
+            {},
+        ),
+        (
+            StockAdjustmentListCreateView(),
+            {
+                "consumable_id": uid1,
+                "location_id": uid2,
+                "adjustment_quantity": "-1.000",
+                "justification": "Bin check",
+            },
+            {},
+        ),
+        (
+            StockAdjustmentDecideView(),
+            {"decision": "APPROVED"},
+            {"adjustment_id": generate_uuid7()},
+        ),
+        (
+            PurchaseRecordListCreateView(),
+            {
+                "supplier_id": uid1,
+                "consumable_id": uid2,
+                "purchase_date": "2026-12-03",
+                "quantity": "1.000",
+                "total_cost_paise": 500,
+            },
+            {},
+        ),
+    ):
+        post_req = SimpleNamespace(
+            _request=factory.post("/", body_data, format="json"),
+            headers={"User-Agent": "pytest"},
+            data=body_data,
+            user=SimpleNamespace(id=uid),
+        )
+        with (
+            patch(
+                "apps.permissions.org_views.get_verified_request_context",
+                return_value=verified_ctx,
+            ),
+            pytest.raises(ValidationDomainError, match="Idempotency-Key"),
+        ):
+            view_obj.post(post_req, **kwargs)  # type: ignore[arg-type]
+
+
+def test_m45_migration_0004_guards_and_invalid_idempotency_keys() -> None:
+    """Verify labops/0004 forward/reverse guards and invalid Idempotency-Key cases."""
+    import importlib
+
+    mig_0004 = importlib.import_module(
+        "apps.labops.migrations.0004_labops_m45_partial_receipts_and_maker_checker"
+    )
+    assert mig_0004.Migration.operations
+    assert all(
+        getattr(op, "reversible", False) is True for op in mig_0004.Migration.operations
+    )
+
+    fake_schema = SimpleNamespace(
+        connection=SimpleNamespace(vendor="sqlite", alias="default")
+    )
+
+    clean_adj_qs = MagicMock()
+    clean_adj_qs.filter.return_value = clean_adj_qs
+    clean_adj_qs.order_by.return_value = clean_adj_qs
+    clean_adj_qs.values_list.return_value = []
+    clean_adj_mgr = MagicMock()
+    clean_adj_mgr.using.return_value = clean_adj_qs
+
+    dirty_adj_qs = MagicMock()
+    dirty_adj_qs.filter.return_value = dirty_adj_qs
+    dirty_adj_qs.order_by.return_value = dirty_adj_qs
+    dirty_adj_qs.values_list.return_value = [generate_uuid7()]
+    dirty_adj_qs.count.return_value = 1
+    dirty_adj_mgr = MagicMock()
+    dirty_adj_mgr.using.return_value = dirty_adj_qs
+
+    fake_apps_clean_adj = SimpleNamespace(
+        get_model=lambda app, name: SimpleNamespace(objects=clean_adj_mgr)
+    )
+    mig_0004._verify_safe_forward_0004(fake_apps_clean_adj, fake_schema)
+
+    fake_apps_dirty_adj = SimpleNamespace(
+        get_model=lambda app, name: SimpleNamespace(objects=dirty_adj_mgr)
+    )
+    with pytest.raises(RuntimeError, match="legacy self-approved"):
+        mig_0004._verify_safe_forward_0004(fake_apps_dirty_adj, fake_schema)
+
+    clean_tx_qs = MagicMock()
+    clean_tx_qs.filter.return_value = clean_tx_qs
+    clean_tx_qs.values.return_value = clean_tx_qs
+    clean_tx_qs.annotate.return_value = clean_tx_qs
+    clean_tx_qs.order_by.return_value = []
+    clean_tx_mgr = MagicMock()
+    clean_tx_mgr.using.return_value = clean_tx_qs
+
+    multi_tx_qs = MagicMock()
+    multi_tx_qs.filter.return_value = multi_tx_qs
+    multi_tx_qs.values.return_value = multi_tx_qs
+    multi_tx_qs.annotate.return_value = multi_tx_qs
+    multi_tx_qs.order_by.return_value = [
+        {"tenant_id": generate_uuid7(), "purchase_record_id": generate_uuid7()}
+    ]
+    multi_tx_mgr = MagicMock()
+    multi_tx_mgr.using.return_value = multi_tx_qs
+
+    fake_apps_clean_tx = SimpleNamespace(
+        get_model=lambda app, name: SimpleNamespace(objects=clean_tx_mgr)
+    )
+    mig_0004._verify_safe_downgrade_from_0004(fake_apps_clean_tx, fake_schema)
+
+    fake_apps_multi_tx = SimpleNamespace(
+        get_model=lambda app, name: SimpleNamespace(objects=multi_tx_mgr)
+    )
+    with pytest.raises(RuntimeError, match="BACKUP_DISASTER_RECOVERY.md"):
+        mig_0004._verify_safe_downgrade_from_0004(fake_apps_multi_tx, fake_schema)
+
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    verified_ctx = VerifiedRequestTenantContext(
+        tenant_id=tid,
+        user=SimpleNamespace(id=uid),  # type: ignore[arg-type]
+        membership=SimpleNamespace(id=mid, scope_level=ScopeLevel.TENANT),  # type: ignore[arg-type]
+    )
+    factory = APIRequestFactory()
+    uid1 = str(generate_uuid7())
+    uid2 = str(generate_uuid7())
+    for bad_key in ("   ", "bad key", "bad\nkey", "k" * 161):
+        req = SimpleNamespace(
+            _request=factory.post(
+                "/",
+                {
+                    "consumable_id": uid1,
+                    "location_id": uid2,
+                    "transaction_type": "RECEIPT",
+                    "delta_quantity": "1.000",
+                },
+                format="json",
+            ),
+            headers={"Idempotency-Key": bad_key, "User-Agent": "pytest"},
+            data={
+                "consumable_id": uid1,
+                "location_id": uid2,
+                "transaction_type": "RECEIPT",
+                "delta_quantity": "1.000",
+            },
+            user=SimpleNamespace(id=uid),
+        )
+        with (
+            patch(
+                "apps.permissions.org_views.get_verified_request_context",
+                return_value=verified_ctx,
+            ),
+            pytest.raises(ValidationDomainError, match="Idempotency-Key"),
+        ):
+            StockTransactionListCreateView().post(req)  # type: ignore[arg-type]

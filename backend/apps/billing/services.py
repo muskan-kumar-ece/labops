@@ -81,9 +81,14 @@ def execute_idempotent_operation(
 ) -> tuple[int, dict[str, Any], bool]:
     """Run operation with 24h DB idempotency replay, savepoints & PG advisory locks."""
     clean_key = (idempotency_key or "").strip()
-    if not clean_key or len(clean_key) > 160:
+    if (
+        not clean_key
+        or len(clean_key) > 160
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in clean_key)
+    ):
         raise ValidationDomainError(
-            "A valid Idempotency-Key header (1-160 characters) is required."
+            "A valid Idempotency-Key header (1-160 non-whitespace characters) "
+            "is required."
         )
 
     req_hash = compute_request_hash(request_payload)

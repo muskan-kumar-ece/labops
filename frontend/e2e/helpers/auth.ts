@@ -2,15 +2,31 @@ import { execFileSync } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { expect, Page, TestInfo } from "@playwright/test";
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-export type E2EAdminScope = "phase2" | "phase3" | "m43" | "m46";
+export type E2EAdminScope = "phase2" | "phase3" | "m43" | "m45" | "m46";
+export type E2ERoleSlug =
+  | "institution_owner"
+  | "institution_admin"
+  | "inventory_manager"
+  | "lab_technician"
+  | "read_only_user";
 
 export interface E2ETestAttemptContext {
   project: { name: string };
   repeatEachIndex?: number;
   retry?: number;
+}
+
+export interface E2ECredentials {
+  email: string;
+  password: string;
+  secret: string;
+  membershipId?: string;
+  role?: E2ERoleSlug;
+  tenantId?: string;
 }
 
 export interface E2EAdminCredentials {
@@ -40,6 +56,17 @@ export type DynamicUserProvisioner = (input: ProvisionedUserInput) => {
   password: string;
   secret?: string;
 };
+
+export function emitCiSecretMasks(values: Array<string | undefined | null>): void {
+  if (!process.env.CI) {
+    return;
+  }
+  for (const val of values) {
+    if (typeof val === "string" && val.length >= 6) {
+      process.stdout.write(`::add-mask::${val}\n`);
+    }
+  }
+}
 
 export function base32Decode(encoded: string): Buffer {
   const clean = encoded.replace(/\s+/g, "").toUpperCase().replace(/=+$/g, "");
@@ -76,14 +103,83 @@ export function computeTotp(secretBase32: string, forTimeMs = Date.now()): strin
   return String(binary % 1_000_000).padStart(6, "0");
 }
 
-function findRepoRoot(): string {
-  const candidates = [process.cwd(), path.resolve(process.cwd(), "..")];
+export function getTotpStepRemainingMs(forTimeMs = Date.now()): number {
+  return 30_000 - (forTimeMs % 30_000);
+}
+
+export async function waitForStableTotpWindow(minRemainingMs = 2000): Promise<void> {
+  const remaining = getTotpStepRemainingMs();
+  if (remaining < minRemainingMs) {
+    await new Promise((resolve) => setTimeout(resolve, remaining + 150));
+  }
+}
+
+function findFrontendRoot(): string {
+  const candidates = [process.cwd(), path.resolve(process.cwd(), "frontend")];
   for (const candidate of candidates) {
-    if (fs.existsSync(path.join(candidate, "backend", "manage.py"))) {
+    if (fs.existsSync(path.join(candidate, "e2e", "helpers", "provision_e2e_user.py"))) {
       return candidate;
     }
   }
-  return path.resolve(process.cwd(), "..");
+  return process.cwd();
+}
+
+export function isDynamicProvisioningAvailable(
+  env: NodeJS.ProcessEnv = process.env
+): boolean {
+  return Boolean(env.DATABASE_HOST && env.DATABASE_NAME);
+}
+
+function canProvisionDynamicUser(env: Record<string, string | undefined>): boolean {
+  return Boolean(env.DATABASE_HOST && env.MFA_ENCRYPTION_KEY);
+}
+
+export function provisionIsolatedUser(options: {
+  role?: E2ERoleSlug;
+  mfaEnrolled?: boolean;
+  prefix?: string;
+}): E2ECredentials {
+  const scriptPath = path.resolve(
+    findFrontendRoot(),
+    "e2e",
+    "helpers",
+    "provision_e2e_user.py"
+  );
+  const pythonBin =
+    process.env.PLAYWRIGHT_PYTHON_BIN || process.env.LABOPS_PYTHON_BIN || "python";
+  const stdout = execFileSync(
+    pythonBin,
+    [
+      scriptPath,
+      "--role",
+      options.role ?? "institution_admin",
+      "--mode",
+      options.mfaEnrolled === false ? "unenrolled" : "enrolled",
+      "--prefix",
+      options.prefix ?? "e2e-iso",
+    ],
+    {
+      encoding: "utf-8",
+      env: process.env,
+    }
+  );
+  const parsed = JSON.parse(stdout) as {
+    email: string;
+    password: string;
+    secret: string;
+    membership_id: string;
+    role: E2ERoleSlug;
+    tenant_id: string;
+  };
+  emitCiSecretMasks([parsed.password, parsed.secret]);
+  return {
+    email: parsed.email,
+    password: parsed.password,
+    secret: parsed.secret,
+    membershipId: parsed.membership_id,
+    role: parsed.role,
+    tenantId: parsed.tenant_id,
+  };
 }
 
 function defaultDynamicProvisioner(input: ProvisionedUserInput): {
@@ -91,15 +187,14 @@ function defaultDynamicProvisioner(input: ProvisionedUserInput): {
   password: string;
   secret?: string;
 } {
-  const repoRoot = findRepoRoot();
-  const scriptPath = path.join(
-    repoRoot,
-    "frontend",
+  const scriptPath = path.resolve(
+    findFrontendRoot(),
     "e2e",
     "helpers",
     "provision_e2e_user.py"
   );
-  const pythonBin = process.env.LABOPS_PYTHON_BIN || "python";
+  const pythonBin =
+    process.env.PLAYWRIGHT_PYTHON_BIN || process.env.LABOPS_PYTHON_BIN || "python";
   const args = [
     scriptPath,
     "--tenant-slug",
@@ -117,19 +212,87 @@ function defaultDynamicProvisioner(input: ProvisionedUserInput): {
     args.push("--enrolled");
   }
   const stdout = execFileSync(pythonBin, args, {
-    cwd: path.join(repoRoot, "backend"),
-    env: process.env,
     encoding: "utf-8",
+    env: process.env,
   });
-  return JSON.parse(stdout.trim()) as {
+  const parsed = JSON.parse(stdout.trim()) as {
     email: string;
     password: string;
     secret?: string;
   };
+  emitCiSecretMasks([parsed.password, parsed.secret]);
+  return parsed;
 }
 
-function canProvisionDynamicUser(env: Record<string, string | undefined>): boolean {
-  return Boolean(env.DATABASE_HOST && env.MFA_ENCRYPTION_KEY);
+export function resolveSeededAdminCredentials(
+  scope: E2EAdminScope,
+  projectName: string,
+  env: NodeJS.ProcessEnv = process.env
+): E2ECredentials | null {
+  const isMobile = projectName.toLowerCase().includes("mobile");
+  const projKey = isMobile ? "MOBILE" : "DESKTOP";
+  const scopeKey = scope.toUpperCase();
+  const scopedEmail = env[`PLAYWRIGHT_E2E_ADMIN_${scopeKey}_${projKey}_EMAIL`];
+  const scopedSecret = env[`PLAYWRIGHT_E2E_ADMIN_${scopeKey}_${projKey}_SECRET`];
+  const fallbackEmail = env[`PLAYWRIGHT_E2E_ADMIN_${projKey}_EMAIL`];
+  const fallbackSecret = env[`PLAYWRIGHT_E2E_ADMIN_${projKey}_SECRET`];
+  const password = env.PLAYWRIGHT_E2E_ADMIN_PASSWORD;
+
+  const email = scopedEmail || fallbackEmail;
+  const secret = scopedSecret || fallbackSecret;
+  if (!email || !password || !secret) {
+    return null;
+  }
+  return { email, password, secret, role: "institution_admin" };
+}
+
+export function getUnenrolledOwnerCredentials(
+  testInfo: Pick<TestInfo, "project" | "retry" | "repeatEachIndex">,
+  env: NodeJS.ProcessEnv = process.env
+): E2ECredentials | null {
+  const isMobile = testInfo.project.name.toLowerCase().includes("mobile");
+  const tag = isMobile ? "mobile" : "desktop";
+  if (isDynamicProvisioningAvailable(env)) {
+    return provisionIsolatedUser({
+      role: "institution_owner",
+      mfaEnrolled: false,
+      prefix: `owner-${tag}-i${testInfo.repeatEachIndex}-r${testInfo.retry}`,
+    });
+  }
+  if (testInfo.retry === 0 && testInfo.repeatEachIndex === 0) {
+    const email = isMobile
+      ? env.PLAYWRIGHT_E2E_OWNER_MOBILE_EMAIL
+      : env.PLAYWRIGHT_E2E_OWNER_DESKTOP_EMAIL;
+    const password = env.PLAYWRIGHT_E2E_OWNER_PASSWORD;
+    if (email && password) {
+      return { email, password, secret: "", role: "institution_owner" };
+    }
+  }
+  return null;
+}
+
+export function getEnrolledAdminCredentials(
+  testInfo: Pick<TestInfo, "project" | "retry" | "repeatEachIndex">,
+  scope: E2EAdminScope,
+  env: NodeJS.ProcessEnv = process.env
+): E2ECredentials | null {
+  const tag = testInfo.project.name.toLowerCase().includes("mobile")
+    ? "mobile"
+    : "desktop";
+  if (isDynamicProvisioningAvailable(env)) {
+    return provisionIsolatedUser({
+      role: "institution_admin",
+      mfaEnrolled: true,
+      prefix: `adm-${scope}-${tag}-i${testInfo.repeatEachIndex}-r${testInfo.retry}`,
+    });
+  }
+  if (testInfo.retry === 0 && testInfo.repeatEachIndex === 0) {
+    const seeded = resolveSeededAdminCredentials(scope, testInfo.project.name, env);
+    if (seeded) {
+      return seeded;
+    }
+  }
+  return null;
 }
 
 /**
@@ -260,4 +423,51 @@ export function resolveE2EOwnerCredentials(
     password: undefined,
     source: "missing",
   };
+}
+
+export async function completePasswordAndMfaSignIn(
+  page: Page,
+  creds: Pick<E2ECredentials, "email" | "password" | "secret">,
+  options?: {
+    startPath?: string;
+    expectedMfaUrl?: RegExp;
+    expectedUrl?: RegExp;
+  }
+): Promise<void> {
+  if (options?.startPath) {
+    await page.goto(options.startPath);
+    await expect(page).toHaveURL(/\/login/);
+  } else {
+    await page.goto("/login");
+  }
+
+  await page.locator("#login-email").fill(creds.email);
+  await page.locator("#login-password").fill(creds.password);
+  await page.getByRole("button", { name: /^Sign In$/i }).click();
+
+  await page.waitForURL(options?.expectedMfaUrl ?? /\/mfa(\?|$)/, { timeout: 30_000 });
+  await waitForStableTotpWindow();
+  await page.locator("#mfa-code").fill(computeTotp(creds.secret));
+  await page
+    .getByRole("button", { name: /(Verify & Continue|Activate MFA & Continue)/i })
+    .click();
+
+  await page.waitForURL(options?.expectedUrl ?? /\/dashboard/, { timeout: 30_000 });
+}
+
+export async function signOutAndAssertRedirect(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Sign Out", exact: true }).click();
+  await page.waitForURL(/\/login/, { timeout: 30_000 });
+}
+
+export async function readCsrfCookie(page: Page): Promise<string> {
+  const cookies = await page.context().cookies();
+  const csrf = cookies.find((c) => c.name === "csrftoken");
+  if (!csrf?.value) {
+    const res = await page.request.get("/api/v1/auth/csrf/");
+    expect(res.ok()).toBe(true);
+    const updated = await page.context().cookies();
+    return updated.find((c) => c.name === "csrftoken")?.value ?? "";
+  }
+  return csrf.value;
 }

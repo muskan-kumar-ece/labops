@@ -111,6 +111,7 @@ class DocumentUploadUrlView(GenericAPIView[Any]):
             uploaded_by_membership_id=ctx.membership.id,
             resource_id=data.get("resource_id"),
             caller_scope=getattr(request, "labops_scope", None),
+            caller_permissions=rbac.permissions,
             actor_user_id=ctx.user.id,
             ip_address=extract_client_ip(request._request),
             user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:512],

@@ -16,6 +16,7 @@ from typing import Any, NoReturn
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F, Q
+from django.db.models.functions import Lower, Trim
 from django.utils import timezone
 
 from apps.audit.models import (
@@ -1269,6 +1270,11 @@ class StockTransaction(TenantCreatedModel):
                 fields=["tenant_id", "research_project_id"],
                 name="idx_stock_tx_project",
             ),
+            models.Index(
+                fields=["tenant_id", "purchase_record_id"],
+                condition=Q(purchase_record_id__isnull=False),
+                name="idx_stock_tx_purchase_record",
+            ),
         ]
 
     def clean(self) -> None:
@@ -1333,6 +1339,13 @@ class StockAdjustment(TenantCreatedModel):
                 condition=Q(status__in=StockAdjustmentStatus.values),
                 name="chk_stock_adj_status",
             ),
+            models.CheckConstraint(
+                condition=(
+                    Q(approved_by_membership_id__isnull=True)
+                    | ~Q(approved_by_membership_id=F("requested_by_membership_id"))
+                ),
+                name="chk_stock_adj_distinct_approver",
+            ),
         ]
         indexes = [
             models.Index(
@@ -1386,6 +1399,11 @@ class Supplier(TenantCreatedModel):
                 fields=["tenant_id", "id"],
                 name="uq_suppliers_tenant_id_id",
             ),
+            models.UniqueConstraint(
+                F("tenant_id"),
+                Lower(Trim("name")),
+                name="uq_suppliers_tenant_name_lower",
+            ),
         ]
         indexes = [
             models.Index(
@@ -1393,6 +1411,13 @@ class Supplier(TenantCreatedModel):
                 name="idx_suppliers_active_name",
             ),
         ]
+
+    def clean(self) -> None:
+        super().clean()
+        normalized = " ".join((self.name or "").split())
+        if not normalized:
+            raise ValidationError({"name": "Supplier name cannot be blank."})
+        self.name = normalized
 
     def __str__(self) -> str:
         return self.name
@@ -1439,6 +1464,13 @@ class PurchaseRecord(TenantCreatedModel):
                 condition=Q(quantity__gt=Decimal("0.000")),
                 name="chk_purchase_records_qty",
             ),
+            models.CheckConstraint(
+                condition=(
+                    Q(consumable_id__isnull=False, asset_id__isnull=True)
+                    | Q(consumable_id__isnull=True, asset_id__isnull=False)
+                ),
+                name="chk_purchase_records_exclusive_target",
+            ),
         ]
         indexes = [
             models.Index(
@@ -1449,6 +1481,10 @@ class PurchaseRecord(TenantCreatedModel):
 
     def clean(self) -> None:
         super().clean()
+        if (self.consumable_id is None) == (self.asset_id is None):
+            raise ValidationError(
+                "Purchase record must reference either a consumable_id or an asset_id."
+            )
         if self.quantity is not None and self.quantity <= Decimal("0.000"):
             raise ValidationError({"quantity": "Purchase quantity must be positive."})
         if self.total_cost_paise is not None and self.total_cost_paise < 0:

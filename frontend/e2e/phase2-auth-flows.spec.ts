@@ -3,19 +3,20 @@ import { expect, test } from "@playwright/test";
 import { assertAccessible } from "./helpers/accessibility";
 import {
   computeTotp,
-  resolveE2EAdminCredentials,
-  resolveE2EOwnerCredentials,
+  getEnrolledAdminCredentials,
+  getUnenrolledOwnerCredentials,
+  signOutAndAssertRedirect,
+  waitForStableTotpWindow,
 } from "./helpers/auth";
 
 test.describe("Phase 2 Authenticated Flows, SSR MFA Gate & Accessibility", () => {
   test("mandatory-MFA pre-enrollment blocks SSR /dashboard, completes TOTP enrollment, renders workspace, and signs out", async ({
     page,
   }, testInfo) => {
-    const { email: ownerEmail, password: ownerPassword } =
-      resolveE2EOwnerCredentials(testInfo);
+    const ownerCreds = getUnenrolledOwnerCredentials(testInfo);
     test.skip(
-      !ownerEmail || !ownerPassword,
-      "Requires CI/seeded PLAYWRIGHT_E2E_OWNER_* credentials with live PostgreSQL + Redis backend."
+      !ownerCreds,
+      "Requires CI/seeded PLAYWRIGHT_E2E_OWNER_* credentials or DB provisioning with live PostgreSQL + Redis backend."
     );
 
     await page.goto("/login");
@@ -23,8 +24,8 @@ test.describe("Phase 2 Authenticated Flows, SSR MFA Gate & Accessibility", () =>
       page.getByRole("heading", { level: 1, name: /Sign in to LabOps/i })
     ).toBeVisible();
 
-    await page.locator("#login-email").fill(ownerEmail!);
-    await page.locator("#login-password").fill(ownerPassword!);
+    await page.locator("#login-email").fill(ownerCreds!.email);
+    await page.locator("#login-password").fill(ownerCreds!.password);
     await page.getByRole("button", { name: /^Sign In$/i }).click();
 
     await page.waitForURL(/\/mfa\?enroll=1/);
@@ -44,6 +45,7 @@ test.describe("Phase 2 Authenticated Flows, SSR MFA Gate & Accessibility", () =>
     const secretText = (await secretLocator.textContent())?.trim() ?? "";
     expect(secretText.length).toBeGreaterThanOrEqual(16);
 
+    await waitForStableTotpWindow();
     await page.locator("#mfa-code").fill(computeTotp(secretText));
     await page.getByRole("button", { name: /Activate MFA & Continue/i }).click();
 
@@ -59,8 +61,7 @@ test.describe("Phase 2 Authenticated Flows, SSR MFA Gate & Accessibility", () =>
 
     await assertAccessible(page);
 
-    await page.getByRole("button", { name: "Sign Out", exact: true }).click();
-    await page.waitForURL(/\/login/);
+    await signOutAndAssertRedirect(page);
 
     // Verify revoked session no longer accesses SSR protected /dashboard
     await page.goto("/dashboard");
@@ -70,19 +71,15 @@ test.describe("Phase 2 Authenticated Flows, SSR MFA Gate & Accessibility", () =>
   test("enrolled admin MFA challenge blocks unverified /dashboard, completes TOTP sign-in, inspects settings, and signs out", async ({
     page,
   }, testInfo) => {
-    const {
-      email: adminEmail,
-      password: adminPassword,
-      secret: adminSecret,
-    } = resolveE2EAdminCredentials("phase2", testInfo);
+    const adminCreds = getEnrolledAdminCredentials(testInfo, "phase2");
     test.skip(
-      !adminEmail || !adminPassword || !adminSecret,
-      "Requires CI/seeded PLAYWRIGHT_E2E_ADMIN_* credentials with live PostgreSQL + Redis backend."
+      !adminCreds,
+      "Requires CI/seeded PLAYWRIGHT_E2E_ADMIN_PHASE2_* credentials with live PostgreSQL + Redis backend."
     );
 
     await page.goto("/login");
-    await page.locator("#login-email").fill(adminEmail!);
-    await page.locator("#login-password").fill(adminPassword!);
+    await page.locator("#login-email").fill(adminCreds!.email);
+    await page.locator("#login-password").fill(adminCreds!.password);
     await page.getByRole("button", { name: /^Sign In$/i }).click();
 
     await page.waitForURL(/\/mfa$/);
@@ -94,12 +91,13 @@ test.describe("Phase 2 Authenticated Flows, SSR MFA Gate & Accessibility", () =>
     await page.goto("/dashboard");
     await page.waitForURL(/\/login/);
 
-    await page.locator("#login-email").fill(adminEmail!);
-    await page.locator("#login-password").fill(adminPassword!);
+    await page.locator("#login-email").fill(adminCreds!.email);
+    await page.locator("#login-password").fill(adminCreds!.password);
     await page.getByRole("button", { name: /^Sign In$/i }).click();
     await page.waitForURL(/\/mfa$/);
 
-    await page.locator("#mfa-code").fill(computeTotp(adminSecret!));
+    await waitForStableTotpWindow();
+    await page.locator("#mfa-code").fill(computeTotp(adminCreds!.secret));
     await page.getByRole("button", { name: /Verify & Continue/i }).click();
 
     await page.waitForURL(/\/dashboard/);
@@ -117,7 +115,6 @@ test.describe("Phase 2 Authenticated Flows, SSR MFA Gate & Accessibility", () =>
 
     await assertAccessible(page);
 
-    await page.getByRole("button", { name: "Sign Out", exact: true }).click();
-    await page.waitForURL(/\/login/);
+    await signOutAndAssertRedirect(page);
   });
 });

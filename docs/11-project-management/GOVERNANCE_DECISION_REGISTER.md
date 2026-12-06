@@ -28,18 +28,18 @@
 
 ---
 
-## 2. Executive Summary Index (`GOV-001` – `GOV-037`)
+## 2. Executive Summary Index (`GOV-001` – `GOV-038`)
 
 ### Approval Status Summary
 
 | Governance Status | Count | Decision IDs | Notes |
 |---|---|---|---|
-| `APPROVED` | `14` | `GOV-001`, `GOV-002`, `GOV-004`, `GOV-005`, `GOV-009`, `GOV-010`, `GOV-011`, `GOV-014`, `GOV-032`, `GOV-033`, `GOV-034`, `GOV-035`, `GOV-036`, `GOV-037` | `4` core commercial framework/grace approvals + `10` product/architecture/engineering decisions resolved under Product Owner authorization (`2026-11-27` & `2026-12-01`). Open sub-decisions (prices, add-on rates, numeric quotas, `INNOVATION` quota rule, post-grace policy) remain explicitly **`PENDING`**. *(Additionally, `GOV-003`'s non-retired `max_assets` counting rule sub-decision (`operational_status NOT IN ('DECOMMISSIONED', 'DISPOSED')`) was approved `2026-12-01` while `GOV-003` overall stays `PENDING` for numeric caps/pricing.)* |
+| `APPROVED` | `15` | `GOV-001`, `GOV-002`, `GOV-004`, `GOV-005`, `GOV-009`, `GOV-010`, `GOV-011`, `GOV-014`, `GOV-032`, `GOV-033`, `GOV-034`, `GOV-035`, `GOV-036`, `GOV-037`, `GOV-038` | `4` core commercial framework/grace approvals + `11` product/architecture/engineering decisions resolved under Product Owner authorization (`2026-11-27`, `2026-12-01`, & `2026-12-05`). Open sub-decisions (prices, add-on rates, numeric quotas, `INNOVATION` quota rule, post-grace policy) remain explicitly **`PENDING`**. *(Additionally, `GOV-003`'s non-retired `max_assets` counting rule sub-decision (`operational_status NOT IN ('DECOMMISSIONED', 'DISPOSED')`) was approved `2026-12-01` while `GOV-003` overall stays `PENDING` for numeric caps/pricing.)* |
 | `PENDING` *(Partial Approval / Provisional Targets)* | `8` | `GOV-003`, `GOV-013`, `GOV-026`, `GOV-027`, `GOV-028`, `GOV-029`, `GOV-030`, `GOV-031` | Engineering patterns/capabilities adopted under PO authorization (`2026-11-27`; `GOV-003` non-retired `max_assets` counting rule approved `2026-12-01`), while numeric quota limits (`GOV-003`), vendor procurements/DPAs (`GOV-026`–`GOV-029`), and unmeasured latency/open-hours/DR/retention commitments (`GOV-013`, `GOV-030`, `GOV-031`) remain **`PROPOSED — VALIDATION REQUIRED`** / unresolved until empirical Phase 9/10 evidence or procurement sign-off. |
 | `PENDING SPECIALIST REVIEW` | `15` | `GOV-006` *(PO `tax_exclusive` approved; CA pending)*, `GOV-007`, `GOV-008`, `GOV-012`, `GOV-015`–`GOV-025` | Blocked on Chartered Accountant (GST/SAC/tax retention), Indian Legal Counsel (trademark, DPDP Privacy/Terms/DPA/minors/subprocessors/breach SLA), or Security Owner (RBAC keys, JWT TTLs, rate limits, ClamAV, breach SLA). |
 | `REJECTED` | `0` | — | — |
 | `DEFERRED` | `0` | — | *(Schema extensions `PSC-01`–`PSC-09` cleanly deferred to post-MVP `P1`/`P2` via `GOV-010` `APPROVED` decision.)* |
-| **Total** | **`37`** | **`GOV-001` – `GOV-037`** | `PHASE-0`–`PHASE-3` closed (`PASS`); `PHASE-4` governance prerequisites (`GOV-036`, `GOV-037`, `GOV-003` `max_assets` rule) finalized (`NOT STARTED / NOT AUTHORIZED`); `PHASE-10` commercial/legal/tax gates isolated cleanly. |
+| **Total** | **`38`** | **`GOV-001` – `GOV-038`** | `PHASE-0`–`PHASE-3` closed (`PASS`); `PHASE-4` governance prerequisites (`GOV-036`, `GOV-037`, `GOV-003` `max_assets` rule) & M4.5 `GOV-038` maker-checker finalized; `PHASE-10` commercial/legal/tax gates isolated cleanly. |
 
 | ID | Category | Decision Title | Spec Baseline | Approval Authority | Status |
 |---|---|---|---|---|---|
@@ -80,6 +80,7 @@
 | `GOV-035` | Engineering | Python `UUIDv7` PKs, `prevent_immutable_mutation()`, optimistic `version` locks & PgBouncer transaction defaults | PO / Tech Lead Approved *(2026-11-27)* | Tech Lead | `APPROVED` |
 | `GOV-036` | Engineering / Arch | Minimal foundational `researchops.ResearchProject` model & RLS in Phase 4 solely for LabOps FK integrity *(ResearchOps workflows/UI deferred to Phase 5)* | PO Approved *(2026-12-01)* | Product Owner | `APPROVED` |
 | `GOV-037` | Product / Arch | Split LabOps dashboard scope: Phase-4 basic operational dashboard (`AC-LAB-10` per `LABOPS §3.8`) vs Phase-8 advanced analytics & caching | PO Approved *(2026-12-01)* | Product Owner | `APPROVED` |
+| `GOV-038` | Product / Security | Mandatory dual-actor maker-checker for inventory stock adjustments (`approved_by_membership_id <> requested_by_membership_id` in service + DB `CHECK`) | Owner Approved *(PR #3 Option B, 2026-12-05)* | Product Owner | `APPROVED` |
 
 ---
 
@@ -877,10 +878,21 @@
 
 ---
 
-## 8. Governance Resolution Summary (`2026-11-27` / `2026-12-01`)
+### `GOV-038` — Mandatory Maker-Checker Governance for Stock Adjustments *(Approved — Option B)*
+- **Decision ID:** `GOV-038`
+- **Decision title:** Enforce mandatory dual-actor maker-checker separation on inventory stock adjustment decisions
+- **Status:** `APPROVED` *(PR #3 Owner Direction — Option B)*
+- **Approval date:** `2026-12-05`
+- **Decision statement:** A `PENDING` `stock_adjustments` request MUST NOT be approved or rejected by the same `Membership` that created it (`requested_by_membership_id`). Approval or rejection requires a distinct active peer `Membership` (`User.status = ACTIVE`, `Membership.status = ACTIVE`) holding `labops.inventory.adjust` and store `ScopeResolver` access. Enforced at both the backend domain service boundary (`decide_stock_adjustment`, raising `403 PermissionDeniedDomainError`), PostgreSQL `CHECK` constraint `chk_stock_adj_distinct_approver` (`approved_by_membership_id IS NULL OR approved_by_membership_id <> requested_by_membership_id`), and UI decision controls.
+- **Rationale:** Prevents unilateral shrinkage write-offs or phantom stock inflation by any single custodian/manager, establishing verifiable two-person financial and inventory integrity.
+- **Related documents:** [LABOPS_SPECIFICATION.md](../04-modules/LABOPS_SPECIFICATION.md), [DATABASE_CONSTRAINTS.md](../02-database/DATABASE_CONSTRAINTS.md), [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md), [API_SPECIFICATION.md](../05-api/API_SPECIFICATION.md), [BUSINESS_LOGIC_SPECIFICATION.md](../06-business/BUSINESS_LOGIC_SPECIFICATION.md)
 
-### A. Final Classification Tally (`37 / 37` Tracked Decisions)
-1. **`APPROVED` (`14`):** `GOV-001`, `GOV-002`, `GOV-004`, `GOV-005`, `GOV-009`, `GOV-010`, `GOV-011`, `GOV-014`, `GOV-032`, `GOV-033`, `GOV-034`, `GOV-035`, **`GOV-036` (`2026-12-01`)**, **`GOV-037` (`2026-12-01`)** *(where `GOV-001`, `002`, `004`, `005` preserve explicit unresolved numeric/innovation/post-grace sub-decisions as `PENDING`; additionally, `GOV-003`'s non-retired `max_assets` counting rule (`operational_status NOT IN ('DECOMMISSIONED', 'DISPOSED')`) is **`APPROVED` (`2026-12-01`)** while `GOV-003` overall stays `PENDING`)*.
+---
+
+## 8. Governance Resolution Summary (`2026-11-27` / `2026-12-01` / `2026-12-05`)
+
+### A. Final Classification Tally (`38 / 38` Tracked Decisions)
+1. **`APPROVED` (`15`):** `GOV-001`, `GOV-002`, `GOV-004`, `GOV-005`, `GOV-009`, `GOV-010`, `GOV-011`, `GOV-014`, `GOV-032`, `GOV-033`, `GOV-034`, `GOV-035`, **`GOV-036` (`2026-12-01`)**, **`GOV-037` (`2026-12-01`)**, **`GOV-038` (`2026-12-05`)** *(where `GOV-001`, `002`, `004`, `005` preserve explicit unresolved numeric/innovation/post-grace sub-decisions as `PENDING`; additionally, `GOV-003`'s non-retired `max_assets` counting rule (`operational_status NOT IN ('DECOMMISSIONED', 'DISPOSED')`) is **`APPROVED` (`2026-12-01`)** while `GOV-003` overall stays `PENDING`)*.
 2. **`PENDING` — Partial Approval / Provisional Targets (`8`):** `GOV-003` *(add-on capability + `max_assets` counting rule excluding `DECOMMISSIONED`/`DISPOSED` approved; numeric limits/`max_companies`/student-profile guardrail/pricing pending)*, `GOV-013`, `GOV-026`, `GOV-027`, `GOV-028`, `GOV-029`, `GOV-030`, `GOV-031` *(engineering architectures/test budgets approved; commercial vendors, numeric quotas, and SLA guarantees strictly labeled `PROPOSED — VALIDATION REQUIRED`)*.
 3. **`PENDING SPECIALIST REVIEW` (`15`):** `GOV-006` *(PO `tax_exclusive` approved; CA pending)*, `GOV-007` *(CA)*, `GOV-008` *(CA + Legal)*, `GOV-012` *(Legal + PO trademark)*, `GOV-015`–`GOV-019` *(Security Owner)*, `GOV-020`–`GOV-024` *(Legal)*, `GOV-025` *(Legal + Security)*.
 

@@ -1,8 +1,11 @@
-import { randomBytes } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 
 import { assertAccessible } from "./helpers/accessibility";
-import { computeTotp, resolveE2EAdminCredentials } from "./helpers/auth";
+import {
+  completePasswordAndMfaSignIn,
+  getEnrolledAdminCredentials,
+} from "./helpers/auth";
 
 test.describe("M4.3 LabOps Navigation, Deep-Link Preservation & Accessibility", () => {
   test("SSR auth gate preserves /labops/* deep link into /login?next=... with zero Axe violations", async ({
@@ -18,27 +21,22 @@ test.describe("M4.3 LabOps Navigation, Deep-Link Preservation & Accessibility", 
   test("seeded admin authenticates via ?next=, navigates LabOps routes & verifies accessibility", async ({
     page,
   }, testInfo) => {
-    const { email, password, secret } = resolveE2EAdminCredentials("m43", testInfo);
+    const adminCreds = getEnrolledAdminCredentials(testInfo, "m43");
     test.skip(
-      !email || !password || !secret,
-      "Requires CI/seeded PLAYWRIGHT_E2E_ADMIN_* credentials with live PostgreSQL + Redis backend."
+      !adminCreds,
+      "Requires CI/seeded PLAYWRIGHT_E2E_ADMIN_M43_* credentials with live PostgreSQL + Redis backend."
     );
 
-    const runTag = `${testInfo.project.name.toUpperCase()}-${randomBytes(3).toString("hex").toUpperCase()}`;
+    const uniqueSuffix = randomUUID().replace(/-/g, "").slice(0, 6).toUpperCase();
+    const runTag = `${testInfo.project.name.toUpperCase().slice(0, 3)}-${testInfo.repeatEachIndex}-${uniqueSuffix}`;
 
     // Deep-link redirect preservation across login -> MFA -> LabOps route
-    await page.goto("/labops/assets/scan");
-    await page.waitForURL(/\/login\?next=%2Flabops%2Fassets%2Fscan/);
+    await completePasswordAndMfaSignIn(page, adminCreds!, {
+      startPath: "/labops/assets/scan",
+      expectedMfaUrl: /\/mfa\?next=%2Flabops%2Fassets%2Fscan/,
+      expectedUrl: /\/labops\/assets\/scan$/,
+    });
 
-    await page.locator("#login-email").fill(email!);
-    await page.locator("#login-password").fill(password!);
-    await page.getByRole("button", { name: /^Sign In$/i }).click();
-
-    await page.waitForURL(/\/mfa\?next=%2Flabops%2Fassets%2Fscan/);
-    await page.locator("#mfa-code").fill(computeTotp(secret!));
-    await page.getByRole("button", { name: /Verify & Continue/i }).click();
-
-    await page.waitForURL(/\/labops\/assets\/scan$/);
     await expect(
       page.getByRole("heading", { level: 1, name: /QR Sticker Verification/i })
     ).toBeVisible();
@@ -56,7 +54,7 @@ test.describe("M4.3 LabOps Navigation, Deep-Link Preservation & Accessibility", 
 
     // Create a Laboratory Type & Asset Category cleanly
     await page.getByRole("button", { name: /New Laboratory Type/i }).click();
-    await page.locator("#lt-code").fill(`E2EL-${runTag.slice(-6)}`);
+    await page.locator("#lt-code").fill(`E2EL-${uniqueSuffix}`);
     await page.locator("#lt-name").fill(`E2E Optics ${runTag}`);
     await page.getByRole("button", { name: /Save Laboratory Type/i }).click();
     await expect(page.getByText(`E2E Optics ${runTag}`)).toBeVisible();

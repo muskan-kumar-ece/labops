@@ -16,6 +16,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 
+import { StockMovementDialog } from "@/components/labops/InventoryLedgerDialogs";
 import {
   PurchaseInvoiceAttachDialog,
   PurchaseRecordDialog,
@@ -36,7 +37,6 @@ import { LabOpsClientError } from "@/lib/api/errors";
 import {
   PaginationLimitExceededError,
   deleteSupplier,
-  fetchAllPages,
   getPurchaseInvoiceDownloadUrl,
   listAssets,
   listConsumables,
@@ -114,37 +114,36 @@ function SuppliersProcurementContent() {
   const [attachingPurchase, setAttachingPurchase] = useState<PurchaseRecordItem | null>(
     null
   );
+  const [receivingPurchase, setReceivingPurchase] = useState<PurchaseRecordItem | null>(
+    null
+  );
+  const canReceiveStock =
+    can("labops.inventory.transact") && canManage && !writeRestricted;
 
-  // Catalog lists
+  // Catalog lists (bounded selector pages, lazy-loaded when dialogs open)
   const allSuppliersQuery = useQuery({
     queryKey: tenantQueryKey(tenantId, "labops-suppliers-all"),
-    queryFn: () =>
-      fetchAllPages((page) =>
-        listSuppliers({ page, page_size: 100, include_inactive: true })
-      ),
+    queryFn: () => listSuppliers({ page: 1, page_size: 100, include_inactive: true }),
     enabled: Boolean(tenantId) && canViewSuppliers,
   });
 
+  const needsPoLineCatalogs = purchaseDialogOpen || Boolean(receivingPurchase);
   const allConsumablesQuery = useQuery({
     queryKey: tenantQueryKey(tenantId, "labops-inv-consumables-for-po"),
-    queryFn: () =>
-      fetchAllPages((page) => listConsumables({ page, page_size: 100, is_active: true })),
-    enabled: Boolean(tenantId) && canManage,
+    queryFn: () => listConsumables({ page: 1, page_size: 100, is_active: true }),
+    enabled: Boolean(tenantId) && canManage && needsPoLineCatalogs,
   });
 
   const allAssetsQuery = useQuery({
     queryKey: tenantQueryKey(tenantId, "labops-assets-for-po"),
-    queryFn: () => fetchAllPages((page) => listAssets({ page, page_size: 100 })),
-    enabled: Boolean(tenantId) && canManage,
+    queryFn: () => listAssets({ page: 1, page_size: 100 }),
+    enabled: Boolean(tenantId) && canManage && purchaseDialogOpen,
   });
 
   const allLocationsQuery = useQuery({
     queryKey: tenantQueryKey(tenantId, "labops-inv-locations-for-po"),
-    queryFn: () =>
-      fetchAllPages((page) =>
-        listInventoryLocations({ page, page_size: 100, is_active: true })
-      ),
-    enabled: Boolean(tenantId) && canManage,
+    queryFn: () => listInventoryLocations({ page: 1, page_size: 100, is_active: true }),
+    enabled: Boolean(tenantId) && canManage && needsPoLineCatalogs,
   });
 
   // Tab queries
@@ -168,7 +167,7 @@ function SuppliersProcurementContent() {
         date_from: purchaseDateFrom || undefined,
         date_to: purchaseDateTo || undefined,
       }),
-    enabled: Boolean(tenantId) && canViewPurchases,
+    enabled: Boolean(tenantId) && canViewPurchases && activeTab === "purchases",
   });
 
   const suppliersQuery = useQuery({
@@ -186,7 +185,7 @@ function SuppliersProcurementContent() {
         include_inactive: includeInactiveSuppliers ? true : undefined,
         is_active: includeInactiveSuppliers ? undefined : true,
       }),
-    enabled: Boolean(tenantId) && canViewSuppliers,
+    enabled: Boolean(tenantId) && canViewSuppliers && activeTab === "suppliers",
   });
 
   function refreshProcurement(msg?: string) {
@@ -201,6 +200,7 @@ function SuppliersProcurementContent() {
       "labops-inv-consumables",
       "labops-inv-balances",
       "labops-inv-ledger",
+      "labops-inv-unlinked-purchases",
     ];
     for (const k of keys) {
       void queryClient.invalidateQueries({
@@ -247,7 +247,8 @@ function SuppliersProcurementContent() {
     );
   }
 
-  const allSuppliers = allSuppliersQuery.data ?? [];
+  const allSuppliers = allSuppliersQuery.data?.results ?? [];
+  const totalSuppliers = allSuppliersQuery.data?.count ?? allSuppliers.length;
   const purchaseRows = purchasesQuery.data?.results ?? [];
   const purchasesTotal = purchasesQuery.data?.count ?? purchaseRows.length;
   const supplierRows = suppliersQuery.data?.results ?? [];
@@ -337,14 +338,48 @@ function SuppliersProcurementContent() {
     {
       id: "receipt",
       header: "Stock Receipt",
-      cell: (row) =>
-        row.item_kind === "ASSET" ? (
-          <Badge variant="neutral">Equipment PO</Badge>
-        ) : row.is_stock_received ? (
-          <Badge variant="success">Received @ {row.linked_location_code}</Badge>
-        ) : (
-          <Badge variant="warning">Receipt Pending</Badge>
-        ),
+      cell: (row) => {
+        if (row.item_kind === "ASSET") {
+          return <Badge variant="neutral">Equipment PO</Badge>;
+        }
+        const remaining = Number(
+          row.remaining_quantity ?? (row.is_stock_received ? "0" : row.quantity)
+        );
+        const canReceiveMore = canReceiveStock && remaining > 0;
+        const badge =
+          row.receipt_status === "RECEIVED" || row.is_stock_received ? (
+            <Badge variant="success">
+              {row.linked_receipt_count > 1
+                ? `Received (${row.linked_receipt_count} batches)`
+                : `Received @ ${row.linked_location_code || "Store"}`}
+            </Badge>
+          ) : row.receipt_status === "PARTIALLY_RECEIVED" ? (
+            <Badge variant="warning">
+              Partial ({row.received_quantity}/{row.quantity})
+            </Badge>
+          ) : (
+            <Badge variant="warning">Receipt Pending</Badge>
+          );
+        return (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {badge}
+            {canReceiveMore ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setReceivingPurchase(row)}
+              >
+                <span>
+                  {row.receipt_status === "PARTIALLY_RECEIVED"
+                    ? "Receive Remaining"
+                    : "Receive Stock"}
+                </span>
+              </Button>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: "invoice",
@@ -537,7 +572,7 @@ function SuppliersProcurementContent() {
         <StatCard
           label="Active Suppliers"
           value={activeSupplierCount}
-          helperText={`${allSuppliers.length} total vendors`}
+          helperText={`${totalSuppliers} total vendors`}
           isLoading={allSuppliersQuery.isLoading}
         />
         <StatCard
@@ -565,14 +600,16 @@ function SuppliersProcurementContent() {
                 {
                   id: "purchases",
                   label: "Purchase History",
-                  count: purchasesTotal,
+                  count: purchasesQuery.data?.count,
                 },
               ]
             : []),
           {
             id: "suppliers",
             label: "Suppliers Directory",
-            count: suppliersTotal,
+            count:
+              suppliersQuery.data?.count ??
+              (allSuppliersQuery.data ? totalSuppliers : undefined),
           },
         ]}
         activeTab={activeTab}
@@ -746,12 +783,30 @@ function SuppliersProcurementContent() {
         open={purchaseDialogOpen}
         onClose={() => setPurchaseDialogOpen(false)}
         suppliers={allSuppliers}
-        consumables={allConsumablesQuery.data ?? []}
-        assets={allAssetsQuery.data ?? []}
-        locations={allLocationsQuery.data ?? []}
+        consumables={allConsumablesQuery.data?.results ?? []}
+        assets={allAssetsQuery.data?.results ?? []}
+        locations={allLocationsQuery.data?.results ?? []}
         onSuccess={(saved) =>
           refreshProcurement(
             `Recorded purchase ${saved.invoice_reference || saved.id.slice(0, 8)} (${formatPaiseCurrency(saved.total_cost_paise)}).`
+          )
+        }
+      />
+
+      <StockMovementDialog
+        open={Boolean(receivingPurchase)}
+        onClose={() => setReceivingPurchase(null)}
+        consumables={allConsumablesQuery.data?.results ?? []}
+        locations={allLocationsQuery.data?.results ?? []}
+        defaultConsumableId={receivingPurchase?.consumable_id ?? undefined}
+        defaultType="RECEIPT"
+        defaultPurchaseRecordId={receivingPurchase?.id}
+        defaultRemainingQuantity={
+          receivingPurchase?.remaining_quantity ?? receivingPurchase?.quantity
+        }
+        onSuccess={(tx) =>
+          refreshProcurement(
+            `Received ${tx.delta_quantity} ${tx.unit_of_measure} of ${tx.consumable_sku} into ${tx.location_code}.`
           )
         }
       />

@@ -2149,6 +2149,28 @@ paths:
       description: List consumables with active stock & low-stock flags, or create
         an item.
       parameters:
+      - in: query
+        name: category_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter consumables by category.
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
+        description: Filter active/inactive consumables.
+      - in: query
+        name: location_id
+        schema:
+          type: string
+          format: uuid
+        description: Scope stock totals to a single store location UUID.
+      - in: query
+        name: low_stock
+        schema:
+          type: boolean
+        description: When true, return only consumables at or below minimum_threshold.
       - name: page
         required: false
         in: query
@@ -2161,6 +2183,11 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search SKU, name, or description.
       tags:
       - api
       security:
@@ -2199,6 +2226,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Consumable'
           description: ''
+        '409':
+          description: Duplicate consumable SKU
   /api/v1/labops/consumables/{consumable_id}/:
     get:
       operationId: api_v1_labops_consumables_retrieve
@@ -2253,11 +2282,42 @@ paths:
               schema:
                 $ref: '#/components/schemas/Consumable'
           description: ''
+        '409':
+          description: Duplicate SKU or optimistic locking expected_updated_at conflict
   /api/v1/labops/inventory-balances/:
     get:
       operationId: api_v1_labops_inventory_balances_list
       description: List scoped current per-location inventory stock balances.
       parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter balances by campus UUID.
+      - in: query
+        name: consumable_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter balances by consumable UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter balances by department UUID.
+      - in: query
+        name: location_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter balances by store UUID.
+      - in: query
+        name: non_zero_only
+        schema:
+          type: boolean
+        description: Exclude zero-quantity store balances when true.
       - name: page
         required: false
         in: query
@@ -2270,6 +2330,11 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search consumable SKU/name or location.
       tags:
       - api
       security:
@@ -2286,6 +2351,11 @@ paths:
       operationId: api_v1_labops_inventory_categories_list
       description: List or create consumable inventory categories.
       parameters:
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
+        description: Filter active/inactive categories.
       - name: page
         required: false
         in: query
@@ -2298,6 +2368,11 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search category code or name.
       tags:
       - api
       security:
@@ -2335,6 +2410,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/InventoryCategory'
           description: ''
+        '409':
+          description: Duplicate inventory category code
   /api/v1/labops/inventory-categories/{category_id}/:
     get:
       operationId: api_v1_labops_inventory_categories_retrieve
@@ -2389,6 +2466,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/InventoryCategory'
           description: ''
+        '409':
+          description: Duplicate inventory category code
     delete:
       operationId: api_v1_labops_inventory_categories_destroy
       description: Retrieve, update, or delete an unused consumable category.
@@ -2406,11 +2485,36 @@ paths:
       responses:
         '204':
           description: Deleted.
+        '409':
+          description: Inventory category is referenced by consumables
   /api/v1/labops/inventory-locations/:
     get:
       operationId: api_v1_labops_inventory_locations_list
       description: List scoped stock stores or create a campus/dept/lab store location.
       parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter stores by campus UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter stores by department UUID.
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
+        description: Filter active/inactive store locations.
+      - in: query
+        name: laboratory_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter stores by laboratory UUID.
       - name: page
         required: false
         in: query
@@ -2423,6 +2527,11 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search location code or name.
       tags:
       - api
       security:
@@ -2460,6 +2569,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/InventoryLocation'
           description: ''
+        '409':
+          description: Duplicate inventory location code
   /api/v1/labops/inventory-locations/{location_id}/:
     get:
       operationId: api_v1_labops_inventory_locations_retrieve
@@ -2514,6 +2625,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/InventoryLocation'
           description: ''
+        '409':
+          description: Duplicate inventory location code
     delete:
       operationId: api_v1_labops_inventory_locations_destroy
       description: Retrieve, update, or delete an unused scoped inventory location.
@@ -2531,12 +2644,26 @@ paths:
       responses:
         '204':
           description: Deleted.
+        '409':
+          description: Location has stock balances, ledger entries, or adjustments
   /api/v1/labops/inventory/linkable-projects/:
     get:
       operationId: api_v1_labops_inventory_linkable_projects_list
       description: Read-only selector exposing active linkable ResearchProjects for
         ISSUE.
       parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter projects by campus UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter projects by department UUID.
       - name: page
         required: false
         in: query
@@ -3337,6 +3464,47 @@ paths:
       operationId: api_v1_labops_purchase_records_list
       description: List scoped purchase records or record consumable/equipment purchases.
       parameters:
+      - in: query
+        name: asset_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter purchases by asset UUID.
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter purchases by campus UUID.
+      - in: query
+        name: consumable_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter purchases by consumable UUID.
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+        description: Include purchases on or after YYYY-MM-DD.
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+        description: Include purchases on or before YYYY-MM-DD.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter purchases by department UUID.
+      - in: query
+        name: item_kind
+        schema:
+          type: string
+        description: Filter by item kind (CONSUMABLE or ASSET).
       - name: page
         required: false
         in: query
@@ -3349,6 +3517,17 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search invoice reference, supplier name, SKU, or asset code.
+      - in: query
+        name: supplier_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter purchases by supplier UUID.
       tags:
       - api
       security:
@@ -3363,6 +3542,13 @@ paths:
     post:
       operationId: api_v1_labops_purchase_records_create
       description: List scoped purchase records or record consumable/equipment purchases.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Mandatory key preventing duplicate purchase records on retry.
+        required: true
       tags:
       - api
       requestBody:
@@ -3386,6 +3572,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/PurchaseRecord'
           description: ''
+        '400':
+          description: Missing or invalid Idempotency-Key or purchase payload
+        '409':
+          description: Reused invoice file or insufficient store stock
+        '422':
+          description: Idempotency-Key payload mismatch
   /api/v1/labops/purchase-records/{purchase_id}/:
     get:
       operationId: api_v1_labops_purchase_records_retrieve
@@ -3442,6 +3634,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/PurchaseRecord'
           description: ''
+        '409':
+          description: Invoice file already attached or invalid file state
   /api/v1/labops/purchase-records/{purchase_id}/invoice/download-url/:
     get:
       operationId: api_v1_labops_purchase_records_invoice_download_url_retrieve
@@ -3496,6 +3690,18 @@ paths:
       operationId: api_v1_labops_stock_adjustments_list
       description: List scoped adjustment requests or submit a PENDING variance correction.
       parameters:
+      - in: query
+        name: consumable_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter adjustments by consumable UUID.
+      - in: query
+        name: location_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter adjustments by store UUID.
       - name: page
         required: false
         in: query
@@ -3508,6 +3714,21 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - in: query
+        name: reason_code
+        schema:
+          type: string
+        description: Filter adjustments by reason code.
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search SKU, store code, or reason note.
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filter adjustments by status (PENDING, APPROVED, REJECTED).
       tags:
       - api
       security:
@@ -3522,6 +3743,13 @@ paths:
     post:
       operationId: api_v1_labops_stock_adjustments_create
       description: List scoped adjustment requests or submit a PENDING variance correction.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Mandatory key preventing duplicate adjustment requests on retry.
+        required: true
       tags:
       - api
       requestBody:
@@ -3545,6 +3773,12 @@ paths:
               schema:
                 $ref: '#/components/schemas/StockAdjustment'
           description: ''
+        '400':
+          description: Missing or invalid Idempotency-Key or adjustment payload
+        '409':
+          description: Conflicting state transition
+        '422':
+          description: Idempotency-Key payload mismatch
   /api/v1/labops/stock-adjustments/{adjustment_id}/:
     get:
       operationId: api_v1_labops_stock_adjustments_retrieve
@@ -3577,7 +3811,9 @@ paths:
         name: Idempotency-Key
         schema:
           type: string
-        description: Optional key preventing duplicate adjustment approval.
+        description: Mandatory key preventing duplicate adjustment approval/rejection
+          decisions on retry.
+        required: true
       - in: path
         name: adjustment_id
         schema:
@@ -3607,8 +3843,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/StockAdjustment'
           description: ''
+        '400':
+          description: Missing or invalid Idempotency-Key or decision payload
         '403':
-          description: Requires labops.inventory.adjust
+          description: Requires labops.inventory.adjust, in-scope location, and distinct
+            approver (maker-checker)
         '409':
           description: Insufficient stock or already decided
         '422':
@@ -3618,6 +3857,18 @@ paths:
       operationId: api_v1_labops_stock_transactions_list
       description: List immutable stock ledger or execute an atomic movement (Idempotency-Key).
       parameters:
+      - in: query
+        name: consumable_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter ledger entries by consumable UUID.
+      - in: query
+        name: location_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter ledger entries by store UUID.
       - name: page
         required: false
         in: query
@@ -3630,6 +3881,29 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - in: query
+        name: purchase_record_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter RECEIPT transactions by linked PurchaseRecord UUID.
+      - in: query
+        name: research_project_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter ISSUE transactions by linked ResearchProject UUID.
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search SKU, store code, or reference note.
+      - in: query
+        name: transaction_type
+        schema:
+          type: string
+        description: Filter by transaction type (RECEIPT, ISSUE, RETURN, ADJUSTMENT_IN,
+          ADJUSTMENT_OUT).
       tags:
       - api
       security:
@@ -3649,7 +3923,8 @@ paths:
         name: Idempotency-Key
         schema:
           type: string
-        description: Optional key preventing duplicate stock movements on retry.
+        description: Mandatory key preventing duplicate stock movements on retry.
+        required: true
       tags:
       - api
       requestBody:
@@ -3673,8 +3948,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/StockTransaction'
           description: ''
+        '400':
+          description: Missing or invalid Idempotency-Key or stock movement payload
         '409':
-          description: Insufficient stock or duplicate receipt
+          description: Insufficient stock or fully received purchase order
         '422':
           description: Idempotency-Key payload mismatch
   /api/v1/labops/stock-transactions/{transaction_id}/:
@@ -3705,6 +3982,16 @@ paths:
       description: List tenant suppliers (active default for asset selector) or create
         vendor.
       parameters:
+      - in: query
+        name: include_inactive
+        schema:
+          type: boolean
+        description: Include inactive suppliers when true.
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
+        description: Filter active/inactive suppliers.
       - name: page
         required: false
         in: query
@@ -3717,6 +4004,11 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search supplier name, GSTIN, or contact.
       tags:
       - api
       security:
@@ -3755,6 +4047,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Supplier'
           description: ''
+        '409':
+          description: Duplicate supplier name or GSTIN
   /api/v1/labops/suppliers/{supplier_id}/:
     get:
       operationId: api_v1_labops_suppliers_retrieve
@@ -3809,6 +4103,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/Supplier'
           description: ''
+        '409':
+          description: Duplicate supplier name or GSTIN
     delete:
       operationId: api_v1_labops_suppliers_destroy
       description: Retrieve, update, or delete an unused tenant supplier.
@@ -3826,6 +4122,8 @@ paths:
       responses:
         '204':
           description: Deleted.
+        '409':
+          description: Supplier is referenced by assets or purchase records
   /api/v1/notifications/:
     get:
       operationId: api_v1_notifications_retrieve
@@ -10853,6 +11151,8 @@ components:
         expected_updated_at:
           type: string
           format: date-time
+          description: Optional ISO-8601 timestamp from the last read for optimistic
+            locking; returns 409 CONFLICT if modified concurrently.
         category_id:
           type: string
           format: uuid
@@ -11842,6 +12142,32 @@ components:
       - mime_type
       - original_filename
       - size_bytes
+    PurchaseLinkedReceipt:
+      type: object
+      description: Linked stock receipt summary for multi-receipt PO visibility.
+      properties:
+        id:
+          type: string
+          format: uuid
+        location_id:
+          type: string
+          format: uuid
+        location_code:
+          type: string
+        location_name:
+          type: string
+        delta_quantity:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - created_at
+      - delta_quantity
+      - id
+      - location_code
+      - location_id
+      - location_name
     PurchaseRecord:
       type: object
       description: Scoped procurement purchase record serializer with linked receipt
@@ -11927,6 +12253,24 @@ components:
         recorded_by_name:
           type: string
           readOnly: true
+        received_quantity:
+          type: string
+          readOnly: true
+        remaining_quantity:
+          type: string
+          readOnly: true
+        receipt_status:
+          allOf:
+          - $ref: '#/components/schemas/ReceiptStatusEnum'
+          readOnly: true
+        linked_receipt_count:
+          type: integer
+          readOnly: true
+        linked_receipts:
+          type: array
+          items:
+            $ref: '#/components/schemas/PurchaseLinkedReceipt'
+          readOnly: true
         linked_stock_transaction_id:
           type: string
           format: uuid
@@ -11965,11 +12309,16 @@ components:
       - linked_location_code
       - linked_location_id
       - linked_location_name
+      - linked_receipt_count
+      - linked_receipts
       - linked_stock_transaction_id
       - purchase_date
       - quantity
+      - receipt_status
+      - received_quantity
       - recorded_by_membership_id
       - recorded_by_name
+      - remaining_quantity
       - supplier_id
       - supplier_name
       - tenant_id
@@ -12016,6 +12365,18 @@ components:
       - purchase_date
       - supplier_id
       - total_cost_paise
+    ReceiptStatusEnum:
+      enum:
+      - ASSET
+      - UNRECEIVED
+      - PARTIALLY_RECEIVED
+      - RECEIVED
+      type: string
+      description: |-
+        * `ASSET` - ASSET
+        * `UNRECEIVED` - UNRECEIVED
+        * `PARTIALLY_RECEIVED` - PARTIALLY_RECEIVED
+        * `RECEIVED` - RECEIVED
     RelationshipTypeEnum:
       enum:
       - AFFILIATING_UNIVERSITY

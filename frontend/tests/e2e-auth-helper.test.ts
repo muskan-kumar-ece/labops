@@ -3,22 +3,46 @@ import { describe, expect, it, vi } from "vitest";
 import {
   computeTotp,
   E2EAdminScope,
+  getEnrolledAdminCredentials,
+  getTotpStepRemainingMs,
+  getUnenrolledOwnerCredentials,
   resolveE2EAdminCredentials,
   resolveE2EOwnerCredentials,
+  resolveSeededAdminCredentials,
 } from "@/e2e/helpers/auth";
 
+const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+function asciiToBase32(ascii: string): string {
+  let bits = 0;
+  let value = 0;
+  let out = "";
+  for (const byte of Buffer.from(ascii, "ascii")) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      out += BASE32_ALPHABET[(value >>> (bits - 5)) & 31] ?? "";
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    out += BASE32_ALPHABET[(value << (5 - bits)) & 31] ?? "";
+  }
+  return out;
+}
+
 describe("E2E Auth & TOTP Isolation Helper", () => {
-  it("computes standard RFC 6238 SHA-1 6-digit TOTP codes tolerating whitespace and padding", () => {
-    // RFC 6238 test secret ("12345678901234567890" -> GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ)
-    // At t = 59s (step 1), RFC 6238 SHA-1 yields 287082 -> last 6 digits = 287082
-    expect(computeTotp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59_000)).toBe("287082");
-    expect(computeTotp(" gezd gnbv gy3t qojq gezd gnbv gy3t qojq === ", 59_000)).toBe(
-      "287082"
-    );
+  it("computes standard RFC 6238 SHA-1 6-digit TOTP codes and remaining slot window", () => {
+    const rfcTestKey = asciiToBase32("12345678901234567890");
+    expect(computeTotp(rfcTestKey, 59_000)).toBe("287082");
+    expect(computeTotp(rfcTestKey, 1_111_111_109_000)).toBe("081804");
+    expect(computeTotp(` ${rfcTestKey.toLowerCase()} === `, 59_000)).toBe("287082");
+    expect(getTotpStepRemainingMs(29_000)).toBe(1000);
+    expect(getTotpStepRemainingMs(30_000)).toBe(30_000);
   });
 
-  it("isolates enrolled admin credentials across all 4 specs and both browser projects", () => {
-    const scopes: E2EAdminScope[] = ["phase2", "phase3", "m43", "m46"];
+  it("isolates enrolled admin credentials across all 5 specs and both browser projects", () => {
+    const scopes: E2EAdminScope[] = ["phase2", "phase3", "m43", "m45", "m46"];
     const env: Record<string, string | undefined> = {
       PLAYWRIGHT_E2E_ADMIN_PASSWORD: "E2EAdminPass!2026",
     };
@@ -49,9 +73,9 @@ describe("E2E Auth & TOTP Isolation Helper", () => {
       }
     }
 
-    // 4 specs x 2 projects = 8 distinct enrolled admins (zero shared TOTP replay buckets)
-    expect(seenEmails.size).toBe(8);
-    expect(seenSecrets.size).toBe(8);
+    // 5 specs x 2 projects = 10 distinct enrolled admins (zero shared TOTP replay buckets)
+    expect(seenEmails.size).toBe(10);
+    expect(seenSecrets.size).toBe(10);
   });
 
   it("allocates fresh DB-backed credentials on retries and repeat runs instead of reusing consumed TOTP users", () => {
@@ -127,5 +151,65 @@ describe("E2E Auth & TOTP Isolation Helper", () => {
       }
     );
     expect(legacyRepeatAttempt.source).toBe("missing");
+  });
+
+  it("isolates M4.5 per-spec enrolled admins and refuses offline repeat reuse", () => {
+    const sampleEnv: NodeJS.ProcessEnv = {
+      NODE_ENV: "test",
+      PLAYWRIGHT_E2E_ADMIN_PASSWORD: "test-pass-value",
+      PLAYWRIGHT_E2E_ADMIN_M43_DESKTOP_EMAIL: "m43-d@labops.internal",
+      PLAYWRIGHT_E2E_ADMIN_M43_DESKTOP_SECRET: asciiToBase32("M43DesktopSecretKey"),
+      PLAYWRIGHT_E2E_ADMIN_M45_MOBILE_EMAIL: "m45-m@labops.internal",
+      PLAYWRIGHT_E2E_ADMIN_M45_MOBILE_SECRET: asciiToBase32("M45MobileSecretKey!"),
+    };
+
+    const m43Desktop = resolveSeededAdminCredentials(
+      "m43",
+      "desktop-chromium",
+      sampleEnv
+    );
+    expect(m43Desktop?.email).toBe("m43-d@labops.internal");
+
+    const m45Mobile = resolveSeededAdminCredentials("m45", "mobile-chromium", sampleEnv);
+    expect(m45Mobile?.email).toBe("m45-m@labops.internal");
+
+    const repeatCred = getEnrolledAdminCredentials(
+      {
+        project: { name: "desktop-chromium" } as never,
+        retry: 0,
+        repeatEachIndex: 1,
+      },
+      "m43",
+      sampleEnv
+    );
+    expect(repeatCred).toBeNull();
+  });
+
+  it("uses seeded unenrolled owner on first attempt and refuses reuse on repeat/retry when offline", () => {
+    const sampleEnv: NodeJS.ProcessEnv = {
+      NODE_ENV: "test",
+      PLAYWRIGHT_E2E_OWNER_DESKTOP_EMAIL: "owner-d@labops.internal",
+      PLAYWRIGHT_E2E_OWNER_PASSWORD: "owner-pass-value",
+    };
+
+    const initial = getUnenrolledOwnerCredentials(
+      {
+        project: { name: "desktop-chromium" } as never,
+        retry: 0,
+        repeatEachIndex: 0,
+      },
+      sampleEnv
+    );
+    expect(initial?.email).toBe("owner-d@labops.internal");
+
+    const repeated = getUnenrolledOwnerCredentials(
+      {
+        project: { name: "desktop-chromium" } as never,
+        retry: 0,
+        repeatEachIndex: 2,
+      },
+      sampleEnv
+    );
+    expect(repeated).toBeNull();
   });
 });

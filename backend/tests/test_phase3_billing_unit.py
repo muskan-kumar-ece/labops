@@ -211,14 +211,15 @@ def test_idempotency_replay_and_422_payload_mismatch() -> None:
         calls += 1
         return 201, {"created": calls}
 
-    with pytest.raises(ValidationDomainError, match="Idempotency-Key"):
-        execute_idempotent_operation(
-            tenant_id=tid,
-            endpoint="POST:/x",
-            idempotency_key="",
-            request_payload={"a": 1},
-            handler=_op,
-        )
+    for bad_key in ("", "   ", "bad key", "bad\nkey", "bad\x7fkey", "k" * 161):
+        with pytest.raises(ValidationDomainError, match="Idempotency-Key"):
+            execute_idempotent_operation(
+                tenant_id=tid,
+                endpoint="POST:/x",
+                idempotency_key=bad_key,
+                request_payload={"a": 1},
+                handler=_op,
+            )
 
     store: dict[str, IdempotencyRecord] = {}
 

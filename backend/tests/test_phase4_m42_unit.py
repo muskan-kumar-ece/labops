@@ -178,7 +178,7 @@ def test_labops_migration_graph_25_tables_and_reversibility() -> None:
     loader.load_disk()
     loader.build_graph()
     leaves = loader.graph.leaf_nodes("labops")
-    assert leaves == [("labops", "0002_labops_constraints_rls_and_triggers")]
+    assert leaves == [("labops", "0004_labops_m45_partial_receipts_and_maker_checker")]
 
     m2_deps = set(
         loader.disk_migrations[
@@ -197,6 +197,8 @@ def test_labops_migration_graph_25_tables_and_reversibility() -> None:
     for mod_path in (
         "apps.labops.migrations.0001_initial",
         "apps.labops.migrations.0002_labops_constraints_rls_and_triggers",
+        "apps.labops.migrations.0003_labops_m45_review_constraints",
+        "apps.labops.migrations.0004_labops_m45_partial_receipts_and_maker_checker",
     ):
         mod = importlib.import_module(mod_path)
         assert mod.Migration.operations
@@ -571,6 +573,7 @@ def test_labops_model_validation_strs_and_immutable_orm_guards() -> None:
         PurchaseRecord(
             tenant_id=tid,
             supplier_id=supplier_id,
+            consumable_id=cons_id,
             purchase_date=date(2026, 12, 1),
             quantity=Decimal("2.000"),
             total_cost_paise=40000,
@@ -604,6 +607,30 @@ def test_labops_model_validation_strs_and_immutable_orm_guards() -> None:
         obj.clean()
 
     # Negative clean() validations
+    with pytest.raises(ValidationError):
+        Supplier(tenant_id=tid, name="   ").clean()
+    with pytest.raises(ValidationError):
+        PurchaseRecord(
+            tenant_id=tid,
+            supplier_id=supplier_id,
+            consumable_id=None,
+            asset_id=None,
+            purchase_date=date(2026, 12, 1),
+            quantity=Decimal("1.000"),
+            total_cost_paise=100,
+            recorded_by_membership_id=member_id,
+        ).clean()
+    with pytest.raises(ValidationError):
+        PurchaseRecord(
+            tenant_id=tid,
+            supplier_id=supplier_id,
+            consumable_id=cons_id,
+            asset_id=asset_id,
+            purchase_date=date(2026, 12, 1),
+            quantity=Decimal("1.000"),
+            total_cost_paise=100,
+            recorded_by_membership_id=member_id,
+        ).clean()
     with pytest.raises(ValidationError):
         Laboratory(
             tenant_id=tid,
