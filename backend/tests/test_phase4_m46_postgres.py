@@ -1303,16 +1303,17 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
         fake_s3 = _build_fake_s3_client(s3_store)
 
         def _stage_job(*, code: str, initiator: Membership) -> ImportJob:
+            upper_code = code.upper()
             csv_bytes = (
                 "asset_code,name,laboratory_code,category_code,campus_code\n"
-                f"{code},Analyzer {code},CEL-101,INST,MAIN\n"
+                f"{upper_code},Analyzer {upper_code},CEL-101,INST,MAIN\n"
             ).encode()
             with tenant_context(tenant_a.id):
                 frec = store_generated_file(
                     tenant_id=tenant_a.id,
                     module=DocumentModule.LABOPS,
                     resource_type="asset_imports",
-                    original_filename=f"{code}.csv",
+                    original_filename=f"{upper_code}.csv",
                     mime_type="text/csv",
                     content=csv_bytes,
                     uploaded_by_membership_id=initiator.id,
@@ -1357,7 +1358,8 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
             ),
         ):
             # 1. Active initiator & confirmer -> validation + execution succeed
-            job_ok = _stage_job(code=f"CELOK-{tag}", initiator=m_b)
+            code_tag = tag.upper()
+            job_ok = _stage_job(code=f"CELOK-{code_tag}", initiator=m_b)
             res_v1 = validate_import_job_task(str(tenant_a.id), str(job_ok.id))
             assert res_v1["status"] == ImportJobStatus.PREVIEW_READY
             from apps.permissions.evaluator import ScopeResolver
@@ -1377,11 +1379,11 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
             assert res_e1["status"] == ImportJobStatus.COMPLETED
             with tenant_context(tenant_a.id):
                 assert Asset.objects.filter(
-                    tenant_id=tenant_a.id, asset_code=f"CELOK-{tag}"
+                    tenant_id=tenant_a.id, asset_code=f"CELOK-{code_tag}"
                 ).exists()
 
             # 2. Suspended Membership between confirm & execute -> denied + audit log
-            job_m_susp = _stage_job(code=f"CEMS-{tag}", initiator=m_b)
+            job_m_susp = _stage_job(code=f"CEMS-{code_tag}", initiator=m_b)
             validate_import_job_task(str(tenant_a.id), str(job_m_susp.id))
             with tenant_context(tenant_a.id):
                 confirm_import_job(
@@ -1399,7 +1401,7 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
             assert res_e2["status"] == ImportJobStatus.FAILED
             with tenant_context(tenant_a.id):
                 assert not Asset.objects.filter(
-                    tenant_id=tenant_a.id, asset_code=f"CEMS-{tag}"
+                    tenant_id=tenant_a.id, asset_code=f"CEMS-{code_tag}"
                 ).exists()
                 assert AuditLog.objects.filter(
                     tenant_id=tenant_a.id,
@@ -1544,7 +1546,7 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
             assert res_e7["status"] == ImportJobStatus.FAILED
             with tenant_context(tenant_a.id):
                 assert not Asset.objects.filter(
-                    tenant_id=tenant_a.id, asset_code=f"CEDC-{tag}"
+                    tenant_id=tenant_a.id, asset_code=f"CEDC-{code_tag}"
                 ).exists()
             with platform_admin_db_context():
                 User.objects.filter(id=user_b.id).update(status=UserStatus.ACTIVE)
@@ -1623,6 +1625,7 @@ class TestPhase4M46PostgresIntegration(TransactionTestCase):
                     action="labops.import.authorization_denied",
                     resource_id=job_val_deny.id,
                 ).exists()
+                assert Asset.objects.filter(tenant_id=tenant_a.id).count() == 1
 
     def test_m46_rev02_document_routes_import_permission_matrix_on_postgres(
         self,
