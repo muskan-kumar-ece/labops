@@ -122,7 +122,9 @@ test.describe("M4.6 Bookings & Bulk Asset Imports E2E & Accessibility", () => {
 
     await bookingRow.getByRole("link", { name: /Details/i }).click();
     await page.waitForURL(/\/labops\/bookings\/[^/]+$/);
-    await expect(page.getByText(`E2E Optical Bench ${tag}`)).toBeVisible();
+    await expect(
+      page.getByText(`E2E Optical Bench ${tag}`, { exact: true })
+    ).toBeVisible();
     await expect(page.getByText("APPROVED", { exact: true }).first()).toBeVisible();
     await expect(page.getByText("COMPLETED", { exact: true }).first()).toBeVisible();
     await assertAccessible(page);
