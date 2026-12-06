@@ -47,7 +47,7 @@ from apps.organizations.models import (
 )
 from apps.outbox.models import OutboxEvent
 from apps.outbox.services import OutboxService
-from apps.permissions.evaluator import ScopeResolver
+from apps.permissions.evaluator import ScopeResolver, evaluate_membership_rbac
 from apps.researchops.selectors import require_linkable_research_project
 
 _ALLOWED_INVENTORY_MANAGE_SCOPES: frozenset[str] = frozenset(
@@ -1249,19 +1249,18 @@ def record_stock_movement(
             scope=scope,
         )
 
-    if purchase_record_id is not None and tx_type != StockTransactionType.RECEIPT:
-        raise ValidationDomainError(
-            "purchase_record_id linkage is only supported on RECEIPT transactions."
-        )
-    if (
-        purchase_record_id is not None
-        and caller_permissions is not None
-        and "labops.suppliers.manage" not in set(caller_permissions)
-    ):
-        raise PermissionDeniedDomainError(
-            "Linking a purchase record to a stock receipt requires "
-            "labops.suppliers.manage permission."
-        )
+    if purchase_record_id is not None:
+        if tx_type != StockTransactionType.RECEIPT:
+            raise ValidationDomainError(
+                "purchase_record_id linkage is only supported on RECEIPT transactions."
+            )
+        if caller_permissions is None or "labops.suppliers.manage" not in set(
+            caller_permissions
+        ):
+            raise PermissionDeniedDomainError(
+                "Linking a purchase record to a stock receipt requires "
+                "labops.suppliers.manage permission."
+            )
 
     clean_note = (reference_note or "").strip()[:255]
 
@@ -1305,18 +1304,30 @@ def record_stock_movement(
                 raise ValidationDomainError(
                     "Purchase record does not reference this consumable."
                 )
-            if delta > Decimal(purchase.quantity):
-                raise ValidationDomainError(
-                    "Receipt quantity cannot exceed purchased quantity on the invoice."
-                )
-            if (
+            already_received = Decimal(
                 StockTransaction.objects.for_tenant(validated_tenant)
-                .filter(purchase_record_id=purchase.id)
-                .exists()
-            ):
+                .filter(
+                    purchase_record_id=purchase.id,
+                    transaction_type=StockTransactionType.RECEIPT,
+                )
+                .aggregate(total=Coalesce(Sum("delta_quantity"), Decimal("0.000")))[
+                    "total"
+                ]
+                or Decimal("0.000")
+            ).quantize(Decimal("0.001"))
+            purchased_qty = Decimal(purchase.quantity).quantize(Decimal("0.001"))
+            remaining_qty = (purchased_qty - already_received).quantize(
+                Decimal("0.001")
+            )
+            if remaining_qty <= Decimal("0.000"):
                 raise DuplicateResourceError(
-                    "A stock receipt has already been recorded for this "
-                    "purchase record."
+                    "Purchase record quantity has already been fully received "
+                    "into stock."
+                )
+            if delta > remaining_qty:
+                raise ValidationDomainError(
+                    f"Receipt quantity ({delta:.3f}) exceeds remaining unreceived "
+                    f"purchase quantity ({remaining_qty:.3f})."
                 )
 
         location = (
@@ -1580,6 +1591,10 @@ def decide_stock_adjustment(
     `approved_by_membership_id`, and immutable audit logs preserve accountability.
     """
     validated_tenant = require_matching_tenant(tenant_id)
+    if actor_membership_id is None:
+        raise PermissionDeniedDomainError(
+            "Active institutional membership is required to decide stock adjustments."
+        )
     clean_decision = (decision or "").strip().upper()
     if clean_decision not in {
         StockAdjustmentStatus.APPROVED,
@@ -1592,6 +1607,35 @@ def decide_stock_adjustment(
     clean_review = (review_note or "").strip()
 
     with transaction.atomic():
+        approver_membership = (
+            Membership.objects.select_related("user")
+            .filter(tenant_id=validated_tenant, id=actor_membership_id)
+            .first()
+        )
+        if (
+            approver_membership is None
+            or approver_membership.status != MembershipStatus.ACTIVE
+            or approver_membership.user.status != UserStatus.ACTIVE
+        ):
+            raise PermissionDeniedDomainError(
+                "Only active institutional members can decide stock adjustments."
+            )
+        if approver_membership.user_id != actor_user_id:
+            raise PermissionDeniedDomainError(
+                "Approver identity does not match the active membership."
+            )
+        evaluated_rbac = evaluate_membership_rbac(approver_membership)
+        if "labops.inventory.adjust" not in evaluated_rbac.permissions:
+            raise PermissionDeniedDomainError(
+                "Deciding stock adjustments requires the "
+                "labops.inventory.adjust permission."
+            )
+        if scope is not None and scope.membership.id != approver_membership.id:
+            raise PermissionDeniedDomainError(
+                "Caller scope does not match the deciding membership."
+            )
+        effective_scope = scope or ScopeResolver(approver_membership)
+
         adjustment = (
             StockAdjustment.objects.for_tenant(validated_tenant)
             .select_for_update()
@@ -1611,8 +1655,14 @@ def decide_stock_adjustment(
                 "Referenced inventory location was not found."
             )
         _assert_location_in_scope(
-            location, scope, action_label="Deciding stock adjustments"
+            location, effective_scope, action_label="Deciding stock adjustments"
         )
+
+        if actor_membership_id == adjustment.requested_by_membership_id:
+            raise PermissionDeniedDomainError(
+                "Maker-checker policy forbids deciding your own stock adjustment "
+                "request."
+            )
 
         if adjustment.status != StockAdjustmentStatus.PENDING:
             raise InvalidStateTransitionError(
@@ -1639,7 +1689,7 @@ def decide_stock_adjustment(
                 transaction_type=tx_type,
                 delta_quantity=adjustment.adjustment_quantity,
                 reference_note=" | ".join(note_parts)[:255],
-                scope=scope,
+                scope=effective_scope,
                 actor_user_id=actor_user_id,
                 actor_membership_id=actor_membership_id,
                 ip_address=ip_address,
@@ -1684,6 +1734,10 @@ def decide_stock_adjustment(
                 "consumable_id": str(adjustment.consumable_id),
                 "location_id": str(adjustment.location_id),
                 "adjustment_quantity": f"{adjustment.adjustment_quantity:.3f}",
+                "requested_by_membership_id": str(
+                    adjustment.requested_by_membership_id
+                ),
+                "approved_by_membership_id": str(actor_membership_id),
                 "stock_transaction_id": (
                     str(adjustment.stock_transaction_id)
                     if adjustment.stock_transaction_id

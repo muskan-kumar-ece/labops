@@ -1924,6 +1924,17 @@ class SupplierUpdateSerializer(serializers.Serializer[dict[str, Any]]):
     is_active = serializers.BooleanField(required=False)
 
 
+class PurchaseLinkedReceiptSerializer(serializers.Serializer[dict[str, Any]]):
+    """Linked stock receipt summary for multi-receipt PO visibility."""
+
+    id = serializers.UUIDField()
+    location_id = serializers.UUIDField()
+    location_code = serializers.CharField()
+    location_name = serializers.CharField()
+    delta_quantity = serializers.CharField()
+    created_at = serializers.DateTimeField()
+
+
 class PurchaseRecordSerializer(serializers.ModelSerializer[PurchaseRecord]):
     """Scoped procurement purchase record serializer with linked receipt & invoice."""
 
@@ -1937,6 +1948,11 @@ class PurchaseRecordSerializer(serializers.ModelSerializer[PurchaseRecord]):
     invoice_filename = serializers.SerializerMethodField()
     invoice_mime_type = serializers.SerializerMethodField()
     recorded_by_name = serializers.SerializerMethodField()
+    received_quantity = serializers.SerializerMethodField()
+    remaining_quantity = serializers.SerializerMethodField()
+    receipt_status = serializers.SerializerMethodField()
+    linked_receipt_count = serializers.SerializerMethodField()
+    linked_receipts = serializers.SerializerMethodField()
     linked_stock_transaction_id = serializers.SerializerMethodField()
     linked_location_id = serializers.SerializerMethodField()
     linked_location_code = serializers.SerializerMethodField()
@@ -1968,6 +1984,11 @@ class PurchaseRecordSerializer(serializers.ModelSerializer[PurchaseRecord]):
             "invoice_filename",
             "invoice_mime_type",
             "recorded_by_name",
+            "received_quantity",
+            "remaining_quantity",
+            "receipt_status",
+            "linked_receipt_count",
+            "linked_receipts",
             "linked_stock_transaction_id",
             "linked_location_id",
             "linked_location_code",
@@ -1976,11 +1997,34 @@ class PurchaseRecordSerializer(serializers.ModelSerializer[PurchaseRecord]):
         )
         read_only_fields = fields
 
+    def _linked_tx_list(self, obj: PurchaseRecord) -> list[StockTransaction]:
+        tx_map = self.context.get("linked_transactions_by_purchase")
+        if isinstance(tx_map, dict) and obj.id in tx_map:
+            return cast(list[StockTransaction], tx_map[obj.id])
+        legacy_tx = self.context.get("linked_transactions", {}).get(obj.id)
+        return [cast(StockTransaction, legacy_tx)] if legacy_tx is not None else []
+
     def _linked_tx(self, obj: PurchaseRecord) -> StockTransaction | None:
-        return cast(
-            StockTransaction | None,
-            self.context.get("linked_transactions", {}).get(obj.id),
+        tx_list = self._linked_tx_list(obj)
+        return tx_list[-1] if tx_list else None
+
+    def _received_qty(self, obj: PurchaseRecord) -> Decimal:
+        if obj.consumable_id is None:
+            return Decimal("0.000")
+        rec_map = self.context.get("received_quantities")
+        if isinstance(rec_map, dict) and obj.id in rec_map:
+            return Decimal(rec_map[obj.id]).quantize(Decimal("0.001"))
+        tx_list = self._linked_tx_list(obj)
+        total = sum((Decimal(tx.delta_quantity) for tx in tx_list), Decimal("0.000"))
+        return total.quantize(Decimal("0.001"))
+
+    def _remaining_qty(self, obj: PurchaseRecord) -> Decimal:
+        if obj.consumable_id is None:
+            return Decimal("0.000")
+        rem = (Decimal(obj.quantity) - self._received_qty(obj)).quantize(
+            Decimal("0.001")
         )
+        return rem if rem > Decimal("0.000") else Decimal("0.000")
 
     def get_supplier_name(self, obj: PurchaseRecord) -> str:
         sup = self.context.get("suppliers", {}).get(obj.supplier_id)
@@ -2035,6 +2079,48 @@ class PurchaseRecordSerializer(serializers.ModelSerializer[PurchaseRecord]):
         member = self.context.get("memberships", {}).get(obj.recorded_by_membership_id)
         return member.user.full_name if member is not None else ""
 
+    def get_received_quantity(self, obj: PurchaseRecord) -> str:
+        return f"{self._received_qty(obj):.3f}"
+
+    def get_remaining_quantity(self, obj: PurchaseRecord) -> str:
+        return f"{self._remaining_qty(obj):.3f}"
+
+    @extend_schema_field(
+        serializers.ChoiceField(
+            choices=("ASSET", "UNRECEIVED", "PARTIALLY_RECEIVED", "RECEIVED")
+        )
+    )
+    def get_receipt_status(self, obj: PurchaseRecord) -> str:
+        if obj.consumable_id is None:
+            return "ASSET"
+        received = self._received_qty(obj)
+        if received <= Decimal("0.000"):
+            return "UNRECEIVED"
+        if self._remaining_qty(obj) <= Decimal("0.000"):
+            return "RECEIVED"
+        return "PARTIALLY_RECEIVED"
+
+    def get_linked_receipt_count(self, obj: PurchaseRecord) -> int:
+        return len(self._linked_tx_list(obj))
+
+    @extend_schema_field(PurchaseLinkedReceiptSerializer(many=True))
+    def get_linked_receipts(self, obj: PurchaseRecord) -> list[dict[str, Any]]:
+        locations = self.context.get("locations", {})
+        out: list[dict[str, Any]] = []
+        for tx in self._linked_tx_list(obj):
+            loc = locations.get(tx.location_id)
+            out.append(
+                {
+                    "id": str(tx.id),
+                    "location_id": str(tx.location_id),
+                    "location_code": loc.code if loc is not None else "",
+                    "location_name": loc.name if loc is not None else "",
+                    "delta_quantity": f"{Decimal(tx.delta_quantity):.3f}",
+                    "created_at": tx.created_at.isoformat(),
+                }
+            )
+        return out
+
     def get_linked_stock_transaction_id(self, obj: PurchaseRecord) -> uuid.UUID | None:
         tx = self._linked_tx(obj)
         return tx.id if tx is not None else None
@@ -2058,7 +2144,9 @@ class PurchaseRecordSerializer(serializers.ModelSerializer[PurchaseRecord]):
         return loc.name if loc is not None else ""
 
     def get_is_stock_received(self, obj: PurchaseRecord) -> bool:
-        return self._linked_tx(obj) is not None
+        if obj.consumable_id is None:
+            return False
+        return self._remaining_qty(obj) <= Decimal("0.000")
 
 
 class _StrictIntegerField(serializers.IntegerField):

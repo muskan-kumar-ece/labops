@@ -16,7 +16,7 @@ from typing import Any, NoReturn
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F, Q
-from django.db.models.functions import Lower
+from django.db.models.functions import Lower, Trim
 from django.utils import timezone
 
 from apps.audit.models import (
@@ -1260,11 +1260,6 @@ class StockTransaction(TenantCreatedModel):
                 condition=Q(transaction_type__in=StockTransactionType.values),
                 name="chk_stock_tx_type",
             ),
-            models.UniqueConstraint(
-                fields=["tenant_id", "purchase_record_id"],
-                condition=Q(purchase_record_id__isnull=False),
-                name="uq_stock_tx_tenant_purchase_record",
-            ),
         ]
         indexes = [
             models.Index(
@@ -1274,6 +1269,11 @@ class StockTransaction(TenantCreatedModel):
             models.Index(
                 fields=["tenant_id", "research_project_id"],
                 name="idx_stock_tx_project",
+            ),
+            models.Index(
+                fields=["tenant_id", "purchase_record_id"],
+                condition=Q(purchase_record_id__isnull=False),
+                name="idx_stock_tx_purchase_record",
             ),
         ]
 
@@ -1339,6 +1339,13 @@ class StockAdjustment(TenantCreatedModel):
                 condition=Q(status__in=StockAdjustmentStatus.values),
                 name="chk_stock_adj_status",
             ),
+            models.CheckConstraint(
+                condition=(
+                    Q(approved_by_membership_id__isnull=True)
+                    | ~Q(approved_by_membership_id=F("requested_by_membership_id"))
+                ),
+                name="chk_stock_adj_distinct_approver",
+            ),
         ]
         indexes = [
             models.Index(
@@ -1394,7 +1401,7 @@ class Supplier(TenantCreatedModel):
             ),
             models.UniqueConstraint(
                 F("tenant_id"),
-                Lower("name"),
+                Lower(Trim("name")),
                 name="uq_suppliers_tenant_name_lower",
             ),
         ]
@@ -1407,8 +1414,10 @@ class Supplier(TenantCreatedModel):
 
     def clean(self) -> None:
         super().clean()
-        if not (self.name or "").strip():
+        normalized = " ".join((self.name or "").split())
+        if not normalized:
             raise ValidationError({"name": "Supplier name cannot be blank."})
+        self.name = normalized
 
     def __str__(self) -> str:
         return self.name

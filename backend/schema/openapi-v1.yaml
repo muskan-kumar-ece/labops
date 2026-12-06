@@ -2963,7 +2963,8 @@ paths:
         name: Idempotency-Key
         schema:
           type: string
-        description: Optional key preventing duplicate purchase records on retry.
+        description: Mandatory key preventing duplicate purchase records on retry.
+        required: true
       tags:
       - api
       requestBody:
@@ -2987,6 +2988,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/PurchaseRecord'
           description: ''
+        '400':
+          description: Missing or invalid Idempotency-Key or purchase payload
         '409':
           description: Reused invoice file or insufficient store stock
         '422':
@@ -3161,7 +3164,8 @@ paths:
         name: Idempotency-Key
         schema:
           type: string
-        description: Optional key preventing duplicate adjustment requests on retry.
+        description: Mandatory key preventing duplicate adjustment requests on retry.
+        required: true
       tags:
       - api
       requestBody:
@@ -3185,6 +3189,8 @@ paths:
               schema:
                 $ref: '#/components/schemas/StockAdjustment'
           description: ''
+        '400':
+          description: Missing or invalid Idempotency-Key or adjustment payload
         '409':
           description: Conflicting state transition
         '422':
@@ -3221,7 +3227,9 @@ paths:
         name: Idempotency-Key
         schema:
           type: string
-        description: Optional key preventing duplicate adjustment approval.
+        description: Mandatory key preventing duplicate adjustment approval/rejection
+          decisions on retry.
+        required: true
       - in: path
         name: adjustment_id
         schema:
@@ -3251,8 +3259,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/StockAdjustment'
           description: ''
+        '400':
+          description: Missing or invalid Idempotency-Key or decision payload
         '403':
-          description: Requires labops.inventory.adjust
+          description: Requires labops.inventory.adjust, in-scope location, and distinct
+            approver (maker-checker)
         '409':
           description: Insufficient stock or already decided
         '422':
@@ -3328,7 +3339,8 @@ paths:
         name: Idempotency-Key
         schema:
           type: string
-        description: Optional key preventing duplicate stock movements on retry.
+        description: Mandatory key preventing duplicate stock movements on retry.
+        required: true
       tags:
       - api
       requestBody:
@@ -3352,8 +3364,10 @@ paths:
               schema:
                 $ref: '#/components/schemas/StockTransaction'
           description: ''
+        '400':
+          description: Missing or invalid Idempotency-Key or stock movement payload
         '409':
-          description: Insufficient stock or duplicate receipt
+          description: Insufficient stock or fully received purchase order
         '422':
           description: Idempotency-Key payload mismatch
   /api/v1/labops/stock-transactions/{transaction_id}/:
@@ -10787,6 +10801,32 @@ components:
       - mime_type
       - original_filename
       - size_bytes
+    PurchaseLinkedReceipt:
+      type: object
+      description: Linked stock receipt summary for multi-receipt PO visibility.
+      properties:
+        id:
+          type: string
+          format: uuid
+        location_id:
+          type: string
+          format: uuid
+        location_code:
+          type: string
+        location_name:
+          type: string
+        delta_quantity:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - created_at
+      - delta_quantity
+      - id
+      - location_code
+      - location_id
+      - location_name
     PurchaseRecord:
       type: object
       description: Scoped procurement purchase record serializer with linked receipt
@@ -10872,6 +10912,24 @@ components:
         recorded_by_name:
           type: string
           readOnly: true
+        received_quantity:
+          type: string
+          readOnly: true
+        remaining_quantity:
+          type: string
+          readOnly: true
+        receipt_status:
+          allOf:
+          - $ref: '#/components/schemas/ReceiptStatusEnum'
+          readOnly: true
+        linked_receipt_count:
+          type: integer
+          readOnly: true
+        linked_receipts:
+          type: array
+          items:
+            $ref: '#/components/schemas/PurchaseLinkedReceipt'
+          readOnly: true
         linked_stock_transaction_id:
           type: string
           format: uuid
@@ -10910,11 +10968,16 @@ components:
       - linked_location_code
       - linked_location_id
       - linked_location_name
+      - linked_receipt_count
+      - linked_receipts
       - linked_stock_transaction_id
       - purchase_date
       - quantity
+      - receipt_status
+      - received_quantity
       - recorded_by_membership_id
       - recorded_by_name
+      - remaining_quantity
       - supplier_id
       - supplier_name
       - tenant_id
@@ -10961,6 +11024,18 @@ components:
       - purchase_date
       - supplier_id
       - total_cost_paise
+    ReceiptStatusEnum:
+      enum:
+      - ASSET
+      - UNRECEIVED
+      - PARTIALLY_RECEIVED
+      - RECEIVED
+      type: string
+      description: |-
+        * `ASSET` - ASSET
+        * `UNRECEIVED` - UNRECEIVED
+        * `PARTIALLY_RECEIVED` - PARTIALLY_RECEIVED
+        * `RECEIVED` - RECEIVED
     RelationshipTypeEnum:
       enum:
       - AFFILIATING_UNIVERSITY

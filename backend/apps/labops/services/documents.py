@@ -123,26 +123,27 @@ def purchase_allowed_in_scope(
     if scope.scope_level == ScopeLevel.OWNED_ONLY:
         return bool(purchase.recorded_by_membership_id == caller_mid)
 
-    linked_tx = (
+    linked_loc_ids = list(
         StockTransaction.objects.for_tenant(tenant_id)
         .filter(purchase_record_id=purchase.id)
-        .only("location_id")
-        .first()
+        .values_list("location_id", flat=True)
     )
-    if linked_tx is not None:
-        loc = (
-            InventoryLocation.objects.for_tenant(tenant_id)
-            .filter(id=linked_tx.location_id)
-            .only("campus_id", "department_id")
-            .first()
-        )
-        if loc is None:
+    if linked_loc_ids:
+        unique_loc_ids = set(linked_loc_ids)
+        locs = {
+            loc.id: loc
+            for loc in InventoryLocation.objects.for_tenant(tenant_id)
+            .filter(id__in=unique_loc_ids)
+            .only("id", "campus_id", "department_id")
+        }
+        if len(locs) != len(unique_loc_ids):
             return False
-        return bool(
+        return all(
             scope.allows_location(
                 campus_id=loc.campus_id,
                 department_id=loc.department_id,
             )
+            for loc in locs.values()
         )
 
     if purchase.recorded_by_membership_id == caller_mid:

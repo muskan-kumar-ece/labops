@@ -75,6 +75,14 @@ def _validate_supplier_email(raw: str) -> str:
     return clean
 
 
+def normalize_supplier_name(raw_name: str) -> str:
+    """Trim and collapse internal whitespace for case-insensitive vendor matching."""
+    clean = " ".join((raw_name or "").split())
+    if not clean or len(clean) > 180:
+        raise ValidationDomainError("Supplier name must be 1-180 characters.")
+    return clean
+
+
 def _normalize_gstin(raw: str | None) -> str | None:
     if raw is None:
         return None
@@ -112,9 +120,7 @@ def create_supplier(
     """Create a tenant-scoped supplier record while guarding duplicate names."""
     validated_tenant = require_matching_tenant(tenant_id)
     _assert_procurement_scope(scope, action_label="Managing suppliers")
-    clean_name = (name or "").strip()
-    if not clean_name or len(clean_name) > 180:
-        raise ValidationDomainError("Supplier name must be 1-180 characters.")
+    clean_name = normalize_supplier_name(name)
     clean_gstin = _normalize_gstin(gstin)
     clean_email = _validate_supplier_email(email)
 
@@ -193,9 +199,7 @@ def update_supplier(
 
         changes: dict[str, object] = {}
         if name is not None:
-            clean_name = name.strip()
-            if not clean_name or len(clean_name) > 180:
-                raise ValidationDomainError("Supplier name must be 1-180 characters.")
+            clean_name = normalize_supplier_name(name)
             if (
                 clean_name.lower() != supplier.name.lower()
                 and Supplier.objects.for_tenant(validated_tenant)

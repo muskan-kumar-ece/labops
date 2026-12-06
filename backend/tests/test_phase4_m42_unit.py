@@ -178,7 +178,7 @@ def test_labops_migration_graph_25_tables_and_reversibility() -> None:
     loader.load_disk()
     loader.build_graph()
     leaves = loader.graph.leaf_nodes("labops")
-    assert leaves == [("labops", "0003_labops_m45_review_constraints")]
+    assert leaves == [("labops", "0004_labops_m45_partial_receipts_and_maker_checker")]
 
     m2_deps = set(
         loader.disk_migrations[
@@ -198,6 +198,7 @@ def test_labops_migration_graph_25_tables_and_reversibility() -> None:
         "apps.labops.migrations.0001_initial",
         "apps.labops.migrations.0002_labops_constraints_rls_and_triggers",
         "apps.labops.migrations.0003_labops_m45_review_constraints",
+        "apps.labops.migrations.0004_labops_m45_partial_receipts_and_maker_checker",
     ):
         mod = importlib.import_module(mod_path)
         assert mod.Migration.operations
