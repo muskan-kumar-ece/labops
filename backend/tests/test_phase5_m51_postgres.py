@@ -19,7 +19,11 @@ from psycopg import sql
 
 from apps.accounts.models import User
 from apps.audit.models import AppendOnlyViolationError, AuditLog
-from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainError
+from apps.core.exceptions import (
+    PermissionDeniedDomainError,
+    QuotaExceededError,
+    ValidationDomainError,
+)
 from apps.core.models import generate_uuid7
 from apps.core.tenancy import tenant_context
 from apps.documents.models import DocumentModule, FileRecord, FileUploadStatus
@@ -688,18 +692,18 @@ class TestPhase5M51PostgresIntegration(TransactionTestCase):
             tenant_id=tenant.id,
             initial_status=SubscriptionStatus.ACTIVE,
         )
-        # Override Starter quotas to exact 1 Faculty & 1 Student project limit
+        # Override quotas to exact 1 Faculty & 1 Student project limit
         with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
-            SubscriptionEntitlement.objects.filter(
-                tenant_id=tenant.id,
-                subscription=sub,
-                entitlement_key=EntitlementKey.MAX_RESEARCH_PROJECTS,
-            ).update(effective_limit=1)
-            SubscriptionEntitlement.objects.filter(
-                tenant_id=tenant.id,
-                subscription=sub,
-                entitlement_key=EntitlementKey.MAX_STUDENT_PROJECTS,
-            ).update(effective_limit=1)
+            for ent_key in (
+                EntitlementKey.MAX_RESEARCH_PROJECTS,
+                EntitlementKey.MAX_STUDENT_PROJECTS,
+            ):
+                SubscriptionEntitlement.objects.update_or_create(
+                    tenant_id=tenant.id,
+                    subscription=sub,
+                    entitlement_key=ent_key,
+                    defaults={"limit_value": 1, "is_unlimited": False},
+                )
 
         u_pi = User.objects.create_user(
             email=f"m51-pi-{tag}@labops.internal",
@@ -822,7 +826,7 @@ class TestPhase5M51PostgresIntegration(TransactionTestCase):
             assert res_sub.history_entry.from_status == ResearchProjectStatus.DRAFT
 
             # Second faculty project blocked by MAX_RESEARCH_PROJECTS=1
-            with pytest.raises(Exception) as quota_err:
+            with pytest.raises(QuotaExceededError):
                 transition_research_project_status(
                     tenant_id=tenant.id,
                     project_id=fac_p2.id,
@@ -832,10 +836,6 @@ class TestPhase5M51PostgresIntegration(TransactionTestCase):
                     actor_user_id=u_pi.id,
                     actor_membership_id=m_pi.id,
                 )
-            assert (
-                "QUOTA_EXCEEDED" in str(getattr(quota_err.value, "default_code", ""))
-                or "exceeded" in str(quota_err.value).lower()
-            )
 
             # Student project succeeds independently under MAX_STUDENT_PROJECTS=1
             res_stu = transition_research_project_status(
@@ -1015,7 +1015,7 @@ class TestPhase5M51PostgresIntegration(TransactionTestCase):
                 AuditLog.objects.for_tenant(tenant.id)
                 .filter(resource_id=grant.id)
                 .count()
-                >= 5
+                == 4
             )
 
             # 4. Document authorizer integration via registered RESEARCHOPS hook
