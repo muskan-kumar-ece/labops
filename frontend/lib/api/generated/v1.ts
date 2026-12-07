@@ -1127,6 +1127,23 @@ export interface paths {
         patch: operations["api_v1_labops_consumables_partial_update"];
         trace?: never;
     };
+    "/api/v1/labops/dashboard/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Return scoped 11-metric LabOps operational summary (AC-LAB-10, GOV-037). */
+        get: operations["api_v1_labops_dashboard_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/labops/inventory-balances/": {
         parameters: {
             query?: never;
@@ -3668,6 +3685,48 @@ export interface components {
          * @enum {string}
          */
         InvoiceStatusEnum: "DRAFT" | "ISSUED" | "PAID" | "VOID";
+        /** @description Resolved query filters and centralized GOV-013 policy metadata. */
+        LabOpsDashboardFilters: {
+            /** Format: uuid */
+            campus_id: string | null;
+            /** Format: uuid */
+            department_id: string | null;
+            /** Format: date */
+            date_from: string;
+            /** Format: date */
+            date_to: string;
+            include_retired: boolean;
+            scope_level: components["schemas"]["ScopeLevelEnum"];
+            bookable_hours_per_day: number;
+            days_in_period: number;
+        };
+        /** @description Eleven scoped operational summary metrics per LABOPS_SPECIFICATION §3.8. */
+        LabOpsDashboardMetrics: {
+            total_assets: number;
+            active_assets: number;
+            assets_under_maintenance: number;
+            open_maintenance_requests: number;
+            overdue_calibration_count: number;
+            upcoming_calibration_30d_count: number;
+            low_stock_inventory_count: number;
+            active_bookings_count: number;
+            upcoming_bookings_today_count: number;
+            pending_booking_approvals_count: number;
+            /** Format: decimal */
+            asset_utilization_percent: string;
+            bookable_asset_count: number;
+            /** Format: decimal */
+            booked_asset_hours: string;
+            bookable_hours_in_period: number;
+            maintenance_expenditure_paise: number;
+        };
+        /** @description Phase-4 basic LabOps operational dashboard response envelope. */
+        LabOpsDashboardResponse: {
+            /** Format: date */
+            as_of_date: string;
+            filters: components["schemas"]["LabOpsDashboardFilters"];
+            metrics: components["schemas"]["LabOpsDashboardMetrics"];
+        };
         /** @description Read serializer for scoped physical laboratories with display labels. */
         Laboratory: {
             /** Format: uuid */
@@ -7884,6 +7943,57 @@ export interface operations {
             };
             /** @description Duplicate SKU or optimistic locking expected_updated_at conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_labops_dashboard_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Filter metrics to a specific campus UUID within caller scope. */
+                campus_id?: string;
+                /** @description Start date (YYYY-MM-DD) for utilization and maintenance spend. */
+                date_from?: string;
+                /** @description End date (YYYY-MM-DD) for utilization and maintenance spend. */
+                date_to?: string;
+                /** @description Filter metrics to a specific department UUID within caller scope. */
+                department_id?: string;
+                /** @description Include DECOMMISSIONED and DISPOSED assets in total_assets (default false). */
+                include_retired?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabOpsDashboardResponse"];
+                };
+            };
+            /** @description Unsupported or malformed filter query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing analytics.dashboard.view permission or MFA gate */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

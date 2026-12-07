@@ -7,6 +7,7 @@ import {
   shouldSkipAuthRefresh,
 } from "@/lib/api/client";
 import { LabOpsClientError } from "@/lib/api/errors";
+import { getLabOpsDashboard } from "@/lib/api/labops";
 
 describe("Frontend API Client & Query Namespacing", () => {
   beforeEach(() => {
@@ -155,5 +156,60 @@ describe("Frontend API Client & Query Namespacing", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(String(fetchMock.mock.calls[0]?.[0])).toContain(authPath);
     }
+  });
+
+  it("serializes LabOps operational dashboard filters cleanly without override params", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          as_of_date: "2026-12-07",
+          filters: {
+            campus_id: "0193714b-0000-7000-8000-000000000001",
+            department_id: null,
+            date_from: "2026-12-01",
+            date_to: "2026-12-07",
+            include_retired: true,
+            scope_level: "TENANT",
+            bookable_hours_per_day: 8,
+            days_in_period: 7,
+          },
+          metrics: {
+            total_assets: 12,
+            active_assets: 9,
+            assets_under_maintenance: 2,
+            open_maintenance_requests: 3,
+            overdue_calibration_count: 1,
+            upcoming_calibration_30d_count: 4,
+            low_stock_inventory_count: 2,
+            active_bookings_count: 1,
+            upcoming_bookings_today_count: 2,
+            pending_booking_approvals_count: 1,
+            asset_utilization_percent: "25.00",
+            bookable_asset_count: 8,
+            booked_asset_hours: "112.00",
+            bookable_hours_in_period: 448,
+            maintenance_expenditure_paise: 150000,
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const out = await getLabOpsDashboard({
+      campus_id: "0193714b-0000-7000-8000-000000000001",
+      date_from: "2026-12-01",
+      date_to: "2026-12-07",
+      include_retired: true,
+    });
+
+    expect(out.metrics.total_assets).toBe(12);
+    expect(out.filters.bookable_hours_per_day).toBe(8);
+    const requestedUrl = String(fetchMock.mock.calls[0]?.[0]);
+    expect(requestedUrl).toContain(
+      "/labops/dashboard/?campus_id=0193714b-0000-7000-8000-000000000001&date_from=2026-12-01&date_to=2026-12-07&include_retired=true"
+    );
+    expect(requestedUrl).not.toContain("department_id");
+    expect(requestedUrl).not.toContain("bookable_hours_per_day");
   });
 });

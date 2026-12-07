@@ -31,9 +31,11 @@ def main() -> int:
         choices=(
             "institution_owner",
             "institution_admin",
+            "department_head",
             "inventory_manager",
             "lab_technician",
             "read_only_user",
+            "student_portal_user",
         ),
     )
     parser.add_argument(
@@ -52,6 +54,8 @@ def main() -> int:
 
     _bootstrap_django()
 
+    from django.db import transaction
+
     from apps.accounts.auth_crypto import (
         encrypt_totp_secret,
         generate_backup_codes,
@@ -69,7 +73,6 @@ def main() -> int:
     from apps.permissions.models import MembershipRole, Role
     from apps.permissions.role_services import seed_tenant_default_roles
     from config.db_routers import platform_admin_db_context
-    from django.db import transaction
 
     role_slug = args.role_slug or args.role or "institution_admin"
     is_enrolled = args.enrolled or (args.mode == "enrolled" and args.role_slug is None)
@@ -144,7 +147,13 @@ def main() -> int:
 
         scope_level = (
             ScopeLevel.DEPARTMENT
-            if role_slug in {"lab_technician", "read_only_user"}
+            if role_slug
+            in {
+                "lab_technician",
+                "read_only_user",
+                "department_head",
+                "student_portal_user",
+            }
             else ScopeLevel.TENANT
         )
         membership = Membership.objects.create(

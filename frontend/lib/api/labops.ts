@@ -35,6 +35,8 @@ import {
   InventoryBalanceRecord,
   InventoryCategoryRecord,
   InventoryLocationRecord,
+  LabOpsDashboardQueryParams,
+  LabOpsDashboardResponse,
   LaboratoryMutationResponse,
   LaboratoryRecord,
   LaboratoryStatus,
@@ -1751,5 +1753,21 @@ export function retryImportJob(
 export function getImportErrorReportDownloadUrl(jobId: string) {
   return apiFetch<ImportErrorDownloadResponse>(
     `/labops/assets/imports/${jobId}/error-report/download-url/`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// M4.7 Basic Operational Dashboard Client API (AC-LAB-10, GOV-037)
+// ---------------------------------------------------------------------------
+
+export function getLabOpsDashboard(params: LabOpsDashboardQueryParams = {}) {
+  return apiFetch<LabOpsDashboardResponse>(
+    `/labops/dashboard/${buildQuery({
+      campus_id: params.campus_id,
+      department_id: params.department_id,
+      date_from: params.date_from,
+      date_to: params.date_to,
+      include_retired: params.include_retired,
+    })}`
   );
 }

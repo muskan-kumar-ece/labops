@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Activity,
   Bell,
   Building2,
   CalendarDays,
@@ -56,6 +57,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "Workspace Overview",
       icon: LayoutDashboard,
       visible: true,
+    },
+    {
+      href: "/labops/dashboard",
+      label: "LabOps Dashboard",
+      icon: Activity,
+      visible: can("analytics.dashboard.view"),
     },
     {
       href: "/labops/laboratories",
