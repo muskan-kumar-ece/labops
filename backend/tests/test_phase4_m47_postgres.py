@@ -4,19 +4,21 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any, cast
+from unittest.mock import patch
 
 import pytest
 from django.db import connections, transaction
 from django.test import TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User, UserStatus
 from apps.core.models import generate_uuid7
-from apps.core.tenancy import tenant_context
+from apps.core.tenancy import TenantContextMissingError, tenant_context
 from apps.labops.enums import (
     AssetOperationalStatus,
     BookingResourceType,
@@ -40,6 +42,7 @@ from apps.labops.models import (
     MaintenanceRecord,
     MaintenanceTicket,
 )
+from apps.labops.services.dashboard import get_labops_dashboard_summary
 from apps.organizations.auth import ACCESS_COOKIE_NAME
 from apps.organizations.models import (
     Campus,
@@ -52,6 +55,7 @@ from apps.organizations.models import (
 )
 from apps.outbox.models import OutboxEvent, OutboxProcessingStatus
 from apps.permissions.auth_services import _create_session_for_user
+from apps.permissions.evaluator import ScopeResolver
 from apps.permissions.models import (
     MembershipPermission,
     MembershipRole,
@@ -295,6 +299,19 @@ class TestPhase4M47PostgresIntegration(TransactionTestCase):
                 asset_code="B-AST-01",
                 name="Beta Centrifuge",
                 qr_identifier=f"qr-b-{tag}",
+                is_bookable=True,
+                created_by_membership_id=m_b.id,
+            )
+            asset_b2 = Asset.objects.create(
+                tenant_id=tenant_b.id,
+                campus_id=c_b.id,
+                department_id=d_b.id,
+                laboratory_id=lab_b.id,
+                category_id=cat_b.id,
+                asset_code="B-AST-02",
+                name="Beta Incubator",
+                qr_identifier=f"qr-b2-{tag}",
+                is_bookable=True,
                 created_by_membership_id=m_b.id,
             )
             tkt_b = MaintenanceTicket.objects.create(
@@ -314,6 +331,83 @@ class TestPhase4M47PostgresIntegration(TransactionTestCase):
                 work_summary="Beta fix",
                 repair_cost_paise=999999,
                 performed_at=now,
+            )
+            prov_b = CalibrationProvider.objects.create(
+                tenant_id=tenant_b.id, name="Beta NABL Cal"
+            )
+            CalibrationRecord.objects.create(
+                tenant_id=tenant_b.id,
+                asset_id=asset_b.id,
+                provider_id=prov_b.id,
+                calibrated_at=today - timedelta(days=380),
+                next_due_date=today - timedelta(days=2),
+                result=CalibrationResult.PASS,
+                is_latest=True,
+                recorded_by_membership_id=m_b.id,
+            )
+            CalibrationRecord.objects.create(
+                tenant_id=tenant_b.id,
+                asset_id=asset_b2.id,
+                provider_id=prov_b.id,
+                calibrated_at=today - timedelta(days=20),
+                next_due_date=today + timedelta(days=5),
+                result=CalibrationResult.PASS,
+                is_latest=True,
+                recorded_by_membership_id=m_b.id,
+            )
+            icat_b = InventoryCategory.objects.create(
+                tenant_id=tenant_b.id, name="Beta Reagents", code="BREAG"
+            )
+            loc_b = InventoryLocation.objects.create(
+                tenant_id=tenant_b.id,
+                campus_id=c_b.id,
+                department_id=d_b.id,
+                laboratory_id=lab_b.id,
+                name="Beta Store",
+                code="B-STR",
+                is_active=True,
+            )
+            c_b_low = Consumable.objects.create(
+                tenant_id=tenant_b.id,
+                category_id=icat_b.id,
+                sku="B-SKU-LOW",
+                name="Beta Buffer",
+                minimum_threshold=Decimal("5.000"),
+                is_active=True,
+            )
+            Consumable.objects.create(
+                tenant_id=tenant_b.id,
+                category_id=icat_b.id,
+                sku="B-SKU-ZERO",
+                name="Beta Unstocked",
+                minimum_threshold=Decimal("4.000"),
+                is_active=True,
+            )
+            InventoryBalance.objects.create(
+                tenant_id=tenant_b.id,
+                consumable_id=c_b_low.id,
+                location_id=loc_b.id,
+                current_quantity=Decimal("1.000"),
+            )
+            Booking.objects.create(
+                tenant_id=tenant_b.id,
+                resource_type=BookingResourceType.ASSET,
+                asset_id=asset_b.id,
+                requested_by_membership_id=m_b.id,
+                starts_at=now - timedelta(hours=1),
+                ends_at=now + timedelta(hours=1),
+                purpose="Beta live centrifuge",
+                status=BookingStatus.APPROVED,
+            )
+            Booking.objects.create(
+                tenant_id=tenant_b.id,
+                resource_type=BookingResourceType.ASSET,
+                asset_id=asset_b2.id,
+                requested_by_membership_id=m_b.id,
+                starts_at=now + timedelta(hours=2),
+                ends_at=now + timedelta(hours=4),
+                purpose="Beta pending incubator",
+                status=BookingStatus.PENDING,
             )
 
         # Populate Tenant A across 2 Campuses (c1: d1, d2; c2: d3)
@@ -807,18 +901,105 @@ class TestPhase4M47PostgresIntegration(TransactionTestCase):
             == 400
         )
         assert (
+            adm_client.get("/api/v1/labops/dashboard/?unknown_param=1").status_code
+            == 400
+        )
+        assert (
             adm_client.get("/api/v1/labops/dashboard/?campus_id=bad").status_code == 400
         )
+        assert (
+            adm_client.get("/api/v1/labops/dashboard/?department_id=bad").status_code
+            == 400
+        )
+        assert (
+            adm_client.get(
+                "/api/v1/labops/dashboard/?date_from=2026-12-10&date_to=2026-12-01"
+            ).status_code
+            == 400
+        )
+        assert (
+            adm_client.get(
+                "/api/v1/labops/dashboard/?date_from=2010-01-01&date_to=2026-12-07"
+            ).status_code
+            == 400
+        )
 
-        # TENANT Admin check + bounded query count (<= 10 queries)
+        # Service fails closed outside tenant_context (no ambient read)
+        with pytest.raises(TenantContextMissingError):
+            get_labops_dashboard_summary(tenant_id=tenant_a.id)
+
+        # M47-CR-01: Assert exact 8-query service count in bound tenant_context
         with (
+            tenant_context(tenant_a.id),
             override_settings(LABOPS_DEFAULT_BOOKABLE_HOURS_PER_DAY=8),
             self.assertNumQueries(8, using="default"),
+        ):
+            svc_summary = get_labops_dashboard_summary(
+                tenant_id=tenant_a.id,
+                scope=ScopeResolver(m_adm),
+                date_from=today - timedelta(days=1),
+                date_to=today + timedelta(days=1),
+            )
+        assert svc_summary.metrics.total_assets == 5
+
+        # HTTP endpoint runs auth, tenant_context & RBAC middleware + 8 service SQL
+        with (
+            override_settings(LABOPS_DEFAULT_BOOKABLE_HOURS_PER_DAY=8),
+            CaptureQueriesContext(connections["default"]) as http_queries,
         ):
             r_adm = adm_client.get(
                 f"/api/v1/labops/dashboard/?date_from={q_from}&date_to={q_to}"
             )
         assert r_adm.status_code == 200
+        assert 8 < len(http_queries) <= 22
+
+        # Empty campus_id/department_id params behave cleanly as unfiltered (200)
+        r_empty_params = adm_client.get(
+            "/api/v1/labops/dashboard/"
+            f"?campus_id=&department_id=&date_from={q_from}&date_to={q_to}"
+        )
+        assert r_empty_params.status_code == 200
+        assert r_empty_params.json()["metrics"]["total_assets"] == 5
+
+        # Campus C1 filter on TENANT admin excludes Campus C2 asset a6
+        r_c1 = adm_client.get(
+            f"/api/v1/labops/dashboard/?campus_id={c1.id}&date_from={q_from}&date_to={q_to}"
+        )
+        assert r_c1.status_code == 200
+        assert r_c1.json()["metrics"]["total_assets"] == 4
+
+        # Foreign Tenant B UUIDs return clean zeros (zero enumeration / M47-CR-05 C)
+        r_foreign_filter = adm_client.get(
+            "/api/v1/labops/dashboard/"
+            f"?campus_id={c_b.id}&department_id={d_b.id}"
+            f"&date_from={q_from}&date_to={q_to}"
+        )
+        assert r_foreign_filter.status_code == 200
+        foreign_m = r_foreign_filter.json()["metrics"]
+        assert foreign_m["total_assets"] == 0
+        assert foreign_m["open_maintenance_requests"] == 0
+        assert foreign_m["overdue_calibration_count"] == 0
+        assert foreign_m["low_stock_inventory_count"] == 0
+        assert foreign_m["active_bookings_count"] == 0
+        assert foreign_m["maintenance_expenditure_paise"] == 0
+
+        # Tenant B caller sees strictly Tenant B metrics and 0 Tenant A rows
+        b_client = _auth_client_for_member(
+            user=admin_b_u, tenant_id=tenant_b.id, membership=m_b
+        )
+        r_b = b_client.get(
+            f"/api/v1/labops/dashboard/?date_from={q_from}&date_to={q_to}"
+        )
+        assert r_b.status_code == 200
+        b_m = r_b.json()["metrics"]
+        assert b_m["total_assets"] == 2
+        assert b_m["open_maintenance_requests"] == 1
+        assert b_m["overdue_calibration_count"] == 1
+        assert b_m["upcoming_calibration_30d_count"] == 1
+        assert b_m["low_stock_inventory_count"] == 2
+        assert b_m["active_bookings_count"] == 1
+        assert b_m["pending_booking_approvals_count"] == 1
+        assert b_m["maintenance_expenditure_paise"] == 999999
         adm_m = r_adm.json()["metrics"]
         assert adm_m["total_assets"] == 5  # a1,a2,a3,a5_d2,a6_c2 (excludes a4_ret!)
         assert adm_m["active_assets"] == 3  # a1,a2,a5_d2
@@ -907,3 +1088,605 @@ class TestPhase4M47PostgresIntegration(TransactionTestCase):
         assert own_m["bookable_asset_count"] == 1
         assert own_m["booked_asset_hours"] == "4.00"  # m_own booking on a1 only
         assert own_m["maintenance_expenditure_paise"] == 15000
+
+    def test_m47_postgres_boundaries_upcoming_today_empty_scopes_and_owned_only(
+        self,
+    ) -> None:
+        """Verify M47-CR-03/05 boundary cases under real PG16 labops_app FORCE RLS."""
+        assert_disposable_postgres_test_environment(check_live_db_name=True)
+        tag = generate_uuid7().hex[-10:]
+        fixed_day = timezone.now().date()
+        fixed_now = datetime.combine(fixed_day, time(10, 0), tzinfo=UTC)
+        day_start = datetime.combine(fixed_day, time.min, tzinfo=UTC)
+
+        with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+            plan = SubscriptionPlan.objects.create(
+                code=f"M47E-{tag}",
+                name="M47 Edge Plan",
+                billing_interval=BillingInterval.ANNUAL,
+                base_price_paise=100000,
+                default_limits={
+                    EntitlementKey.MAX_CAMPUSES: 5,
+                    EntitlementKey.MAX_LABORATORIES: 20,
+                    EntitlementKey.MAX_ASSETS: 50,
+                    EntitlementKey.MAX_STORAGE_BYTES: 100 * 1024 * 1024,
+                },
+            )
+            tenant_edge = Tenant.objects.create(
+                name=f"M47 Edge {tag}",
+                slug=f"m47-edge-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="M47 Edge Trust",
+                billing_email=f"m47-e-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            sub = Subscription.objects.create(
+                tenant_id=tenant_edge.id,
+                plan=plan,
+                status=SubscriptionStatus.ACTIVE,
+                starts_at=timezone.now() - timedelta(days=1),
+                expires_at=timezone.now() + timedelta(days=30),
+            )
+            for key, limit_val in (
+                (EntitlementKey.MAX_CAMPUSES, 5),
+                (EntitlementKey.MAX_LABORATORIES, 20),
+                (EntitlementKey.MAX_ASSETS, 50),
+                (EntitlementKey.MAX_STORAGE_BYTES, 100 * 1024 * 1024),
+            ):
+                SubscriptionEntitlement.objects.create(
+                    tenant_id=tenant_edge.id,
+                    subscription=sub,
+                    entitlement_key=key,
+                    limit_value=limit_val,
+                    is_unlimited=False,
+                )
+
+            users_edge: dict[str, User] = {}
+            for key_name in (
+                "adm",
+                "empty_camp",
+                "empty_dept",
+                "empty_own",
+                "tech_iso",
+                "other_tech",
+                "dept_noloc",
+            ):
+                u = User.objects.create_user(
+                    email=f"m47-edge-{key_name}-{tag}@labops.internal",
+                    password="StrongPass!4709",
+                    full_name=f"Edge {key_name}",
+                    status=UserStatus.ACTIVE,
+                    mfa_enabled=True,
+                )
+                users_edge[key_name] = u
+
+        self._cleanup_tenants.append(tenant_edge.id)
+        self._cleanup_users.extend(u.id for u in users_edge.values())
+
+        with tenant_context(tenant_edge.id):
+            c_e = Campus.objects.create(
+                tenant_id=tenant_edge.id,
+                name="Edge Main",
+                code="EMAIN",
+                is_default=True,
+            )
+            d1 = Department.objects.create(
+                tenant_id=tenant_edge.id, campus_id=c_e.id, name="Edge D1", code="ED1"
+            )
+            d2 = Department.objects.create(
+                tenant_id=tenant_edge.id, campus_id=c_e.id, name="Edge D2", code="ED2"
+            )
+            d_unused = Department.objects.create(
+                tenant_id=tenant_edge.id,
+                campus_id=c_e.id,
+                name="Edge Unused",
+                code="ED3",
+            )
+            roles = seed_tenant_default_roles(tenant_edge.id).roles_by_slug
+
+            m_adm = Membership.objects.create(
+                tenant_id=tenant_edge.id,
+                user=users_edge["adm"],
+                scope_level=ScopeLevel.TENANT,
+                primary_campus_id=c_e.id,
+                primary_department_id=d1.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_edge.id,
+                membership_id=m_adm.id,
+                role_id=roles["institution_admin"].id,
+            )
+            m_empty_camp = Membership.objects.create(
+                tenant_id=tenant_edge.id,
+                user=users_edge["empty_camp"],
+                scope_level=ScopeLevel.CAMPUS,
+                primary_campus_id=None,
+                scoped_campus_ids=[],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_edge.id,
+                membership_id=m_empty_camp.id,
+                role_id=roles["campus_admin"].id,
+            )
+            m_empty_dept = Membership.objects.create(
+                tenant_id=tenant_edge.id,
+                user=users_edge["empty_dept"],
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=c_e.id,
+                primary_department_id=None,
+                scoped_campus_ids=[str(c_e.id)],
+                scoped_department_ids=[],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_edge.id,
+                membership_id=m_empty_dept.id,
+                role_id=roles["department_head"].id,
+            )
+            m_empty_own = Membership.objects.create(
+                tenant_id=tenant_edge.id,
+                user=users_edge["empty_own"],
+                scope_level=ScopeLevel.OWNED_ONLY,
+                primary_campus_id=c_e.id,
+                primary_department_id=d1.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_edge.id,
+                membership_id=m_empty_own.id,
+                role_id=roles["lab_technician"].id,
+            )
+            m_tech_iso = Membership.objects.create(
+                tenant_id=tenant_edge.id,
+                user=users_edge["tech_iso"],
+                scope_level=ScopeLevel.OWNED_ONLY,
+                primary_campus_id=c_e.id,
+                primary_department_id=d1.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_edge.id,
+                membership_id=m_tech_iso.id,
+                role_id=roles["lab_technician"].id,
+            )
+            m_other_tech = Membership.objects.create(
+                tenant_id=tenant_edge.id,
+                user=users_edge["other_tech"],
+                scope_level=ScopeLevel.OWNED_ONLY,
+                primary_campus_id=c_e.id,
+                primary_department_id=d1.id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_edge.id,
+                membership_id=m_other_tech.id,
+                role_id=roles["lab_technician"].id,
+            )
+            m_dept_noloc = Membership.objects.create(
+                tenant_id=tenant_edge.id,
+                user=users_edge["dept_noloc"],
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=c_e.id,
+                primary_department_id=d1.id,
+                scoped_campus_ids=[str(c_e.id)],
+                scoped_department_ids=[str(d1.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_edge.id,
+                membership_id=m_dept_noloc.id,
+                role_id=roles["department_head"].id,
+            )
+
+            lt = LaboratoryType.objects.create(
+                tenant_id=tenant_edge.id, name="Edge Lab", code="ELAB"
+            )
+            lab1 = Laboratory.objects.create(
+                tenant_id=tenant_edge.id,
+                campus_id=c_e.id,
+                department_id=d1.id,
+                laboratory_type_id=lt.id,
+                code="EL-1",
+                name="Edge Bay 1",
+            )
+            lab2 = Laboratory.objects.create(
+                tenant_id=tenant_edge.id,
+                campus_id=c_e.id,
+                department_id=d2.id,
+                laboratory_type_id=lt.id,
+                code="EL-2",
+                name="Edge Bay 2",
+            )
+            lab3 = Laboratory.objects.create(
+                tenant_id=tenant_edge.id,
+                campus_id=c_e.id,
+                department_id=d_unused.id,
+                laboratory_type_id=lt.id,
+                code="EL-3",
+                name="Edge Bay 3",
+            )
+            cat = AssetCategory.objects.create(
+                tenant_id=tenant_edge.id, name="Edge Inst", code="EINST"
+            )
+
+            # D1 bookable asset (a_util1), D2 asset (a_util2), D3 unused asset
+            a_util1 = Asset.objects.create(
+                tenant_id=tenant_edge.id,
+                campus_id=c_e.id,
+                department_id=d1.id,
+                laboratory_id=lab1.id,
+                category_id=cat.id,
+                asset_code="E-U1",
+                name="Edge Heavy Utilization Asset",
+                qr_identifier=f"qr-eu1-{tag}",
+                is_bookable=True,
+                created_by_membership_id=m_adm.id,
+            )
+            a_util2 = Asset.objects.create(
+                tenant_id=tenant_edge.id,
+                campus_id=c_e.id,
+                department_id=d2.id,
+                laboratory_id=lab2.id,
+                category_id=cat.id,
+                asset_code="E-U2",
+                name="Edge Upcoming Asset",
+                qr_identifier=f"qr-eu2-{tag}",
+                is_bookable=True,
+                created_by_membership_id=m_adm.id,
+            )
+            Asset.objects.create(
+                tenant_id=tenant_edge.id,
+                campus_id=c_e.id,
+                department_id=d_unused.id,
+                laboratory_id=lab3.id,
+                category_id=cat.id,
+                asset_code="E-UNU",
+                name="Edge Unused Bookable",
+                qr_identifier=f"qr-eunu-{tag}",
+                is_bookable=True,
+                created_by_membership_id=m_adm.id,
+            )
+
+            # M47-CR-03 D: Zero-location tenant consumables (0 InventoryLocations)
+            icat = InventoryCategory.objects.create(
+                tenant_id=tenant_edge.id, name="ZeroLoc", code="ZLOC"
+            )
+            Consumable.objects.create(
+                tenant_id=tenant_edge.id,
+                category_id=icat.id,
+                sku="Z-ACT",
+                name="Zero Loc Active Low",
+                minimum_threshold=Decimal("5.000"),
+                is_active=True,
+            )
+            Consumable.objects.create(
+                tenant_id=tenant_edge.id,
+                category_id=icat.id,
+                sku="Z-INA",
+                name="Zero Loc Inactive",
+                minimum_threshold=Decimal("5.000"),
+                is_active=False,
+            )
+
+            # M47-CR-03 A & M47-CR-05 A: >100% single-day booking & upcoming today
+            # D1 a_util1 booked 12h on 8h/day policy -> 150.00% & active at 10:00 UTC
+            Booking.objects.create(
+                tenant_id=tenant_edge.id,
+                resource_type=BookingResourceType.ASSET,
+                asset_id=a_util1.id,
+                requested_by_membership_id=m_adm.id,
+                starts_at=day_start,
+                ends_at=day_start + timedelta(hours=12),
+                purpose="12h marathon test exceeding 8h nominal day",
+                status=BookingStatus.APPROVED,
+            )
+            # D2 a_util2 slots (> 10:00 UTC): 1 APPROVED upcoming, 1 CHECKED_IN
+            # upcoming, 1 PENDING (not upcoming), 1 CANCELLED, 1 REJECTED, and
+            # 1 APPROVED at exact next-day midnight (excluded)
+            Booking.objects.create(
+                tenant_id=tenant_edge.id,
+                resource_type=BookingResourceType.ASSET,
+                asset_id=a_util2.id,
+                requested_by_membership_id=m_adm.id,
+                starts_at=day_start + timedelta(hours=12),
+                ends_at=day_start + timedelta(hours=14),
+                purpose="Upcoming approved today",
+                status=BookingStatus.APPROVED,
+            )
+            Booking.objects.create(
+                tenant_id=tenant_edge.id,
+                resource_type=BookingResourceType.ASSET,
+                asset_id=a_util2.id,
+                requested_by_membership_id=m_adm.id,
+                starts_at=day_start + timedelta(hours=14),
+                ends_at=day_start + timedelta(hours=15),
+                purpose="Upcoming checked-in today",
+                status=BookingStatus.CHECKED_IN,
+            )
+            Booking.objects.create(
+                tenant_id=tenant_edge.id,
+                resource_type=BookingResourceType.ASSET,
+                asset_id=a_util2.id,
+                requested_by_membership_id=m_adm.id,
+                starts_at=day_start + timedelta(hours=15),
+                ends_at=day_start + timedelta(hours=16),
+                purpose="Upcoming pending excluded",
+                status=BookingStatus.PENDING,
+            )
+            Booking.objects.create(
+                tenant_id=tenant_edge.id,
+                resource_type=BookingResourceType.ASSET,
+                asset_id=a_util2.id,
+                requested_by_membership_id=m_adm.id,
+                starts_at=day_start + timedelta(hours=16),
+                ends_at=day_start + timedelta(hours=17),
+                purpose="Cancelled today excluded",
+                status=BookingStatus.CANCELLED,
+            )
+            Booking.objects.create(
+                tenant_id=tenant_edge.id,
+                resource_type=BookingResourceType.ASSET,
+                asset_id=a_util2.id,
+                requested_by_membership_id=m_adm.id,
+                starts_at=day_start + timedelta(hours=17),
+                ends_at=day_start + timedelta(hours=18),
+                purpose="Rejected today excluded",
+                status=BookingStatus.REJECTED,
+            )
+            Booking.objects.create(
+                tenant_id=tenant_edge.id,
+                resource_type=BookingResourceType.ASSET,
+                asset_id=a_util2.id,
+                requested_by_membership_id=m_adm.id,
+                starts_at=day_start + timedelta(days=1),
+                ends_at=day_start + timedelta(days=1, hours=2),
+                purpose="Tomorrow midnight excluded from today",
+                status=BookingStatus.APPROVED,
+            )
+
+            # M47-CR-03 F: Isolated OWNED_ONLY ticket & expenditure matrix
+            a_tech_owned = Asset.objects.create(
+                tenant_id=tenant_edge.id,
+                campus_id=c_e.id,
+                department_id=d1.id,
+                laboratory_id=lab1.id,
+                category_id=cat.id,
+                asset_code="E-OWN",
+                name="Tech Owned Asset",
+                qr_identifier=f"qr-eown-{tag}",
+                is_bookable=False,
+                created_by_membership_id=m_tech_iso.id,
+            )
+            a_adm_only = Asset.objects.create(
+                tenant_id=tenant_edge.id,
+                campus_id=c_e.id,
+                department_id=d1.id,
+                laboratory_id=lab1.id,
+                category_id=cat.id,
+                asset_code="E-ADM",
+                name="Admin Unowned Asset",
+                qr_identifier=f"qr-eadm-{tag}",
+                is_bookable=False,
+                created_by_membership_id=m_adm.id,
+            )
+            # Case 1: owned asset ticket reported & repaired by admin (+11000)
+            t_owned = MaintenanceTicket.objects.create(
+                tenant_id=tenant_edge.id,
+                asset_id=a_tech_owned.id,
+                laboratory_id=lab1.id,
+                ticket_number="MNT-ISO-1",
+                title="Owned asset repair",
+                description="Ticket on asset created by m_tech_iso",
+                status=MaintenanceTicketStatus.OPEN,
+                reported_by_membership_id=m_adm.id,
+            )
+            MaintenanceRecord.objects.create(
+                tenant_id=tenant_edge.id,
+                ticket_id=t_owned.id,
+                performed_by_membership_id=m_adm.id,
+                work_summary="Part swapped by admin",
+                repair_cost_paise=11000,
+                performed_at=fixed_now,
+            )
+            # Case 2: unowned asset ticket reported by m_tech_iso, unassigned (+22000)
+            t_rep = MaintenanceTicket.objects.create(
+                tenant_id=tenant_edge.id,
+                asset_id=a_adm_only.id,
+                laboratory_id=lab1.id,
+                ticket_number="MNT-ISO-2",
+                title="Reported by tech",
+                description="Ticket reported by m_tech_iso",
+                status=MaintenanceTicketStatus.IN_REVIEW,
+                reported_by_membership_id=m_tech_iso.id,
+            )
+            MaintenanceRecord.objects.create(
+                tenant_id=tenant_edge.id,
+                ticket_id=t_rep.id,
+                performed_by_membership_id=m_adm.id,
+                work_summary="Inspection cost",
+                repair_cost_paise=22000,
+                performed_at=fixed_now,
+            )
+            # Case 3: unowned asset ticket assigned currently to m_tech_iso (+33000)
+            t_asg = MaintenanceTicket.objects.create(
+                tenant_id=tenant_edge.id,
+                asset_id=a_adm_only.id,
+                laboratory_id=lab1.id,
+                ticket_number="MNT-ISO-3",
+                title="Currently assigned to tech",
+                description="Current assignment",
+                status=MaintenanceTicketStatus.ASSIGNED,
+                reported_by_membership_id=m_adm.id,
+            )
+            MaintenanceAssignment.objects.create(
+                tenant_id=tenant_edge.id,
+                ticket_id=t_asg.id,
+                technician_membership_id=m_tech_iso.id,
+                assigned_by_membership_id=m_adm.id,
+                is_current=True,
+            )
+            MaintenanceRecord.objects.create(
+                tenant_id=tenant_edge.id,
+                ticket_id=t_asg.id,
+                performed_by_membership_id=m_tech_iso.id,
+                work_summary="Tech calibration fix",
+                repair_cost_paise=33000,
+                performed_at=fixed_now,
+            )
+            # Case 4: historical reassigned-away ticket (excluded: +44000 must NOT leak)
+            t_hist = MaintenanceTicket.objects.create(
+                tenant_id=tenant_edge.id,
+                asset_id=a_adm_only.id,
+                laboratory_id=lab1.id,
+                ticket_number="MNT-ISO-4",
+                title="Reassigned away",
+                description="No longer current for tech_iso",
+                status=MaintenanceTicketStatus.IN_PROGRESS,
+                reported_by_membership_id=m_adm.id,
+            )
+            MaintenanceAssignment.objects.create(
+                tenant_id=tenant_edge.id,
+                ticket_id=t_hist.id,
+                technician_membership_id=m_tech_iso.id,
+                assigned_by_membership_id=m_adm.id,
+                is_current=False,
+            )
+            MaintenanceAssignment.objects.create(
+                tenant_id=tenant_edge.id,
+                ticket_id=t_hist.id,
+                technician_membership_id=m_other_tech.id,
+                assigned_by_membership_id=m_adm.id,
+                is_current=True,
+            )
+            MaintenanceRecord.objects.create(
+                tenant_id=tenant_edge.id,
+                ticket_id=t_hist.id,
+                performed_by_membership_id=m_other_tech.id,
+                work_summary="Other tech repair",
+                repair_cost_paise=44000,
+                performed_at=fixed_now,
+            )
+            # Case 5: totally unrelated ticket (+55000 must NOT leak)
+            t_unrel = MaintenanceTicket.objects.create(
+                tenant_id=tenant_edge.id,
+                asset_id=a_adm_only.id,
+                laboratory_id=lab1.id,
+                ticket_number="MNT-ISO-5",
+                title="Unrelated ticket",
+                description="Owned/reported/assigned to others",
+                status=MaintenanceTicketStatus.WAITING_PARTS,
+                reported_by_membership_id=m_adm.id,
+            )
+            MaintenanceRecord.objects.create(
+                tenant_id=tenant_edge.id,
+                ticket_id=t_unrel.id,
+                performed_by_membership_id=m_adm.id,
+                work_summary="Unrelated cost",
+                repair_cost_paise=55000,
+                performed_at=fixed_now,
+            )
+
+        q_day = fixed_day.isoformat()
+        adm_client = _auth_client_for_member(
+            user=users_edge["adm"], tenant_id=tenant_edge.id, membership=m_adm
+        )
+        dept_noloc_client = _auth_client_for_member(
+            user=users_edge["dept_noloc"],
+            tenant_id=tenant_edge.id,
+            membership=m_dept_noloc,
+        )
+        empty_camp_client = _auth_client_for_member(
+            user=users_edge["empty_camp"],
+            tenant_id=tenant_edge.id,
+            membership=m_empty_camp,
+        )
+        empty_dept_client = _auth_client_for_member(
+            user=users_edge["empty_dept"],
+            tenant_id=tenant_edge.id,
+            membership=m_empty_dept,
+        )
+        empty_own_client = _auth_client_for_member(
+            user=users_edge["empty_own"],
+            tenant_id=tenant_edge.id,
+            membership=m_empty_own,
+        )
+        tech_iso_client = _auth_client_for_member(
+            user=users_edge["tech_iso"],
+            tenant_id=tenant_edge.id,
+            membership=m_tech_iso,
+        )
+
+        _orig_summary = get_labops_dashboard_summary
+        with patch(
+            "apps.labops.views.get_labops_dashboard_summary",
+            side_effect=lambda **kw: _orig_summary(now=fixed_now, **kw),
+        ):
+            # 1. Tenant-wide check: upcoming_bookings_today_count == 2 (APPROVED +
+            # CHECKED_IN), active == 1, pending == 1, low_stock == 1 (zero-location)
+            r_all = adm_client.get(
+                f"/api/v1/labops/dashboard/?date_from={q_day}&date_to={q_day}"
+            )
+            assert r_all.status_code == 200
+            all_m = r_all.json()["metrics"]
+            assert all_m["active_bookings_count"] == 1
+            assert all_m["upcoming_bookings_today_count"] == 2
+            assert all_m["pending_booking_approvals_count"] == 1
+            assert all_m["low_stock_inventory_count"] == 1
+
+            # 2. >100% utilization on D1 (1 asset, 8h nominal, 12h booked = 150.00%)
+            r_over = adm_client.get(
+                "/api/v1/labops/dashboard/"
+                f"?department_id={d1.id}&date_from={q_day}&date_to={q_day}"
+            )
+            assert r_over.status_code == 200
+            over_m = r_over.json()["metrics"]
+            assert over_m["bookable_asset_count"] == 1
+            assert over_m["booked_asset_hours"] == "12.00"
+            assert over_m["bookable_hours_in_period"] == 8
+            assert over_m["asset_utilization_percent"] == "150.00"
+
+            # 3. Zero-location sub-scoped DEPARTMENT never leaks unstocked catalog
+            r_dept_noloc = dept_noloc_client.get(
+                f"/api/v1/labops/dashboard/?date_from={q_day}&date_to={q_day}"
+            )
+            assert r_dept_noloc.status_code == 200
+            assert r_dept_noloc.json()["metrics"]["low_stock_inventory_count"] == 0
+
+            # 4. Non-zero capacity (1 bookable asset = 8h) w/ 0 bookings -> 0.00%
+            r_zero_bk = adm_client.get(
+                "/api/v1/labops/dashboard/"
+                f"?department_id={d_unused.id}&date_from={q_day}&date_to={q_day}"
+            )
+            assert r_zero_bk.status_code == 200
+            zero_bk_m = r_zero_bk.json()["metrics"]
+            assert zero_bk_m["bookable_asset_count"] == 1
+            assert zero_bk_m["booked_asset_hours"] == "0.00"
+            assert zero_bk_m["asset_utilization_percent"] == "0.00"
+
+            # 5. Empty CAMPUS/DEPARTMENT/OWNED_ONLY scopes fail closed (all zeros)
+            for empty_client, expected_scope in (
+                (empty_camp_client, ScopeLevel.CAMPUS),
+                (empty_dept_client, ScopeLevel.DEPARTMENT),
+                (empty_own_client, ScopeLevel.OWNED_ONLY),
+            ):
+                r_emp = empty_client.get(
+                    f"/api/v1/labops/dashboard/?date_from={q_day}&date_to={q_day}"
+                )
+                assert r_emp.status_code == 200
+                emp_payload = r_emp.json()
+                assert emp_payload["filters"]["scope_level"] == expected_scope
+                emp_m = emp_payload["metrics"]
+                assert emp_m["total_assets"] == 0
+                assert emp_m["open_maintenance_requests"] == 0
+                assert emp_m["overdue_calibration_count"] == 0
+                assert emp_m["low_stock_inventory_count"] == 0
+                assert emp_m["active_bookings_count"] == 0
+                assert emp_m["upcoming_bookings_today_count"] == 0
+                assert emp_m["pending_booking_approvals_count"] == 0
+                assert emp_m["asset_utilization_percent"] == "0.00"
+                assert emp_m["maintenance_expenditure_paise"] == 0
+
+            # 6. OWNED_ONLY ticket & spend (owned + reported + current-assigned)
+            r_iso = tech_iso_client.get(
+                f"/api/v1/labops/dashboard/?date_from={q_day}&date_to={q_day}"
+            )
+            assert r_iso.status_code == 200
+            iso_m = r_iso.json()["metrics"]
+            assert iso_m["total_assets"] == 1
+            assert iso_m["open_maintenance_requests"] == 3
+            assert iso_m["maintenance_expenditure_paise"] == 66000

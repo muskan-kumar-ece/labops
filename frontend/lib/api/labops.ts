@@ -2,7 +2,7 @@
 
 import { apiFetch, refreshSessionWithCsrf } from "@/lib/api/client";
 import { isApiErrorEnvelope, LabOpsClientError } from "@/lib/api/errors";
-import { PaginatedResponse } from "@/lib/auth/types";
+import { CampusRecord, DepartmentRecord, PaginatedResponse } from "@/lib/auth/types";
 import {
   AssetAssignmentRecord,
   AssetBookingMode,
@@ -1759,6 +1759,34 @@ export function getImportErrorReportDownloadUrl(jobId: string) {
 // ---------------------------------------------------------------------------
 // M4.7 Basic Operational Dashboard Client API (AC-LAB-10, GOV-037)
 // ---------------------------------------------------------------------------
+
+function dedupeById<T extends { id: string }>(items: T[]): T[] {
+  const seen = new Map<string, T>();
+  for (const item of items) {
+    if (!seen.has(item.id)) {
+      seen.set(item.id, item);
+    }
+  }
+  return Array.from(seen.values());
+}
+
+export async function listAllOrganizationCampuses(): Promise<CampusRecord[]> {
+  const all = await fetchAllPages((page) =>
+    apiFetch<PaginatedResponse<CampusRecord>>(
+      `/organization/campuses/${buildQuery({ page, page_size: 100 })}`
+    )
+  );
+  return dedupeById(all);
+}
+
+export async function listAllOrganizationDepartments(): Promise<DepartmentRecord[]> {
+  const all = await fetchAllPages((page) =>
+    apiFetch<PaginatedResponse<DepartmentRecord>>(
+      `/organization/departments/${buildQuery({ page, page_size: 100 })}`
+    )
+  );
+  return dedupeById(all);
+}
 
 export function getLabOpsDashboard(params: LabOpsDashboardQueryParams = {}) {
   return apiFetch<LabOpsDashboardResponse>(

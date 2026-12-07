@@ -31,8 +31,9 @@ Permission: `require_tenant_permissions(read=("analytics.dashboard.view",))` + `
 Supported Query Filters (`400 Bad Request` on unsupported params or malformed UUIDs/dates):
 - `campus_id` *(UUID, optional; clamped against `ScopeResolver`)*
 - `department_id` *(UUID, optional; clamped against `ScopeResolver`)*
-- `date_from`, `date_to` *(ISO date/datetime bounds for period utilization & maintenance spend; validated `date_to >= date_from`)*
+- `date_from`, `date_to` *(ISO date bounds in UTC for period utilization & maintenance spend; validated `date_to >= date_from` and max `3650`-day span; tenant-timezone localization deferred to Phase 8 / separate governance decision)*
 - `include_retired` *(boolean, default `false` for Total Assets exclusion of `DECOMMISSIONED` & `DISPOSED`)*
+- *(Security note: valid but out-of-scope or cross-tenant `campus_id` / `department_id` UUID filters return `200` with zeroed metrics rather than `404`/`403` to prevent cross-scope identifier enumeration.)*
 
 | # | Metric Key / Title | Authoritative Calculation Rule (`LABOPS_SPECIFICATION.md §3.8`) | Source Tables |
 |---|---|---|---|
@@ -45,7 +46,7 @@ Supported Query Filters (`400 Bad Request` on unsupported params or malformed UU
 | 7 | **Low-Stock Inventory** | `COUNT(DISTINCT c.id)` of active consumables where `COALESCE(SUM(ib.current_quantity), 0) <= c.minimum_threshold` within scoped inventory locations | `consumables`, `inventory_balances`, `inventory_locations` |
 | 8 | **Current / Active Bookings** | `COUNT(*)` where `status IN ('APPROVED', 'CHECKED_IN') AND starts_at <= now() AND ends_at >= now()` (plus upcoming today count) | `bookings` |
 | 9 | **Pending Booking Approvals** | `COUNT(*)` where `status = 'PENDING' AND ends_at > now()` | `bookings` |
-| 10 | **Asset Utilization (%)** | `SUM(EXTRACT(EPOCH FROM (LEAST(ends_at, period_end) - GREATEST(starts_at, period_start)))) / (bookable_hours_in_period * COUNT(bookable non-retired assets) * 3600) * 100` for `resource_type = 'ASSET'`, `status IN ('APPROVED', 'CHECKED_IN', 'COMPLETED')`, capped/guarded cleanly to `0.00` when denominator is `0` | `bookings`, `assets` |
+| 10 | **Asset Utilization (%)** | `SUM(EXTRACT(EPOCH FROM (LEAST(ends_at, period_end) - GREATEST(starts_at, period_start)))) / (bookable_hours_in_period * COUNT(bookable non-retired assets) * 3600) * 100` for `resource_type = 'ASSET'`, `status IN ('APPROVED', 'CHECKED_IN', 'COMPLETED')`, guarding `denominator <= 0 -> Decimal("0.00")` and remaining uncapped above `100.00%` when bookings exceed nominal `GOV-013` daily capacity | `bookings`, `assets` |
 | 11 | **Maintenance Expenditure (Period)** | `COALESCE(SUM(repair_cost_paise), 0)` across `maintenance_records` within selected `performed_at` date range *(paise integer + INR formatting on UI)* | `maintenance_records` JOIN `maintenance_tickets` JOIN `assets` |
 
 ---
@@ -66,7 +67,7 @@ Supported Query Filters (`400 Bad Request` on unsupported params or malformed UU
 
 ## 4. Technical Design & Performance Notes
 
-- **Query Efficiency & N+1 Prevention:** Group counts by status/asset attributes using conditional aggregates (`Count("id", filter=Q(...))`) per model family (`Asset` counts in 1 query, `MaintenanceTicket` open count in 1 query, `CalibrationRecord` overdue/upcoming counts in 1 query, `Consumable`/`InventoryBalance` low-stock distinct count in 1 annotated/SQL query, `Booking` active/upcoming-today/pending counts in 1 query, booking utilization overlap seconds in 1 aggregate query, and `MaintenanceRecord` expenditure sum in 1 query) — keeping total HTTP handler queries well below 10 queries with zero per-row N+1 loops.
+- **Query Efficiency & N+1 Prevention:** Group counts by status/asset attributes using conditional aggregates (`Count("id", filter=Q(...))`) per model family (`Asset` counts in 1 query, `MaintenanceTicket` open count in 1 query, `CalibrationRecord` overdue/upcoming counts in 1 query, `Consumable`/`InventoryBalance` low-stock distinct count in `1`–`2` queries, `Booking` active/upcoming-today/pending counts in 1 query, booking utilization overlap seconds in 1 aggregate query, and `MaintenanceRecord` expenditure sum in 1 query) — enforcing exact `assertNumQueries(8)` on `get_labops_dashboard_summary(...)` inside bound `tenant_context` and a bounded HTTP `CaptureQueriesContext` check covering session, `tenant_context`, and RBAC middleware queries.
 - **Database Schema / Migration Impact:** Expected **zero new migrations** unless `EXPLAIN ANALYZE` in PG16 identifies a beneficial partial index (if added, it must pass the same forward + rollback Stage 7a `labops_migrator` CI verification as `labops/0003..0004`).
 - **Low-Stock Inventory Calculation Nuance:** Compute scoped balance strictly across non-retired/active `consumables` and `inventory_locations` visible to the caller's `ScopeResolver` (`COALESCE(SUM(ib.current_quantity), 0) <= c.minimum_threshold`), using `COUNT(DISTINCT c.id)` so multi-location consumables below cumulative threshold count accurately per consumable item.
 

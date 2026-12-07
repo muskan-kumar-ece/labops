@@ -176,21 +176,30 @@ test.describe("M4.7 Operational Dashboard E2E, Scope Isolation & Accessibility",
     await page.waitForLoadState("networkidle");
     await expect(totalCard.getByText("2", { exact: true })).toBeVisible();
 
-    // Verify invalid date guard alert & clean reset
+    // Verify single accessible invalid-date alert, Clear dates preservation & full Reset filters
     await page.getByLabel(/From Date/i).fill("2026-12-20");
     await page.getByLabel(/To Date/i).fill("2026-12-01");
     await expect(
       page.getByText(/Start date cannot be later than end date/i)
     ).toBeVisible();
-    await expect(page.getByText(/Invalid date range filter/i)).toBeVisible();
+    await expect(page.locator('[role="alert"]')).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /^Retry$/i })).toHaveCount(0);
 
-    await page.getByRole("button", { name: /Reset filters/i }).click();
+    await page.getByRole("button", { name: /^Clear dates$/i }).click();
+    await expect(switchBtn).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByText(/Start date cannot be later than end date/i)).toHaveCount(
+      0
+    );
+
+    await page.getByRole("button", { name: /^Reset filters$/i }).click();
     await expect(switchBtn).toHaveAttribute("aria-checked", "false");
-    await expect(page.getByText(/Invalid date range filter/i)).toHaveCount(0);
+    await expect(page.getByText(/Start date cannot be later than end date/i)).toHaveCount(
+      0
+    );
     await assertAccessible(page);
   });
 
-  test("provisioned department_head & student_portal_user enforce scope containment and GOV-015 analytics gate", async ({
+  test("provisioned department_head & student_portal_user enforce scope containment, desktop/mobile nav and GOV-015 analytics gate", async ({
     page,
   }) => {
     test.skip(
@@ -198,7 +207,7 @@ test.describe("M4.7 Operational Dashboard E2E, Scope Isolation & Accessibility",
       "Dynamic provisioning requires DATABASE_HOST and DATABASE_NAME"
     );
 
-    // 1. department_head renders DEPARTMENT scope cleanly
+    // 1. department_head navigates via real desktop sidebar or mobile drawer menu
     const hodCreds = provisionIsolatedUser({
       role: "department_head",
       prefix: "e2e-m47-hod",
@@ -207,16 +216,28 @@ test.describe("M4.7 Operational Dashboard E2E, Scope Isolation & Accessibility",
     await completePasswordAndMfaSignIn(page, hodCreds, {
       expectedUrl: /\/dashboard/,
     });
-    await page.goto("/labops/dashboard");
+    const menuBtn = page.getByRole("button", { name: /Open navigation menu/i });
+    if (await menuBtn.isVisible()) {
+      await menuBtn.click();
+      const drawer = page.getByRole("dialog");
+      await expect(drawer).toBeVisible();
+      await drawer.getByRole("link", { name: /LabOps Dashboard/i }).click();
+    } else {
+      await page.getByRole("link", { name: /LabOps Dashboard/i }).click();
+    }
+    await page.waitForURL(/\/labops\/dashboard$/);
     await expect(
       page.getByRole("heading", { level: 1, name: /Operational Dashboard/i })
     ).toBeVisible();
     await expect(page.getByText(/Scope: DEPARTMENT/i)).toBeVisible();
+    // Canonical links render for department_head without enabling GOV-015 .view permissions
+    await expect(page.getByRole("link", { name: "Maintenance Queue" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Review Calibrations" })).toBeVisible();
     await assertAccessible(page);
 
     await signOutAndAssertRedirect(page);
 
-    // 2. student_portal_user lacks analytics.dashboard.view -> gated cleanly with 0 dashboard requests
+    // 2. student_portal_user lacks analytics.dashboard.view -> hidden in desktop/mobile nav & gated cleanly
     const portalCreds = provisionIsolatedUser({
       role: "student_portal_user",
       prefix: "e2e-m47-stu",
@@ -231,7 +252,18 @@ test.describe("M4.7 Operational Dashboard E2E, Scope Isolation & Accessibility",
     await completePasswordAndMfaSignIn(page, portalCreds, {
       expectedUrl: /\/dashboard/,
     });
-    await expect(page.getByRole("link", { name: /LabOps Dashboard/i })).toHaveCount(0);
+    const portalMenuBtn = page.getByRole("button", { name: /Open navigation menu/i });
+    if (await portalMenuBtn.isVisible()) {
+      await portalMenuBtn.click();
+      const drawer = page.getByRole("dialog");
+      await expect(drawer).toBeVisible();
+      await expect(drawer.getByRole("link", { name: /LabOps Dashboard/i })).toHaveCount(
+        0
+      );
+      await page.getByRole("button", { name: /Close drawer/i }).click();
+    } else {
+      await expect(page.getByRole("link", { name: /LabOps Dashboard/i })).toHaveCount(0);
+    }
 
     await page.goto("/labops/dashboard");
     await expect(page.getByText(/Operational dashboard access required/i)).toBeVisible();

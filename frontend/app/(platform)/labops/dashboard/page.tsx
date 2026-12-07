@@ -17,11 +17,15 @@ import { DateRangeValue } from "@/components/shared/DateRangePicker";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { Badge } from "@/components/ui/badge";
-import { apiFetch } from "@/lib/api/client";
+import { Button } from "@/components/ui/button";
 import { LabOpsClientError } from "@/lib/api/errors";
-import { getLabOpsDashboard } from "@/lib/api/labops";
+import {
+  getLabOpsDashboard,
+  listAllOrganizationCampuses,
+  listAllOrganizationDepartments,
+  PaginationLimitExceededError,
+} from "@/lib/api/labops";
 import { useAuth } from "@/lib/auth/context";
-import { CampusRecord, DepartmentRecord, PaginatedResponse } from "@/lib/auth/types";
 
 export default function LabOpsDashboardPage() {
   const { auth, can } = useAuth();
@@ -44,8 +48,7 @@ export default function LabOpsDashboardPage() {
     queryKey: tenantId
       ? tenantQueryKey(tenantId, "labops-dash-campuses")
       : ["idle", "labops-dash-campuses"],
-    queryFn: () =>
-      apiFetch<PaginatedResponse<CampusRecord>>("/organization/campuses/?page_size=100"),
+    queryFn: listAllOrganizationCampuses,
     enabled: Boolean(tenantId) && canViewDashboard,
   });
 
@@ -53,10 +56,7 @@ export default function LabOpsDashboardPage() {
     queryKey: tenantId
       ? tenantQueryKey(tenantId, "labops-dash-departments")
       : ["idle", "labops-dash-departments"],
-    queryFn: () =>
-      apiFetch<PaginatedResponse<DepartmentRecord>>(
-        "/organization/departments/?page_size=100"
-      ),
+    queryFn: listAllOrganizationDepartments,
     enabled: Boolean(tenantId) && canViewDashboard,
   });
 
@@ -83,8 +83,8 @@ export default function LabOpsDashboardPage() {
     enabled: Boolean(tenantId) && canViewDashboard && !isDateRangeInvalid,
   });
 
-  const campuses = campusesQuery.data?.results ?? [];
-  const departments = departmentsQuery.data?.results ?? [];
+  const campuses = campusesQuery.data ?? [];
+  const departments = departmentsQuery.data ?? [];
 
   const handleCampusChange = (nextCampusId: string) => {
     setCampusId(nextCampusId);
@@ -95,6 +95,10 @@ export default function LabOpsDashboardPage() {
     if (matchingDept && matchingDept.campus_id !== nextCampusId) {
       setDepartmentId("");
     }
+  };
+
+  const handleClearDates = () => {
+    setDateRange({ from: "", to: "" });
   };
 
   const handleResetFilters = () => {
@@ -132,6 +136,19 @@ export default function LabOpsDashboardPage() {
     );
   }
 
+  const orgFilterRawError = campusesQuery.error ?? departmentsQuery.error;
+  const orgFilterError =
+    orgFilterRawError instanceof LabOpsClientError
+      ? {
+          message: orgFilterRawError.message,
+          requestId: orgFilterRawError.requestId,
+        }
+      : orgFilterRawError instanceof PaginationLimitExceededError
+        ? { message: orgFilterRawError.message }
+        : orgFilterRawError
+          ? { message: "Unable to load campus and department filter options." }
+          : null;
+
   const dashboardError =
     dashboardQuery.error instanceof LabOpsClientError
       ? {
@@ -143,6 +160,7 @@ export default function LabOpsDashboardPage() {
         : null;
 
   const isLoading = dashboardQuery.isLoading && !isDateRangeInvalid;
+  const isLoadingFilters = campusesQuery.isLoading || departmentsQuery.isLoading;
   const zeroAssetsInView =
     !isLoading &&
     !dashboardError &&
@@ -180,6 +198,7 @@ export default function LabOpsDashboardPage() {
         includeRetired={includeRetired}
         campuses={campuses}
         departments={departments}
+        isLoadingFilters={isLoadingFilters}
         hasCustomFilters={hasCustomFilters}
         onCampusChange={handleCampusChange}
         onDepartmentChange={setDepartmentId}
@@ -188,12 +207,34 @@ export default function LabOpsDashboardPage() {
         onResetFilters={handleResetFilters}
       />
 
-      {isDateRangeInvalid ? (
+      {orgFilterError ? (
         <ErrorState
-          title="Invalid date range filter"
-          message="From Date must be on or before To Date before loading period utilization and maintenance spend."
-          onRetry={handleResetFilters}
+          title="Unable to load campus and department filters"
+          message={orgFilterError.message}
+          requestId={orgFilterError.requestId}
+          onRetry={() => {
+            if (campusesQuery.error) {
+              void campusesQuery.refetch();
+            }
+            if (departmentsQuery.error) {
+              void departmentsQuery.refetch();
+            }
+          }}
         />
+      ) : null}
+
+      {isDateRangeInvalid ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-[var(--warning)] bg-[var(--warning-subtle)] px-4 py-3 text-[13px] text-[var(--foreground)]">
+          <p>
+            Period utilization and maintenance spend updates are paused until the date
+            order is valid.
+          </p>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={handleClearDates}>
+              Clear dates
+            </Button>
+          </div>
+        </div>
       ) : null}
 
       <DashboardPolicyBanner

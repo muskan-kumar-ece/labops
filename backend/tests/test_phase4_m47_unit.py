@@ -26,6 +26,7 @@ from apps.labops.services.dashboard import (
     LabOpsDashboardFilters,
     LabOpsDashboardMetrics,
     LabOpsDashboardSummary,
+    _compute_asset_utilization,
     get_labops_dashboard_summary,
     resolve_bookable_hours_per_day,
     resolve_dashboard_window,
@@ -243,6 +244,44 @@ def test_dashboard_summary_metrics_utilization_and_zero_denominator() -> None:
         assert retired_summary.metrics.asset_utilization_percent == Decimal("0.00")
         m_util_bookings.for_tenant.assert_not_called()
 
+        # Zero available booking hours or zero bookings return clean 0.00%
+        zero_hrs_pct, zero_hrs_val = _compute_asset_utilization(
+            tenant_id=tid,
+            scope=tenant_scope,
+            scoped_assets=asset_qs,
+            bookable_asset_count=5,
+            bookable_hours_in_period=0,
+            period_start=datetime(2026, 12, 7, 0, 0, tzinfo=UTC),
+            period_end=datetime(2026, 12, 8, 0, 0, tzinfo=UTC),
+        )
+        assert (zero_hrs_pct, zero_hrs_val) == (Decimal("0.00"), Decimal("0.00"))
+
+        util_filter.aggregate.return_value = {"total_duration": None}
+        no_bk_pct, no_bk_val = _compute_asset_utilization(
+            tenant_id=tid,
+            scope=tenant_scope,
+            scoped_assets=asset_qs,
+            bookable_asset_count=5,
+            bookable_hours_in_period=8,
+            period_start=datetime(2026, 12, 7, 0, 0, tzinfo=UTC),
+            period_end=datetime(2026, 12, 8, 0, 0, tzinfo=UTC),
+        )
+        assert (no_bk_pct, no_bk_val) == (Decimal("0.00"), Decimal("0.00"))
+
+        # M47-CR-05 A: Exceeding nominal 8h/day yields > 100.00% without arbitrary cap
+        util_filter.aggregate.return_value = {"total_duration": timedelta(hours=12)}
+        over_pct, over_hrs = _compute_asset_utilization(
+            tenant_id=tid,
+            scope=tenant_scope,
+            scoped_assets=asset_qs,
+            bookable_asset_count=1,
+            bookable_hours_in_period=8,
+            period_start=datetime(2026, 12, 7, 0, 0, tzinfo=UTC),
+            period_end=datetime(2026, 12, 8, 0, 0, tzinfo=UTC),
+        )
+        assert over_hrs == Decimal("12.00")
+        assert over_pct == Decimal("150.00")
+
 
 def test_dashboard_summary_scoping_owned_only_and_location_filters() -> None:
     """OWNED_ONLY returns 0 store items without leaks & clamps booking/asset queries."""
@@ -426,6 +465,8 @@ def test_dashboard_view_rbac_filter_validation_and_gov013_non_override() -> None
         "/api/v1/labops/dashboard/?campus_id=not-a-uuid",
         "/api/v1/labops/dashboard/?date_from=2026-99-99",
         "/api/v1/labops/dashboard/?include_retired=maybe",
+        "/api/v1/labops/dashboard/?date_from=2026-12-10&date_to=2026-12-01",
+        "/api/v1/labops/dashboard/?date_from=2010-01-01&date_to=2026-12-07",
     ):
         bad_req = factory.get(bad_query)
         _bind_view_request(
@@ -515,3 +556,130 @@ def test_dashboard_view_rbac_filter_validation_and_gov013_non_override() -> None
         assert m_svc.call_args.kwargs["include_retired"] is True
         assert m_svc.call_args.kwargs["date_from"] == date(2026, 12, 1)
         assert m_svc.call_args.kwargs["date_to"] == date(2026, 12, 7)
+
+
+def test_dashboard_empty_scope_fail_closed_and_filter_branches() -> None:
+    """Empty scopes fail closed; zero-loc & scoped low-stock stay isolated."""
+    empty_camp = _scope(ScopeLevel.CAMPUS)
+    empty_dept = _scope(ScopeLevel.DEPARTMENT)
+    fake_qs = MagicMock()
+    empty_camp.filter_queryset(fake_qs)
+    empty_dept.filter_queryset(fake_qs)
+    assert fake_qs.none.call_count == 2
+
+    tid = generate_uuid7()
+    cid = generate_uuid7()
+    did = generate_uuid7()
+    now_dt = datetime(2026, 12, 7, 10, 0, tzinfo=UTC)
+
+    # Zero-location unfiltered tenant checks active consumables against 0 stock
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.dashboard._scoped_assets_queryset") as m_assets,
+        patch("apps.labops.services.dashboard.MaintenanceTicket.objects") as m_tickets,
+        patch("apps.labops.services.dashboard.CalibrationRecord.objects") as m_calib,
+        patch(
+            "apps.labops.services.dashboard._scoped_inventory_locations_queryset"
+        ) as m_locs,
+        patch("apps.labops.services.dashboard.Consumable.objects") as m_cons,
+        patch("apps.labops.services.dashboard.InventoryBalance.objects") as m_bal,
+        patch("apps.labops.services.dashboard._scoped_bookings_queryset") as m_bookings,
+        patch("apps.labops.services.dashboard.MaintenanceRecord.objects") as m_mrec,
+    ):
+        asset_qs = MagicMock()
+        asset_qs.filter.return_value = asset_qs
+        asset_qs.aggregate.return_value = {
+            "total_non_retired": 0,
+            "total_all": 0,
+            "active_assets": 0,
+            "assets_under_maintenance": 0,
+            "bookable_non_retired": 0,
+        }
+        m_assets.return_value = asset_qs
+        tkt_leaf = (
+            m_tickets.for_tenant.return_value.filter.return_value.filter.return_value
+        )
+        tkt_leaf.count.return_value = 0
+        m_calib.for_tenant.return_value.filter.return_value.aggregate.return_value = {
+            "overdue_calibration_count": 0,
+            "upcoming_calibration_30d_count": 0,
+        }
+        m_locs.return_value.filter.return_value.values_list.return_value = []
+        cons_chain = m_cons.for_tenant.return_value.filter.return_value
+        cons_vals = cons_chain.annotate.return_value.filter.return_value.values
+        cons_vals.return_value.distinct.return_value.count.return_value = 2
+        m_bookings.return_value.aggregate.return_value = {}
+        m_mrec.for_tenant.return_value.filter.return_value.aggregate.return_value = {
+            "total": 0
+        }
+
+        zero_loc_summary = get_labops_dashboard_summary(
+            tenant_id=tid, scope=_scope(ScopeLevel.TENANT), now=now_dt
+        )
+        assert zero_loc_summary.metrics.low_stock_inventory_count == 2
+        m_bal.for_tenant.assert_not_called()
+
+    # Sub-scoped DEPARTMENT w/ active store filters consumables to stocked locations
+    dept_scope = _scope(
+        ScopeLevel.DEPARTMENT, campus_ids=[str(cid)], dept_ids=[str(did)]
+    )
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.services.dashboard._scoped_assets_queryset") as m_assets,
+        patch("apps.labops.services.dashboard.Asset.objects") as m_raw_asset,
+        patch("apps.labops.services.dashboard.Laboratory.objects") as m_raw_lab,
+        patch("apps.labops.services.dashboard.MaintenanceTicket.objects") as m_tickets,
+        patch("apps.labops.services.dashboard.CalibrationRecord.objects") as m_calib,
+        patch(
+            "apps.labops.services.dashboard._scoped_inventory_locations_queryset"
+        ) as m_locs,
+        patch("apps.labops.services.dashboard.Consumable.objects") as m_cons,
+        patch("apps.labops.services.dashboard.InventoryBalance.objects") as m_bal,
+        patch("apps.labops.services.dashboard._scoped_bookings_queryset") as m_bookings,
+        patch("apps.labops.services.dashboard.MaintenanceRecord.objects") as m_mrec,
+    ):
+        asset_qs = MagicMock()
+        asset_qs.filter.return_value = asset_qs
+        asset_qs.aggregate.return_value = {
+            "total_non_retired": 1,
+            "total_all": 1,
+            "active_assets": 1,
+            "assets_under_maintenance": 0,
+            "bookable_non_retired": 0,
+        }
+        m_assets.return_value = asset_qs
+        m_raw_asset.for_tenant.return_value.filter.return_value = (
+            m_raw_asset.for_tenant.return_value
+        )
+        m_raw_lab.for_tenant.return_value.filter.return_value = (
+            m_raw_lab.for_tenant.return_value
+        )
+        tkt_leaf2 = (
+            m_tickets.for_tenant.return_value.filter.return_value.filter.return_value
+        )
+        tkt_leaf2.count.return_value = 0
+        m_calib.for_tenant.return_value.filter.return_value.aggregate.return_value = {
+            "overdue_calibration_count": 0,
+            "upcoming_calibration_30d_count": 0,
+        }
+        loc_chain = m_locs.return_value.filter.return_value
+        loc_chain.filter.return_value = loc_chain
+        loc_chain.values_list.return_value = [generate_uuid7()]
+        cons_qs = m_cons.for_tenant.return_value.filter.return_value
+        cons_qs.filter.return_value = cons_qs
+        cons_vals2 = cons_qs.annotate.return_value.filter.return_value.values
+        cons_vals2.return_value.distinct.return_value.count.return_value = 1
+        m_bookings.return_value.filter.return_value.aggregate.return_value = {}
+        m_mrec.for_tenant.return_value.filter.return_value.aggregate.return_value = {
+            "total": 0
+        }
+
+        scoped_summary = get_labops_dashboard_summary(
+            tenant_id=tid,
+            scope=dept_scope,
+            campus_id=cid,
+            now=now_dt,
+        )
+        assert scoped_summary.metrics.low_stock_inventory_count == 1
+        assert m_bal.for_tenant.call_count >= 2
+        assert cons_qs.filter.called

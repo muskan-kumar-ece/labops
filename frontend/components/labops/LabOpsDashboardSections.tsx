@@ -30,6 +30,7 @@ export interface DashboardFilterBarProps {
   includeRetired: boolean;
   campuses: CampusRecord[];
   departments: DepartmentRecord[];
+  isLoadingFilters?: boolean;
   hasCustomFilters: boolean;
   onCampusChange: (campusId: string) => void;
   onDepartmentChange: (departmentId: string) => void;
@@ -45,6 +46,7 @@ export function DashboardFilterBar({
   includeRetired,
   campuses,
   departments,
+  isLoadingFilters = false,
   hasCustomFilters,
   onCampusChange,
   onDepartmentChange,
@@ -73,8 +75,13 @@ export function DashboardFilterBar({
             id="dash-campus"
             value={campusId}
             onChange={(e) => onCampusChange(e.target.value)}
+            disabled={isLoadingFilters && campuses.length === 0}
           >
-            <option value="">All accessible campuses</option>
+            <option value="">
+              {isLoadingFilters && campuses.length === 0
+                ? "Loading campuses..."
+                : "All accessible campuses"}
+            </option>
             {campuses.map((campus) => (
               <option key={campus.id} value={campus.id}>
                 {campus.code} · {campus.name}
@@ -94,8 +101,13 @@ export function DashboardFilterBar({
             id="dash-department"
             value={departmentId}
             onChange={(e) => onDepartmentChange(e.target.value)}
+            disabled={isLoadingFilters && departments.length === 0}
           >
-            <option value="">All accessible departments</option>
+            <option value="">
+              {isLoadingFilters && departments.length === 0
+                ? "Loading departments..."
+                : "All accessible departments"}
+            </option>
             {visibleDepartments.map((dept) => (
               <option key={dept.id} value={dept.id}>
                 {dept.code} · {dept.name}
@@ -243,6 +255,18 @@ function buildKpiSections(
   const pendingApprovals = metrics?.pending_booking_approvals_count ?? 0;
   const upcomingToday = metrics?.upcoming_bookings_today_count ?? 0;
 
+  const canViewCalibration =
+    can("labops.assets.view") || can("labops.calibration.manage");
+  const canViewInventory =
+    can("labops.inventory.view") ||
+    can("labops.inventory.transact") ||
+    can("labops.inventory.adjust");
+  const canViewBookings =
+    can("labops.bookings.approve") ||
+    can("labops.bookings.request") ||
+    can("labops.laboratories.view") ||
+    can("labops.assets.view");
+
   return [
     {
       id: "fleet-maintenance",
@@ -290,14 +314,12 @@ function buildKpiSections(
       title: "Calibration & Inventory",
       description: "Compliance expiries and threshold-breached consumable stores.",
       icon: ShieldAlert,
-      actionHref: can("labops.calibration.view")
+      actionHref: canViewCalibration
         ? "/labops/calibration"
-        : can("labops.inventory.view")
+        : canViewInventory
           ? "/labops/inventory"
           : undefined,
-      actionLabel: can("labops.calibration.view")
-        ? "Review Calibrations"
-        : "Review Inventory",
+      actionLabel: canViewCalibration ? "Review Calibrations" : "Review Inventory",
       items: [
         {
           id: "overdue-calibration-count",
@@ -329,10 +351,7 @@ function buildKpiSections(
       description:
         "Live reservation activity, boundary-clipped utilization, and period repair spend.",
       icon: CalendarClock,
-      actionHref:
-        can("labops.bookings.approve") || can("labops.bookings.request")
-          ? "/labops/bookings"
-          : undefined,
+      actionHref: canViewBookings ? "/labops/bookings" : undefined,
       actionLabel: "Open Bookings",
       items: [
         {
@@ -456,24 +475,39 @@ export function DashboardKpiSections({
 }
 
 export function DashboardQuickLinks({ can }: { can: (perm: string) => boolean }) {
+  const canViewMaintenance =
+    can("labops.assets.view") ||
+    can("labops.maintenance.create") ||
+    can("labops.maintenance.assign") ||
+    can("labops.maintenance.close");
+  const canViewInventory =
+    can("labops.inventory.view") ||
+    can("labops.inventory.transact") ||
+    can("labops.inventory.adjust");
+  const canViewBookings =
+    can("labops.bookings.approve") ||
+    can("labops.bookings.request") ||
+    can("labops.laboratories.view") ||
+    can("labops.assets.view");
+
   const links = [
     {
       href: "/labops/maintenance",
       label: "Maintenance Queue",
       icon: Wrench,
-      visible: can("labops.maintenance.view"),
+      visible: canViewMaintenance,
     },
     {
       href: "/labops/inventory",
       label: "Inventory & Ledger",
       icon: Boxes,
-      visible: can("labops.inventory.view"),
+      visible: canViewInventory,
     },
     {
       href: "/labops/bookings",
       label: "Bookings & Approvals",
       icon: Activity,
-      visible: can("labops.bookings.approve") || can("labops.bookings.request"),
+      visible: canViewBookings,
     },
   ].filter((link) => link.visible);
 
