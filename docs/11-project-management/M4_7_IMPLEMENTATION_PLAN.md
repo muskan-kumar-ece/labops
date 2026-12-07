@@ -1,6 +1,6 @@
 # LabOps M4.7 Implementation Plan — Operational Dashboard (`AC-LAB-10`), OpenAPI/TS Sync & Phase-4 Closure Prep
 
-**Document Status:** `PLANNED — NOT STARTED` *(Handover Plan Only; No M4.7 Code Implemented)*  
+**Document Status:** `IMPLEMENTED LOCALLY — REMOTE CI PENDING` *(Implemented on `feat/labops-m4.7-operational-dashboard` atop `origin/main` `3aebd24533e9117905a1e2169b08c9a581a6d74b`; offline backend/frontend/OpenAPI checks verified; remote PG16/Redis/Playwright CI & owner review pending)*  
 **Target Milestone:** `M4.7` (Final Phase-4 LabOps MVP Deliverable)  
 **Prerequisite Baseline:** Integrated `M4.5` (`feat/labops-m4.5-inventory-ledger`) + `M4.6` (`feat/labops-m4.6-bookings-bulk-imports`) with `4/4` passing GitHub Actions CI jobs  
 **Primary Governance Authority:** [GOVERNANCE_DECISION_REGISTER.md](./GOVERNANCE_DECISION_REGISTER.md) · [LABOPS_SPECIFICATION.md §3.8](../04-modules/LABOPS_SPECIFICATION.md#38-labops-dashboard-metrics-p0--basic-operational-dashboard-in-phase-4-vs-advanced-analytics-in-phase-8-per-gov-037) · [ACCEPTANCE_CRITERIA.md (`AC-LAB-10`)](../09-quality/ACCEPTANCE_CRITERIA.md)
@@ -16,9 +16,9 @@ Milestone **M4.7** completes the Phase-4 LabOps MVP operational workspace by del
 1. **`GOV-037` Phased Dashboard Split (`APPROVED`):**
    - **Included in M4.7 (Phase 4):** `GET /api/v1/labops/dashboard/` and the **`11` basic operational summary card metrics** defined in `LABOPS_SPECIFICATION.md §3.8`, computed dynamically via tenant-scoped, `ScopeResolver`-filtered SQL/ORM aggregations on live PostgreSQL 16 tables.
    - **Explicitly Excluded (Deferred to Phase 8 Analytics):** Time-series trend endpoints (`/api/v1/analytics/trends/`), unified cross-module executive dashboards (`/api/v1/analytics/dashboard/`), Phase-8 `§4.2` expanded metrics (`Avg Maintenance Resolution Time (Hrs)`, `Booking Cancellation Rate (%)`), Recharts trend charts, Redis dashboard caching/outbox invalidation, and asynchronous scheduled/digest reporting.
-2. **`GOV-013` Daily Bookable Open-Hours Parameterization (`PENDING`):**
+2. **`GOV-013` Daily Bookable Open-Hours Parameterization (`PENDING` — Discrepancy Resolved):**
    - **Asset Utilization (%)** requires dividing booked overlap seconds by `(bookable_hours_in_period * COUNT(bookable non-retired assets) * 3600) * 100`.
-   - M4.7 **must NOT hardcode** a permanent non-overridable institutional business-hours policy; daily open hours must be read from a centralized, documented Django setting/parameter (e.g., `LABOPS_DEFAULT_BOOKABLE_HOURS_PER_DAY`) with optional query/tenant override bounds so institutional/SLA owners can adjust it cleanly once `GOV-013` is ratified.
+   - M4.7 reads daily open hours exclusively from the centralized, env-validated Django setting `settings.LABOPS_DEFAULT_BOOKABLE_HOURS_PER_DAY` (provisional default `8`, bounded `1..24`). *(Plan Discrepancy Resolution: an earlier draft note in this section mentioned optional per-query overrides; per `API_SPECIFICATION.md §4.4` and `GOVERNANCE_DECISION_REGISTER.md` `GOV-013`, query-parameter overrides `?bookable_hours_per_day=` are explicitly disallowed and fail closed with `400 VALIDATION_ERROR` until `GOV-013` or Phase-8 configurability is formally ratified.)*
 3. **`GOV-015` Proposed Permissions Disabled:** `LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS` must remain `False`. `GET /api/v1/labops/dashboard/` uses the approved canonical permission **`analytics.dashboard.view`** (`API_SPECIFICATION.md`).
 4. **Linear Migration & Zero Unapproved Schema Expansion:** No `PSC-01` (`laboratory_documents`), `PSC-02` (preventive maintenance schedules), `TRANSFER_IN`/`OUT` workflows, or Phase-5 ResearchOps UI/workflows may be pulled into M4.7.
 
@@ -89,5 +89,5 @@ Supported Query Filters (`400 Bad Request` on unsupported params or malformed UU
 
 - [x] M4.5 security remediations (`M45-REV-01`, `M45-SEC-01`, `M45-SEC-02`) committed forward-only and integrated into M4.6.
 - [x] M4.6 hardening (`M46-REV-01`–`04`, `M46-REL-01` duplicate-delivery safety, XML DTD/`ENTITY` defense, live Playwright expansion) verified locally.
-- [ ] Green `4/4` GitHub Actions CI run confirmed on final pushed M4.5 and M4.6 branch tips *(verified per release sign-off record)*.
-- [ ] Independent review approval obtained on `PR #3` (M4.5) and M4.6 before merging prerequisite branches into `main` or branching M4.7 cleanly.
+- [x] Green `4/4` GitHub Actions CI run confirmed on merged `main` baselines: M4.5 merge PR #3 (`11e0a8547b52b9316597f7ab6334ad306588c112`, CI [`47685052859`](https://github.com/muskan-kumar-ece/labops/actions/runs/47685052859)) and M4.6 merge PR #4 (`3aebd24533e9117905a1e2169b08c9a581a6d74b`, CI [`47685097611`](https://github.com/muskan-kumar-ece/labops/actions/runs/47685097611)).
+- [ ] Remote PG16/Redis/Playwright GitHub Actions CI run + formal Phase-4 closure acceptance completed for `feat/labops-m4.7-operational-dashboard` *(pending authorized push & PR)*.
