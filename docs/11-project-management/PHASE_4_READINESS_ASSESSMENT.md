@@ -4,7 +4,7 @@
 **Target Phase:** `PHASE-4` — **LabOps MVP (Module A)** ([IMPLEMENTATION_ROADMAP.md §3](./IMPLEMENTATION_ROADMAP.md))  
 **Upstream Baseline:** Phase-3 Formally Closed (`PASS` at CI-verified HEAD `471a8d87c1f033aae9a28746e07694a7d7929652`, closure commit `dec118acabc72c290b72ff5ba923c96bd128038e`, GitHub Actions Run [`46480466827`](https://github.com/muskan-kumar-ece/labops/actions/runs/46480466827))  
 **Master PRD (`docs/labops-master-prd-architecture.md`):** **UNCHANGED** (`E1E42ACE48537281A15A95CDB0BC2067B063673E3FC3628EFE852A2C87F0E1C1`)  
-**Phase Status:** **`M4.1`–`M4.6` IMPLEMENTED ON FEATURE BRANCHES (`M4.7` & FORMAL PHASE-4 CLOSURE NOT STARTED)**  
+**Phase Status:** **`PHASE-4 FORMALLY CLOSED (ENGINEERING SCOPE) — M4.7 MERGED & POST-MERGE CI VERIFIED; PHASE-5 KICKOFF AUTHORIZED`**  
 **Primary Sources:** [labops-master-prd-architecture.md](../labops-master-prd-architecture.md) · [GOVERNANCE_DECISION_REGISTER.md](./GOVERNANCE_DECISION_REGISTER.md) (`GOV-003`, `GOV-009`, `GOV-010`, `GOV-014`, `GOV-032`–`037`) · [IMPLEMENTATION_ROADMAP.md](./IMPLEMENTATION_ROADMAP.md) · [MODULE_DEPENDENCIES.md](../01-architecture/MODULE_DEPENDENCIES.md) · [DATA_DICTIONARY.md §4](../02-database/DATA_DICTIONARY.md) · [LABOPS_SPECIFICATION.md](../04-modules/LABOPS_SPECIFICATION.md) · [SUBSCRIPTION_BILLING_SPECIFICATION.md §3](../06-business/SUBSCRIPTION_BILLING_SPECIFICATION.md) · [ANALYTICS_REPORTING_SPECIFICATION.md](../08-analytics/ANALYTICS_REPORTING_SPECIFICATION.md) · [ACCEPTANCE_CRITERIA.md §3](../09-quality/ACCEPTANCE_CRITERIA.md)
 
 ---
@@ -207,3 +207,13 @@ To prevent conflating engineering readiness with commercial/production launch ap
 - **Milestone Readiness:** `M4.5` (PR #3 merged `11e0a8547b52b9316597f7ab6334ad306588c112`, CI Run [`47685052859`](https://github.com/muskan-kumar-ece/labops/actions/runs/47685052859) `4/4` `success`) and `M4.6` (PR #4 merged `3aebd24533e9117905a1e2169b08c9a581a6d74b`, CI Run [`47685097611`](https://github.com/muskan-kumar-ece/labops/actions/runs/47685097611) `4/4` `success`) are integrated on `origin/main`. `M4.7` (`feat/labops-m4.7-operational-dashboard`, [M4_7_IMPLEMENTATION_PLAN.md](./M4_7_IMPLEMENTATION_PLAN.md)) is implemented locally with offline backend/frontend/OpenAPI checks verified and staged closure status documented in [PHASE_4_FORMAL_CLOSURE_REPORT.md](./PHASE_4_FORMAL_CLOSURE_REPORT.md), awaiting authorized CI push (PG16 + Redis + Playwright) and owner acceptance. **Formal Phase-4 closure, Phases `5`–`10`, and production launch remain `HOLD` / unstarted.**
 
 **Evidence Justification:** All three architectural and governance questions raised prior to Phase-4 readiness (`research_projects` FK sequencing, dashboard scope split / `AC-LAB-10`, and `max_assets` non-retired counting) are now formally approved and documented (`GOV-036`, `GOV-037`, `GOV-003` sub-decision). Every Phase-3 shared service dependency is CI-verified on real PostgreSQL `16.16` and Redis `7` (`Run 46480466827`), and `M4.1`–`M4.7` includes explicit security, concurrency, and independent audit gates. Implementation may begin cleanly once the Product Owner explicitly authorizes Phase-4 kickoff; until then, Phase 4 remains un-started and unauthorized.
+
+
+## 7. Final Phase-4 Closure Update (2026-12-07 — Supersedes Historical Assessment Status)
+
+- **Phase-4 status:** `PASS — FORMALLY CLOSED` for the LabOps engineering scope (`M4.1`–`M4.7`). The earlier readiness narrative above is retained as a dated historical planning snapshot and is superseded by this section and [PHASE_4_FORMAL_CLOSURE_REPORT.md](./PHASE_4_FORMAL_CLOSURE_REPORT.md).
+- **Merged baseline:** PR #5 merged to `main` at `8b90c056456e4037fb6cecb747231580feb2cec8`.
+- **Post-merge CI:** GitHub Actions Run [#100](https://github.com/muskan-kumar-ece/labops/actions/runs/47824229989), run ID `47824229989`, completed successfully with all `4/4` jobs green.
+- **Owner decision:** Product Owner authorized PR #5 merge and subsequently authorized starting Phase-5 kickoff on `2026-12-07`.
+- **Phase-5 state:** Kickoff/readiness planning initiated; implementation is constrained by [PHASE_5_READINESS_AND_KICKOFF_PLAN.md](./PHASE_5_READINESS_AND_KICKOFF_PLAN.md). This does not authorize Phase-6 or later phases.
+- **Production status:** Not production-ready; no deployment performed. Open governance and specialist gates remain open.
