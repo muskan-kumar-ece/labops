@@ -66,15 +66,15 @@ test.describe("M4.7 Operational Dashboard E2E, Scope Isolation & Accessibility",
     await expect(page.getByLabel(/bookable hours/i)).toHaveCount(0);
     await expect(page.locator(".recharts-wrapper")).toHaveCount(0);
 
-    // Provision an isolated Campus + Department + Lab + Active & Decommissioned assets
+    // Reuse seeded primary campus to respect MAX_CAMPUSES=3 across --repeat-each=3 runs
+    // and provision an isolated Department + Lab + Active & Decommissioned assets
     const csrfToken = await readCsrfCookie(page);
-
-    const campusRes = await page.request.post("/api/v1/organization/campuses/", {
-      headers: { "X-CSRFToken": csrfToken },
-      data: { code: `C2-${tag}`, name: `E2E Dashboard Campus ${tag}` },
-    });
-    expect(campusRes.status()).toBe(201);
-    const campusId = ((await campusRes.json()) as { id: string }).id;
+    const meRes = await page.request.get("/api/v1/auth/me/");
+    expect(meRes.status()).toBe(200);
+    const meData = (await meRes.json()) as {
+      membership: { primary_campus_id: string };
+    };
+    const campusId = meData.membership.primary_campus_id;
 
     const deptRes = await page.request.post("/api/v1/organization/departments/", {
       headers: { "X-CSRFToken": csrfToken },
@@ -176,26 +176,22 @@ test.describe("M4.7 Operational Dashboard E2E, Scope Isolation & Accessibility",
     await page.waitForLoadState("networkidle");
     await expect(totalCard.getByText("2", { exact: true })).toBeVisible();
 
-    // Verify single accessible invalid-date alert, Clear dates preservation & full Reset filters
+    // Verify single application alert (excluding Next.js framework #__next-route-announcer__),
+    // Clear dates preservation & full Reset filters
+    const appAlerts = page.locator('[role="alert"]:not(#__next-route-announcer__)');
     await page.getByLabel(/From Date/i).fill("2026-12-20");
     await page.getByLabel(/To Date/i).fill("2026-12-01");
-    await expect(
-      page.getByText(/Start date cannot be later than end date/i)
-    ).toBeVisible();
-    await expect(page.locator('[role="alert"]')).toHaveCount(1);
+    await expect(appAlerts).toHaveCount(1);
+    await expect(appAlerts).toContainText(/Start date cannot be later than end date/i);
     await expect(page.getByRole("button", { name: /^Retry$/i })).toHaveCount(0);
 
     await page.getByRole("button", { name: /^Clear dates$/i }).click();
     await expect(switchBtn).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByText(/Start date cannot be later than end date/i)).toHaveCount(
-      0
-    );
+    await expect(appAlerts).toHaveCount(0);
 
     await page.getByRole("button", { name: /^Reset filters$/i }).click();
     await expect(switchBtn).toHaveAttribute("aria-checked", "false");
-    await expect(page.getByText(/Start date cannot be later than end date/i)).toHaveCount(
-      0
-    );
+    await expect(appAlerts).toHaveCount(0);
     await assertAccessible(page);
   });
 
