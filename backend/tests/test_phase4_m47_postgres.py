@@ -85,14 +85,14 @@ def _auth_client_for_member(
     membership: Membership,
     mfa_verified: bool = True,
 ) -> APIClient:
-    with transaction.atomic():
-        tokens, _ = _create_session_for_user(
+    with tenant_context(tenant_id):
+        tokens = _create_session_for_user(
             user=user,
             tenant_id=tenant_id,
             membership=membership,
+            mfa_verified_at=timezone.now() if mfa_verified else None,
             ip_address="127.0.0.1",
             user_agent="pytest-m47",
-            mfa_verified=mfa_verified,
         )
     client = APIClient()
     client.cookies[ACCESS_COOKIE_NAME] = tokens.access_jwt
@@ -105,26 +105,10 @@ class TestPhase4M47PostgresIntegration(TransactionTestCase):
 
     databases = {"default", "platform_admin"}
 
-    def _fixture_teardown(self) -> None:
-        assert_disposable_postgres_test_environment(check_live_db_name=True)
-        tenant_ids = getattr(self, "_cleanup_tenants", [])
-        user_ids = getattr(self, "_cleanup_users", [])
-        if tenant_ids:
-            with platform_admin_db_context():
-                Tenant.objects.filter(id__in=tenant_ids).update(
-                    status=TenantStatus.TERMINATED
-                )
-        if user_ids:
-            with platform_admin_db_context():
-                from apps.accounts.models import UserSession
-
-                UserSession.objects.filter(user_id__in=user_ids).delete()
-        for conn in connections.all():
-            conn.close()
-
-    def test_m47_dashboard_metrics_boundaries_scoping_rls_and_query_budget(
-        self,
-    ) -> None:
+    def setUp(self) -> None:
+        super().setUp()
+        self._cleanup_tenants: list[uuid.UUID] = []
+        self._cleanup_users: list[uuid.UUID] = []
         expected_db = assert_disposable_postgres_test_environment(
             check_live_db_name=True
         )
@@ -132,9 +116,27 @@ class TestPhase4M47PostgresIntegration(TransactionTestCase):
             cast(Mapping[str, Any], connections),
             expected_test_db_name=expected_db,
         )
-        self._cleanup_tenants: list[uuid.UUID] = []
-        self._cleanup_users: list[uuid.UUID] = []
 
+    def _fixture_teardown(self) -> None:
+        assert_disposable_postgres_test_environment(check_live_db_name=True)
+        tenant_ids = getattr(self, "_cleanup_tenants", [])
+        user_ids = getattr(self, "_cleanup_users", [])
+        if user_ids:
+            with platform_admin_db_context():
+                from apps.accounts.models import UserSession
+
+                UserSession.objects.filter(user_id__in=user_ids).delete()
+        if tenant_ids:
+            with platform_admin_db_context():
+                Tenant.objects.filter(id__in=tenant_ids).update(
+                    status=TenantStatus.TERMINATED
+                )
+        for conn in connections.all():
+            conn.close()
+
+    def test_m47_dashboard_metrics_boundaries_scoping_rls_and_query_budget(
+        self,
+    ) -> None:
         tag = generate_uuid7().hex[-10:]
         now = timezone.now()
         today = now.date()
@@ -1093,7 +1095,6 @@ class TestPhase4M47PostgresIntegration(TransactionTestCase):
         self,
     ) -> None:
         """Verify M47-CR-03/05 boundary cases under real PG16 labops_app FORCE RLS."""
-        assert_disposable_postgres_test_environment(check_live_db_name=True)
         tag = generate_uuid7().hex[-10:]
         fixed_day = timezone.now().date()
         fixed_now = datetime.combine(fixed_day, time(10, 0), tzinfo=UTC)

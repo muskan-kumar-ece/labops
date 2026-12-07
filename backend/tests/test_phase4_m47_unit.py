@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import inspect
 import uuid
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -32,7 +33,9 @@ from apps.labops.services.dashboard import (
     resolve_dashboard_window,
 )
 from apps.labops.views import LabOpsDashboardView
-from apps.organizations.models import MembershipStatus, ScopeLevel
+from apps.organizations.auth import ACCESS_COOKIE_NAME
+from apps.organizations.models import MembershipStatus, ScopeLevel, TenantStatus
+from apps.permissions.auth_services import AuthSessionTokens, _create_session_for_user
 from apps.permissions.evaluator import EvaluatedRBAC, ScopeResolver
 
 pytestmark = pytest.mark.unit
@@ -683,3 +686,108 @@ def test_dashboard_empty_scope_fail_closed_and_filter_branches() -> None:
         assert scoped_summary.metrics.low_stock_inventory_count == 1
         assert m_bal.for_tenant.call_count >= 2
         assert cons_qs.filter.called
+
+
+def test_m47_postgres_auth_helper_matches_session_contract() -> None:
+    """Verify M47 PG test auth helper matches _create_session_for_user contract."""
+    from tests import test_phase4_m47_postgres as m47_pg
+
+    sig = inspect.signature(_create_session_for_user)
+    tid = generate_uuid7()
+    user = SimpleNamespace(id=generate_uuid7())
+    membership = SimpleNamespace(id=generate_uuid7())
+
+    seen_calls: list[dict[str, object]] = []
+
+    def _fake_create_session(**kwargs: object) -> AuthSessionTokens:
+        sig.bind(**kwargs)
+        seen_calls.append(kwargs)
+        return AuthSessionTokens(
+            user=user,  # type: ignore[arg-type]
+            session=SimpleNamespace(id=generate_uuid7()),  # type: ignore[arg-type]
+            membership=membership,  # type: ignore[arg-type]
+            tenant_id=tid,
+            access_jwt="jwt-m47-test",
+            refresh_token="ref-m47-test",
+            mfa_required=False,
+            mfa_enrollment_required=False,
+            challenge_token=None,
+        )
+
+    with (
+        patch.object(m47_pg, "tenant_context", _fake_tenant_ctx),
+        patch.object(
+            m47_pg, "_create_session_for_user", side_effect=_fake_create_session
+        ),
+    ):
+        verified_client = m47_pg._auth_client_for_member(
+            user=user,  # type: ignore[arg-type]
+            tenant_id=tid,
+            membership=membership,  # type: ignore[arg-type]
+            mfa_verified=True,
+        )
+        unverified_client = m47_pg._auth_client_for_member(
+            user=user,  # type: ignore[arg-type]
+            tenant_id=tid,
+            membership=membership,  # type: ignore[arg-type]
+            mfa_verified=False,
+        )
+
+    assert len(seen_calls) == 2
+    assert isinstance(seen_calls[0]["mfa_verified_at"], datetime)
+    assert seen_calls[1]["mfa_verified_at"] is None
+    assert "mfa_verified" not in seen_calls[0]
+    assert verified_client.cookies[ACCESS_COOKIE_NAME].value == "jwt-m47-test"
+    assert unverified_client.cookies[ACCESS_COOKIE_NAME].value == "jwt-m47-test"
+
+
+def test_m47_postgres_fixture_lifecycle_initializes_and_cleans_up() -> None:
+    """Verify PG test lifecycle initializes cleanup lists and clears teardown state."""
+    from tests import test_phase4_m47_postgres as m47_pg
+
+    case = m47_pg.TestPhase4M47PostgresIntegration(
+        "test_m47_postgres_boundaries_upcoming_today_empty_scopes_and_owned_only"
+    )
+    fake_conn = MagicMock()
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+
+    with (
+        patch.object(
+            m47_pg,
+            "assert_disposable_postgres_test_environment",
+            return_value="test_labops_ci",
+        ),
+        patch.object(
+            m47_pg,
+            "assert_live_connections_are_disposable_test_db",
+            return_value=("labops_app", "labops_platform_admin"),
+        ),
+    ):
+        case.setUp()
+
+    assert case._cleanup_tenants == []
+    assert case._cleanup_users == []
+    case._cleanup_tenants.append(tid)
+    case._cleanup_users.append(uid)
+
+    with (
+        patch.object(
+            m47_pg,
+            "assert_disposable_postgres_test_environment",
+            return_value="test_labops_ci",
+        ),
+        patch.object(m47_pg, "platform_admin_db_context", return_value=nullcontext()),
+        patch("apps.accounts.models.UserSession.objects") as m_sess,
+        patch("apps.organizations.models.Tenant.objects") as m_tenant,
+        patch("django.db.connections.all", return_value=[fake_conn]),
+    ):
+        case._fixture_teardown()
+
+    m_sess.filter.assert_called_once_with(user_id__in=[uid])
+    m_sess.filter.return_value.delete.assert_called_once_with()
+    m_tenant.filter.assert_called_once_with(id__in=[tid])
+    m_tenant.filter.return_value.update.assert_called_once_with(
+        status=TenantStatus.TERMINATED
+    )
+    fake_conn.close.assert_called_once_with()
