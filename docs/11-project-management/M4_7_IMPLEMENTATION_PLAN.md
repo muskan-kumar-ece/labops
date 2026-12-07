@@ -1,6 +1,6 @@
 # LabOps M4.7 Implementation Plan — Operational Dashboard (`AC-LAB-10`), OpenAPI/TS Sync & Phase-4 Closure Prep
 
-**Document Status:** `IMPLEMENTED LOCALLY — REMOTE CI PENDING` *(Implemented on `feat/labops-m4.7-operational-dashboard` atop `origin/main` `3aebd24533e9117905a1e2169b08c9a581a6d74b`; offline backend/frontend/OpenAPI checks verified; remote PG16/Redis/Playwright CI & owner review pending)*  
+**Document Status:** `MERGED — POST-MERGE CI VERIFIED — PHASE-4 CLOSED` *(PR #5 merged at `8b90c056456e4037fb6cecb747231580feb2cec8`; GitHub Actions Run #100 `47824229989` passed `4/4` jobs. This plan is retained as the implementation record.)*  
 **Target Milestone:** `M4.7` (Final Phase-4 LabOps MVP Deliverable)  
 **Prerequisite Baseline:** Integrated `M4.5` (`feat/labops-m4.5-inventory-ledger`) + `M4.6` (`feat/labops-m4.6-bookings-bulk-imports`) with `4/4` passing GitHub Actions CI jobs  
 **Primary Governance Authority:** [GOVERNANCE_DECISION_REGISTER.md](./GOVERNANCE_DECISION_REGISTER.md) · [LABOPS_SPECIFICATION.md §3.8](../04-modules/LABOPS_SPECIFICATION.md#38-labops-dashboard-metrics-p0--basic-operational-dashboard-in-phase-4-vs-advanced-analytics-in-phase-8-per-gov-037) · [ACCEPTANCE_CRITERIA.md (`AC-LAB-10`)](../09-quality/ACCEPTANCE_CRITERIA.md)
