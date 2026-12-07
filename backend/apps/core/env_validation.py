@@ -229,6 +229,7 @@ def validate_environment(*, strict: bool | None = None) -> None:
     access_ttl = int(getattr(settings, "AUTH_ACCESS_TOKEN_TTL_MINUTES", 15))
     refresh_ttl = int(getattr(settings, "AUTH_REFRESH_TOKEN_TTL_DAYS", 7))
     grace_days = int(getattr(settings, "DEFAULT_GRACE_PERIOD_DAYS", 15))
+    bookable_hours = int(getattr(settings, "LABOPS_DEFAULT_BOOKABLE_HOURS_PER_DAY", 8))
 
     if not 5 <= access_ttl <= 60:
         errors.append("AUTH_ACCESS_TOKEN_TTL_MINUTES must be between 5 and 60.")
@@ -236,6 +237,8 @@ def validate_environment(*, strict: bool | None = None) -> None:
         errors.append("AUTH_REFRESH_TOKEN_TTL_DAYS must be between 1 and 30.")
     if grace_days < 0:
         errors.append("DEFAULT_GRACE_PERIOD_DAYS must be >= 0.")
+    if not 1 <= bookable_hours <= 24:
+        errors.append("LABOPS_DEFAULT_BOOKABLE_HOURS_PER_DAY must be between 1 and 24.")
 
     errors.extend(_validate_database_settings(is_strict=is_strict))
     errors.extend(_validate_redis_settings(is_strict=is_strict))

@@ -29,6 +29,12 @@ from apps.labops.services.calibration import (
     run_daily_calibration_alert_sweep,
     update_calibration_provider,
 )
+from apps.labops.services.dashboard import (
+    LabOpsDashboardFilters,
+    LabOpsDashboardMetrics,
+    LabOpsDashboardSummary,
+    get_labops_dashboard_summary,
+)
 from apps.labops.services.documents import (
     AssetDocumentDownloadResult,
     CalibrationCertificateDownloadResult,
@@ -131,6 +137,9 @@ __all__ = [
     "AssetMutationResult",
     "AssetTransferResult",
     "CalibrationCertificateDownloadResult",
+    "LabOpsDashboardFilters",
+    "LabOpsDashboardMetrics",
+    "LabOpsDashboardSummary",
     "LaboratoryMutationResult",
     "MaintenanceAttachmentDownloadResult",
     "MaintenanceMutationResult",
@@ -177,6 +186,7 @@ __all__ = [
     "detach_asset_document",
     "detach_maintenance_attachment",
     "generate_opaque_qr_identifier",
+    "get_labops_dashboard_summary",
     "parse_stock_decimal",
     "reactivate_asset",
     "record_calibration",

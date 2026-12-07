@@ -52,6 +52,7 @@ from apps.labops.selectors import (
     compute_calibration_due_status,
     compute_effective_asset_bookable,
 )
+from apps.organizations.models import ScopeLevel
 
 _PROTECTED_ASSET_PATCH_FIELDS: frozenset[str] = frozenset(
     {
@@ -2787,3 +2788,49 @@ class ImportErrorDownloadUrlResponseSerializer(serializers.Serializer[dict[str, 
     size_bytes = serializers.IntegerField()
     download_url = serializers.URLField()
     expires_in = serializers.IntegerField()
+
+
+# ---------------------------------------------------------------------------
+# M4.7 Basic Operational Dashboard Serializers (AC-LAB-10, GOV-037)
+# ---------------------------------------------------------------------------
+
+
+class LabOpsDashboardFiltersSerializer(serializers.Serializer[dict[str, Any]]):
+    """Resolved query filters and centralized GOV-013 policy metadata."""
+
+    campus_id = serializers.UUIDField(allow_null=True)
+    department_id = serializers.UUIDField(allow_null=True)
+    date_from = serializers.DateField()
+    date_to = serializers.DateField()
+    include_retired = serializers.BooleanField()
+    scope_level = serializers.ChoiceField(choices=ScopeLevel.choices)
+    bookable_hours_per_day = serializers.IntegerField()
+    days_in_period = serializers.IntegerField()
+
+
+class LabOpsDashboardMetricsSerializer(serializers.Serializer[dict[str, Any]]):
+    """Eleven scoped operational summary metrics per LABOPS_SPECIFICATION §3.8."""
+
+    total_assets = serializers.IntegerField()
+    active_assets = serializers.IntegerField()
+    assets_under_maintenance = serializers.IntegerField()
+    open_maintenance_requests = serializers.IntegerField()
+    overdue_calibration_count = serializers.IntegerField()
+    upcoming_calibration_30d_count = serializers.IntegerField()
+    low_stock_inventory_count = serializers.IntegerField()
+    active_bookings_count = serializers.IntegerField()
+    upcoming_bookings_today_count = serializers.IntegerField()
+    pending_booking_approvals_count = serializers.IntegerField()
+    asset_utilization_percent = serializers.DecimalField(max_digits=7, decimal_places=2)
+    bookable_asset_count = serializers.IntegerField()
+    booked_asset_hours = serializers.DecimalField(max_digits=10, decimal_places=2)
+    bookable_hours_in_period = serializers.IntegerField()
+    maintenance_expenditure_paise = serializers.IntegerField()
+
+
+class LabOpsDashboardResponseSerializer(serializers.Serializer[dict[str, Any]]):
+    """Phase-4 basic LabOps operational dashboard response envelope."""
+
+    as_of_date = serializers.DateField()
+    filters = LabOpsDashboardFiltersSerializer()
+    metrics = LabOpsDashboardMetricsSerializer()

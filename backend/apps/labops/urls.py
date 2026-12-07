@@ -52,6 +52,7 @@ from apps.labops.views import (
     InventoryCategoryListCreateView,
     InventoryLocationDetailView,
     InventoryLocationListCreateView,
+    LabOpsDashboardView,
     LaboratoryDetailView,
     LaboratoryListCreateView,
     LaboratoryTypeDetailView,
@@ -469,5 +470,10 @@ urlpatterns = [
         "assets/imports/<uuid:job_id>/error-report/download-url/",
         AssetImportErrorDownloadUrlView.as_view(),
         name="labops-asset-import-error-download-url",
+    ),
+    path(
+        "dashboard/",
+        LabOpsDashboardView.as_view(),
+        name="labops-dashboard",
     ),
 ]

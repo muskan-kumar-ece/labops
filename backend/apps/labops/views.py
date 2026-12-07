@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable
+from dataclasses import asdict
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, cast
@@ -140,6 +141,7 @@ from apps.labops.serializers import (
     InventoryLocationCreateSerializer,
     InventoryLocationSerializer,
     InventoryLocationUpdateSerializer,
+    LabOpsDashboardResponseSerializer,
     LaboratoryCreateSerializer,
     LaboratoryMutationResponseSerializer,
     LaboratorySerializer,
@@ -229,6 +231,7 @@ from apps.labops.services import (
     detach_asset_document,
     detach_maintenance_attachment,
     generate_asset_import_template,
+    get_labops_dashboard_summary,
     reactivate_asset,
     record_calibration,
     record_stock_movement,
@@ -2931,7 +2934,13 @@ def _coerce_optional_date(raw_value: str | None, *, param_name: str) -> date | N
     clean = (raw_value or "").strip()
     if not clean:
         return None
-    parsed = parse_date(clean)
+    try:
+        parsed = parse_date(clean)
+    except ValueError as exc:
+        raise ValidationDomainError(
+            f"Invalid date format for query parameter '{param_name}' "
+            "(expected YYYY-MM-DD)."
+        ) from exc
     if parsed is None:
         raise ValidationDomainError(
             f"Invalid date format for query parameter '{param_name}' "
@@ -5289,4 +5298,100 @@ class AssetImportErrorDownloadUrlView(TenantBoundAPIView):
                 "expires_in": res.download.expires_in,
             },
             status=200,
+        )
+
+
+# ---------------------------------------------------------------------------
+# M4.7 Basic Operational Dashboard API (AC-LAB-10, GOV-037)
+# ---------------------------------------------------------------------------
+
+
+class LabOpsDashboardView(TenantBoundAPIView):
+    """Return scoped 11-metric LabOps operational summary (AC-LAB-10, GOV-037)."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=("analytics.dashboard.view",)),
+    ]
+    serializer_class = LabOpsDashboardResponseSerializer
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "campus_id",
+                uuid.UUID,
+                "Filter metrics to a specific campus UUID within caller scope.",
+            ),
+            _query_param(
+                "department_id",
+                uuid.UUID,
+                "Filter metrics to a specific department UUID within caller scope.",
+            ),
+            _query_param(
+                "date_from",
+                date,
+                "Start date (YYYY-MM-DD) for utilization and maintenance spend.",
+            ),
+            _query_param(
+                "date_to",
+                date,
+                "End date (YYYY-MM-DD) for utilization and maintenance spend.",
+            ),
+            _query_param(
+                "include_retired",
+                bool,
+                (
+                    "Include DECOMMISSIONED and DISPOSED assets in total_assets "
+                    "(default false)."
+                ),
+            ),
+        ],
+        responses={
+            200: LabOpsDashboardResponseSerializer,
+            400: OpenApiResponse(
+                description="Unsupported or malformed filter query parameter"
+            ),
+            401: OpenApiResponse(description="Authentication required"),
+            403: OpenApiResponse(
+                description="Missing analytics.dashboard.view permission or MFA gate"
+            ),
+        },
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "campus_id",
+                "department_id",
+                "date_from",
+                "date_to",
+                "include_retired",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        include_retired_opt = _coerce_optional_bool(
+            request.query_params.get("include_retired"),
+            param_name="include_retired",
+        )
+        summary = get_labops_dashboard_summary(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            date_from=_coerce_optional_date(
+                request.query_params.get("date_from"), param_name="date_from"
+            ),
+            date_to=_coerce_optional_date(
+                request.query_params.get("date_to"), param_name="date_to"
+            ),
+            include_retired=(
+                False if include_retired_opt is None else include_retired_opt
+            ),
+        )
+        return Response(
+            LabOpsDashboardResponseSerializer(asdict(summary)).data, status=200
         )

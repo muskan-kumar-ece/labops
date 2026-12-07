@@ -187,6 +187,10 @@ AUTH_PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS = get_env_int(
 LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS = get_env_bool(
     "LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS", default=False
 )
+# GOV-013 daily open-hours parameter (PENDING ratification; centralized policy)
+LABOPS_DEFAULT_BOOKABLE_HOURS_PER_DAY = get_env_int(
+    "LABOPS_DEFAULT_BOOKABLE_HOURS_PER_DAY", 8
+)
 # M4.4 calibration reminder day thresholds prior to next_due_date
 CALIBRATION_DUE_ALERT_WINDOWS: tuple[int, ...] = (30, 7)
 MFA_ENCRYPTION_KEY = os.environ.get("MFA_ENCRYPTION_KEY", "")
