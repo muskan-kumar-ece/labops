@@ -2284,6 +2284,59 @@ paths:
           description: ''
         '409':
           description: Duplicate SKU or optimistic locking expected_updated_at conflict
+  /api/v1/labops/dashboard/:
+    get:
+      operationId: api_v1_labops_dashboard_retrieve
+      description: Return scoped 11-metric LabOps operational summary (AC-LAB-10,
+        GOV-037).
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter metrics to a specific campus UUID within caller scope.
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+        description: Start date (YYYY-MM-DD) for utilization and maintenance spend.
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+        description: End date (YYYY-MM-DD) for utilization and maintenance spend.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter metrics to a specific department UUID within caller scope.
+      - in: query
+        name: include_retired
+        schema:
+          type: boolean
+        description: Include DECOMMISSIONED and DISPOSED assets in total_assets (default
+          false).
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LabOpsDashboardResponse'
+          description: ''
+        '400':
+          description: Unsupported or malformed filter query parameter
+        '401':
+          description: Authentication required
+        '403':
+          description: Missing analytics.dashboard.view permission or MFA gate
   /api/v1/labops/inventory-balances/:
     get:
       operationId: api_v1_labops_inventory_balances_list
@@ -8897,6 +8950,111 @@ components:
         * `ISSUED` - Issued
         * `PAID` - Paid
         * `VOID` - Void
+    LabOpsDashboardFilters:
+      type: object
+      description: Resolved query filters and centralized GOV-013 policy metadata.
+      properties:
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        date_from:
+          type: string
+          format: date
+        date_to:
+          type: string
+          format: date
+        include_retired:
+          type: boolean
+        scope_level:
+          $ref: '#/components/schemas/ScopeLevelEnum'
+        bookable_hours_per_day:
+          type: integer
+        days_in_period:
+          type: integer
+      required:
+      - bookable_hours_per_day
+      - campus_id
+      - date_from
+      - date_to
+      - days_in_period
+      - department_id
+      - include_retired
+      - scope_level
+    LabOpsDashboardMetrics:
+      type: object
+      description: Eleven scoped operational summary metrics per LABOPS_SPECIFICATION
+        §3.8.
+      properties:
+        total_assets:
+          type: integer
+        active_assets:
+          type: integer
+        assets_under_maintenance:
+          type: integer
+        open_maintenance_requests:
+          type: integer
+        overdue_calibration_count:
+          type: integer
+        upcoming_calibration_30d_count:
+          type: integer
+        low_stock_inventory_count:
+          type: integer
+        active_bookings_count:
+          type: integer
+        upcoming_bookings_today_count:
+          type: integer
+        pending_booking_approvals_count:
+          type: integer
+        asset_utilization_percent:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,5}(?:\.\d{0,2})?$
+        bookable_asset_count:
+          type: integer
+        booked_asset_hours:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+        bookable_hours_in_period:
+          type: integer
+        maintenance_expenditure_paise:
+          type: integer
+      required:
+      - active_assets
+      - active_bookings_count
+      - asset_utilization_percent
+      - assets_under_maintenance
+      - bookable_asset_count
+      - bookable_hours_in_period
+      - booked_asset_hours
+      - low_stock_inventory_count
+      - maintenance_expenditure_paise
+      - open_maintenance_requests
+      - overdue_calibration_count
+      - pending_booking_approvals_count
+      - total_assets
+      - upcoming_bookings_today_count
+      - upcoming_calibration_30d_count
+    LabOpsDashboardResponse:
+      type: object
+      description: Phase-4 basic LabOps operational dashboard response envelope.
+      properties:
+        as_of_date:
+          type: string
+          format: date
+        filters:
+          $ref: '#/components/schemas/LabOpsDashboardFilters'
+        metrics:
+          $ref: '#/components/schemas/LabOpsDashboardMetrics'
+      required:
+      - as_of_date
+      - filters
+      - metrics
     Laboratory:
       type: object
       description: Read serializer for scoped physical laboratories with display labels.

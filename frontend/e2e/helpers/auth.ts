@@ -6,13 +6,15 @@ import { expect, Page, TestInfo } from "@playwright/test";
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-export type E2EAdminScope = "phase2" | "phase3" | "m43" | "m45" | "m46";
+export type E2EAdminScope = "phase2" | "phase3" | "m43" | "m45" | "m46" | "m47";
 export type E2ERoleSlug =
   | "institution_owner"
   | "institution_admin"
+  | "department_head"
   | "inventory_manager"
   | "lab_technician"
-  | "read_only_user";
+  | "read_only_user"
+  | "student_portal_user";
 
 export interface E2ETestAttemptContext {
   project: { name: string };

@@ -940,7 +940,7 @@ jobs:
           admin_password = f"E2EAdm-{os.urandom(8).hex()}!26"
           print(f"::add-mask::{owner_password}", flush=True)
           print(f"::add-mask::{admin_password}", flush=True)
-          admin_scopes = ("phase2", "phase3", "m43", "m45", "m46")
+          admin_scopes = ("phase2", "phase3", "m43", "m45", "m46", "m47")
           admin_accounts: dict[tuple[str, str], tuple[str, str]] = {}
           with tenant_context(t.id):
               campus = Campus.objects.create(tenant_id=t.id, name="Main Campus", code="MAIN", is_default=True)

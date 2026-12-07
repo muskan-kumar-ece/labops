@@ -1,5 +1,7 @@
 /** Domain types for LabOps M4.3 Laboratory & Asset Operations. */
 
+import { ScopeLevel } from "@/lib/auth/types";
+
 export type LaboratoryStatus = "ACTIVE" | "UNDER_MAINTENANCE" | "INACTIVE";
 
 export type AssetCondition = "EXCELLENT" | "GOOD" | "FAIR" | "POOR" | "DAMAGED";
@@ -883,3 +885,50 @@ export const CANONICAL_ASSET_IMPORT_FIELDS: readonly CanonicalImportFieldSpec[] 
     hint: "Technical notes",
   },
 ];
+
+// ---------------------------------------------------------------------------
+// M4.7 Basic Operational Dashboard Types (AC-LAB-10, GOV-037)
+// ---------------------------------------------------------------------------
+
+export interface LabOpsDashboardQueryParams {
+  campus_id?: string;
+  department_id?: string;
+  date_from?: string;
+  date_to?: string;
+  include_retired?: boolean;
+}
+
+export interface LabOpsDashboardFilters {
+  campus_id: string | null;
+  department_id: string | null;
+  date_from: string;
+  date_to: string;
+  include_retired: boolean;
+  scope_level: ScopeLevel;
+  bookable_hours_per_day: number;
+  days_in_period: number;
+}
+
+export interface LabOpsDashboardMetrics {
+  total_assets: number;
+  active_assets: number;
+  assets_under_maintenance: number;
+  open_maintenance_requests: number;
+  overdue_calibration_count: number;
+  upcoming_calibration_30d_count: number;
+  low_stock_inventory_count: number;
+  active_bookings_count: number;
+  upcoming_bookings_today_count: number;
+  pending_booking_approvals_count: number;
+  asset_utilization_percent: string;
+  bookable_asset_count: number;
+  booked_asset_hours: string;
+  bookable_hours_in_period: number;
+  maintenance_expenditure_paise: number;
+}
+
+export interface LabOpsDashboardResponse {
+  as_of_date: string;
+  filters: LabOpsDashboardFilters;
+  metrics: LabOpsDashboardMetrics;
+}

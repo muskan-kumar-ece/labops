@@ -36,7 +36,7 @@ This specification governs commercial subscriptions, configurable entitlements, 
 
 ## 3. Plan Entitlements & Quota Counting Rules (`P0`)
 
-All entitlements are enforced **server-side** inside `@transaction.atomic()` guards (`ADR-005`, `ADR-012`). Under **`GOV-003`** (partial PO approval), **institutions can purchase additional individual resource capacity independently without upgrading their entire subscription tier** (modifying effective `subscription_entitlements.limit_value` cleanly per tenant), while all numeric caps, counting rules, and add-on rates remain **`PENDING`**:
+All entitlements are enforced **server-side** inside `@transaction.atomic()` guards (`ADR-005`, `ADR-012`). Under **`GOV-003`** (overall status `PENDING`; partial PO approval), **institutions can purchase additional individual resource capacity independently without upgrading their entire subscription tier** (`APPROVED` `2026-11-27`, modifying effective `subscription_entitlements.limit_value` cleanly per tenant) and non-retired `max_assets` excludes `DECOMMISSIONED`/`DISPOSED` assets while preserving retired records (`APPROVED` `2026-12-01`), while numeric quotas, remaining open counting rules (`max_companies`), optional `max_student_profiles` guardrail, and add-on pricing remain **`PENDING` / unresolved**:
 
 | Entitlement Key | Resource Governed | Counting Rule (What Consumes Quota) & Approval State | Proposed Illustrative Defaults *(Unconfirmed — `PENDING`)* |
 |---|---|---|---|

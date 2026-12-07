@@ -41,8 +41,8 @@ describe("E2E Auth & TOTP Isolation Helper", () => {
     expect(getTotpStepRemainingMs(30_000)).toBe(30_000);
   });
 
-  it("isolates enrolled admin credentials across all 5 specs and both browser projects", () => {
-    const scopes: E2EAdminScope[] = ["phase2", "phase3", "m43", "m45", "m46"];
+  it("isolates enrolled admin credentials across all 6 specs and both browser projects", () => {
+    const scopes: E2EAdminScope[] = ["phase2", "phase3", "m43", "m45", "m46", "m47"];
     const env: Record<string, string | undefined> = {
       PLAYWRIGHT_E2E_ADMIN_PASSWORD: "E2EAdminPass!2026",
     };
@@ -73,9 +73,9 @@ describe("E2E Auth & TOTP Isolation Helper", () => {
       }
     }
 
-    // 5 specs x 2 projects = 10 distinct enrolled admins (zero shared TOTP replay buckets)
-    expect(seenEmails.size).toBe(10);
-    expect(seenSecrets.size).toBe(10);
+    // 6 specs x 2 projects = 12 distinct enrolled admins (zero shared TOTP replay buckets)
+    expect(seenEmails.size).toBe(12);
+    expect(seenSecrets.size).toBe(12);
   });
 
   it("allocates fresh DB-backed credentials on retries and repeat runs instead of reusing consumed TOTP users", () => {
