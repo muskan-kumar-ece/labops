@@ -2,7 +2,7 @@
 
 **Report Date:** 2026-12-07  
 **Phase:** `PHASE-4` — **LabOps MVP (`M4.1`–`M4.7`)**  
-**Upstream `origin/main` Baseline:** `3aebd24533e9117905a1e2169b08c9a581a6d74b` (`Merge pull request #4`, `M4.6`) atop `11e0a8547b52b9316597f7ab6334ad306588c112` (`Merge pull request #3`, `M4.5`)  
+**Final `main` Baseline:** `8b90c056456e4037fb6cecb747231580feb2cec8` (`Merge pull request #5`, `M4.7`) atop `3aebd24533e9117905a1e2169b08c9a581a6d74b` (`M4.6`)  
 **M4.7 Feature Branch:** `feat/labops-m4.7-operational-dashboard` *(worktree `c:/workflow/procamp-m45-reconcile`; protected WIP worktree `c:/workflow/procamp` preserved untouched)*  
 **Master PRD (`docs/labops-master-prd-architecture.md`):** **UNCHANGED**  
 **Review / Methodology Classification:** **Solo-Founder Engineering & Automated Local Verification (`Not Independent Third-Party Security Approval`)**
@@ -11,11 +11,11 @@
 
 ## Executive Verdict
 
-- **Overall M4.7 & Phase-4 Status:** **`HOLD — M4.7 REMEDIATED LOCALLY; OWNER RE-REVIEW, REMOTE PG16/REDIS/PLAYWRIGHT CI & ACCEPTANCE PENDING`**
+- **Overall M4.7 & Phase-4 Status:** **`PASS — PHASE-4 FORMALLY CLOSED (ENGINEERING SCOPE)`**
 - **M4.1–M4.6 (`origin/main`):** **MERGED & CI-VERIFIED (`4/4` GitHub Actions jobs green)** — `M4.5` CI Run [`47685052859`](https://github.com/muskan-kumar-ece/labops/actions/runs/47685052859); `M4.6` CI Run [`47685097611`](https://github.com/muskan-kumar-ece/labops/actions/runs/47685097611).
-- **M4.7 (`AC-LAB-10` Basic Operational Dashboard):** **REMEDIATED & OFFLINE-VERIFIED LOCALLY** (`248` offline pytest tests pass / `32` `postgres_rls` + `cloud_live` deselected; `79%` offline total branch coverage and `73%` offline Phase-4 branch coverage, `97%` on `dashboard.py`; `75/75` Vitest pass; `next build` passes; OpenAPI `--validate --fail-on-warn` passes; see [M4_7_CODE_REVIEW_REMEDIATION_REPORT.md](./M4_7_CODE_REVIEW_REMEDIATION_REPORT.md)). **Remote PostgreSQL 16 (`>= 85%` branch coverage) + Redis 7 + Playwright E2E (`--repeat-each=3`) + Gitleaks CI execution awaits explicit push authorization.**
+- **M4.7 (`AC-LAB-10` Basic Operational Dashboard):** **MERGED & POST-MERGE CI-VERIFIED** in PR [#5](https://github.com/muskan-kumar-ece/labops/pull/5), merge commit `8b90c056456e4037fb6cecb747231580feb2cec8`. GitHub Actions Run [#100](https://github.com/muskan-kumar-ece/labops/actions/runs/47824229989) (`47824229989`) completed `success` with `4/4` jobs green on the merge commit: backend/real PG16 + Redis, frontend checks/build, Playwright desktop/mobile + Axe, and Gitleaks. PR-head Runs #98 (`47819238036`) and #99 (`47821514970`) also passed `4/4`.
 - **Production Deployment:** **NOT PERFORMED** *(Managed Neon database untouched; zero staging/production deployment executed).*
-- **Production Readiness:** **NOT ESTABLISHED (`HOLD`)** — Completing Phase-4 LabOps MVP engineering does **not** establish production readiness. Phases `5`–`10` (ResearchOps, IndustryOps, Cross-Module Workflows, Phase-8 Advanced Analytics, Phase-9 QA/`k6`/DR drills, Phase-10 Launch), all `15` `PENDING SPECIALIST REVIEW` approvals (`CA`, `Legal`, `Security Owner` — including `GOV-006`, where Product Owner `tax_exclusive` pricing direction `tax_inclusive = false` with GST itemized separately was approved `2026-11-27` while Chartered Accountant verification remains outstanding), and all `8` `PENDING` decisions (`GOV-003` overall `PENDING` for numeric quotas, `max_companies`, optional `max_student_profiles` guardrail, and add-on pricing alongside PO-approved `2026-11-27` add-on rule and `2026-12-01` non-retired `max_assets` counting rule; plus `GOV-013`, `GOV-026`–`GOV-031`) remain open.
+- **Production Readiness:** **NOT ESTABLISHED (`HOLD`)** — Completing Phase-4 LabOps MVP engineering does **not** establish production readiness. Phase-5 ResearchOps kickoff/readiness work is now authorized and initiated; Phases `6`–`10` (IndustryOps, Cross-Module Workflows, Phase-8 Advanced Analytics, Phase-9 QA/`k6`/DR drills, Phase-10 Launch), all `15` `PENDING SPECIALIST REVIEW` approvals (`CA`, `Legal`, `Security Owner` — including `GOV-006`, where Product Owner `tax_exclusive` pricing direction `tax_inclusive = false` with GST itemized separately was approved `2026-11-27` while Chartered Accountant verification remains outstanding), and all `8` `PENDING` decisions (`GOV-003` overall `PENDING` for numeric quotas, `max_companies`, optional `max_student_profiles` guardrail, and add-on pricing alongside PO-approved `2026-11-27` add-on rule and `2026-12-01` non-retired `max_assets` counting rule; plus `GOV-013`, `GOV-026`–`GOV-031`) remain open.
 
 ---
 
@@ -104,10 +104,20 @@ Zero `PENDING` or `PENDING SPECIALIST REVIEW` governance decisions were altered,
 
 ---
 
-## E. Owner Acceptance & Closure Next Steps
+## E. Owner Acceptance & Formal Closure
 
-Before transitioning this document from **`HOLD`** to **`PASS — FORMALLY CLOSED`**:
+- [x] **Owner Acceptance:** Product Owner reviewed the final M4.7 review report and explicitly authorized PR #5 merge on `2026-12-07`; PR #5 merged successfully.
+- [x] **Remote CI Verification:** PR-head Runs #98 (`47819238036`) and #99 (`47821514970`) passed `4/4` jobs; post-merge `main` Run #100 (`47824229989`) passed `4/4` jobs.
+- [x] **Post-Merge `main` Verification:** `main` verified at `8b90c056456e4037fb6cecb747231580feb2cec8`.
+- [x] **Next-Phase Authorization:** Product Owner explicitly authorized starting the next phase on `2026-12-07`; Phase-5 kickoff/readiness work is initiated under [PHASE_5_READINESS_AND_KICKOFF_PLAN.md](./PHASE_5_READINESS_AND_KICKOFF_PLAN.md).
 
-- [ ] **Owner Code-Review Remediation Sign-Off:** Review [M4_7_CODE_REVIEW_REMEDIATION_REPORT.md](./M4_7_CODE_REVIEW_REMEDIATION_REPORT.md) and commit diff on `feat/labops-m4.7-operational-dashboard`, confirm zero unintended mutations on protected WIP or database state, and authorize pushing `feat/labops-m4.7-operational-dashboard` & opening the M4.7 PR.
-- [ ] **Remote CI Verification (`4/4` Green):** Record GitHub Actions CI run ID confirming Stage 1–8 (`PG 16.16`, `>= 85%` branch coverage, `test_phase4_m47_postgres.py`), Frontend build/tests, Playwright `--repeat-each=3 --retries=0`, and Gitleaks pass cleanly.
-- [ ] **Post-Merge `main` Verification & Phase-5 Authorization Decision:** After explicit PR merge authorization, confirm post-merge CI on `main`, update this report with verified `main` SHA + CI run URL, and await separate Product Owner authorization prior to any `PHASE-5` work.
+**Closure classification:** `PASS — FORMALLY CLOSED` for Phase-4 engineering scope only. This is not production-readiness, commercial-launch, independent third-party security, CA, Legal/DPDP, Security Owner, or infrastructure sign-off.
+
+
+## F. Post-Merge Follow-Up Register (2026-12-07)
+
+1. **LOW — Utilization interval overlap:** Track the early-`COMPLETED` booking overlap/double-counting edge case from the final M4.7 review. It does not block Phase-4 engineering closure; resolve or explicitly accept the scheduled-vs-actual utilization semantics before Phase-8 analytics hardening. Do not silently change the calculation during Phase-5.
+2. **INFORMATIONAL — Bookability semantics:** Review whether `UNDER_MAINTENANCE` and `INACTIVE` assets marked `is_bookable=True` should remain in the utilization denominator; treat this as a metric/product decision, not an unapproved code change.
+3. **Governance correction:** `GOV-005` is `APPROVED` for the 15-day restricted-access grace policy. Only the post-grace access/suspension sub-decision remains `PENDING`.
+4. **Preserved open gates:** `GOV-003` numeric quotas/add-on rates, `GOV-013`, `GOV-015` specialist review (and disabled proposed permissions), `GOV-024` minor-related Legal review, and all other pending specialist/infrastructure approvals remain open. No status is auto-approved by this closure.
+5. **Production deployment:** Not performed. No staging or production deployment is authorized by this closure.
