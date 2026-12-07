@@ -392,10 +392,21 @@ def test_minimal_research_project_model_selectors_and_gov036_scope() -> None:
         assert rows[0].is_active_linkable is True
         assert tuple(ACTIVE_RESEARCH_PROJECT_STATUSES)  # non-empty invariant
 
-    # GOV-036 Phase-5 exclusion check: no ResearchOps workflow/API modules in M4.1
+    # M5.1 adds schema, RLS, quota & core services; HTTP APIs & Beat stay deferred
     researchops_dir = Path(__file__).resolve().parents[1] / "apps" / "researchops"
     py_names = {p.stem for p in researchops_dir.glob("*.py") if p.name != "__init__.py"}
-    assert py_names == {"apps", "models", "selectors"}
+    assert py_names == {
+        "apps",
+        "enums",
+        "exceptions",
+        "models",
+        "quota_guards",
+        "selectors",
+    }
+    assert not (researchops_dir / "urls.py").exists()
+    assert not (researchops_dir / "views.py").exists()
+    assert not (researchops_dir / "serializers.py").exists()
+    assert not (researchops_dir / "tasks.py").exists()
 
 
 def test_researchops_migrations_reversible_and_rls_fks_complete() -> None:
@@ -404,7 +415,7 @@ def test_researchops_migrations_reversible_and_rls_fks_complete() -> None:
     loader.load_disk()
     loader.build_graph()
     leaves = loader.graph.leaf_nodes("researchops")
-    assert leaves == [("researchops", "0002_research_project_constraints_rls")]
+    assert leaves == [("researchops", "0004_researchops_m51_fks_rls_and_triggers")]
 
     for mod_path in (
         "apps.researchops.migrations.0001_initial",
