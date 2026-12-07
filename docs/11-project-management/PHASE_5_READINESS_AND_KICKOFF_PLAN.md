@@ -4,7 +4,7 @@
 **Phase:** `PHASE-5` — ResearchOps MVP (Module B)  
 **Authorization:** Product Owner explicitly authorized starting the next phase on 2026-12-07.  
 **Baseline:** Phase-4 closed for engineering scope at `main` SHA `8b90c056456e4037fb6cecb747231580feb2cec8`; post-merge GitHub Actions Run [#100](https://github.com/muskan-kumar-ece/labops/actions/runs/47824229989) passed `4/4` jobs.  
-**Status:** `KICKOFF AUTHORIZED — READINESS / BASELINE AUDIT STARTED`. This document initiates Phase-5 execution planning; it does not claim that ResearchOps feature implementation is complete or that unresolved governance has been approved.
+**Status:** `KICKOFF AUTHORIZED — M5.0 READ-ONLY BASELINE AUDIT COMPLETED`. Phase-5 is active; implementation work packages are now ready to be sequenced against the verified repository gap matrix. Unresolved governance remains unchanged.
 
 ## 1. Objective and authoritative scope
 
@@ -103,15 +103,18 @@ Milestone ordering may be adjusted only when the dependency audit demonstrates a
 - Security: tenant isolation, object-level authorization, student PII minimization, no self-verification, no secrets, bounded uploads, idempotent notifications.
 - Phase-5 is an engineering milestone, not commercial or production launch approval.
 
-## 8. Immediate next action
+## 8. M5.0 Audit Result and Immediate Next Action
 
-Start with **M5.0 — Kickoff & Baseline Audit**. Before writing schema migrations or endpoint code, inspect the current repository and produce:
-1. A table-by-table 15-table implementation matrix.
-2. Existing migration/RLS/constraint inventory, identifying the Phase-4 `research_projects` foundation.
-3. Canonical ResearchOps permissions and seeded role mappings.
-4. Quota enforcement readiness, explicitly isolating unresolved innovation quota behavior.
-5. Privacy/data classification review, including the `GOV-024` minor-data restriction.
-6. Existing outbox/Beat infrastructure and event naming contracts.
-7. A dependency-ordered M5.1 implementation proposal with exact file paths and tests.
+The read-only M5.0 audit is complete against `main` at `8b90c056456e4037fb6cecb747231580feb2cec8`. See [PHASE_5_M5_0_BASELINE_AUDIT.md](./PHASE_5_M5_0_BASELINE_AUDIT.md).
 
-The M5.0 audit must be read-only. It may not alter application code, migrations, governance statuses, quotas, production infrastructure, or the protected WIP worktree. Its findings become the implementation baseline for the first Phase-5 code PR.
+Key findings:
+1. Only the foundational `research_projects` model/table and its tenant/RLS/composite-FK migrations exist; the other 14 P0 ResearchOps tables are not yet implemented.
+2. The app currently contains `models.py`, `selectors.py`, `apps.py`, and migrations only. ResearchOps API routing, views, serializers, write services, frontend routes, and milestone automation are absent.
+3. Canonical ResearchOps permission codes and role-template mappings are already seeded.
+4. Existing Phase-4 tests cover the minimal `ResearchProject` foundation and migration/RLS contracts; no full ResearchOps P0 test suites exist yet.
+5. The API specification's project-create quota wording must be reconciled with approved `GOV-004` project-type separation before implementation: faculty research uses `max_research_projects`, student projects use `max_student_projects`, and the innovation quota treatment remains unresolved.
+6. `GOV-003` numeric quotas and `GOV-024` Legal review for minor-related student data remain open; no defaults or legal interpretation may be invented.
+
+**Next execution step: M5.1 — Schema, RLS & Core Contracts.** Before coding, create a scoped implementation PR plan from the M5.0 gap matrix. Implement only missing P0 ResearchOps schema/contracts; preserve the Phase-4 `research_projects` foundation and avoid speculative quota behavior. All migrations must be reviewed and tested on real PostgreSQL 16 with forward/rollback/reapply and `FORCE RLS` verification.
+
+The M5.0 audit was read-only. It made no application-code, migration, governance-status, quota, infrastructure, or deployment changes. The protected WIP worktree was not accessed.
