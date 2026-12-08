@@ -694,7 +694,19 @@ class ResearchFunding(TenantCreatedModel):
             )
         if self.status not in ResearchFundingStatus.values:
             raise ValidationError({"status": f"Invalid status '{self.status}'."})
-        if self.allocated_amount_paise is None or self.allocated_amount_paise < 0:
+        if (
+            self.allocated_amount_paise is None
+            or isinstance(self.allocated_amount_paise, bool)
+            or not isinstance(self.allocated_amount_paise, int)
+        ):
+            raise ValidationError(
+                {
+                    "allocated_amount_paise": (
+                        "allocated_amount_paise must be an integer in paise."
+                    )
+                }
+            )
+        if self.allocated_amount_paise < 0:
             raise ValidationError(
                 {
                     "allocated_amount_paise": (
@@ -767,7 +779,15 @@ class FundingTransaction(TenantCreatedModel):
             )
         if not (self.budget_head or "").strip():
             raise ValidationError({"budget_head": "Budget head cannot be blank."})
-        if self.amount_paise is None or self.amount_paise <= 0:
+        if (
+            self.amount_paise is None
+            or isinstance(self.amount_paise, bool)
+            or not isinstance(self.amount_paise, int)
+        ):
+            raise ValidationError(
+                {"amount_paise": "amount_paise must be an integer in paise."}
+            )
+        if self.amount_paise <= 0:
             raise ValidationError(
                 {"amount_paise": "Transaction amount must exceed zero paise."}
             )

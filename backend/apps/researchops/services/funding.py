@@ -72,6 +72,23 @@ class FundingTransactionResult:
     balance: FundingBalanceSummary
 
 
+def _validate_paise_amount(
+    value: object,
+    *,
+    field_name: str,
+    allow_zero: bool,
+) -> int:
+    """Strictly validate non-boolean Python int paise amounts without int() casts."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValidationDomainError(f"{field_name} must be an integer in paise.")
+    if allow_zero:
+        if value < 0:
+            raise ValidationDomainError(f"{field_name} must be a non-negative integer.")
+    elif value <= 0:
+        raise ValidationDomainError(f"{field_name} must be a positive integer.")
+    return value
+
+
 def compute_funding_balance_summary(
     *,
     tenant_id: uuid.UUID,
@@ -167,10 +184,11 @@ def create_research_funding(
         raise ValidationDomainError(f"Unsupported funding source_type '{source_type}'.")
     if status not in ResearchFundingStatus.values:
         raise ValidationDomainError(f"Unsupported funding status '{status}'.")
-    if isinstance(allocated_amount_paise, bool) or allocated_amount_paise < 0:
-        raise ValidationDomainError(
-            "allocated_amount_paise must be a non-negative integer."
-        )
+    validated_allocated_paise = _validate_paise_amount(
+        allocated_amount_paise,
+        field_name="allocated_amount_paise",
+        allow_zero=True,
+    )
     clean_currency = (currency or "").strip().upper()
     if len(clean_currency) != 3 or not clean_currency.isalpha():
         raise ValidationDomainError("currency must be a 3-letter ISO-4217 code.")
@@ -199,7 +217,7 @@ def create_research_funding(
                 source_type=source_type,
                 sanction_reference=(sanction_reference or "").strip(),
                 sanctioned_date=sanctioned_date,
-                allocated_amount_paise=int(allocated_amount_paise),
+                allocated_amount_paise=validated_allocated_paise,
                 currency=clean_currency,
                 status=status,
             ),
@@ -301,8 +319,11 @@ def record_funding_transaction(
         raise ValidationDomainError(
             f"Unsupported funding transaction_type '{transaction_type}'."
         )
-    if isinstance(amount_paise, bool) or amount_paise <= 0:
-        raise ValidationDomainError("amount_paise must be a positive integer.")
+    validated_amount_paise = _validate_paise_amount(
+        amount_paise,
+        field_name="amount_paise",
+        allow_zero=False,
+    )
     clean_budget_head = (budget_head or "").strip()
     if not clean_budget_head or len(clean_budget_head) > 64:
         raise ValidationDomainError("budget_head must be 1-64 characters.")
@@ -344,7 +365,7 @@ def record_funding_transaction(
             tenant_id=validated_tenant,
             funding=cast(ResearchFunding, funding),
         )
-        tx_amount = int(amount_paise)
+        tx_amount = validated_amount_paise
 
         if transaction_type == FundingTransactionType.REFUND:
             if tx_amount > current.cash_in_hand_paise:

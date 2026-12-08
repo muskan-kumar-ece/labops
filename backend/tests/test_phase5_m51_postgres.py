@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, timedelta
+from decimal import Decimal
+from typing import Any, cast
 
 import pytest
 from django.db import (
@@ -1017,6 +1019,106 @@ class TestPhase5M51PostgresIntegration(TransactionTestCase):
                 .count()
                 == 4
             )
+
+            # Strict integer paise validation: zero DB changes on rejected inputs
+            pre_grant_count = (
+                ResearchFunding.objects.for_tenant(tenant.id)
+                .filter(research_project_id=fac_p1.id)
+                .count()
+            )
+            pre_tx_count = (
+                FundingTransaction.objects.for_tenant(tenant.id)
+                .filter(research_funding_id=grant.id)
+                .count()
+            )
+            pre_audit_count = AuditLog.objects.for_tenant(tenant.id).count()
+            pre_grant_status = grant.status
+
+            for bad_alloc in (
+                -100,
+                1000.0,
+                1000.75,
+                True,
+                False,
+                "1000",
+                Decimal("1000.50"),
+            ):
+                with pytest.raises(ValidationDomainError):
+                    create_research_funding(
+                        tenant_id=tenant.id,
+                        project_id=fac_p1.id,
+                        funding_agency="Rejected Grant",
+                        source_type=FundingSourceType.GOVERNMENT_GRANT,
+                        allocated_amount_paise=cast(Any, bad_alloc),
+                        scope=scope_hod,
+                        caller_permissions=hod_perms,
+                        actor_user_id=u_hod.id,
+                        actor_membership_id=m_hod.id,
+                    )
+
+            for bad_tx_amt in (
+                0,
+                -100,
+                1000.0,
+                1000.75,
+                True,
+                False,
+                "1000",
+                Decimal("1000.50"),
+            ):
+                with pytest.raises(ValidationDomainError):
+                    record_funding_transaction(
+                        tenant_id=tenant.id,
+                        funding_id=grant.id,
+                        transaction_type=FundingTransactionType.DISBURSEMENT,
+                        amount_paise=cast(Any, bad_tx_amt),
+                        transaction_date=timezone.localdate(),
+                        scope=scope_hod,
+                        caller_permissions=hod_perms,
+                        actor_user_id=u_hod.id,
+                        actor_membership_id=m_hod.id,
+                    )
+
+            grant.refresh_from_db()
+            assert (
+                ResearchFunding.objects.for_tenant(tenant.id)
+                .filter(research_project_id=fac_p1.id)
+                .count()
+                == pre_grant_count
+            )
+            assert (
+                FundingTransaction.objects.for_tenant(tenant.id)
+                .filter(research_funding_id=grant.id)
+                .count()
+                == pre_tx_count
+            )
+            assert AuditLog.objects.for_tenant(tenant.id).count() == pre_audit_count
+            assert grant.status == pre_grant_status
+
+            zero_grant = create_research_funding(
+                tenant_id=tenant.id,
+                project_id=fac_p1.id,
+                funding_agency="In-Kind Seed",
+                source_type=FundingSourceType.INTERNAL_INSTITUTION,
+                allocated_amount_paise=0,
+                scope=scope_hod,
+                caller_permissions=hod_perms,
+                actor_user_id=u_hod.id,
+                actor_membership_id=m_hod.id,
+            )
+            assert zero_grant.allocated_amount_paise == 0
+            valid_tx = record_funding_transaction(
+                tenant_id=tenant.id,
+                funding_id=grant.id,
+                transaction_type=FundingTransactionType.DISBURSEMENT,
+                amount_paise=1000,
+                transaction_date=timezone.localdate(),
+                scope=scope_hod,
+                caller_permissions=hod_perms,
+                actor_user_id=u_hod.id,
+                actor_membership_id=m_hod.id,
+            )
+            assert valid_tx.transaction.amount_paise == 1000
 
             # 4. Document authorizer integration via registered RESEARCHOPS hook
             file_rec = FileRecord.objects.create(

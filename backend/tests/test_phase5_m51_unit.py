@@ -8,8 +8,9 @@ import re
 import textwrap
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -510,6 +511,23 @@ def test_models_base_classes_constraints_and_clean_validation() -> None:
             source_type=FundingSourceType.GOVERNMENT_GRANT,
             allocated_amount_paise=-1,
         ),
+        *(
+            ResearchFunding(
+                tenant_id=tid,
+                research_project_id=pid,
+                funding_agency="A",
+                source_type=FundingSourceType.GOVERNMENT_GRANT,
+                allocated_amount_paise=cast(Any, bad_amt),
+            )
+            for bad_amt in (
+                True,
+                False,
+                1000.0,
+                1000.75,
+                "1000",
+                Decimal("1000.50"),
+            )
+        ),
         ResearchFunding(
             tenant_id=tid,
             research_project_id=pid,
@@ -781,6 +799,24 @@ def test_append_only_models_block_orm_updates_and_deletes() -> None:
             amount_paise=0,
             transaction_date=date(2026, 12, 7),
             recorded_by_membership_id=uuid.uuid4(),
+        ),
+        *(
+            FundingTransaction(
+                tenant_id=tid,
+                research_funding_id=uuid.uuid4(),
+                transaction_type=FundingTransactionType.DISBURSEMENT,
+                amount_paise=cast(Any, bad_amt),
+                transaction_date=date(2026, 12, 7),
+                recorded_by_membership_id=uuid.uuid4(),
+            )
+            for bad_amt in (
+                True,
+                False,
+                1000.0,
+                1000.75,
+                "1000",
+                Decimal("1000.50"),
+            )
         ),
     ):
         with pytest.raises(ValidationError):
@@ -2206,3 +2242,257 @@ def test_funding_edge_cases_and_ci_m51_sync() -> None:
     ast.parse(textwrap.dedent(match.group(1)))
     assert "tests/test_phase5_*.py" in stage8
     assert "--cov=apps/researchops --cov-branch --cov-fail-under=85" in stage8
+
+
+@pytest.mark.parametrize(
+    "valid_paise",
+    [1000, 0],
+)
+def test_create_research_funding_accepts_valid_integer_paise(
+    valid_paise: int,
+) -> None:
+    """Accept non-negative Python ints (including 0) without alteration."""
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    mid = uuid.uuid4()
+    cid = uuid.uuid4()
+    did = uuid.uuid4()
+    scope = _fake_scope(membership_id=mid)
+    proj = ResearchProject(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        project_code="RP-ALLOC-OK",
+        title="Valid Allocation",
+        project_type=ResearchProjectType.FACULTY_RESEARCH,
+        created_by_membership_id=mid,
+    )
+    persisted = ResearchFunding(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        research_project_id=proj.id,
+        funding_agency="DST",
+        source_type=FundingSourceType.GOVERNMENT_GRANT,
+        allocated_amount_paise=valid_paise,
+        status=ResearchFundingStatus.SANCTIONED,
+    )
+
+    c1, c2, ctx = _offline_tenant(tid)
+    with (
+        c1,
+        c2,
+        ctx,
+        patch("apps.researchops.services.funding.transaction.atomic"),
+        patch(
+            "apps.researchops.services.funding.require_active_membership",
+            return_value=_fake_active_membership(tenant_id=tid, membership_id=mid),
+        ),
+        patch(
+            "apps.researchops.services.funding.get_project_for_scope",
+            return_value=proj,
+        ),
+        patch("apps.researchops.services.funding.ResearchFunding") as mock_rf,
+        patch("apps.researchops.services.funding.AuditService") as mock_audit,
+    ):
+        mock_rf.objects.create.return_value = persisted
+        res = create_research_funding(
+            tenant_id=tid,
+            project_id=proj.id,
+            funding_agency="DST",
+            source_type=FundingSourceType.GOVERNMENT_GRANT,
+            allocated_amount_paise=valid_paise,
+            scope=scope,
+            caller_permissions={"researchops.funding.manage"},
+            actor_user_id=uid,
+            actor_membership_id=mid,
+        )
+        assert res.allocated_amount_paise == valid_paise
+        passed_amt = mock_rf.objects.create.call_args.kwargs["allocated_amount_paise"]
+        assert type(passed_amt) is int
+        assert passed_amt == valid_paise
+        mock_audit.log_tenant_event.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "bad_paise",
+    [
+        -100,
+        1000.0,
+        1000.75,
+        1250.75,
+        True,
+        False,
+        "1000",
+        Decimal("1000.50"),
+    ],
+)
+def test_create_research_funding_rejects_invalid_paise_inputs(
+    bad_paise: Any,
+) -> None:
+    """Reject negative, bool, float, decimal, and string allocation amounts."""
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    mid = uuid.uuid4()
+    scope = _fake_scope(membership_id=mid)
+
+    c1, c2, ctx = _offline_tenant(tid)
+    with (
+        c1,
+        c2,
+        ctx,
+        patch("apps.researchops.services.funding.transaction.atomic") as mock_tx,
+        patch(
+            "apps.researchops.services.funding.require_active_membership"
+        ) as mock_mem,
+        patch("apps.researchops.services.funding.ResearchFunding") as mock_rf,
+        patch("apps.researchops.services.funding.AuditService") as mock_audit,
+    ):
+        with pytest.raises(ValidationDomainError):
+            create_research_funding(
+                tenant_id=tid,
+                project_id=uuid.uuid4(),
+                funding_agency="DST",
+                source_type=FundingSourceType.GOVERNMENT_GRANT,
+                allocated_amount_paise=bad_paise,
+                scope=scope,
+                caller_permissions={"researchops.funding.manage"},
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+        mock_tx.assert_not_called()
+        mock_mem.assert_not_called()
+        mock_rf.objects.create.assert_not_called()
+        mock_audit.log_tenant_event.assert_not_called()
+
+
+def test_record_funding_transaction_accepts_positive_integer_paise() -> None:
+    """Accept valid Python integer transaction amount (1000 paise)."""
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    mid = uuid.uuid4()
+    cid = uuid.uuid4()
+    did = uuid.uuid4()
+    scope = _fake_scope(membership_id=mid)
+    proj = ResearchProject(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        project_code="RP-TX-OK",
+        title="Valid Transaction",
+        project_type=ResearchProjectType.FACULTY_RESEARCH,
+        created_by_membership_id=mid,
+    )
+    grant = ResearchFunding(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        research_project_id=proj.id,
+        funding_agency="SERB",
+        source_type=FundingSourceType.GOVERNMENT_GRANT,
+        allocated_amount_paise=10_000,
+        status=ResearchFundingStatus.SANCTIONED,
+    )
+    grant.save = MagicMock()  # type: ignore[method-assign]
+
+    c1, c2, ctx = _offline_tenant(tid)
+    with (
+        c1,
+        c2,
+        ctx,
+        patch("apps.researchops.services.funding.transaction.atomic"),
+        patch(
+            "apps.researchops.services.funding.require_active_membership",
+            return_value=_fake_active_membership(tenant_id=tid, membership_id=mid),
+        ),
+        patch(
+            "apps.researchops.services.funding.get_project_for_scope",
+            return_value=proj,
+        ),
+        patch("apps.researchops.services.funding.ResearchFunding") as mock_rf,
+        patch("apps.researchops.services.funding.FundingTransaction") as mock_ft,
+        patch("apps.researchops.services.funding.AuditService") as mock_audit,
+    ):
+        rf_q = mock_rf.objects.for_tenant.return_value
+        rf_lock = rf_q.select_for_update.return_value.filter.return_value
+        rf_lock.first.return_value = grant
+        ft_agg = mock_ft.objects.for_tenant.return_value.filter.return_value
+        ft_agg.aggregate.side_effect = [
+            {"disbursements": 0, "refunds": 0, "expenditures": 0},
+            {"disbursements": 1000, "refunds": 0, "expenditures": 0},
+        ]
+        mock_ft.objects.create.return_value = MagicMock(
+            id=uuid.uuid4(),
+            transaction_type=FundingTransactionType.DISBURSEMENT,
+            budget_head="GENERAL",
+            amount_paise=1000,
+        )
+        res = record_funding_transaction(
+            tenant_id=tid,
+            funding_id=grant.id,
+            transaction_type=FundingTransactionType.DISBURSEMENT,
+            amount_paise=1000,
+            transaction_date=date(2026, 12, 8),
+            scope=scope,
+            caller_permissions={"researchops.funding.manage"},
+            actor_user_id=uid,
+            actor_membership_id=mid,
+        )
+        passed_amt = mock_ft.objects.create.call_args.kwargs["amount_paise"]
+        assert type(passed_amt) is int
+        assert passed_amt == 1000
+        assert res.balance.disbursed_paise == 1000
+        mock_audit.log_tenant_event.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "bad_paise",
+    [
+        0,
+        -100,
+        1000.0,
+        1000.75,
+        999.90,
+        True,
+        False,
+        "1000",
+        Decimal("1000.50"),
+    ],
+)
+def test_record_funding_transaction_rejects_invalid_paise_inputs(
+    bad_paise: Any,
+) -> None:
+    """Reject zero, negative, bool, float, decimal, and string transaction amounts."""
+    tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    mid = uuid.uuid4()
+    scope = _fake_scope(membership_id=mid)
+
+    c1, c2, ctx = _offline_tenant(tid)
+    with (
+        c1,
+        c2,
+        ctx,
+        patch("apps.researchops.services.funding.transaction.atomic") as mock_tx,
+        patch(
+            "apps.researchops.services.funding.require_active_membership"
+        ) as mock_mem,
+        patch("apps.researchops.services.funding.FundingTransaction") as mock_ft,
+        patch("apps.researchops.services.funding.AuditService") as mock_audit,
+    ):
+        with pytest.raises(ValidationDomainError):
+            record_funding_transaction(
+                tenant_id=tid,
+                funding_id=uuid.uuid4(),
+                transaction_type=FundingTransactionType.DISBURSEMENT,
+                amount_paise=bad_paise,
+                transaction_date=date(2026, 12, 8),
+                scope=scope,
+                caller_permissions={"researchops.funding.manage"},
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+        mock_tx.assert_not_called()
+        mock_mem.assert_not_called()
+        mock_ft.objects.create.assert_not_called()
+        mock_audit.log_tenant_event.assert_not_called()
