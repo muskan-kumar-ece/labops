@@ -1032,6 +1032,7 @@ class TestPhase5M51PostgresIntegration(TransactionTestCase):
                 .count()
             )
             pre_audit_count = AuditLog.objects.for_tenant(tenant.id).count()
+            grant.refresh_from_db()
             pre_grant_status = grant.status
 
             for bad_alloc in (
