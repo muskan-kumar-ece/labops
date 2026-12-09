@@ -813,10 +813,10 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
                 .count()
                 == 3
             )
+        with tenant_context(tenant_a.id):
             assert (
-                AuditLog.objects.using("platform_admin")
+                AuditLog.objects.for_tenant(tenant_a.id)
                 .filter(
-                    tenant_id=tenant_a.id,
                     resource_id=p1.id,
                     action="researchops.project_guide_assigned",
                 )
@@ -1049,9 +1049,15 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
         # ------------------------------------------------------------------
         # 5. GOV-005 GRACE_PERIOD write block vs GET read allowance
         # ------------------------------------------------------------------
-        with platform_admin_db_context():
+        now_ts = timezone.now()
+        with (
+            platform_admin_db_context(),
+            transaction.atomic(using="platform_admin"),
+        ):
             Subscription.objects.filter(tenant_id=tenant_a.id).update(
-                status=SubscriptionStatus.GRACE_PERIOD
+                status=SubscriptionStatus.GRACE_PERIOD,
+                starts_at=now_ts - timedelta(days=366),
+                expires_at=now_ts - timedelta(days=1),
             )
         invalidate_subscription_cache(tenant_id=tenant_a.id)
         try:
@@ -1102,9 +1108,14 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
                 == 403
             )
         finally:
-            with platform_admin_db_context():
+            with (
+                platform_admin_db_context(),
+                transaction.atomic(using="platform_admin"),
+            ):
                 Subscription.objects.filter(tenant_id=tenant_a.id).update(
-                    status=SubscriptionStatus.ACTIVE
+                    status=SubscriptionStatus.ACTIVE,
+                    starts_at=now_ts - timedelta(days=1),
+                    expires_at=now_ts + timedelta(days=364),
                 )
             invalidate_subscription_cache(tenant_id=tenant_a.id)
 
