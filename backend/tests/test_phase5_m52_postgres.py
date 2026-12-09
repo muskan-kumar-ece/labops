@@ -1074,13 +1074,15 @@ class TestPhase5M52PostgresIntegration(TransactionTestCase):
         # Check GRACE_PERIOD subscription write restriction on PG16
         # Must execute outside tenant_context() so Tier2SubscriptionManager routes
         # to platform_admin rather than active tenant default connection.
+        now_ts = timezone.now()
         with (
             platform_admin_db_context(),
             transaction.atomic(using="platform_admin"),
         ):
             Subscription.objects.filter(id=sub.id).update(
                 status=SubscriptionStatus.GRACE_PERIOD,
-                expires_at=timezone.now() - timedelta(days=1),
+                starts_at=now_ts - timedelta(days=366),
+                expires_at=now_ts - timedelta(days=1),
             )
         invalidate_subscription_cache(tenant.id)
 
