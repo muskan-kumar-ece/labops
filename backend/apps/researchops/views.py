@@ -1,0 +1,682 @@
+"""DRF API views for ResearchOps M5.3 teams, guides, and documents."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from typing import Any, cast
+
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from rest_framework.request import Request
+from rest_framework.response import Response
+
+from apps.accounts.rate_limit import enforce_rate_limit, extract_client_ip
+from apps.billing.services import execute_idempotent_operation
+from apps.core.exceptions import (
+    PermissionDeniedDomainError,
+    ValidationDomainError,
+)
+from apps.core.pagination import LabOpsPagination
+from apps.core.tenancy import coerce_uuid
+from apps.documents.services import DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
+from apps.permissions.evaluator import (
+    EvaluatedRBAC,
+    ScopeResolver,
+    require_tenant_permissions,
+)
+from apps.permissions.org_views import (
+    TenantBoundAPIView,
+    _ctx_ids,
+    _rbac,
+    _scope,
+    _ua,
+)
+from apps.researchops.enums import ProjectDocumentType
+from apps.researchops.serializers import (
+    ProjectDocumentAttachSerializer,
+    ProjectDocumentDownloadUrlResponseSerializer,
+    ProjectDocumentSerializer,
+    ProjectDocumentUploadUrlRequestSerializer,
+    ProjectDocumentUploadUrlResponseSerializer,
+    ProjectGuideAssignSerializer,
+    ProjectGuideSerializer,
+    ProjectMemberCreateSerializer,
+    ProjectMemberSerializer,
+)
+from apps.researchops.services import (
+    GUIDE_ASSIGN_PERMISSIONS,
+    PROJECT_DOCUMENT_UPLOAD_PERMISSIONS,
+    PROJECT_DOCUMENT_VIEW_PERMISSIONS,
+    PROJECT_DOCUMENT_WRITE_PERMISSIONS,
+    TEAM_MANAGE_PERMISSIONS,
+    TEAM_VIEW_PERMISSIONS,
+    add_project_member,
+    assign_project_guide,
+    attach_project_document,
+    create_project_document_download_url,
+    create_project_document_upload_url,
+    deactivate_project_guide,
+    deactivate_project_member,
+    detach_project_document,
+    enrich_project_documents,
+    enrich_project_guides,
+    enrich_project_members,
+    list_project_documents_queryset,
+    list_project_guides_queryset,
+    list_project_members_queryset,
+)
+from apps.subscriptions.guards import SubscriptionActiveWriteRequired
+
+
+def _scope_obj(request: Request) -> ScopeResolver | None:
+    return _scope(request)
+
+
+def _rbac_obj(request: Request) -> EvaluatedRBAC | None:
+    return cast(EvaluatedRBAC | None, _rbac(request))
+
+
+def _caller_permissions(request: Request) -> frozenset[str]:
+    rbac = _rbac_obj(request)
+    return rbac.permissions if rbac is not None else frozenset()
+
+
+def _require_member_id(member_id: uuid.UUID | None) -> uuid.UUID:
+    if member_id is None:
+        raise PermissionDeniedDomainError(
+            "An active institutional membership is required for this action."
+        )
+    return member_id
+
+
+def _assert_supported_query_params(
+    request: Request, *, allowed: frozenset[str] | set[str]
+) -> None:
+    unsupported = sorted(set(request.query_params.keys()) - set(allowed) - {"format"})
+    if unsupported:
+        joined = ", ".join(unsupported)
+        raise ValidationDomainError(f"Unsupported query parameter(s): {joined}.")
+
+
+def _coerce_optional_uuid(
+    raw_value: str | None, *, param_name: str
+) -> uuid.UUID | None:
+    if not raw_value:
+        return None
+    try:
+        return coerce_uuid(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationDomainError(
+            f"Invalid UUID for query parameter '{param_name}'."
+        ) from exc
+
+
+def _coerce_optional_bool(
+    raw_value: str | None, *, param_name: str, default: bool = False
+) -> bool:
+    if raw_value is None or raw_value == "":
+        return default
+    norm = raw_value.strip().lower()
+    if norm in {"true", "1", "yes"}:
+        return True
+    if norm in {"false", "0", "no"}:
+        return False
+    raise ValidationDomainError(f"Invalid boolean for query parameter '{param_name}'.")
+
+
+def _query_param(
+    name: str, param_type: Any, description: str, *, enum: list[str] | None = None
+) -> OpenApiParameter:
+    return OpenApiParameter(
+        name=name,
+        type=param_type,
+        location=OpenApiParameter.QUERY,
+        required=False,
+        description=description,
+        enum=enum,
+    )
+
+
+def _idempotency_header_param() -> OpenApiParameter:
+    return OpenApiParameter(
+        name="Idempotency-Key",
+        type=OpenApiTypes.STR,
+        location=OpenApiParameter.HEADER,
+        required=False,
+        description=(
+            "Optional 1-160 char non-whitespace idempotency key (24h replay window)."
+        ),
+    )
+
+
+def _run_optional_idempotent_post(
+    *,
+    request: Request,
+    tenant_id: uuid.UUID,
+    endpoint: str,
+    request_payload: dict[str, Any],
+    handler: Callable[[], tuple[int, dict[str, Any]]],
+) -> Response:
+    raw_key = request.headers.get("Idempotency-Key")
+    if raw_key is not None:
+        status_code, body, replayed = execute_idempotent_operation(
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            idempotency_key=str(raw_key),
+            request_payload=request_payload,
+            handler=handler,
+        )
+        resp = Response(body, status=status_code)
+        if replayed:
+            resp["X-Idempotent-Replay"] = "true"
+        return resp
+    status_code, body = handler()
+    return Response(body, status=status_code)
+
+
+class ProjectMemberListCreateView(TenantBoundAPIView):
+    """List scoped research project members or add/reactivate a participant."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = ProjectMemberSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=TEAM_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=TEAM_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "include_inactive",
+                OpenApiTypes.BOOL,
+                "Include previously deactivated historical members when true.",
+            )
+        ],
+        responses={200: ProjectMemberSerializer(many=True)},
+    )
+    def get(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request, allowed={"include_inactive", "page", "page_size"}
+        )
+        include_inactive = _coerce_optional_bool(
+            request.query_params.get("include_inactive"),
+            param_name="include_inactive",
+            default=False,
+        )
+        qs = list_project_members_queryset(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            include_inactive=include_inactive,
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        enriched = enrich_project_members(tenant_id=tenant_id, rows=items)
+        serialized = ProjectMemberSerializer(enriched, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=ProjectMemberCreateSerializer,
+        responses={
+            201: ProjectMemberSerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = ProjectMemberCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        payload = {
+            "project_id": str(project_id),
+            "membership_id": (
+                str(data["membership_id"]) if data.get("membership_id") else None
+            ),
+            "student_profile_id": (
+                str(data["student_profile_id"])
+                if data.get("student_profile_id")
+                else None
+            ),
+            "member_role": str(data["member_role"]),
+        }
+
+        def _do_add() -> tuple[int, dict[str, Any]]:
+            row = add_project_member(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                membership_id=data.get("membership_id"),
+                student_profile_id=data.get("student_profile_id"),
+                member_role=str(data["member_role"]),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_project_members(tenant_id=tenant_id, rows=[row])
+            return 201, cast(dict[str, Any], ProjectMemberSerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/researchops/projects/{project_id}/members/",
+            request_payload=payload,
+            handler=_do_add,
+        )
+
+
+class ProjectMemberDetailView(TenantBoundAPIView):
+    """Deactivate an existing active team member without deleting history."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=TEAM_MANAGE_PERMISSIONS),
+    ]
+    serializer_class = ProjectMemberSerializer
+
+    @extend_schema(responses={204: OpenApiResponse(description="Member deactivated.")})
+    def delete(
+        self, request: Request, project_id: uuid.UUID, member_id: uuid.UUID
+    ) -> Response:
+        tenant_id, user_id, actor_member_id = _ctx_ids(request)
+        actor_member_uuid = _require_member_id(actor_member_id)
+        deactivate_project_member(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            member_row_id=member_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_uuid,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(status=204)
+
+
+class ProjectGuideListAssignView(TenantBoundAPIView):
+    """List scoped faculty guides or assign/reassign a guide."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = ProjectGuideSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=TEAM_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=GUIDE_ASSIGN_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "include_inactive",
+                OpenApiTypes.BOOL,
+                "Include previously deactivated historical guide rows when true.",
+            )
+        ],
+        responses={200: ProjectGuideSerializer(many=True)},
+    )
+    def get(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request, allowed={"include_inactive", "page", "page_size"}
+        )
+        include_inactive = _coerce_optional_bool(
+            request.query_params.get("include_inactive"),
+            param_name="include_inactive",
+            default=False,
+        )
+        qs = list_project_guides_queryset(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            include_inactive=include_inactive,
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        enriched = enrich_project_guides(tenant_id=tenant_id, rows=items)
+        serialized = ProjectGuideSerializer(enriched, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=ProjectGuideAssignSerializer,
+        responses={
+            201: ProjectGuideSerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = ProjectGuideAssignSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        payload = {
+            "project_id": str(project_id),
+            "guide_membership_id": str(data["guide_membership_id"]),
+            "guide_role": str(data["guide_role"]),
+        }
+
+        def _do_assign() -> tuple[int, dict[str, Any]]:
+            row = assign_project_guide(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                guide_membership_id=data["guide_membership_id"],
+                guide_role=str(data["guide_role"]),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_project_guides(tenant_id=tenant_id, rows=[row])
+            return 201, cast(dict[str, Any], ProjectGuideSerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/researchops/projects/{project_id}/guides/",
+            request_payload=payload,
+            handler=_do_assign,
+        )
+
+
+class ProjectGuideDetailView(TenantBoundAPIView):
+    """Deactivate an active faculty guide assignment without deleting history."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=GUIDE_ASSIGN_PERMISSIONS),
+    ]
+    serializer_class = ProjectGuideSerializer
+
+    @extend_schema(responses={204: OpenApiResponse(description="Guide deactivated.")})
+    def delete(
+        self, request: Request, project_id: uuid.UUID, guide_id: uuid.UUID
+    ) -> Response:
+        tenant_id, user_id, actor_member_id = _ctx_ids(request)
+        actor_member_uuid = _require_member_id(actor_member_id)
+        deactivate_project_guide(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            guide_row_id=guide_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_uuid,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(status=204)
+
+
+class ProjectDocumentUploadUrlView(TenantBoundAPIView):
+    """Issue a scoped presigned upload URL for a research project or milestone."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=PROJECT_DOCUMENT_UPLOAD_PERMISSIONS),
+    ]
+    serializer_class = ProjectDocumentUploadUrlRequestSerializer
+
+    @extend_schema(
+        request=ProjectDocumentUploadUrlRequestSerializer,
+        responses={201: ProjectDocumentUploadUrlResponseSerializer},
+    )
+    def post(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = ProjectDocumentUploadUrlRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        res = create_project_document_upload_url(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            original_filename=str(data["original_filename"]),
+            mime_type=str(data["mime_type"]),
+            size_bytes=int(data["size_bytes"]),
+            milestone_id=data.get("milestone_id"),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            uploaded_by_membership_id=actor_member_id,
+            actor_user_id=user_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            {
+                "file_record_id": str(res.file_record.id),
+                "upload_url": res.upload_url,
+                "headers": res.headers,
+                "expires_in": res.expires_in,
+                "s3_key": res.file_record.s3_key,
+            },
+            status=201,
+        )
+
+
+class ProjectDocumentListAttachView(TenantBoundAPIView):
+    """List scoped project document links or attach an AVAILABLE file."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = ProjectDocumentSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=PROJECT_DOCUMENT_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=PROJECT_DOCUMENT_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "milestone_id",
+                OpenApiTypes.UUID,
+                "Filter attached documents by project milestone UUID.",
+            ),
+            _query_param(
+                "document_type",
+                OpenApiTypes.STR,
+                "Filter attached documents by ProjectDocumentType.",
+                enum=list(ProjectDocumentType.values),
+            ),
+        ],
+        responses={200: ProjectDocumentSerializer(many=True)},
+    )
+    def get(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request,
+            allowed={"milestone_id", "document_type", "page", "page_size"},
+        )
+        milestone_id = _coerce_optional_uuid(
+            request.query_params.get("milestone_id"), param_name="milestone_id"
+        )
+        doc_type = request.query_params.get("document_type") or None
+        qs = list_project_documents_queryset(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            milestone_id=milestone_id,
+            document_type=doc_type,
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        enriched = enrich_project_documents(tenant_id=tenant_id, rows=items)
+        serialized = ProjectDocumentSerializer(enriched, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=ProjectDocumentAttachSerializer,
+        responses={
+            201: ProjectDocumentSerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = ProjectDocumentAttachSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        payload = {
+            "project_id": str(project_id),
+            "file_record_id": str(data["file_record_id"]),
+            "milestone_id": (
+                str(data["milestone_id"]) if data.get("milestone_id") else None
+            ),
+            "document_type": str(data["document_type"]),
+            "title": str(data["title"]).strip(),
+        }
+
+        def _do_attach() -> tuple[int, dict[str, Any]]:
+            doc = attach_project_document(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                file_record_id=data["file_record_id"],
+                document_type=str(data["document_type"]),
+                title=str(data["title"]),
+                milestone_id=data.get("milestone_id"),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_project_documents(tenant_id=tenant_id, rows=[doc])
+            return 201, cast(
+                dict[str, Any], ProjectDocumentSerializer(enriched[0]).data
+            )
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/researchops/projects/{project_id}/documents/",
+            request_payload=payload,
+            handler=_do_attach,
+        )
+
+
+class ProjectDocumentDetailView(TenantBoundAPIView):
+    """Unlink a ProjectDocument without deleting the underlying FileRecord."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=PROJECT_DOCUMENT_WRITE_PERMISSIONS),
+    ]
+    serializer_class = ProjectDocumentSerializer
+
+    @extend_schema(responses={204: OpenApiResponse(description="Document unlinked.")})
+    def delete(
+        self, request: Request, project_id: uuid.UUID, document_id: uuid.UUID
+    ) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        detach_project_document(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            document_id=document_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(status=204)
+
+
+class ProjectDocumentDownloadUrlView(TenantBoundAPIView):
+    """Issue a scoped presigned download URL using shared document authorization."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=PROJECT_DOCUMENT_VIEW_PERMISSIONS),
+    ]
+    serializer_class = ProjectDocumentDownloadUrlResponseSerializer
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "expires_in",
+                OpenApiTypes.INT,
+                "Requested presigned download URL TTL in seconds (clamped 60-300).",
+            )
+        ],
+        responses={200: ProjectDocumentDownloadUrlResponseSerializer},
+    )
+    def get(
+        self, request: Request, project_id: uuid.UUID, document_id: uuid.UUID
+    ) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        _assert_supported_query_params(request, allowed={"expires_in"})
+        enforce_rate_limit(
+            scope="researchops_project_doc_download",
+            identifier=f"{tenant_id}:{user_id}",
+            max_attempts=60,
+            window_seconds=60,
+        )
+        raw_expires = request.query_params.get("expires_in")
+        ttl = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
+        if raw_expires is not None and raw_expires != "":
+            try:
+                ttl = int(raw_expires)
+            except (TypeError, ValueError) as exc:
+                raise ValidationDomainError("expires_in must be an integer.") from exc
+
+        res = create_project_document_download_url(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            document_id=document_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_membership_id=member_id,
+            expires_in=ttl,
+        )
+        return Response(
+            {
+                "document_id": str(res.document.id),
+                "file_record_id": str(res.download.file_record.id),
+                "original_filename": res.download.file_record.original_filename,
+                "mime_type": res.download.file_record.mime_type,
+                "size_bytes": res.download.file_record.size_bytes,
+                "download_url": res.download.download_url,
+                "expires_in": res.download.expires_in,
+            },
+            status=200,
+        )

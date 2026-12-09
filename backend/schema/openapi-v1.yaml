@@ -5714,6 +5714,397 @@ paths:
       responses:
         '200':
           description: User MFA reset & sessions revoked.
+  /api/v1/researchops/projects/{project_id}/documents/:
+    get:
+      operationId: api_v1_researchops_projects_documents_list
+      description: List scoped project document links or attach an AVAILABLE file.
+      parameters:
+      - in: query
+        name: document_type
+        schema:
+          type: string
+          enum:
+          - DELIVERABLE
+          - ETHICS
+          - OTHER
+          - PROPOSAL
+          - REPORT
+        description: Filter attached documents by ProjectDocumentType.
+      - in: query
+        name: milestone_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter attached documents by project milestone UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProjectDocumentList'
+          description: ''
+    post:
+      operationId: api_v1_researchops_projects_documents_create
+      description: List scoped project document links or attach an AVAILABLE file.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectDocumentAttachRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ProjectDocumentAttachRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ProjectDocumentAttachRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectDocument'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/researchops/projects/{project_id}/documents/{document_id}/:
+    delete:
+      operationId: api_v1_researchops_projects_documents_destroy
+      description: Unlink a ProjectDocument without deleting the underlying FileRecord.
+      parameters:
+      - in: path
+        name: document_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Document unlinked.
+  /api/v1/researchops/projects/{project_id}/documents/{document_id}/download-url/:
+    get:
+      operationId: api_v1_researchops_projects_documents_download_url_retrieve
+      description: Issue a scoped presigned download URL using shared document authorization.
+      parameters:
+      - in: path
+        name: document_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: expires_in
+        schema:
+          type: integer
+        description: Requested presigned download URL TTL in seconds (clamped 60-300).
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectDocumentDownloadUrlResponse'
+          description: ''
+  /api/v1/researchops/projects/{project_id}/documents/upload-url/:
+    post:
+      operationId: api_v1_researchops_projects_documents_upload_url_create
+      description: Issue a scoped presigned upload URL for a research project or milestone.
+      parameters:
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectDocumentUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ProjectDocumentUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ProjectDocumentUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectDocumentUploadUrlResponse'
+          description: ''
+  /api/v1/researchops/projects/{project_id}/guides/:
+    get:
+      operationId: api_v1_researchops_projects_guides_list
+      description: List scoped faculty guides or assign/reassign a guide.
+      parameters:
+      - in: query
+        name: include_inactive
+        schema:
+          type: boolean
+        description: Include previously deactivated historical guide rows when true.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProjectGuideList'
+          description: ''
+    post:
+      operationId: api_v1_researchops_projects_guides_create
+      description: List scoped faculty guides or assign/reassign a guide.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectGuideAssignRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ProjectGuideAssignRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ProjectGuideAssignRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectGuide'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/researchops/projects/{project_id}/guides/{guide_id}/:
+    delete:
+      operationId: api_v1_researchops_projects_guides_destroy
+      description: Deactivate an active faculty guide assignment without deleting
+        history.
+      parameters:
+      - in: path
+        name: guide_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Guide deactivated.
+  /api/v1/researchops/projects/{project_id}/members/:
+    get:
+      operationId: api_v1_researchops_projects_members_list
+      description: List scoped research project members or add/reactivate a participant.
+      parameters:
+      - in: query
+        name: include_inactive
+        schema:
+          type: boolean
+        description: Include previously deactivated historical members when true.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProjectMemberList'
+          description: ''
+    post:
+      operationId: api_v1_researchops_projects_members_create
+      description: List scoped research project members or add/reactivate a participant.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectMemberCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ProjectMemberCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ProjectMemberCreateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectMember'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/researchops/projects/{project_id}/members/{member_id}/:
+    delete:
+      operationId: api_v1_researchops_projects_members_destroy
+      description: Deactivate an existing active team member without deleting history.
+      parameters:
+      - in: path
+        name: member_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '204':
+          description: Member deactivated.
   /health/live/:
     get:
       operationId: health_live_retrieve
@@ -8164,6 +8555,14 @@ components:
         * `AVAILABLE` - Available
         * `QUARANTINED` - Quarantined
         * `DELETED` - Deleted
+    GuideRoleEnum:
+      enum:
+      - PRIMARY_GUIDE
+      - CO_GUIDE
+      type: string
+      description: |-
+        * `PRIMARY_GUIDE` - Primary Guide
+        * `CO_GUIDE` - Co-Guide
     HealthStatus:
       type: object
       description: OpenAPI schema serializer for health probe responses.
@@ -10958,6 +11357,75 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PlatformTenant'
+    PaginatedProjectDocumentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectDocument'
+    PaginatedProjectGuideList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectGuide'
+    PaginatedProjectMemberList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectMember'
     PaginatedPurchaseRecordList:
       type: object
       required:
@@ -11142,6 +11610,14 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/TenantAuditLog'
+    ParticipantTypeEnum:
+      enum:
+      - STAFF
+      - STUDENT
+      type: string
+      description: |-
+        * `STAFF` - Staff
+        * `STUDENT` - Student
     PasswordResetConfirmRequestRequest:
       type: object
       description: Consume single-use password reset token and apply new password.
@@ -12238,6 +12714,343 @@ components:
       - email
       - expires_at
       - id
+    ProjectDocument:
+      type: object
+      description: Enriched ProjectDocument association joined with FileRecord metadata.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        milestone_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        milestone_title:
+          type: string
+          readOnly: true
+          nullable: true
+        document_type:
+          allOf:
+          - $ref: '#/components/schemas/ProjectDocumentTypeEnum'
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+        size_bytes:
+          type: integer
+          readOnly: true
+        upload_status:
+          type: string
+          readOnly: true
+        scan_status:
+          type: string
+          readOnly: true
+      required:
+      - created_at
+      - document_type
+      - file_record_id
+      - id
+      - milestone_id
+      - milestone_title
+      - mime_type
+      - original_filename
+      - research_project_id
+      - scan_status
+      - size_bytes
+      - title
+      - upload_status
+    ProjectDocumentAttachRequest:
+      type: object
+      description: Attach a confirmed AVAILABLE RESEARCHOPS FileRecord to a project.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+        milestone_id:
+          type: string
+          format: uuid
+          nullable: true
+        document_type:
+          allOf:
+          - $ref: '#/components/schemas/ProjectDocumentTypeEnum'
+          default: OTHER
+        title:
+          type: string
+          minLength: 1
+          maxLength: 180
+      required:
+      - file_record_id
+      - title
+    ProjectDocumentDownloadUrlResponse:
+      type: object
+      description: Scoped short-lived download URL response for a project document.
+      properties:
+        document_id:
+          type: string
+          format: uuid
+        file_record_id:
+          type: string
+          format: uuid
+        original_filename:
+          type: string
+        mime_type:
+          type: string
+        size_bytes:
+          type: integer
+        download_url:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+      required:
+      - document_id
+      - download_url
+      - expires_in
+      - file_record_id
+      - mime_type
+      - original_filename
+      - size_bytes
+    ProjectDocumentTypeEnum:
+      enum:
+      - PROPOSAL
+      - REPORT
+      - ETHICS
+      - DELIVERABLE
+      - OTHER
+      type: string
+      description: |-
+        * `PROPOSAL` - Proposal
+        * `REPORT` - Report
+        * `ETHICS` - Ethics Clearance
+        * `DELIVERABLE` - Deliverable
+        * `OTHER` - Other
+    ProjectDocumentUploadUrlRequestRequest:
+      type: object
+      description: Issue a scoped presigned upload URL targeting a research project.
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+        milestone_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - mime_type
+      - original_filename
+      - size_bytes
+    ProjectDocumentUploadUrlResponse:
+      type: object
+      description: Presigned PUT payload returned for ResearchOps project uploads.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+        upload_url:
+          type: string
+          format: uri
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+        expires_in:
+          type: integer
+        s3_key:
+          type: string
+      required:
+      - expires_in
+      - file_record_id
+      - headers
+      - s3_key
+      - upload_url
+    ProjectGuide:
+      type: object
+      description: Enriched read representation of a project faculty guide assignment.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+        guide_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        guide_role:
+          allOf:
+          - $ref: '#/components/schemas/GuideRoleEnum'
+          readOnly: true
+        assigned_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        assigned_at:
+          type: string
+          format: date-time
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        guide_name:
+          type: string
+          readOnly: true
+        guide_designation:
+          type: string
+          readOnly: true
+        assigned_by_name:
+          type: string
+          readOnly: true
+      required:
+      - assigned_at
+      - assigned_by_membership_id
+      - assigned_by_name
+      - guide_designation
+      - guide_membership_id
+      - guide_name
+      - guide_role
+      - id
+      - is_active
+      - research_project_id
+    ProjectGuideAssignRequest:
+      type: object
+      description: Assign a faculty guide or co-guide onto a scoped research project.
+      properties:
+        guide_membership_id:
+          type: string
+          format: uuid
+        guide_role:
+          allOf:
+          - $ref: '#/components/schemas/GuideRoleEnum'
+          default: PRIMARY_GUIDE
+      required:
+      - guide_membership_id
+    ProjectMember:
+      type: object
+      description: Enriched read representation of a staff XOR student project member.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+        participant_type:
+          allOf:
+          - $ref: '#/components/schemas/ParticipantTypeEnum'
+          readOnly: true
+        membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        student_profile_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        member_role:
+          allOf:
+          - $ref: '#/components/schemas/ProjectMemberRoleEnum'
+          readOnly: true
+        joined_at:
+          type: string
+          format: date
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        display_name:
+          type: string
+          readOnly: true
+        designation:
+          type: string
+          readOnly: true
+          nullable: true
+        roll_number:
+          type: string
+          readOnly: true
+          nullable: true
+        program:
+          type: string
+          readOnly: true
+          nullable: true
+      required:
+      - designation
+      - display_name
+      - id
+      - is_active
+      - joined_at
+      - member_role
+      - membership_id
+      - participant_type
+      - program
+      - research_project_id
+      - roll_number
+      - student_profile_id
+    ProjectMemberCreateRequest:
+      type: object
+      description: Attach a staff membership XOR student_profile participant to a
+        project.
+      properties:
+        membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        student_profile_id:
+          type: string
+          format: uuid
+          nullable: true
+        member_role:
+          allOf:
+          - $ref: '#/components/schemas/ProjectMemberRoleEnum'
+          default: TEAM_MEMBER
+    ProjectMemberRoleEnum:
+      enum:
+      - PI
+      - CO_PI
+      - STUDENT_LEAD
+      - TEAM_MEMBER
+      - MENTOR
+      type: string
+      description: |-
+        * `PI` - Principal Investigator
+        * `CO_PI` - Co-Principal Investigator
+        * `STUDENT_LEAD` - Student Lead
+        * `TEAM_MEMBER` - Team Member
+        * `MENTOR` - Mentor
     PurchaseInvoiceAttachRequest:
       type: object
       description: Input payload for binding a confirmed invoice FileRecord to a purchase.
