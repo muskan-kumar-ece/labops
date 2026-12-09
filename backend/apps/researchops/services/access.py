@@ -8,15 +8,26 @@ from collections.abc import Set as AbstractSet
 from datetime import datetime
 from typing import cast
 
+from django.db.models import Q, QuerySet, Subquery
+
 from apps.accounts.models import UserStatus
 from apps.core.exceptions import (
     LabOpsAPIError,
     PermissionDeniedDomainError,
     ResourceNotFoundDomainError,
+    SubscriptionExpiredError,
     ValidationDomainError,
 )
+from apps.core.quotas import resolve_subscription_state
 from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerce_uuid
-from apps.organizations.models import Membership, MembershipStatus, ScopeLevel
+from apps.organizations.models import (
+    Campus,
+    Department,
+    Membership,
+    MembershipStatus,
+    OrgUnitStatus,
+    ScopeLevel,
+)
 from apps.permissions.evaluator import ScopeResolver
 from apps.researchops.enums import StudentProfileStatus
 from apps.researchops.models import (
@@ -27,15 +38,20 @@ from apps.researchops.models import (
 )
 
 __all__ = [
+    "assert_campus_department_scope",
     "assert_expected_updated_at",
     "assert_has_any_permission",
     "assert_project_in_scope",
+    "filter_projects_by_scope",
     "get_project_for_scope",
     "is_active_project_participant",
+    "normalize_pagination_window",
     "project_allowed_in_scope",
+    "require_active_department",
     "require_active_membership",
     "require_matching_tenant",
     "require_student_profile",
+    "require_writable_subscription",
     "resolve_project_notification_recipients",
 ]
 
@@ -69,6 +85,147 @@ def assert_has_any_permission(
         code in caller_permissions for code in required
     ):
         raise PermissionDeniedDomainError(detail)
+
+
+def normalize_pagination_window(
+    *,
+    limit: int = 25,
+    offset: int = 0,
+    max_limit: int = 100,
+) -> tuple[int, int]:
+    """Validate bounded limit/offset slicing parameters."""
+    if (
+        isinstance(limit, bool)
+        or not isinstance(limit, int)
+        or not 1 <= limit <= max_limit
+    ):
+        raise ValidationDomainError(
+            f"limit must be an integer between 1 and {max_limit}."
+        )
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValidationDomainError("offset must be a non-negative integer.")
+    return limit, offset
+
+
+def require_writable_subscription(*, tenant_id: uuid.UUID) -> None:
+    """Block ResearchOps mutations when tenant subscription is write-restricted."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    state = resolve_subscription_state(tenant_id=validated_tenant)
+    if state is not None and state.is_write_restricted:
+        raise SubscriptionExpiredError()
+
+
+def require_active_department(
+    *,
+    tenant_id: uuid.UUID,
+    department_id: uuid.UUID,
+    campus_id: uuid.UUID | None = None,
+    field_label: str = "Department",
+) -> Department:
+    """Validate active Department and matching active Campus inside tenant."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    dept_uuid = coerce_uuid(department_id)
+    campus_uuid = coerce_uuid(campus_id) if campus_id is not None else None
+
+    dept = (
+        Department.objects.for_tenant(validated_tenant)
+        .filter(id=dept_uuid)
+        .only("id", "tenant_id", "campus_id", "status", "code", "name")
+        .first()
+    )
+    if dept is None:
+        raise ResourceNotFoundDomainError(
+            f"{field_label} was not found in this institution."
+        )
+    if campus_uuid is not None and dept.campus_id != campus_uuid:
+        raise ValidationDomainError(
+            f"{field_label} does not belong to the specified campus."
+        )
+    if dept.status != OrgUnitStatus.ACTIVE:
+        raise ValidationDomainError(f"{field_label} is not active.")
+
+    campus = (
+        Campus.objects.for_tenant(validated_tenant)
+        .filter(id=dept.campus_id)
+        .only("id", "status")
+        .first()
+    )
+    if campus is None:
+        raise ResourceNotFoundDomainError(
+            "Referenced campus was not found in this institution."
+        )
+    if campus.status != OrgUnitStatus.ACTIVE:
+        raise ValidationDomainError("Referenced campus is not active.")
+    return cast(Department, dept)
+
+
+def assert_campus_department_scope(
+    *,
+    scope: ScopeResolver | None,
+    campus_id: uuid.UUID,
+    department_id: uuid.UUID,
+    owner_membership_id: uuid.UUID | None = None,
+    action_label: str,
+    trusted_internal: bool = False,
+) -> None:
+    """Enforce hierarchical ScopeResolver against target campus/department location."""
+    if scope is None:
+        if trusted_internal:
+            return
+        raise PermissionDeniedDomainError(
+            f"Institutional workspace scope is required for {action_label}."
+        )
+    if not scope.allows_location(
+        campus_id=campus_id,
+        department_id=department_id,
+        owner_membership_id=owner_membership_id,
+    ):
+        raise PermissionDeniedDomainError(
+            f"{action_label} lies outside your institutional scope."
+        )
+
+
+def filter_projects_by_scope(
+    *,
+    tenant_id: uuid.UUID,
+    queryset: QuerySet[ResearchProject],
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+) -> QuerySet[ResearchProject]:
+    """Filter ResearchProject queryset strictly by caller ScopeResolver."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if scope is None:
+        if trusted_internal:
+            return queryset
+        raise PermissionDeniedDomainError(
+            "Institutional workspace scope is required for listing research projects."
+        )
+    if scope.scope_level != ScopeLevel.OWNED_ONLY:
+        return cast(
+            QuerySet[ResearchProject],
+            scope.filter_queryset(
+                queryset,
+                campus_field="campus_id",
+                department_field="department_id",
+                owner_fields=("principal_investigator_id", "created_by_membership_id"),
+            ),
+        )
+    team_ids = (
+        ResearchProjectMember.objects.for_tenant(validated_tenant)
+        .filter(membership_id=scope.membership.id, is_active=True)
+        .values("research_project_id")
+    )
+    guide_ids = (
+        ProjectGuide.objects.for_tenant(validated_tenant)
+        .filter(guide_membership_id=scope.membership.id, is_active=True)
+        .values("research_project_id")
+    )
+    return queryset.filter(
+        Q(principal_investigator_id=scope.membership.id)
+        | Q(created_by_membership_id=scope.membership.id)
+        | Q(id__in=Subquery(team_ids))
+        | Q(id__in=Subquery(guide_ids))
+    )
 
 
 def assert_expected_updated_at(
