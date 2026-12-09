@@ -13,7 +13,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import (
-    DatabaseError,
     IntegrityError,
     connection,
     connections,
@@ -30,6 +29,7 @@ from apps.core.storage import ObjectStorageConfig
 from apps.core.tenancy import tenant_context
 from apps.documents.models import DocumentModule, FileRecord, FileUploadStatus
 from apps.notifications.models import Notification, NotificationCategory
+from apps.notifications.services import categorize_event_type
 from apps.organizations.auth import ACCESS_COOKIE_NAME
 from apps.organizations.models import (
     Campus,
@@ -41,7 +41,7 @@ from apps.organizations.models import (
     Tenant,
     TenantStatus,
 )
-from apps.outbox.models import OutboxEvent
+from apps.outbox.models import OutboxEvent, OutboxProcessingStatus
 from apps.outbox.services import dispatch_outbox_batch
 from apps.permissions.auth_services import _create_session_for_user
 from apps.permissions.evaluator import ScopeResolver
@@ -151,6 +151,15 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
         today = timezone.localdate()
 
         with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+            OutboxEvent.objects.using("platform_admin").filter(
+                processing_status__in=(
+                    OutboxProcessingStatus.PENDING,
+                    OutboxProcessingStatus.FAILED,
+                )
+            ).update(
+                processing_status=OutboxProcessingStatus.PROCESSED,
+                processed_at=timezone.now(),
+            )
             tenant_a = Tenant.objects.create(
                 name=f"M53 Univ Alpha {tag}",
                 slug=f"m53-alpha-{tag}",
@@ -287,33 +296,33 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
 
             MembershipRole.objects.create(
                 tenant_id=tenant_a.id,
-                membership=m_adm,
-                role=roles_a["institution_admin"],
+                membership_id=m_adm.id,
+                role_id=roles_a["institution_admin"].id,
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_a.id,
-                membership=m_hod1,
-                role=roles_a["department_head"],
+                membership_id=m_hod1.id,
+                role_id=roles_a["department_head"].id,
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_a.id,
-                membership=m_coord_c1,
-                role=roles_a["research_coordinator"],
+                membership_id=m_coord_c1.id,
+                role_id=roles_a["research_coordinator"].id,
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_a.id,
-                membership=m_fac1,
-                role=roles_a["faculty_member"],
+                membership_id=m_fac1.id,
+                role_id=roles_a["faculty_member"].id,
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_a.id,
-                membership=m_fac2,
-                role=roles_a["faculty_member"],
+                membership_id=m_fac2.id,
+                role_id=roles_a["faculty_member"].id,
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_a.id,
-                membership=m_own,
-                role=roles_a["faculty_member"],
+                membership_id=m_own.id,
+                role_id=roles_a["faculty_member"].id,
             )
 
             # Custom read-only ResearchOps viewer role for permission boundary checks
@@ -325,10 +334,12 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
             )
             perm_view = Permission.objects.get(code="researchops.projects.view")
             RolePermission.objects.create(
-                tenant_id=tenant_a.id, role=ro_view_role, permission=perm_view
+                tenant_id=tenant_a.id, role_id=ro_view_role.id, permission=perm_view
             )
             MembershipRole.objects.create(
-                tenant_id=tenant_a.id, membership=m_view, role=ro_view_role
+                tenant_id=tenant_a.id,
+                membership_id=m_view.id,
+                role_id=ro_view_role.id,
             )
 
             stu_d1 = create_student_profile(
@@ -415,8 +426,8 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_b.id,
-                membership=m_b,
-                role=roles_b["institution_owner"],
+                membership_id=m_b.id,
+                role_id=roles_b["institution_owner"].id,
             )
             stu_b = create_student_profile(
                 tenant_id=tenant_b.id,
@@ -812,13 +823,20 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
                 .count()
                 == 3
             )
-        dispatch_outbox_batch(limit=50)
+        for _ in range(5):
+            batch_res = dispatch_outbox_batch(limit=50)
+            if batch_res.claimed == 0:
+                break
+        assert (
+            categorize_event_type("researchops.project.guide_assigned")
+            == NotificationCategory.RESEARCH_PROJECTS
+        )
         with tenant_context(tenant_a.id):
             assert (
                 Notification.objects.for_tenant(tenant_a.id)
                 .filter(
-                    membership_id=m_fac1.id,
-                    category=NotificationCategory.RESEARCH_PROJECTS,
+                    recipient_membership_id=m_fac1.id,
+                    event_type="researchops.project.guide_assigned",
                 )
                 .count()
                 >= 1
@@ -1090,6 +1108,20 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
                 )
             invalidate_subscription_cache(tenant_id=tenant_a.id)
 
+        # Re-link surviving FileRecord cleanly so all 3 M5.3 tables are populated
+        assert (
+            client_hod1.post(
+                f"/api/v1/researchops/projects/{p1.id}/documents/",
+                {
+                    "file_record_id": fid,
+                    "document_type": ProjectDocumentType.REPORT,
+                    "title": "RIS Report Re-linked",
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+
         # ------------------------------------------------------------------
         # 6. Raw SQL FORCE RLS fail-closed check as labops_app
         # ------------------------------------------------------------------
@@ -1100,12 +1132,9 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
                 "project_guides",
                 "project_documents",
             ):
-                with (
-                    pytest.raises((DatabaseError, IntegrityError)),
-                    transaction.atomic(),
-                ):
-                    cur.execute(f"SELECT COUNT(*) FROM {tbl}")  # noqa: S608
-                    cur.fetchone()
+                cur.execute(f"SELECT COUNT(*) FROM {tbl}")  # noqa: S608
+                row = cur.fetchone()
+                assert row is not None and row[0] == 0
 
     def test_m53_pg16_concurrent_members_guides_and_documents(self) -> None:
         """Verify PG16 row locks & partial unique constraints under concurrent races."""
