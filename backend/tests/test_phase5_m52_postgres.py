@@ -408,33 +408,35 @@ class TestPhase5M52PostgresIntegration(TransactionTestCase):
             assert summary.granted_patents_count == 1
             assert len(summary.projects) == 1
 
-            # Concurrent faculty_profile creation race -> strictly 1 OK + 1 Duplicate
-            barrier = threading.Barrier(2)
+        # Concurrent faculty_profile creation race -> strictly 1 OK + 1 Duplicate
+        # (Executed outside main tenant_context so setup writes are committed first.)
+        barrier = threading.Barrier(2)
 
-            def _race_faculty() -> str:
-                try:
-                    barrier.wait(timeout=5)
-                    with tenant_context(tenant_a.id):
-                        create_faculty_profile(
-                            tenant_id=tenant_a.id,
-                            membership_id=m_fac2.id,
-                            department_id=d2.id,
-                            designation="Assistant Professor",
-                            scope=ScopeResolver(m_fac2),
-                            caller_permissions=fac_perms,
-                            actor_user_id=u_fac2.id,
-                            actor_membership_id=m_fac2.id,
-                        )
-                    return "OK"
-                except DuplicateResourceError:
-                    return "DUP"
-                finally:
-                    connections.close_all()
+        def _race_faculty() -> str:
+            try:
+                barrier.wait(timeout=5)
+                with tenant_context(tenant_a.id):
+                    create_faculty_profile(
+                        tenant_id=tenant_a.id,
+                        membership_id=m_fac2.id,
+                        department_id=d2.id,
+                        designation="Assistant Professor",
+                        scope=ScopeResolver(m_fac2),
+                        caller_permissions=fac_perms,
+                        actor_user_id=u_fac2.id,
+                        actor_membership_id=m_fac2.id,
+                    )
+                return "OK"
+            except DuplicateResourceError:
+                return "DUP"
+            finally:
+                connections.close_all()
 
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                outcomes = [pool.submit(_race_faculty) for _ in range(2)]
-                assert sorted(f.result() for f in outcomes) == ["DUP", "OK"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = [pool.submit(_race_faculty) for _ in range(2)]
+            assert sorted(f.result() for f in outcomes) == ["DUP", "OK"]
 
+        with tenant_context(tenant_a.id):
             # Department HOD 1 only sees Dept 1 faculty profiles in list
             assert [
                 p.membership_id
@@ -552,32 +554,32 @@ class TestPhase5M52PostgresIntegration(TransactionTestCase):
                 == 1
             )
 
-            # Concurrent duplicate student roll race
-            roll_barrier = threading.Barrier(2)
+        # Concurrent duplicate student roll race (outside main tenant_context)
+        roll_barrier = threading.Barrier(2)
 
-            def _race_student_roll() -> str:
-                try:
-                    roll_barrier.wait(timeout=5)
-                    with tenant_context(tenant_a.id):
-                        create_student_profile(
-                            tenant_id=tenant_a.id,
-                            department_id=d1.id,
-                            roll_number=f"RACE-{tag[:5]}",
-                            full_name="Race Student",
-                            scope=scope_hod1,
-                            caller_permissions=hod_perms,
-                            actor_user_id=u_hod1.id,
-                            actor_membership_id=m_hod1.id,
-                        )
-                    return "OK"
-                except DuplicateResourceError:
-                    return "DUP"
-                finally:
-                    connections.close_all()
+        def _race_student_roll() -> str:
+            try:
+                roll_barrier.wait(timeout=5)
+                with tenant_context(tenant_a.id):
+                    create_student_profile(
+                        tenant_id=tenant_a.id,
+                        department_id=d1.id,
+                        roll_number=f"RACE-{tag[:5]}",
+                        full_name="Race Student",
+                        scope=scope_hod1,
+                        caller_permissions=hod_perms,
+                        actor_user_id=u_hod1.id,
+                        actor_membership_id=m_hod1.id,
+                    )
+                return "OK"
+            except DuplicateResourceError:
+                return "DUP"
+            finally:
+                connections.close_all()
 
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                outcomes = [pool.submit(_race_student_roll) for _ in range(2)]
-                assert sorted(f.result() for f in outcomes) == ["DUP", "OK"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = [pool.submit(_race_student_roll) for _ in range(2)]
+            assert sorted(f.result() for f in outcomes) == ["DUP", "OK"]
 
         # Same roll number succeeds in Tenant B + FORCE RLS blocks Tenant A view
         with tenant_context(tenant_b.id):
@@ -1000,72 +1002,76 @@ class TestPhase5M52PostgresIntegration(TransactionTestCase):
             )
             assert f_ret.project.status == ResearchProjectStatus.DRAFT
 
-            # Now concurrent non-draft faculty creation race hits quota advisory lock!
-            race_barrier = threading.Barrier(2)
+        # Concurrent non-draft faculty creation race hits quota advisory lock!
+        # Main tenant_context committed above so setup locks are released cleanly.
+        race_barrier = threading.Barrier(2)
 
-            def _race_faculty_quota(idx: int) -> str:
-                try:
-                    race_barrier.wait(timeout=5)
-                    with tenant_context(tenant.id):
-                        create_research_project(
-                            tenant_id=tenant.id,
-                            department_id=d.id,
-                            project_code=f"FAC-RACE-{idx}",
-                            title=f"Race Project {idx}",
-                            project_type=ResearchProjectType.FACULTY_RESEARCH,
-                            principal_investigator_id=m_pi.id,
-                            status=ResearchProjectStatus.PROPOSED,
-                            scope=scope_coord,
-                            caller_permissions=coord_perms,
-                            actor_user_id=u_coord.id,
-                            actor_membership_id=m_coord.id,
-                        )
-                    return "OK"
-                except QuotaExceededError:
-                    return "QUOTA"
-                finally:
-                    connections.close_all()
+        def _race_faculty_quota(idx: int) -> str:
+            try:
+                race_barrier.wait(timeout=5)
+                with tenant_context(tenant.id):
+                    create_research_project(
+                        tenant_id=tenant.id,
+                        department_id=d.id,
+                        project_code=f"FAC-RACE-{idx}",
+                        title=f"Race Project {idx}",
+                        project_type=ResearchProjectType.FACULTY_RESEARCH,
+                        principal_investigator_id=m_pi.id,
+                        status=ResearchProjectStatus.PROPOSED,
+                        scope=scope_coord,
+                        caller_permissions=coord_perms,
+                        actor_user_id=u_coord.id,
+                        actor_membership_id=m_coord.id,
+                    )
+                return "OK"
+            except QuotaExceededError:
+                return "QUOTA"
+            finally:
+                connections.close_all()
 
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                r_outcomes = [pool.submit(_race_faculty_quota, i) for i in (1, 2)]
-                assert sorted(f.result() for f in r_outcomes) == ["OK", "QUOTA"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            r_outcomes = [pool.submit(_race_faculty_quota, i) for i in (1, 2)]
+            assert sorted(f.result() for f in r_outcomes) == ["OK", "QUOTA"]
 
-            # Concurrent optimistic update race on fac1: 1 succeeds, 1 hits 409
+        with tenant_context(tenant.id):
             refreshed = get_research_project(
                 tenant_id=tenant.id,
                 project_id=fac1.project.id,
                 scope=scope_coord,
                 caller_permissions=coord_perms,
             )
-            upd_barrier = threading.Barrier(2)
             stale_ts = refreshed.updated_at
 
-            def _race_update(idx: int) -> str:
-                try:
-                    upd_barrier.wait(timeout=5)
-                    with tenant_context(tenant.id):
-                        update_research_project(
-                            tenant_id=tenant.id,
-                            project_id=fac1.project.id,
-                            title=f"Concurrent Title {idx}",
-                            expected_updated_at=stale_ts,
-                            scope=scope_coord,
-                            caller_permissions=coord_perms,
-                            actor_user_id=u_coord.id,
-                            actor_membership_id=m_coord.id,
-                        )
-                    return "OK"
-                except LabOpsAPIError as exc:
-                    if exc.status_code == 409:
-                        return "CONFLICT"
-                    raise
-                finally:
-                    connections.close_all()
+        # Concurrent optimistic update race on fac1: 1 succeeds, 1 hits 409
+        upd_barrier = threading.Barrier(2)
 
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                u_outcomes = [pool.submit(_race_update, i) for i in (1, 2)]
-                assert sorted(f.result() for f in u_outcomes) == ["CONFLICT", "OK"]
+        def _race_update(idx: int) -> str:
+            try:
+                upd_barrier.wait(timeout=5)
+                with tenant_context(tenant.id):
+                    update_research_project(
+                        tenant_id=tenant.id,
+                        project_id=fac1.project.id,
+                        title=f"Concurrent Title {idx}",
+                        expected_updated_at=stale_ts,
+                        scope=scope_coord,
+                        caller_permissions=coord_perms,
+                        actor_user_id=u_coord.id,
+                        actor_membership_id=m_coord.id,
+                    )
+                return "OK"
+            except LabOpsAPIError as exc:
+                if exc.status_code == 409:
+                    return "CONFLICT"
+                raise
+            finally:
+                connections.close_all()
 
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            u_outcomes = [pool.submit(_race_update, i) for i in (1, 2)]
+            assert sorted(f.result() for f in u_outcomes) == ["CONFLICT", "OK"]
+
+        with tenant_context(tenant.id):
             # Check GRACE_PERIOD subscription write restriction on PG16
             with (
                 platform_admin_db_context(),
