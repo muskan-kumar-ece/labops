@@ -11,13 +11,17 @@ composite FKs, and append-only DB triggers apply in migrations 0002 & 0004.
 
 from __future__ import annotations
 
+import re
 import uuid
+from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Any, NoReturn
 
 from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator, validate_email
 from django.db import models
 from django.db.models import F, Q
+from django.db.models.functions import Lower, Trim
 from django.utils import timezone
 
 from apps.audit.models import AppendOnlyTenantManager, AppendOnlyViolationError
@@ -82,6 +86,197 @@ def _raise_append_only_delete(model_cls: type[models.Model]) -> NoReturn:
     )
 
 
+_ORCID_PATTERN = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
+_SCOPUS_PATTERN = re.compile(r"^\d{1,32}$")
+_PHONE_ALLOWED_PATTERN = re.compile(r"^[0-9+\-\s()]+$")
+_URL_VALIDATOR = URLValidator(schemes=["http", "https"])
+
+
+def normalize_text_field(
+    value: object,
+    *,
+    field_name: str,
+    max_length: int,
+    required: bool = False,
+) -> str:
+    """Validate string type, strip whitespace, and enforce length bounds."""
+    if value is None:
+        if required:
+            raise ValidationError({field_name: f"{field_name} cannot be blank."})
+        return ""
+    if not isinstance(value, str):
+        raise ValidationError({field_name: f"{field_name} must be a text string."})
+    cleaned = value.strip()
+    if required and not cleaned:
+        raise ValidationError({field_name: f"{field_name} cannot be blank."})
+    if len(cleaned) > max_length:
+        raise ValidationError(
+            {field_name: f"{field_name} must not exceed {max_length} characters."}
+        )
+    return cleaned
+
+
+def validate_research_areas(
+    raw_areas: object,
+    *,
+    allow_sequence: bool = True,
+) -> list[str]:
+    """Validate and deduplicate faculty research keyword strings."""
+    if raw_areas is None:
+        return []
+    is_valid_container = (
+        isinstance(raw_areas, Sequence) and not isinstance(raw_areas, (str, bytes))
+        if allow_sequence
+        else isinstance(raw_areas, list)
+    )
+    if not is_valid_container:
+        raise ValidationError(
+            {"research_areas": "research_areas must be a list of keyword strings."}
+        )
+    cleaned: list[str] = []
+    seen_lower: set[str] = set()
+    for item in raw_areas:  # type: ignore[attr-defined]
+        if not isinstance(item, str):
+            raise ValidationError(
+                {"research_areas": "research_areas must be a list of keyword strings."}
+            )
+        trimmed = item.strip()
+        if not trimmed:
+            raise ValidationError(
+                {"research_areas": "research_areas items cannot be blank."}
+            )
+        if len(trimmed) > 80:
+            raise ValidationError(
+                {
+                    "research_areas": (
+                        "Each research_areas keyword must be at most 80 characters."
+                    )
+                }
+            )
+        lowered = trimmed.casefold()
+        if lowered not in seen_lower:
+            seen_lower.add(lowered)
+            cleaned.append(trimmed)
+    if len(cleaned) > 30:
+        raise ValidationError(
+            {"research_areas": "A maximum of 30 research_areas keywords is allowed."}
+        )
+    return cleaned
+
+
+def validate_orcid_id(value: object) -> str:
+    """Validate optional ORCID identifier (`XXXX-XXXX-XXXX-XXX[0-9X]`)."""
+    cleaned = normalize_text_field(
+        value, field_name="orcid_id", max_length=64, required=False
+    )
+    if not cleaned:
+        return ""
+    for prefix in ("https://orcid.org/", "http://orcid.org/"):
+        if cleaned.lower().startswith(prefix):
+            cleaned = cleaned[len(prefix) :].strip()
+            break
+    cleaned = cleaned[:-1] + cleaned[-1].upper() if cleaned else ""
+    if len(cleaned) > 32 or not _ORCID_PATTERN.fullmatch(cleaned):
+        raise ValidationError(
+            {"orcid_id": "orcid_id must match XXXX-XXXX-XXXX-XXXX format."}
+        )
+    return cleaned
+
+
+def validate_scopus_id(value: object) -> str:
+    """Validate optional numeric Scopus Author ID (max 32 digits)."""
+    cleaned = normalize_text_field(
+        value, field_name="scopus_id", max_length=32, required=False
+    )
+    if not cleaned:
+        return ""
+    if not _SCOPUS_PATTERN.fullmatch(cleaned):
+        raise ValidationError(
+            {"scopus_id": "scopus_id must contain digits only (1-32 characters)."}
+        )
+    return cleaned
+
+
+def validate_scholar_url(value: object) -> str:
+    """Validate optional Google Scholar http/https URL (max 255 characters)."""
+    cleaned = normalize_text_field(
+        value, field_name="google_scholar_url", max_length=255, required=False
+    )
+    if not cleaned:
+        return ""
+    try:
+        _URL_VALIDATOR(cleaned)
+    except ValidationError as exc:
+        raise ValidationError(
+            {
+                "google_scholar_url": (
+                    "google_scholar_url must be a valid http or https URL."
+                )
+            }
+        ) from exc
+    return cleaned
+
+
+def validate_student_email(value: object) -> str:
+    """Validate optional student email address (max 254 characters)."""
+    cleaned = normalize_text_field(
+        value, field_name="email", max_length=254, required=False
+    ).lower()
+    if not cleaned:
+        return ""
+    try:
+        validate_email(cleaned)
+    except ValidationError as exc:
+        raise ValidationError(
+            {"email": "Enter a valid student email address."}
+        ) from exc
+    return cleaned
+
+
+def validate_student_phone(value: object) -> str:
+    """Validate optional student contact phone (max 24 characters)."""
+    cleaned = normalize_text_field(
+        value, field_name="phone", max_length=24, required=False
+    )
+    if not cleaned:
+        return ""
+    if not _PHONE_ALLOWED_PATTERN.fullmatch(cleaned):
+        raise ValidationError(
+            {
+                "phone": (
+                    "phone may only include digits, spaces, '+', '-', '(', and ')'."
+                )
+            }
+        )
+    digit_count = sum(1 for ch in cleaned if ch.isdigit())
+    if digit_count < 6:
+        raise ValidationError({"phone": "phone must contain at least 6 digits."})
+    return cleaned
+
+
+def validate_optional_int_bound(
+    value: object,
+    *,
+    field_name: str,
+    min_value: int,
+    max_value: int | None = None,
+) -> int | None:
+    """Validate optional non-boolean integer field within inclusive bounds."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValidationError({field_name: f"{field_name} must be an integer."})
+    if value < min_value:
+        raise ValidationError(
+            {field_name: f"{field_name} must be at least {min_value}."}
+        )
+    if max_value is not None and value > max_value:
+        raise ValidationError(
+            {field_name: f"{field_name} must be at most {max_value}."}
+        )
+    return value
+
+
 # ---------------------------------------------------------------------------
 # §5.1 - §5.2: Faculty & Student Profiles (ADR-003, ADR-008, GOV-024)
 # ---------------------------------------------------------------------------
@@ -136,12 +331,16 @@ class FacultyProfile(TenantScopedModel):
 
     def clean(self) -> None:
         super().clean()
-        if not isinstance(self.research_areas, list) or not all(
-            isinstance(area, str) for area in self.research_areas
-        ):
-            raise ValidationError(
-                {"research_areas": "research_areas must be a list of keyword strings."}
-            )
+        normalize_text_field(self.designation, field_name="designation", max_length=100)
+        normalize_text_field(
+            self.highest_qualification,
+            field_name="highest_qualification",
+            max_length=120,
+        )
+        validate_research_areas(self.research_areas, allow_sequence=False)
+        validate_orcid_id(self.orcid_id)
+        validate_scopus_id(self.scopus_id)
+        validate_scholar_url(self.google_scholar_url)
 
     def __str__(self) -> str:
         return f"FacultyProfile {self.membership_id}"
@@ -192,6 +391,11 @@ class StudentProfile(TenantScopedModel):
                 name="uq_students_tenant_roll",
             ),
             models.UniqueConstraint(
+                F("tenant_id"),
+                Lower(Trim("roll_number")),
+                name="uq_students_tenant_roll_lower",
+            ),
+            models.UniqueConstraint(
                 fields=["tenant_id", "membership_id"],
                 condition=Q(membership_id__isnull=False),
                 name="uq_student_portal_member",
@@ -218,16 +422,26 @@ class StudentProfile(TenantScopedModel):
 
     def clean(self) -> None:
         super().clean()
-        if not (self.roll_number or "").strip():
+        clean_roll = (self.roll_number or "").strip()
+        if not clean_roll:
             raise ValidationError({"roll_number": "Roll number cannot be blank."})
+        self.roll_number = clean_roll
         if not (self.full_name or "").strip():
             raise ValidationError({"full_name": "Student full name cannot be blank."})
         if self.status not in StudentProfileStatus.values:
             raise ValidationError({"status": f"Invalid status '{self.status}'."})
-        if self.current_semester is not None and self.current_semester < 1:
-            raise ValidationError(
-                {"current_semester": "Current semester must be at least 1."}
-            )
+        validate_student_email(self.email)
+        validate_student_phone(self.phone)
+        normalize_text_field(self.program, field_name="program", max_length=100)
+        validate_optional_int_bound(
+            self.current_semester, field_name="current_semester", min_value=1
+        )
+        validate_optional_int_bound(
+            self.graduation_year,
+            field_name="graduation_year",
+            min_value=1950,
+            max_value=2100,
+        )
 
     def __str__(self) -> str:
         return f"{self.roll_number} - {self.full_name}"
@@ -289,6 +503,11 @@ class ResearchProject(TenantScopedModel):
                 fields=["tenant_id", "project_code"],
                 name="uq_projects_tenant_code",
             ),
+            models.UniqueConstraint(
+                F("tenant_id"),
+                Lower(Trim("project_code")),
+                name="uq_projects_tenant_code_lower",
+            ),
             models.CheckConstraint(
                 condition=Q(project_type__in=ResearchProjectType.values),
                 name="chk_research_projects_type",
@@ -325,8 +544,10 @@ class ResearchProject(TenantScopedModel):
 
     def clean(self) -> None:
         super().clean()
-        if not (self.project_code or "").strip():
+        clean_code = (self.project_code or "").strip()
+        if not clean_code:
             raise ValidationError({"project_code": "Project code cannot be blank."})
+        self.project_code = clean_code
         if not (self.title or "").strip():
             raise ValidationError({"title": "Project title cannot be blank."})
         if self.project_type not in ResearchProjectType.values:

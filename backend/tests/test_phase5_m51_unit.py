@@ -249,7 +249,7 @@ def test_researchops_migration_graph_15_tables_and_reversibility() -> None:
     loader.load_disk()
     loader.build_graph()
     assert loader.graph.leaf_nodes("researchops") == [
-        ("researchops", "0004_researchops_m51_fks_rls_and_triggers")
+        ("researchops", "0005_researchops_m52_case_insensitive_uniqueness")
     ]
 
     m4_deps = set(
@@ -270,6 +270,7 @@ def test_researchops_migration_graph_15_tables_and_reversibility() -> None:
         "apps.researchops.migrations.0002_research_project_constraints_rls",
         "apps.researchops.migrations.0003_researchops_m51_core_tables",
         "apps.researchops.migrations.0004_researchops_m51_fks_rls_and_triggers",
+        "apps.researchops.migrations.0005_researchops_m52_case_insensitive_uniqueness",
     ):
         mod = importlib.import_module(mod_path)
         assert mod.Migration.operations
