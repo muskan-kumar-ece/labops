@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import uuid
 from contextlib import nullcontext
@@ -12,6 +13,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
+from django.db.models import F, UniqueConstraint
+from django.db.models.functions import Lower, Trim
 from django.utils import timezone
 
 from apps.accounts.models import UserStatus
@@ -1129,10 +1132,40 @@ def test_unified_project_creation_innovation_and_quota_unit() -> None:
                     actor_membership_id=mid,
                 )
 
+        # Non-approver/non-PI attempting INNOVATION IN_PROGRESS hits 403 before quota
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=actor,
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department",
+                return_value=dept,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic") as mock_tx,
+            pytest.raises(PermissionDeniedDomainError),
+        ):
+            create_research_project(
+                tenant_id=tid,
+                department_id=did,
+                project_code="IN-UNAUTH",
+                title="Unauthorized Direct Start",
+                project_type=ResearchProjectType.INNOVATION,
+                status=ResearchProjectStatus.IN_PROGRESS,
+                scope=scope,
+                caller_permissions=perms,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+            mock_tx.assert_not_called()
+
         # Non-DRAFT INNOVATION blocked cleanly by GOV-004 BEFORE any DB writes
-        for non_draft in (
-            ResearchProjectStatus.PROPOSED,
-            ResearchProjectStatus.IN_PROGRESS,
+        for non_draft, call_perms in (
+            (ResearchProjectStatus.PROPOSED, perms),
+            (
+                ResearchProjectStatus.IN_PROGRESS,
+                perms | {"researchops.projects.approve"},
+            ),
         ):
             with (
                 patch(
@@ -1163,7 +1196,7 @@ def test_unified_project_creation_innovation_and_quota_unit() -> None:
                         project_type=ResearchProjectType.INNOVATION,
                         status=non_draft,
                         scope=scope,
-                        caller_permissions=perms,
+                        caller_permissions=call_perms,
                         actor_user_id=uid,
                         actor_membership_id=mid,
                     )
@@ -2065,3 +2098,676 @@ def test_m52_update_filter_scope_and_validation_edge_cases_unit() -> None:
                     actor_user_id=uid,
                     actor_membership_id=mid,
                 )
+
+
+def test_m52_direct_start_authorization_unit() -> None:
+    """Verify PI/Admin direct start restriction on IN_PROGRESS create & DRAFT start."""
+    tid = uuid.uuid4()
+    cid = uuid.uuid4()
+    did = uuid.uuid4()
+    uid = uuid.uuid4()
+    pi_mid = uuid.uuid4()
+    col_mid = uuid.uuid4()
+    admin_mid = uuid.uuid4()
+
+    scope_col = _fake_scope(
+        membership_id=col_mid,
+        scope_level=ScopeLevel.DEPARTMENT,
+        department_ids=(did,),
+    )
+    scope_pi = _fake_scope(
+        membership_id=pi_mid,
+        scope_level=ScopeLevel.DEPARTMENT,
+        department_ids=(did,),
+    )
+    scope_admin = _fake_scope(membership_id=admin_mid, scope_level=ScopeLevel.TENANT)
+    col_actor = _fake_membership(tenant_id=tid, membership_id=col_mid)
+    pi_actor = _fake_membership(tenant_id=tid, membership_id=pi_mid)
+    admin_actor = _fake_membership(tenant_id=tid, membership_id=admin_mid)
+    dept = _fake_dept(tenant_id=tid, campus_id=cid, department_id=did)
+
+    register_commercial_quota_provider(_FakeQuotaProvider(limit=5))
+    create_only = frozenset({"researchops.projects.create"})
+    update_only = frozenset({"researchops.projects.update"})
+    approve_perms = frozenset(
+        {
+            "researchops.projects.create",
+            "researchops.projects.update",
+            "researchops.projects.approve",
+        }
+    )
+
+    c1, c2, ctx = _offline_tenant(tid)
+    with c1, c2, ctx:
+        # 1) Negative: non-PI colleague cannot create STUDENT (pi=None) as IN_PROGRESS
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=col_actor,
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department",
+                return_value=dept,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic") as m_tx,
+            pytest.raises(PermissionDeniedDomainError, match="PI ownership"),
+        ):
+            create_research_project(
+                tenant_id=tid,
+                department_id=did,
+                project_code="DS-NEG-1",
+                title="Direct Student",
+                project_type=ResearchProjectType.STUDENT_PROJECT,
+                status=ResearchProjectStatus.IN_PROGRESS,
+                scope=scope_col,
+                caller_permissions=create_only,
+                actor_user_id=uid,
+                actor_membership_id=col_mid,
+            )
+            m_tx.assert_not_called()
+
+        # 2) Negative: non-PI colleague cannot create FACULTY_RESEARCH (pi=pi_mid)
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                side_effect=[col_actor, pi_actor],
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department",
+                return_value=dept,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic") as m_tx,
+            pytest.raises(PermissionDeniedDomainError, match="PI ownership"),
+        ):
+            create_research_project(
+                tenant_id=tid,
+                department_id=did,
+                project_code="DS-NEG-2",
+                title="Direct Other PI",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                principal_investigator_id=pi_mid,
+                status=ResearchProjectStatus.IN_PROGRESS,
+                scope=scope_col,
+                caller_permissions=create_only,
+                actor_user_id=uid,
+                actor_membership_id=col_mid,
+            )
+            m_tx.assert_not_called()
+
+        # 3) Negative: spoofing actor_membership_id=pi_mid from scope_col rejected
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                side_effect=[pi_actor, pi_actor],
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department",
+                return_value=dept,
+            ),
+            pytest.raises(PermissionDeniedDomainError),
+        ):
+            create_research_project(
+                tenant_id=tid,
+                department_id=did,
+                project_code="DS-SPOOF",
+                title="Spoof PI Direct Start",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                principal_investigator_id=pi_mid,
+                status=ResearchProjectStatus.IN_PROGRESS,
+                scope=scope_col,
+                caller_permissions=create_only,
+                actor_user_id=uid,
+                actor_membership_id=pi_mid,
+            )
+
+        # 4) Positive: PI without .approve CAN create own project as IN_PROGRESS
+        pi_proj = ResearchProject(
+            id=uuid.uuid4(),
+            tenant_id=tid,
+            campus_id=cid,
+            department_id=did,
+            project_code="DS-PI-OK",
+            title="PI Direct Start",
+            project_type=ResearchProjectType.FACULTY_RESEARCH,
+            principal_investigator_id=pi_mid,
+            created_by_membership_id=pi_mid,
+            status=ResearchProjectStatus.IN_PROGRESS,
+        )
+        pi_proj.save = MagicMock()  # type: ignore[method-assign]
+        pi_hist = ProjectStatusHistory(
+            id=uuid.uuid4(),
+            tenant_id=tid,
+            research_project_id=pi_proj.id,
+            to_status=ResearchProjectStatus.IN_PROGRESS,
+            changed_by_membership_id=pi_mid,
+        )
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                side_effect=[pi_actor, pi_actor],
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department",
+                return_value=dept,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic"),
+            patch(
+                "apps.researchops.services.projects.assert_research_project_quota",
+                return_value=FACULTY_RESEARCH_QUOTA_KEY,
+            ),
+            patch(
+                "apps.researchops.services.projects.ResearchProject",
+                return_value=pi_proj,
+            ) as mock_rp_cls,
+            patch(
+                "apps.researchops.services.projects.append_initial_project_history",
+                return_value=pi_hist,
+            ),
+            patch("apps.researchops.services.projects.AuditService"),
+            patch("apps.researchops.services.projects.OutboxService"),
+            patch(
+                "apps.researchops.services.projects.resolve_project_notification_recipients",
+                return_value=[pi_mid],
+            ),
+        ):
+            mock_rp_cls.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.exists.return_value = False  # noqa: E501
+            created_pi = create_research_project(
+                tenant_id=tid,
+                department_id=did,
+                project_code="DS-PI-OK",
+                title="PI Direct Start",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                principal_investigator_id=pi_mid,
+                status=ResearchProjectStatus.IN_PROGRESS,
+                scope=scope_pi,
+                caller_permissions=create_only,
+                actor_user_id=uid,
+                actor_membership_id=pi_mid,
+            )
+            assert created_pi.project.status == ResearchProjectStatus.IN_PROGRESS
+
+        # 5) Positive: Admin/Approver CAN create STUDENT (pi=None) as IN_PROGRESS
+        adm_proj = ResearchProject(
+            id=uuid.uuid4(),
+            tenant_id=tid,
+            campus_id=cid,
+            department_id=did,
+            project_code="DS-ADM-OK",
+            title="Admin Direct Start",
+            project_type=ResearchProjectType.STUDENT_PROJECT,
+            principal_investigator_id=None,
+            created_by_membership_id=admin_mid,
+            status=ResearchProjectStatus.IN_PROGRESS,
+        )
+        adm_proj.save = MagicMock()  # type: ignore[method-assign]
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=admin_actor,
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department",
+                return_value=dept,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic"),
+            patch(
+                "apps.researchops.services.projects.assert_research_project_quota",
+                return_value=STUDENT_PROJECT_QUOTA_KEY,
+            ),
+            patch(
+                "apps.researchops.services.projects.ResearchProject",
+                return_value=adm_proj,
+            ) as mock_rp_cls,
+            patch(
+                "apps.researchops.services.projects.append_initial_project_history",
+                return_value=pi_hist,
+            ),
+            patch("apps.researchops.services.projects.AuditService"),
+            patch("apps.researchops.services.projects.OutboxService"),
+            patch(
+                "apps.researchops.services.projects.resolve_project_notification_recipients",
+                return_value=[admin_mid],
+            ),
+        ):
+            mock_rp_cls.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.exists.return_value = False  # noqa: E501
+            created_adm = create_research_project(
+                tenant_id=tid,
+                department_id=did,
+                project_code="DS-ADM-OK",
+                title="Admin Direct Start",
+                project_type=ResearchProjectType.STUDENT_PROJECT,
+                status=ResearchProjectStatus.IN_PROGRESS,
+                scope=scope_admin,
+                caller_permissions=approve_perms,
+                actor_user_id=uid,
+                actor_membership_id=admin_mid,
+            )
+            assert created_adm.project.status == ResearchProjectStatus.IN_PROGRESS
+
+        # 6) Transitions: DRAFT -> IN_PROGRESS checks PI/Admin; APPROVED -> IN_PROGRESS
+        draft_other = ResearchProject(
+            id=uuid.uuid4(),
+            tenant_id=tid,
+            campus_id=cid,
+            department_id=did,
+            project_code="TR-DS-1",
+            title="Draft Other PI",
+            project_type=ResearchProjectType.FACULTY_RESEARCH,
+            principal_investigator_id=pi_mid,
+            created_by_membership_id=col_mid,
+            status=ResearchProjectStatus.DRAFT,
+        )
+        draft_other.updated_at = timezone.now()
+        draft_other.save = MagicMock()  # type: ignore[method-assign]
+        draft_other.clean_fields = MagicMock()  # type: ignore[method-assign]
+        draft_other.clean = MagicMock()  # type: ignore[method-assign]
+        tr_hist = ProjectStatusHistory(
+            id=uuid.uuid4(),
+            tenant_id=tid,
+            research_project_id=draft_other.id,
+            from_status=ResearchProjectStatus.DRAFT,
+            to_status=ResearchProjectStatus.IN_PROGRESS,
+            changed_by_membership_id=pi_mid,
+        )
+
+        # Negative: colleague without .approve cannot transition DRAFT -> IN_PROGRESS
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=col_actor,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic"),
+            patch(
+                "apps.researchops.services.projects.get_project_for_scope",
+                return_value=draft_other,
+            ),
+            patch(
+                "apps.researchops.services.projects.ProjectStatusHistory"
+            ) as mock_psh,
+            patch("apps.researchops.services.projects.AuditService") as mock_aud,
+            patch("apps.researchops.services.projects.OutboxService") as mock_obx,
+        ):
+            with pytest.raises(PermissionDeniedDomainError, match="PI ownership"):
+                transition_research_project_status(
+                    tenant_id=tid,
+                    project_id=draft_other.id,
+                    to_status=ResearchProjectStatus.IN_PROGRESS,
+                    scope=scope_col,
+                    caller_permissions=update_only,
+                    actor_user_id=uid,
+                    actor_membership_id=col_mid,
+                )
+            draft_other.save.assert_not_called()
+            mock_psh.objects.create.assert_not_called()
+            mock_aud.log_tenant_event.assert_not_called()
+            mock_obx.publish.assert_not_called()
+
+        # Negative: spoofing actor_membership_id=pi_mid rejected on DRAFT -> IN_PROGRESS
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=pi_actor,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic"),
+            patch(
+                "apps.researchops.services.projects.get_project_for_scope",
+                return_value=draft_other,
+            ),
+            pytest.raises(PermissionDeniedDomainError),
+        ):
+            transition_research_project_status(
+                tenant_id=tid,
+                project_id=draft_other.id,
+                to_status=ResearchProjectStatus.IN_PROGRESS,
+                scope=scope_col,
+                caller_permissions=update_only,
+                actor_user_id=uid,
+                actor_membership_id=pi_mid,
+            )
+
+        # Positive: PI (without .approve) transitions own DRAFT -> IN_PROGRESS
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=pi_actor,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic"),
+            patch(
+                "apps.researchops.services.projects.get_project_for_scope",
+                return_value=draft_other,
+            ),
+            patch(
+                "apps.researchops.services.projects.assert_research_project_quota",
+                return_value=FACULTY_RESEARCH_QUOTA_KEY,
+            ),
+            patch(
+                "apps.researchops.services.projects.ProjectStatusHistory"
+            ) as mock_psh,
+            patch("apps.researchops.services.projects.AuditService"),
+            patch("apps.researchops.services.projects.OutboxService"),
+            patch(
+                "apps.researchops.services.projects.resolve_project_notification_recipients",
+                return_value=[pi_mid],
+            ),
+        ):
+            mock_psh.objects.create.return_value = tr_hist
+            pi_started = transition_research_project_status(
+                tenant_id=tid,
+                project_id=draft_other.id,
+                to_status=ResearchProjectStatus.IN_PROGRESS,
+                scope=scope_pi,
+                caller_permissions=update_only,
+                actor_user_id=uid,
+                actor_membership_id=pi_mid,
+            )
+            assert pi_started.project.status == ResearchProjectStatus.IN_PROGRESS
+
+        # Positive control: non-PI colleague CAN transition APPROVED -> IN_PROGRESS
+        draft_other.status = ResearchProjectStatus.APPROVED
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=col_actor,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic"),
+            patch(
+                "apps.researchops.services.projects.get_project_for_scope",
+                return_value=draft_other,
+            ),
+            patch(
+                "apps.researchops.services.projects.ProjectStatusHistory"
+            ) as mock_psh,
+            patch("apps.researchops.services.projects.AuditService"),
+            patch("apps.researchops.services.projects.OutboxService"),
+            patch(
+                "apps.researchops.services.projects.resolve_project_notification_recipients",
+                return_value=[pi_mid],
+            ),
+        ):
+            mock_psh.objects.create.return_value = tr_hist
+            started_after_approval = transition_research_project_status(
+                tenant_id=tid,
+                project_id=draft_other.id,
+                to_status=ResearchProjectStatus.IN_PROGRESS,
+                scope=scope_col,
+                caller_permissions=update_only,
+                actor_user_id=uid,
+                actor_membership_id=col_mid,
+            )
+            assert (
+                started_after_approval.project.status
+                == ResearchProjectStatus.IN_PROGRESS
+            )
+
+
+def test_faculty_profile_aggregation_scope_unit() -> None:
+    """Verify get_faculty_profile applies ScopeResolver to associated projects."""
+    tid = uuid.uuid4()
+    c1_id = uuid.uuid4()
+    c2_id = uuid.uuid4()
+    d1_id = uuid.uuid4()
+    d2_id = uuid.uuid4()
+    d3_id = uuid.uuid4()
+    fac_mid = uuid.uuid4()
+    hod_mid = uuid.uuid4()
+    ca_mid = uuid.uuid4()
+    other_own_mid = uuid.uuid4()
+
+    fp = FacultyProfile(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        membership_id=fac_mid,
+        campus_id=c1_id,
+        department_id=d1_id,
+        designation="Professor",
+    )
+    member = MagicMock(id=fac_mid, employee_code="F-100")
+    member.user.full_name = "Dr. Meera Nair"
+
+    p_d1 = ResearchProject(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        campus_id=c1_id,
+        department_id=d1_id,
+        project_code="P-D1",
+        title="D1 Project",
+        project_type=ResearchProjectType.FACULTY_RESEARCH,
+        principal_investigator_id=fac_mid,
+        created_by_membership_id=fac_mid,
+        status=ResearchProjectStatus.IN_PROGRESS,
+    )
+    p_d2 = ResearchProject(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        campus_id=c1_id,
+        department_id=d2_id,
+        project_code="P-D2",
+        title="D2 Guided Project",
+        project_type=ResearchProjectType.STUDENT_PROJECT,
+        principal_investigator_id=None,
+        created_by_membership_id=hod_mid,
+        status=ResearchProjectStatus.COMPLETED,
+    )
+    p_c2 = ResearchProject(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        campus_id=c2_id,
+        department_id=d3_id,
+        project_code="P-C2",
+        title="C2 Cross-Campus Project",
+        project_type=ResearchProjectType.FACULTY_RESEARCH,
+        principal_investigator_id=None,
+        created_by_membership_id=hod_mid,
+        status=ResearchProjectStatus.IN_PROGRESS,
+    )
+
+    scope_dept = _fake_scope(
+        membership_id=hod_mid,
+        scope_level=ScopeLevel.DEPARTMENT,
+        department_ids=(d1_id,),
+    )
+    scope_campus = _fake_scope(
+        membership_id=ca_mid,
+        scope_level=ScopeLevel.CAMPUS,
+        campus_ids=(c1_id,),
+    )
+    scope_own_self = _fake_scope(
+        membership_id=fac_mid,
+        scope_level=ScopeLevel.OWNED_ONLY,
+    )
+    scope_own_other = _fake_scope(
+        membership_id=other_own_mid,
+        scope_level=ScopeLevel.OWNED_ONLY,
+    )
+
+    c1, c2, ctx = _offline_tenant(tid)
+    with c1, c2, ctx:
+        # OWNED_ONLY caller viewing someone else's profile denied cleanly
+        with (
+            patch("apps.researchops.services.profiles.FacultyProfile") as mock_fp,
+            pytest.raises(PermissionDeniedDomainError),
+        ):
+            mock_fp.objects.for_tenant.return_value.filter.return_value.first.return_value = fp  # noqa: E501
+            get_faculty_profile(
+                tenant_id=tid,
+                profile_id=fp.id,
+                scope=scope_own_other,
+                caller_permissions={"researchops.projects.view"},
+            )
+
+        # Verify filter_projects_by_scope stops DEPARTMENT / CAMPUS / OWNED_ONLY leaks
+        for target_scope, expected_projects, exp_active, exp_done in (
+            (scope_dept, [p_d1], 1, 0),
+            (scope_campus, [p_d1, p_d2], 1, 1),
+            (scope_own_self, [p_d1, p_d2, p_c2], 2, 1),
+        ):
+            with (
+                patch("apps.researchops.services.profiles.FacultyProfile") as mock_fp,
+                patch("apps.researchops.services.profiles.Membership") as mock_mem,
+                patch(
+                    "apps.researchops.services.profiles.ResearchProjectMember"
+                ) as mock_rpm,
+                patch("apps.researchops.services.profiles.ProjectGuide") as mock_pg,
+                patch("apps.researchops.services.profiles.ResearchProject"),
+                patch(
+                    "apps.researchops.services.profiles.filter_projects_by_scope"
+                ) as mock_filter_scope,
+                patch("apps.researchops.services.profiles.PublicationAuthor"),
+                patch("apps.researchops.services.profiles.Publication") as mock_pub,
+                patch("apps.researchops.services.profiles.Patent") as mock_pat,
+            ):
+                mock_fp.objects.for_tenant.return_value.filter.return_value.first.return_value = fp  # noqa: E501
+                mock_mem.objects.select_related.return_value.filter.return_value.only.return_value.first.return_value = member  # noqa: E501
+                mock_rpm.objects.for_tenant.return_value.filter.return_value.values_list.return_value = [  # noqa: E501
+                    (p_c2.id, "CO_PI")
+                ]
+                mock_pg.objects.for_tenant.return_value.filter.return_value.values_list.return_value = [  # noqa: E501
+                    (p_d2.id, "PRIMARY_GUIDE")
+                ]
+                scoped_qs = MagicMock()
+                scoped_qs.only.return_value.order_by.return_value = expected_projects
+                mock_filter_scope.return_value = scoped_qs
+                mock_pub.objects.for_tenant.return_value.filter.return_value.aggregate.return_value = {  # noqa: E501
+                    "verified": 1,
+                    "submitted": 0,
+                }
+                mock_pat.objects.for_tenant.return_value.filter.return_value.aggregate.return_value = {  # noqa: E501
+                    "verified": 0,
+                    "granted": 0,
+                }
+
+                summary = get_faculty_profile(
+                    tenant_id=tid,
+                    profile_id=fp.id,
+                    scope=target_scope,
+                    caller_permissions={"researchops.projects.view"},
+                )
+                assert mock_filter_scope.call_args.kwargs["scope"] is target_scope
+                assert [b.id for b in summary.projects] == [
+                    p.id for p in expected_projects
+                ]
+                assert summary.active_projects_count == exp_active
+                assert summary.completed_projects_count == exp_done
+
+
+def test_case_insensitive_migration_0005_and_savepoint_unit() -> None:
+    """Verify M5.2 migration 0005 constraints, RLS preflight & savepoint errors."""
+    stu_constraints = {
+        c.name: c
+        for c in StudentProfile._meta.constraints
+        if isinstance(c, UniqueConstraint)
+    }
+    prj_constraints = {
+        c.name: c
+        for c in ResearchProject._meta.constraints
+        if isinstance(c, UniqueConstraint)
+    }
+    assert "uq_students_tenant_roll_lower" in stu_constraints
+    assert "uq_projects_tenant_code_lower" in prj_constraints
+    assert stu_constraints["uq_students_tenant_roll_lower"].expressions == (
+        F("tenant_id"),
+        Lower(Trim("roll_number")),
+    )
+    assert prj_constraints["uq_projects_tenant_code_lower"].expressions == (
+        F("tenant_id"),
+        Lower(Trim("project_code")),
+    )
+
+    m5_mod = importlib.import_module(
+        "apps.researchops.migrations.0005_researchops_m52_case_insensitive_uniqueness"
+    )
+    tid = uuid.uuid4()
+    fake_cursor = MagicMock()
+    fake_conn = MagicMock(vendor="postgresql")
+    fake_conn.cursor.return_value.__enter__.return_value = fake_cursor
+    fake_editor = MagicMock(connection=fake_conn)
+
+    fake_tenant_qs = MagicMock()
+    fake_tenant_qs.order_by.return_value.values_list.return_value = [tid]
+
+    # Case-variant conflict in student_profiles aborts migration & resets RLS context
+    stu_a = MagicMock(id=uuid.uuid4(), roll_number="23ECE01")
+    stu_b = MagicMock(id=uuid.uuid4(), roll_number="23ece01")
+    fake_apps = MagicMock()
+    fake_tenant_model = MagicMock(objects=fake_tenant_qs)
+    fake_stu_model = MagicMock()
+    fake_stu_model.objects.filter.return_value.order_by.return_value = [stu_a, stu_b]
+    fake_prj_model = MagicMock()
+    fake_prj_model.objects.filter.return_value.order_by.return_value = []
+
+    def _get_model(app: str, name: str) -> Any:
+        if (app, name) == ("organizations", "Tenant"):
+            return fake_tenant_model
+        if (app, name) == ("researchops", "StudentProfile"):
+            return fake_stu_model
+        return fake_prj_model
+
+    fake_apps.get_model.side_effect = _get_model
+    with pytest.raises(RuntimeError, match="uq_students_tenant_roll_lower"):
+        m5_mod._validate_case_insensitive_natural_keys(fake_apps, fake_editor)
+    executed_sql = [c.args[0] for c in fake_cursor.execute.call_args_list]
+    assert executed_sql[0] == "SELECT set_config('app.current_tenant_id', %s, true)"
+    assert executed_sql[-1] == "SELECT set_config('app.current_tenant_id', '', true)"
+
+    # Clean whitespace rows get trimmed without error
+    fake_cursor.execute.reset_mock()
+    stu_ws = MagicMock(id=uuid.uuid4(), roll_number=" 23ECE01 ")
+    prj_ws = MagicMock(id=uuid.uuid4(), project_code=" FAC-01 ")
+    fake_stu_model.objects.filter.return_value.order_by.return_value = [stu_ws]
+    fake_prj_model.objects.filter.return_value.order_by.return_value = [prj_ws]
+    m5_mod._validate_case_insensitive_natural_keys(fake_apps, fake_editor)
+    fake_stu_model.objects.filter.return_value.update.assert_called_once_with(
+        roll_number="23ECE01"
+    )
+    fake_prj_model.objects.filter.return_value.update.assert_called_once_with(
+        project_code="FAC-01"
+    )
+
+    # Savepoint IntegrityError fallback on update_student_profile
+    register_commercial_quota_provider(_FakeQuotaProvider(limit=5))
+    uid = uuid.uuid4()
+    mid = uuid.uuid4()
+    did = uuid.uuid4()
+    cid = uuid.uuid4()
+    scope = _fake_scope(membership_id=mid, scope_level=ScopeLevel.TENANT)
+    actor = _fake_membership(tenant_id=tid, membership_id=mid)
+    stu_row = StudentProfile(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        membership_id=None,
+        roll_number="OLD-01",
+        full_name="Test Student",
+        status=StudentProfileStatus.ACTIVE,
+    )
+    stu_row.updated_at = timezone.now()
+    stu_row.clean_fields = MagicMock()  # type: ignore[method-assign]
+    stu_row.clean = MagicMock()  # type: ignore[method-assign]
+    save_err = IntegrityError("uq_students_tenant_roll_lower")
+    stu_row.save = MagicMock(side_effect=save_err)  # type: ignore[method-assign]
+
+    c1, c2, ctx = _offline_tenant(tid)
+    with (
+        c1,
+        c2,
+        ctx,
+        patch(
+            "apps.researchops.services.profiles.require_active_membership",
+            return_value=actor,
+        ),
+        patch("apps.researchops.services.profiles.transaction.atomic"),
+        patch("apps.researchops.services.profiles.StudentProfile") as mock_sp_cls,
+        pytest.raises(DuplicateResourceError),
+    ):
+        mock_sp_cls.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = stu_row  # noqa: E501
+        mock_sp_cls.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.exclude.return_value.exists.return_value = False  # noqa: E501
+        update_student_profile(
+            tenant_id=tid,
+            student_profile_id=stu_row.id,
+            roll_number="new-01",
+            scope=scope,
+            caller_permissions={"researchops.students.manage"},
+            actor_user_id=uid,
+            actor_membership_id=mid,
+        )

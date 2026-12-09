@@ -21,6 +21,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator, validate_email
 from django.db import models
 from django.db.models import F, Q
+from django.db.models.functions import Lower, Trim
 from django.utils import timezone
 
 from apps.audit.models import AppendOnlyTenantManager, AppendOnlyViolationError
@@ -390,6 +391,11 @@ class StudentProfile(TenantScopedModel):
                 name="uq_students_tenant_roll",
             ),
             models.UniqueConstraint(
+                F("tenant_id"),
+                Lower(Trim("roll_number")),
+                name="uq_students_tenant_roll_lower",
+            ),
+            models.UniqueConstraint(
                 fields=["tenant_id", "membership_id"],
                 condition=Q(membership_id__isnull=False),
                 name="uq_student_portal_member",
@@ -416,8 +422,10 @@ class StudentProfile(TenantScopedModel):
 
     def clean(self) -> None:
         super().clean()
-        if not (self.roll_number or "").strip():
+        clean_roll = (self.roll_number or "").strip()
+        if not clean_roll:
             raise ValidationError({"roll_number": "Roll number cannot be blank."})
+        self.roll_number = clean_roll
         if not (self.full_name or "").strip():
             raise ValidationError({"full_name": "Student full name cannot be blank."})
         if self.status not in StudentProfileStatus.values:
@@ -495,6 +503,11 @@ class ResearchProject(TenantScopedModel):
                 fields=["tenant_id", "project_code"],
                 name="uq_projects_tenant_code",
             ),
+            models.UniqueConstraint(
+                F("tenant_id"),
+                Lower(Trim("project_code")),
+                name="uq_projects_tenant_code_lower",
+            ),
             models.CheckConstraint(
                 condition=Q(project_type__in=ResearchProjectType.values),
                 name="chk_research_projects_type",
@@ -531,8 +544,10 @@ class ResearchProject(TenantScopedModel):
 
     def clean(self) -> None:
         super().clean()
-        if not (self.project_code or "").strip():
+        clean_code = (self.project_code or "").strip()
+        if not clean_code:
             raise ValidationError({"project_code": "Project code cannot be blank."})
+        self.project_code = clean_code
         if not (self.title or "").strip():
             raise ValidationError({"title": "Project title cannot be blank."})
         if self.project_type not in ResearchProjectType.values:

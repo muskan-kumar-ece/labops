@@ -183,6 +183,32 @@ def _validate_project_title(raw_title: object) -> str:
     return cleaned
 
 
+def _assert_direct_start_authorized(
+    *,
+    caller_permissions: AbstractSet[str] | None,
+    scope: ScopeResolver | None,
+    actor_membership_id: uuid.UUID,
+    principal_investigator_id: uuid.UUID | None,
+    trusted_internal: bool,
+    detail: str,
+) -> None:
+    """Enforce PI/Admin restriction for initial IN_PROGRESS and DRAFT -> IN_PROGRESS."""
+    if trusted_internal:
+        return
+    if caller_permissions and any(
+        perm in caller_permissions for perm in PROJECT_APPROVE_PERMISSIONS
+    ):
+        return
+    caller_matches_actor = scope is None or scope.membership.id == actor_membership_id
+    if (
+        caller_matches_actor
+        and principal_investigator_id is not None
+        and actor_membership_id == principal_investigator_id
+    ):
+        return
+    raise PermissionDeniedDomainError(detail)
+
+
 def append_initial_project_history(
     *,
     tenant_id: uuid.UUID,
@@ -316,6 +342,18 @@ def create_research_project(
         raise PermissionDeniedDomainError(
             "OWNED_ONLY scope cannot create projects owned by another member."
         )
+    if status == ResearchProjectStatus.IN_PROGRESS:
+        _assert_direct_start_authorized(
+            caller_permissions=caller_permissions,
+            scope=scope,
+            actor_membership_id=actor.id,
+            principal_investigator_id=pi_uuid,
+            trusted_internal=trusted_internal,
+            detail=(
+                "Direct project start (IN_PROGRESS) requires "
+                "researchops.projects.approve permission or active PI ownership."
+            ),
+        )
 
     clean_remarks = (remarks or "").strip() or "Initial project record"
 
@@ -357,7 +395,8 @@ def create_research_project(
         project.clean_fields()
         project.clean()
         try:
-            project.save()
+            with transaction.atomic():
+                project.save()
         except IntegrityError as exc:
             raise DuplicateResourceError(
                 f"Research project code '{clean_code}' already exists in this "
@@ -812,13 +851,28 @@ def transition_research_project_status(
             lock_for_update=True,
             trusted_internal=trusted_internal,
         )
+        from_status = project.status
+        if (
+            from_status == ResearchProjectStatus.DRAFT
+            and to_status == ResearchProjectStatus.IN_PROGRESS
+        ):
+            _assert_direct_start_authorized(
+                caller_permissions=caller_permissions,
+                scope=scope,
+                actor_membership_id=actor.id,
+                principal_investigator_id=project.principal_investigator_id,
+                trusted_internal=trusted_internal,
+                detail=(
+                    "Direct transition from DRAFT to IN_PROGRESS requires "
+                    "researchops.projects.approve permission or active PI ownership."
+                ),
+            )
         assert_expected_updated_at(
             actual=project.updated_at,
             expected=expected_updated_at,
             resource_label="Research project",
         )
 
-        from_status = project.status
         allowed_targets = ALLOWED_PROJECT_STATUS_TRANSITIONS.get(
             from_status, frozenset()
         )

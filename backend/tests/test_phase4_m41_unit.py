@@ -208,6 +208,7 @@ def test_minimal_research_project_model_selectors_and_gov036_scope() -> None:
     assert {c.name for c in ResearchProject._meta.constraints} == {
         "uq_research_projects_tenant_id_id",
         "uq_projects_tenant_code",
+        "uq_projects_tenant_code_lower",
         "chk_research_projects_type",
         "chk_research_projects_status",
         "chk_research_projects_dates",
@@ -415,11 +416,14 @@ def test_researchops_migrations_reversible_and_rls_fks_complete() -> None:
     loader.load_disk()
     loader.build_graph()
     leaves = loader.graph.leaf_nodes("researchops")
-    assert leaves == [("researchops", "0004_researchops_m51_fks_rls_and_triggers")]
+    assert leaves == [
+        ("researchops", "0005_researchops_m52_case_insensitive_uniqueness")
+    ]
 
     for mod_path in (
         "apps.researchops.migrations.0001_initial",
         "apps.researchops.migrations.0002_research_project_constraints_rls",
+        "apps.researchops.migrations.0005_researchops_m52_case_insensitive_uniqueness",
     ):
         mod = importlib.import_module(mod_path)
         assert mod.Migration.operations

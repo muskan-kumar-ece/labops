@@ -52,6 +52,7 @@ from apps.researchops.services.access import (
     assert_campus_department_scope,
     assert_expected_updated_at,
     assert_has_any_permission,
+    filter_projects_by_scope,
     normalize_pagination_window,
     require_active_department,
     require_active_membership,
@@ -628,7 +629,7 @@ def get_faculty_profile(
     ):
         roles_by_project.setdefault(proj_id, []).append(str(guide_role))
 
-    associated_projects = list(
+    associated_projects_qs = (
         ResearchProject.objects.for_tenant(validated_tenant)
         .filter(
             Q(principal_investigator_id=profile.membership_id)
@@ -641,8 +642,22 @@ def get_faculty_profile(
                 ResearchProjectStatus.REJECTED,
             )
         )
-        .only("id", "project_code", "title", "project_type", "status")
-        .order_by("project_code", "id")
+    )
+    scoped_projects_qs = filter_projects_by_scope(
+        tenant_id=validated_tenant,
+        queryset=associated_projects_qs,
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    associated_projects = list(
+        scoped_projects_qs.only(
+            "id",
+            "project_code",
+            "title",
+            "project_type",
+            "status",
+            "principal_investigator_id",
+        ).order_by("project_code", "id")
     )
 
     project_briefs: list[FacultyProjectBrief] = []
@@ -910,7 +925,8 @@ def create_student_profile(
         student.clean_fields()
         student.clean()
         try:
-            student.save()
+            with transaction.atomic():
+                student.save()
         except IntegrityError as exc:
             raise DuplicateResourceError(
                 f"A student profile with roll number '{clean_roll}' already exists "
@@ -1118,7 +1134,8 @@ def update_student_profile(
         student.clean_fields()
         student.clean()
         try:
-            student.save(update_fields=[*update_fields, "updated_at"])
+            with transaction.atomic():
+                student.save(update_fields=[*update_fields, "updated_at"])
         except IntegrityError as exc:
             raise DuplicateResourceError(
                 "A student profile with that roll number already exists "
