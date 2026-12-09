@@ -671,6 +671,77 @@ def test_m53_project_document_services_unit() -> None:
                 actor_membership_id=actor_mid,
             )
 
+        # Boundary regression: model enforces CharField(max_length=160); reject
+        # >160 chars or blank without touching ProjectDocument, FileRecord, or AuditLog
+        with (
+            patch("apps.researchops.services.documents.transaction.atomic"),
+            patch(
+                "apps.researchops.services.documents.require_active_membership",
+                return_value=_fake_member(tenant_id=tid, membership_id=actor_mid),
+            ),
+            patch(
+                "apps.researchops.services.documents.get_project_for_scope",
+                return_value=proj,
+            ),
+            patch("apps.researchops.services.documents.FileRecord") as mock_fr,
+            patch("apps.researchops.services.documents.ProjectDocument") as mock_pd,
+            patch("apps.researchops.services.documents.Patent") as mock_pat,
+            patch("apps.researchops.services.documents.PrototypeRecord") as mock_pr,
+            patch("apps.researchops.services.documents.AuditService") as mock_audit,
+        ):
+            for bad_title in ("x" * 161, "", "   "):
+                with pytest.raises(ValidationDomainError):
+                    attach_project_document(
+                        tenant_id=tid,
+                        project_id=proj.id,
+                        file_record_id=fid,
+                        document_type=ProjectDocumentType.PROPOSAL,
+                        title=bad_title,
+                        scope=scope_dept,
+                        caller_permissions=perms_write,
+                        actor_user_id=uid,
+                        actor_membership_id=actor_mid,
+                    )
+            mock_pd.objects.create.assert_not_called()
+            mock_fr.objects.for_tenant.assert_not_called()
+            mock_audit.log_tenant_event.assert_not_called()
+
+            mock_fr.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = own_file  # noqa: E501
+            mock_pd.objects.for_tenant.return_value.filter.return_value.values_list.return_value = []  # noqa: E501
+            mock_pat.objects.for_tenant.return_value.filter.return_value.exists.return_value = False  # noqa: E501
+            mock_pr.objects.for_tenant.return_value.filter.return_value.exists.return_value = False  # noqa: E501
+            for raw_title, expected_title in (
+                ("a" * 159, "a" * 159),
+                ("b" * 160, "b" * 160),
+                ("  " + ("c" * 160) + "  ", "c" * 160),
+            ):
+                created_stub = ProjectDocument(
+                    id=doc_id,
+                    tenant_id=tid,
+                    research_project_id=proj.id,
+                    file_record_id=fid,
+                    document_type=ProjectDocumentType.PROPOSAL,
+                    title=expected_title,
+                    created_at=timezone.now(),
+                )
+                mock_pd.objects.create.return_value = created_stub
+                attached = attach_project_document(
+                    tenant_id=tid,
+                    project_id=proj.id,
+                    file_record_id=fid,
+                    document_type=ProjectDocumentType.PROPOSAL,
+                    title=raw_title,
+                    scope=scope_dept,
+                    caller_permissions=perms_write,
+                    actor_user_id=uid,
+                    actor_membership_id=actor_mid,
+                )
+                assert attached.title == expected_title
+                assert (
+                    mock_pd.objects.create.call_args.kwargs["title"] == expected_title
+                )
+            assert mock_audit.log_tenant_event.call_count == 3
+
         # Cross-project milestone rejected cleanly before creating ProjectDocument
         other_ms = ResearchMilestone(
             id=ms_id,
@@ -1101,6 +1172,26 @@ def test_m53_serializers_urls_views_and_openapi_contracts_unit() -> None:
             "title": "Progress Report",
         }
     ).is_valid()
+    for valid_title in ("a" * 159, "b" * 160):
+        ok_ser = ProjectDocumentAttachSerializer(
+            data={
+                "file_record_id": str(uuid.uuid4()),
+                "document_type": ProjectDocumentType.REPORT,
+                "title": valid_title,
+            }
+        )
+        assert ok_ser.is_valid(), ok_ser.errors
+        assert ok_ser.validated_data["title"] == valid_title
+    for invalid_title in ("c" * 161, "", "   "):
+        bad_ser = ProjectDocumentAttachSerializer(
+            data={
+                "file_record_id": str(uuid.uuid4()),
+                "document_type": ProjectDocumentType.REPORT,
+                "title": invalid_title,
+            }
+        )
+        assert not bad_ser.is_valid()
+        assert "title" in bad_ser.errors
 
     # View query param, dispatch, idempotency & response handling offline
     tid = uuid.uuid4()
@@ -1357,7 +1448,7 @@ def test_m53_serializers_urls_views_and_openapi_contracts_unit() -> None:
             patch(
                 "apps.researchops.views.attach_project_document",
                 return_value=MagicMock(),
-            ),
+            ) as mock_attach_doc,
             patch("apps.researchops.views.detach_project_document"),
             patch(
                 "apps.researchops.views.create_project_document_upload_url",
@@ -1398,23 +1489,44 @@ def test_m53_serializers_urls_views_and_openapi_contracts_unit() -> None:
                 ).status_code
                 == 200
             )
-            assert (
-                ProjectDocumentListAttachView.as_view()(
-                    _bind(
-                        factory.post(
-                            f"/api/v1/researchops/projects/{pid}/documents/",
-                            {
-                                "file_record_id": str(doc_dto.file_record_id),
-                                "document_type": ProjectDocumentType.PROPOSAL,
-                                "title": "Proposal",
-                            },
-                            format="json",
-                        )
-                    ),
-                    project_id=pid,
-                ).status_code
-                == 201
-            )
+            for bad_title in ("x" * 161, "", "   "):
+                assert (
+                    ProjectDocumentListAttachView.as_view()(
+                        _bind(
+                            factory.post(
+                                f"/api/v1/researchops/projects/{pid}/documents/",
+                                {
+                                    "file_record_id": str(doc_dto.file_record_id),
+                                    "document_type": ProjectDocumentType.PROPOSAL,
+                                    "title": bad_title,
+                                },
+                                format="json",
+                            )
+                        ),
+                        project_id=pid,
+                    ).status_code
+                    == 400
+                )
+            mock_attach_doc.assert_not_called()
+
+            for ok_title in ("Proposal", "a" * 159, "b" * 160):
+                assert (
+                    ProjectDocumentListAttachView.as_view()(
+                        _bind(
+                            factory.post(
+                                f"/api/v1/researchops/projects/{pid}/documents/",
+                                {
+                                    "file_record_id": str(doc_dto.file_record_id),
+                                    "document_type": ProjectDocumentType.PROPOSAL,
+                                    "title": ok_title,
+                                },
+                                format="json",
+                            )
+                        ),
+                        project_id=pid,
+                    ).status_code
+                    == 201
+                )
             assert (
                 ProjectDocumentUploadUrlView.as_view()(
                     _bind(
@@ -1482,4 +1594,8 @@ def test_m53_serializers_urls_views_and_openapi_contracts_unit() -> None:
     for path_str, expected_methods in expected_ops.items():
         assert path_str in paths, f"Missing OpenAPI path: {path_str}"
         assert expected_methods <= set(paths[path_str].keys())
+    attach_props = spec["components"]["schemas"]["ProjectDocumentAttachRequest"][
+        "properties"
+    ]
+    assert attach_props["title"]["maxLength"] == 160
     _ = ObjectStorageConfig

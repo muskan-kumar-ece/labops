@@ -947,19 +947,56 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
                 == 400
             )
 
-            # Uploader attaches file to p1 + ms_p1 cleanly
+            # Title boundary rejection (>160 or blank): zero ProjectDocument,
+            # zero FileRecord mutations, and zero AuditLog events
+            for bad_title in ("T" * 161, "", "   "):
+                r_bad_title = client_hod1.post(
+                    f"/api/v1/researchops/projects/{p1.id}/documents/",
+                    {
+                        "file_record_id": fid,
+                        "milestone_id": str(ms_p1.id),
+                        "document_type": ProjectDocumentType.PROPOSAL,
+                        "title": bad_title,
+                    },
+                    format="json",
+                )
+                assert r_bad_title.status_code == 400
+            with tenant_context(tenant_a.id):
+                assert (
+                    ProjectDocument.objects.for_tenant(tenant_a.id)
+                    .filter(file_record_id=fid)
+                    .count()
+                    == 0
+                )
+                assert (
+                    FileRecord.objects.for_tenant(tenant_a.id).get(id=fid).upload_status
+                    == FileUploadStatus.AVAILABLE
+                )
+                assert (
+                    AuditLog.objects.for_tenant(tenant_a.id)
+                    .filter(
+                        resource_id=p1.id,
+                        action="researchops.project_document_attached",
+                    )
+                    .count()
+                    == 0
+                )
+
+            # Uploader attaches file to p1 + ms_p1 cleanly (159-char boundary)
+            title_159 = "P" * 159
             r_att = client_hod1.post(
                 f"/api/v1/researchops/projects/{p1.id}/documents/",
                 {
                     "file_record_id": fid,
                     "milestone_id": str(ms_p1.id),
                     "document_type": ProjectDocumentType.PROPOSAL,
-                    "title": "RIS Proposal v1",
+                    "title": title_159,
                 },
                 format="json",
                 HTTP_IDEMPOTENCY_KEY="m53-doc-att-1",
             )
             assert r_att.status_code == 201, r_att.json()
+            assert r_att.json()["title"] == title_159
             doc_id = r_att.json()["id"]
             assert r_att.json()["milestone_title"] == "SDR Bench Calibration"
 
@@ -1119,19 +1156,20 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
                 )
             invalidate_subscription_cache(tenant_id=tenant_a.id)
 
-        # Re-link surviving FileRecord cleanly so all 3 M5.3 tables are populated
-        assert (
-            client_hod1.post(
-                f"/api/v1/researchops/projects/{p1.id}/documents/",
-                {
-                    "file_record_id": fid,
-                    "document_type": ProjectDocumentType.REPORT,
-                    "title": "RIS Report Re-linked",
-                },
-                format="json",
-            ).status_code
-            == 201
+        # Re-link surviving FileRecord cleanly at 160-char boundary so all
+        # 3 M5.3 tables remain populated and exact VARCHAR(160) limit fits
+        title_160 = "R" * 160
+        r_relink = client_hod1.post(
+            f"/api/v1/researchops/projects/{p1.id}/documents/",
+            {
+                "file_record_id": fid,
+                "document_type": ProjectDocumentType.REPORT,
+                "title": title_160,
+            },
+            format="json",
         )
+        assert r_relink.status_code == 201, r_relink.json()
+        assert r_relink.json()["title"] == title_160
 
         # ------------------------------------------------------------------
         # 6. Raw SQL FORCE RLS fail-closed check as labops_app

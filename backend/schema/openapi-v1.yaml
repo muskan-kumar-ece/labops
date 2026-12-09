@@ -12797,7 +12797,7 @@ components:
         title:
           type: string
           minLength: 1
-          maxLength: 180
+          maxLength: 160
       required:
       - file_record_id
       - title

@@ -78,6 +78,7 @@ PROJECT_DOCUMENT_UPLOAD_PERMISSIONS: Final[tuple[str, ...]] = (
 _TERMINAL_PROJECT_LOCK_STATUSES: Final[frozenset[str]] = frozenset(
     {ResearchProjectStatus.CANCELLED, ResearchProjectStatus.REJECTED}
 )
+MAX_PROJECT_DOCUMENT_TITLE_LENGTH: Final[int] = 160
 _PATENT_WRITE_PERMS: tuple[str, ...] = (
     "researchops.patents.manage",
     "researchops.patents.verify",
@@ -88,6 +89,7 @@ _INNOVATION_WRITE_PERMS: tuple[str, ...] = (
 )
 
 __all__ = [
+    "MAX_PROJECT_DOCUMENT_TITLE_LENGTH",
     "PROJECT_DOCUMENT_UPLOAD_PERMISSIONS",
     "PROJECT_DOCUMENT_VIEW_PERMISSIONS",
     "PROJECT_DOCUMENT_WRITE_PERMISSIONS",
@@ -667,8 +669,11 @@ def attach_project_document(
     clean_title = title.strip()
     if not clean_title:
         raise ValidationDomainError("Document title cannot be blank.")
-    if len(clean_title) > 180:
-        raise ValidationDomainError("Document title cannot exceed 180 characters.")
+    if len(clean_title) > MAX_PROJECT_DOCUMENT_TITLE_LENGTH:
+        raise ValidationDomainError(
+            f"Document title cannot exceed {MAX_PROJECT_DOCUMENT_TITLE_LENGTH} "
+            "characters."
+        )
 
     actor = require_active_membership(
         tenant_id=validated_tenant,

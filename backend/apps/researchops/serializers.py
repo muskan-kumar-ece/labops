@@ -11,6 +11,7 @@ from apps.researchops.enums import (
     ProjectDocumentType,
     ProjectMemberRole,
 )
+from apps.researchops.services import MAX_PROJECT_DOCUMENT_TITLE_LENGTH
 
 
 class ProjectMemberSerializer(serializers.Serializer[Any]):
@@ -134,7 +135,7 @@ class ProjectDocumentAttachSerializer(serializers.Serializer[dict[str, Any]]):
         choices=ProjectDocumentType.choices,
         default=ProjectDocumentType.OTHER,
     )
-    title = serializers.CharField(max_length=180)
+    title = serializers.CharField(max_length=MAX_PROJECT_DOCUMENT_TITLE_LENGTH)
 
 
 class ProjectDocumentDownloadUrlResponseSerializer(
