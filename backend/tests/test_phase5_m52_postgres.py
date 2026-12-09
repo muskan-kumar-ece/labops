@@ -1071,17 +1071,20 @@ class TestPhase5M52PostgresIntegration(TransactionTestCase):
             u_outcomes = [pool.submit(_race_update, i) for i in (1, 2)]
             assert sorted(f.result() for f in u_outcomes) == ["CONFLICT", "OK"]
 
+        # Check GRACE_PERIOD subscription write restriction on PG16
+        # Must execute outside tenant_context() so Tier2SubscriptionManager routes
+        # to platform_admin rather than active tenant default connection.
+        with (
+            platform_admin_db_context(),
+            transaction.atomic(using="platform_admin"),
+        ):
+            Subscription.objects.filter(id=sub.id).update(
+                status=SubscriptionStatus.GRACE_PERIOD,
+                expires_at=timezone.now() - timedelta(days=1),
+            )
+        invalidate_subscription_cache(tenant.id)
+
         with tenant_context(tenant.id):
-            # Check GRACE_PERIOD subscription write restriction on PG16
-            with (
-                platform_admin_db_context(),
-                transaction.atomic(using="platform_admin"),
-            ):
-                Subscription.objects.filter(id=sub.id).update(
-                    status=SubscriptionStatus.GRACE_PERIOD,
-                    expires_at=timezone.now() - timedelta(days=1),
-                )
-            invalidate_subscription_cache(tenant.id)
             with pytest.raises(SubscriptionExpiredError):
                 transition_research_project_status(
                     tenant_id=tenant.id,
