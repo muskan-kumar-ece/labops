@@ -1538,6 +1538,13 @@ def test_teams_and_guide_contracts_unit() -> None:
         )
         existing_co.save = MagicMock()  # type: ignore[method-assign]
 
+        valid_profile = FacultyProfile(
+            id=uuid.uuid4(),
+            tenant_id=tid,
+            membership_id=guide_new_mid,
+            campus_id=cid,
+            department_id=did,
+        )
         with (
             patch("apps.researchops.services.teams.transaction.atomic"),
             patch(
@@ -1549,6 +1556,9 @@ def test_teams_and_guide_contracts_unit() -> None:
                     _fake_active_membership(tenant_id=tid, membership_id=actor_mid),
                 ],
             ),
+            patch("apps.researchops.services.teams.MembershipRole") as mock_mr,
+            patch("apps.researchops.services.teams.Role") as mock_role,
+            patch("apps.researchops.services.teams.FacultyProfile") as mock_fp,
             patch(
                 "apps.researchops.services.teams.get_project_for_scope",
                 return_value=proj,
@@ -1557,6 +1567,11 @@ def test_teams_and_guide_contracts_unit() -> None:
             patch("apps.researchops.services.teams.AuditService") as mock_audit,
             patch("apps.researchops.services.teams.OutboxService") as mock_outbox,
         ):
+            mock_mr.objects.filter.return_value.values_list.return_value = [
+                uuid.uuid4()
+            ]
+            mock_role.objects.filter.return_value.exists.return_value = True
+            mock_fp.objects.for_tenant.return_value.filter.return_value.select_for_update.return_value.only.return_value.first.return_value = valid_profile  # noqa: E501
             pg_qs = MagicMock()
             pg_qs.__iter__.return_value = iter([old_primary, existing_co])
             pg_qs.first.return_value = existing_co

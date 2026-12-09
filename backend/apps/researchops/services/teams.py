@@ -22,6 +22,7 @@ from apps.core.tenancy import coerce_uuid
 from apps.organizations.models import Membership
 from apps.outbox.services import OutboxService
 from apps.permissions.evaluator import ScopeResolver
+from apps.permissions.models import MembershipRole, Role
 from apps.researchops.enums import (
     GuideRole,
     ProjectMemberRole,
@@ -32,6 +33,7 @@ from apps.researchops.exceptions import (
     InvalidStateTransitionError,
 )
 from apps.researchops.models import (
+    FacultyProfile,
     ProjectGuide,
     ResearchProjectMember,
     StudentProfile,
@@ -52,11 +54,13 @@ TEAM_MANAGE_PERMISSIONS: Final[tuple[str, ...]] = (
     "researchops.projects.approve",
 )
 GUIDE_ASSIGN_PERMISSIONS: Final[tuple[str, ...]] = ("researchops.projects.approve",)
+CANONICAL_FACULTY_ROLE_SLUG: Final[str] = "faculty_member"
 _TERMINAL_PROJECT_LOCK_STATUSES: Final[frozenset[str]] = frozenset(
     {ResearchProjectStatus.CANCELLED, ResearchProjectStatus.REJECTED}
 )
 
 __all__ = [
+    "CANONICAL_FACULTY_ROLE_SLUG",
     "GUIDE_ASSIGN_PERMISSIONS",
     "TEAM_MANAGE_PERMISSIONS",
     "TEAM_VIEW_PERMISSIONS",
@@ -72,6 +76,7 @@ __all__ = [
     "list_project_guides_queryset",
     "list_project_members",
     "list_project_members_queryset",
+    "require_eligible_faculty_guide",
 ]
 
 
@@ -605,6 +610,59 @@ def deactivate_project_member(
         return cast(ResearchProjectMember, member_row)
 
 
+def require_eligible_faculty_guide(
+    *,
+    tenant_id: uuid.UUID,
+    guide_membership_id: uuid.UUID,
+    lock_for_update: bool = False,
+) -> tuple[Membership, FacultyProfile]:
+    """Validate active membership, active user, faculty_member role & FacultyProfile."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    guide_uuid = coerce_uuid(guide_membership_id)
+    guide = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=guide_uuid,
+        field_label="Faculty guide membership",
+        lock_for_update=lock_for_update,
+    )
+    assigned_role_ids = list(
+        MembershipRole.objects.filter(
+            tenant_id=validated_tenant,
+            membership_id=guide.id,
+        ).values_list("role_id", flat=True)
+    )
+    has_faculty_role = bool(assigned_role_ids) and (
+        Role.objects.filter(
+            tenant_id=validated_tenant,
+            id__in=assigned_role_ids,
+            slug=CANONICAL_FACULTY_ROLE_SLUG,
+            is_active=True,
+            is_portal_role=False,
+        ).exists()
+    )
+    if not has_faculty_role:
+        raise ValidationDomainError(
+            "Target institutional member must hold the active canonical "
+            f"'{CANONICAL_FACULTY_ROLE_SLUG}' role to serve as a project guide."
+        )
+    profile_qs = FacultyProfile.objects.for_tenant(validated_tenant).filter(
+        membership_id=guide.id
+    )
+    if lock_for_update:
+        profile_qs = profile_qs.select_for_update()
+    profile = profile_qs.only("id", "tenant_id", "membership_id").first()
+    if (
+        profile is None
+        or profile.tenant_id != validated_tenant
+        or profile.membership_id != guide.id
+    ):
+        raise ValidationDomainError(
+            "Target faculty member must have an institutional FacultyProfile "
+            "in this tenant before being assigned as a project guide."
+        )
+    return guide, cast(FacultyProfile, profile)
+
+
 def assign_project_guide(
     *,
     tenant_id: uuid.UUID,
@@ -620,7 +678,7 @@ def assign_project_guide(
     request_id: str | None = None,
     trusted_internal: bool = False,
 ) -> ProjectGuide:
-    """Assign faculty guide/co-guide, atomically swapping prior active PRIMARY_GUIDE."""
+    """Assign eligible faculty guide, atomically swapping prior active PRIMARY_GUIDE."""
     validated_tenant = require_matching_tenant(tenant_id)
     assert_has_any_permission(
         caller_permissions,
@@ -639,11 +697,6 @@ def assign_project_guide(
         membership_id=actor_membership_id,
         field_label="Assigner membership",
     )
-    guide = require_active_membership(
-        tenant_id=validated_tenant,
-        membership_id=guide_membership_id,
-        field_label="Faculty guide membership",
-    )
 
     with transaction.atomic():
         project = get_project_for_scope(
@@ -659,6 +712,12 @@ def assign_project_guide(
                 "Cannot modify faculty guides when project status is "
                 f"'{project.status}'."
             )
+        # Check eligibility atomically before mutating ProjectGuide rows.
+        guide, _ = require_eligible_faculty_guide(
+            tenant_id=validated_tenant,
+            guide_membership_id=guide_membership_id,
+            lock_for_update=True,
+        )
         existing_guides = list(
             ProjectGuide.objects.for_tenant(validated_tenant)
             .select_for_update()

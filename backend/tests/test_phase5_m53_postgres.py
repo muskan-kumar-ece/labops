@@ -22,8 +22,12 @@ from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.accounts.models import User, UserSession
+from apps.accounts.models import User, UserSession, UserStatus
 from apps.audit.models import AuditLog
+from apps.core.exceptions import (
+    ResourceNotFoundDomainError,
+    ValidationDomainError,
+)
 from apps.core.models import generate_uuid7
 from apps.core.storage import ObjectStorageConfig
 from apps.core.tenancy import tenant_context
@@ -57,6 +61,7 @@ from apps.researchops.enums import (
 )
 from apps.researchops.exceptions import DuplicateResourceError
 from apps.researchops.models import (
+    FacultyProfile,
     ProjectDocument,
     ProjectGuide,
     ResearchMilestone,
@@ -66,8 +71,10 @@ from apps.researchops.services import (
     add_project_member,
     assign_project_guide,
     attach_project_document,
+    create_faculty_profile,
     create_research_project,
     create_student_profile,
+    require_eligible_faculty_guide,
 )
 from apps.subscriptions.models import Subscription, SubscriptionStatus
 from apps.subscriptions.services import (
@@ -200,6 +207,10 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
         u_coord_c1 = _mk_user("coord1", "Coordinator C1")
         u_fac1 = _mk_user("fac1", "Dr. Faculty One")
         u_fac2 = _mk_user("fac2", "Dr. Faculty Two")
+        u_fac3 = _mk_user("fac3", "Dr. Faculty Three")
+        u_fac4 = _mk_user("fac4", "Dr. Faculty Four")
+        u_fac_no_prof = _mk_user("facnoprof", "Faculty No Profile")
+        u_tech = _mk_user("tech", "Lab Tech User")
         u_own = _mk_user("own", "Dr. Owned Scope")
         u_view = _mk_user("view", "ReadOnly Viewer")
         u_b = _mk_user("b", "Tenant B Owner", mfa=True)
@@ -274,6 +285,46 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
                 scoped_department_ids=[str(d2.id)],
                 designation="Assistant Professor",
             )
+            m_fac3 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_fac3,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scoped_department_ids=[str(d1.id)],
+                designation="Assistant Professor",
+            )
+            m_fac4 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_fac4,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scoped_department_ids=[str(d1.id)],
+                designation="Professor",
+            )
+            m_fac_no_prof = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_fac_no_prof,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scoped_department_ids=[str(d1.id)],
+                designation="Faculty Without Profile",
+            )
+            m_tech = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_tech,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scoped_department_ids=[str(d1.id)],
+                designation="Senior Lab Technician",
+            )
             m_own = Membership.objects.create(
                 tenant_id=tenant_a.id,
                 user=u_own,
@@ -309,21 +360,35 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
                 membership_id=m_coord_c1.id,
                 role_id=roles_a["research_coordinator"].id,
             )
+            for fac_m in (m_fac1, m_fac2, m_fac3, m_fac4, m_fac_no_prof, m_own):
+                MembershipRole.objects.create(
+                    tenant_id=tenant_a.id,
+                    membership_id=fac_m.id,
+                    role_id=roles_a["faculty_member"].id,
+                )
             MembershipRole.objects.create(
                 tenant_id=tenant_a.id,
-                membership_id=m_fac1.id,
-                role_id=roles_a["faculty_member"].id,
+                membership_id=m_tech.id,
+                role_id=roles_a["lab_technician"].id,
             )
-            MembershipRole.objects.create(
-                tenant_id=tenant_a.id,
-                membership_id=m_fac2.id,
-                role_id=roles_a["faculty_member"].id,
-            )
-            MembershipRole.objects.create(
-                tenant_id=tenant_a.id,
-                membership_id=m_own.id,
-                role_id=roles_a["faculty_member"].id,
-            )
+            hod_profile_perms = frozenset({"researchops.profiles.manage"})
+            for fac_m, fac_dept_id in (
+                (m_fac1, d1.id),
+                (m_fac2, d2.id),
+                (m_fac3, d1.id),
+                (m_fac4, d1.id),
+                (m_own, d1.id),
+            ):
+                create_faculty_profile(
+                    tenant_id=tenant_a.id,
+                    membership_id=fac_m.id,
+                    department_id=fac_dept_id,
+                    designation=fac_m.designation,
+                    scope=ScopeResolver(m_adm),
+                    caller_permissions=hod_profile_perms,
+                    actor_user_id=u_adm.id,
+                    actor_membership_id=m_adm.id,
+                )
 
             # Custom read-only ResearchOps viewer role for permission boundary checks
             ro_view_role = Role.objects.create(
@@ -749,28 +814,80 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
         assert r_g1_replay.status_code == 201
         assert r_g1_replay["X-Idempotent-Replay"] == "true"
 
-        # Assign CO_GUIDE (m_hod1) alongside PRIMARY_GUIDE
+        # Ineligible guide candidates must fail (400) without mutating guides,
+        # audit logs, or outbox events (preserving m_fac1 as active PRIMARY_GUIDE).
+        for bad_guide_id, bad_role in (
+            (m_hod1.id, GuideRole.CO_GUIDE),
+            (m_coord_c1.id, GuideRole.PRIMARY_GUIDE),
+            (m_fac_no_prof.id, GuideRole.CO_GUIDE),
+            (m_tech.id, GuideRole.CO_GUIDE),
+            (m_adm.id, GuideRole.PRIMARY_GUIDE),
+        ):
+            r_bad_guide = client_hod1.post(
+                f"/api/v1/researchops/projects/{p1.id}/guides/",
+                {
+                    "guide_membership_id": str(bad_guide_id),
+                    "guide_role": bad_role,
+                },
+                format="json",
+            )
+            assert r_bad_guide.status_code == 400, (
+                bad_guide_id,
+                r_bad_guide.status_code,
+            )
+
+        with tenant_context(tenant_a.id):
+            assert (
+                ProjectGuide.objects.for_tenant(tenant_a.id)
+                .filter(research_project_id=p1.id)
+                .count()
+                == 1
+            )
+            still_primary = ProjectGuide.objects.for_tenant(tenant_a.id).get(id=g1_id)
+            assert still_primary.is_active is True
+            assert (
+                AuditLog.objects.for_tenant(tenant_a.id)
+                .filter(
+                    resource_id=p1.id,
+                    action="researchops.project_guide_assigned",
+                )
+                .count()
+                == 1
+            )
+        with platform_admin_db_context():
+            assert (
+                OutboxEvent.objects.using("platform_admin")
+                .filter(
+                    tenant_id=tenant_a.id,
+                    aggregate_id=p1.id,
+                    event_type="researchops.project.guide_assigned",
+                )
+                .count()
+                == 1
+            )
+
+        # Assign CO_GUIDE (eligible m_fac3 w/ FacultyProfile) alongside PRIMARY_GUIDE
         r_g_co = client_coord.post(
             f"/api/v1/researchops/projects/{p1.id}/guides/",
             {
-                "guide_membership_id": str(m_hod1.id),
+                "guide_membership_id": str(m_fac3.id),
                 "guide_role": GuideRole.CO_GUIDE,
             },
             format="json",
         )
-        assert r_g_co.status_code == 201
+        assert r_g_co.status_code == 201, r_g_co.json()
         g_co_id = r_g_co.json()["id"]
 
-        # Reassign PRIMARY_GUIDE to m_coord_c1 -> deactivates m_fac1 WITHOUT delete
+        # Reassign PRIMARY_GUIDE to eligible m_fac4 -> deactivates m_fac1 cleanly
         r_g2 = client_hod1.post(
             f"/api/v1/researchops/projects/{p1.id}/guides/",
             {
-                "guide_membership_id": str(m_coord_c1.id),
+                "guide_membership_id": str(m_fac4.id),
                 "guide_role": GuideRole.PRIMARY_GUIDE,
             },
             format="json",
         )
-        assert r_g2.status_code == 201
+        assert r_g2.status_code == 201, r_g2.json()
 
         r_guides_active = client_view.get(
             f"/api/v1/researchops/projects/{p1.id}/guides/"
@@ -1223,6 +1340,7 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
             campus = Campus.objects.create(
                 tenant_id=tenant.id, name="Main", code="MAIN", is_default=True
             )
+            roles_race = seed_tenant_default_roles(tenant_id=tenant.id).roles_by_slug
             dept = Department.objects.create(
                 tenant_id=tenant.id, campus_id=campus.id, name="ECE", code="ECE"
             )
@@ -1250,6 +1368,24 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
                 primary_campus_id=campus.id,
                 primary_department_id=dept.id,
             )
+            MembershipRole.objects.create(
+                tenant_id=tenant.id,
+                membership_id=m_hod.id,
+                role_id=roles_race["department_head"].id,
+            )
+            for fac_m in (m_g1, m_g2):
+                MembershipRole.objects.create(
+                    tenant_id=tenant.id,
+                    membership_id=fac_m.id,
+                    role_id=roles_race["faculty_member"].id,
+                )
+                FacultyProfile.objects.create(
+                    tenant_id=tenant.id,
+                    membership_id=fac_m.id,
+                    campus_id=campus.id,
+                    department_id=dept.id,
+                    designation="Faculty Guide",
+                )
             scope_hod = ScopeResolver(m_hod)
             perms_all = frozenset(
                 {
@@ -1434,4 +1570,346 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
                 .filter(research_project_id=project.id, file_record_id=frec.id)
                 .count()
                 == 1
+            )
+
+    def test_m53_pg16_guide_eligibility_and_rollback_safety(self) -> None:
+        """Verify PG16 faculty guide eligibility and zero-side-effect failure."""
+        tag = generate_uuid7().hex[-10:]
+        with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+            tenant_a = Tenant.objects.create(
+                name=f"M53 Elig A {tag}",
+                slug=f"m53-elig-a-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="Elig A Trust",
+                billing_email=f"m53-ea-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            tenant_b = Tenant.objects.create(
+                name=f"M53 Elig B {tag}",
+                slug=f"m53-elig-b-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="Elig B Trust",
+                billing_email=f"m53-eb-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+        self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
+        provision_subscription_for_tenant(
+            tenant_id=tenant_a.id, initial_status=SubscriptionStatus.ACTIVE
+        )
+        provision_subscription_for_tenant(
+            tenant_id=tenant_b.id, initial_status=SubscriptionStatus.ACTIVE
+        )
+
+        def _u(slug: str, name: str, *, status: str = UserStatus.ACTIVE) -> User:
+            u = User.objects.create_user(
+                email=f"m53-{slug}-{tag}@labops.internal",
+                password="UserAPass!2026",
+                full_name=name,
+            )
+            if status != UserStatus.ACTIVE:
+                User.objects.filter(id=u.id).update(status=status)
+                u.refresh_from_db()
+            self._cleanup_users.append(u.id)
+            return u
+
+        u_hod = _u("el-hod", "HOD Only")
+        u_coord_prof = _u("el-cp", "Coordinator With Profile")
+        u_dual = _u("el-dual", "Dual HOD Faculty")
+        u_fac_a = _u("el-fa", "Dr. Faculty Alpha")
+        u_fac_b = _u("el-fb", "Dr. Faculty Beta")
+        u_noprof = _u("el-np", "Dr. Faculty No Profile")
+        u_custom = _u("el-cust", "Custom Name Spoof")
+        u_inv = _u("el-inv", "Invited Faculty")
+        u_dis = _u("el-dis", "Disabled Faculty", status=UserStatus.DISABLED)
+        u_cross = _u("el-cross", "Dual Tenant Faculty")
+
+        with tenant_context(tenant_b.id):
+            roles_b = seed_tenant_default_roles(tenant_id=tenant_b.id).roles_by_slug
+            cb = Campus.objects.create(
+                tenant_id=tenant_b.id, name="Beta", code="BETA", is_default=True
+            )
+            db = Department.objects.create(
+                tenant_id=tenant_b.id, campus_id=cb.id, name="CS", code="CS"
+            )
+            m_b = Membership.objects.create(
+                tenant_id=tenant_b.id,
+                user=u_cross,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=cb.id,
+                primary_department_id=db.id,
+                designation="Professor",
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_b.id,
+                membership_id=m_b.id,
+                role_id=roles_b["faculty_member"].id,
+            )
+            FacultyProfile.objects.create(
+                tenant_id=tenant_b.id,
+                membership_id=m_b.id,
+                campus_id=cb.id,
+                department_id=db.id,
+                designation="Professor",
+            )
+
+        with tenant_context(tenant_a.id):
+            roles_a = seed_tenant_default_roles(tenant_id=tenant_a.id).roles_by_slug
+            ca = Campus.objects.create(
+                tenant_id=tenant_a.id, name="Main", code="MAIN", is_default=True
+            )
+            da = Department.objects.create(
+                tenant_id=tenant_a.id, campus_id=ca.id, name="ECE", code="ECE"
+            )
+
+            def _mk_mem(
+                u: User, *, status: str = MembershipStatus.ACTIVE, desig: str = ""
+            ) -> Membership:
+                return cast(
+                    Membership,
+                    Membership.objects.create(
+                        tenant_id=tenant_a.id,
+                        user=u,
+                        status=status,
+                        scope_level=ScopeLevel.DEPARTMENT,
+                        primary_campus_id=ca.id,
+                        primary_department_id=da.id,
+                        scoped_department_ids=[str(da.id)],
+                        designation=desig,
+                    ),
+                )
+
+            m_hod = _mk_mem(u_hod, desig="Faculty Member")
+            m_coord_prof = _mk_mem(u_coord_prof, desig="Professor")
+            m_dual = _mk_mem(u_dual, desig="HOD & Professor")
+            m_fac_a = _mk_mem(u_fac_a, desig="Professor")
+            m_fac_b = _mk_mem(u_fac_b, desig="Associate Professor")
+            m_noprof = _mk_mem(u_noprof, desig="Assistant Professor")
+            m_custom = _mk_mem(u_custom, desig="Faculty Member")
+            m_inv = _mk_mem(u_inv, status=MembershipStatus.INVITED, desig="Professor")
+            m_dis = _mk_mem(u_dis, desig="Professor")
+            m_cross_a = _mk_mem(u_cross, desig="Professor")
+
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_hod.id,
+                role_id=roles_a["department_head"].id,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_coord_prof.id,
+                role_id=roles_a["research_coordinator"].id,
+            )
+            for rid in (
+                roles_a["department_head"].id,
+                roles_a["faculty_member"].id,
+            ):
+                MembershipRole.objects.create(
+                    tenant_id=tenant_a.id,
+                    membership_id=m_dual.id,
+                    role_id=rid,
+                )
+            for fac_m in (m_fac_a, m_fac_b, m_noprof, m_inv, m_dis, m_cross_a):
+                MembershipRole.objects.create(
+                    tenant_id=tenant_a.id,
+                    membership_id=fac_m.id,
+                    role_id=roles_a["faculty_member"].id,
+                )
+            custom_role = Role.objects.create(
+                tenant_id=tenant_a.id,
+                slug=f"fac_helper_{tag[:6]}",
+                name="Faculty Member",
+                default_scope=ScopeLevel.DEPARTMENT,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_custom.id,
+                role_id=custom_role.id,
+            )
+
+            # Profiles: NO profile for m_hod, m_noprof, or m_cross_a;
+            # m_coord_prof has profile without faculty_member role (must still fail).
+            for fac_m in (
+                m_fac_a,
+                m_fac_b,
+                m_dual,
+                m_coord_prof,
+                m_custom,
+                m_inv,
+                m_dis,
+            ):
+                FacultyProfile.objects.create(
+                    tenant_id=tenant_a.id,
+                    membership_id=fac_m.id,
+                    campus_id=ca.id,
+                    department_id=da.id,
+                    designation=fac_m.designation,
+                )
+
+            scope_hod = ScopeResolver(m_hod)
+            perms_all = frozenset(
+                {
+                    "researchops.projects.create",
+                    "researchops.projects.update",
+                    "researchops.projects.approve",
+                }
+            )
+            project = create_research_project(
+                tenant_id=tenant_a.id,
+                department_id=da.id,
+                project_code="M53-ELIG-01",
+                title="Faculty Guide Eligibility Verification",
+                project_type=ResearchProjectType.STUDENT_PROJECT,
+                principal_investigator_id=m_fac_a.id,
+                status=ResearchProjectStatus.DRAFT,
+                scope=scope_hod,
+                caller_permissions=perms_all,
+                actor_user_id=u_hod.id,
+                actor_membership_id=m_hod.id,
+            ).project
+
+            # Baseline: m_fac_a historical inactive guide, m_fac_b active PRIMARY,
+            # dual-role m_dual (department_head + faculty_member + profile) CO_GUIDE.
+            g_hist = assign_project_guide(
+                tenant_id=tenant_a.id,
+                project_id=project.id,
+                guide_membership_id=m_fac_a.id,
+                guide_role=GuideRole.PRIMARY_GUIDE,
+                scope=scope_hod,
+                caller_permissions=perms_all,
+                actor_user_id=u_hod.id,
+                actor_membership_id=m_hod.id,
+            )
+            g_primary = assign_project_guide(
+                tenant_id=tenant_a.id,
+                project_id=project.id,
+                guide_membership_id=m_fac_b.id,
+                guide_role=GuideRole.PRIMARY_GUIDE,
+                scope=scope_hod,
+                caller_permissions=perms_all,
+                actor_user_id=u_hod.id,
+                actor_membership_id=m_hod.id,
+            )
+            g_co = assign_project_guide(
+                tenant_id=tenant_a.id,
+                project_id=project.id,
+                guide_membership_id=m_dual.id,
+                guide_role=GuideRole.CO_GUIDE,
+                scope=scope_hod,
+                caller_permissions=perms_all,
+                actor_user_id=u_hod.id,
+                actor_membership_id=m_hod.id,
+            )
+            g_hist.refresh_from_db()
+            assert g_hist.is_active is False
+            assert g_primary.is_active is True
+            assert g_co.is_active is True
+            baseline_primary_assigned_at = g_primary.assigned_at
+
+            # HTTP client for HOD (can approve/assign guides, NOT eligible as guide)
+            client_hod = _auth_client_for_member(
+                user=u_hod, tenant_id=tenant_a.id, membership=m_hod
+            )
+            baseline_guides = (
+                ProjectGuide.objects.for_tenant(tenant_a.id)
+                .filter(research_project_id=project.id)
+                .count()
+            )
+            baseline_audits = (
+                AuditLog.objects.for_tenant(tenant_a.id)
+                .filter(
+                    resource_id=project.id,
+                    action="researchops.project_guide_assigned",
+                )
+                .count()
+            )
+            assert baseline_guides == 3
+            assert baseline_audits == 3
+
+        with platform_admin_db_context():
+            baseline_outbox = (
+                OutboxEvent.objects.using("platform_admin")
+                .filter(
+                    tenant_id=tenant_a.id,
+                    aggregate_id=project.id,
+                    event_type="researchops.project.guide_assigned",
+                )
+                .count()
+            )
+            assert baseline_outbox == 3
+
+        # Every ineligible candidate must fail (service AND HTTP) w/ zero side effects
+        for bad_mid, expected_status, exc_cls in (
+            (m_hod.id, 400, ValidationDomainError),
+            (m_coord_prof.id, 400, ValidationDomainError),
+            (m_noprof.id, 400, ValidationDomainError),
+            (m_custom.id, 400, ValidationDomainError),
+            (m_inv.id, 400, ValidationDomainError),
+            (m_dis.id, 400, ValidationDomainError),
+            (m_cross_a.id, 400, ValidationDomainError),
+            (m_b.id, 404, ResourceNotFoundDomainError),
+        ):
+            with tenant_context(tenant_a.id):
+                with pytest.raises(exc_cls):
+                    require_eligible_faculty_guide(
+                        tenant_id=tenant_a.id, guide_membership_id=bad_mid
+                    )
+                with pytest.raises(exc_cls):
+                    assign_project_guide(
+                        tenant_id=tenant_a.id,
+                        project_id=project.id,
+                        guide_membership_id=bad_mid,
+                        guide_role=GuideRole.PRIMARY_GUIDE,
+                        scope=scope_hod,
+                        caller_permissions=perms_all,
+                        actor_user_id=u_hod.id,
+                        actor_membership_id=m_hod.id,
+                    )
+
+            r_http_bad = client_hod.post(
+                f"/api/v1/researchops/projects/{project.id}/guides/",
+                {
+                    "guide_membership_id": str(bad_mid),
+                    "guide_role": GuideRole.PRIMARY_GUIDE,
+                },
+                format="json",
+            )
+            assert r_http_bad.status_code == expected_status, (
+                bad_mid,
+                r_http_bad.status_code,
+            )
+
+        with tenant_context(tenant_a.id):
+            g_primary.refresh_from_db()
+            g_hist.refresh_from_db()
+            g_co.refresh_from_db()
+            assert g_primary.is_active is True
+            assert g_primary.assigned_at == baseline_primary_assigned_at
+            assert g_hist.is_active is False
+            assert g_co.is_active is True
+            assert (
+                ProjectGuide.objects.for_tenant(tenant_a.id)
+                .filter(research_project_id=project.id)
+                .count()
+                == baseline_guides
+            )
+            assert (
+                AuditLog.objects.for_tenant(tenant_a.id)
+                .filter(
+                    resource_id=project.id,
+                    action="researchops.project_guide_assigned",
+                )
+                .count()
+                == baseline_audits
+            )
+        with platform_admin_db_context():
+            assert (
+                OutboxEvent.objects.using("platform_admin")
+                .filter(
+                    tenant_id=tenant_a.id,
+                    aggregate_id=project.id,
+                    event_type="researchops.project.guide_assigned",
+                )
+                .count()
+                == baseline_outbox
             )

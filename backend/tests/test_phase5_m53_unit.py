@@ -16,6 +16,7 @@ from django.urls import resolve
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory
 
+from apps.accounts.models import UserStatus
 from apps.core.exceptions import (
     LabOpsAPIError,
     PermissionDeniedDomainError,
@@ -50,6 +51,7 @@ from apps.researchops.exceptions import (
     InvalidStateTransitionError,
 )
 from apps.researchops.models import (
+    FacultyProfile,
     ProjectDocument,
     ProjectGuide,
     ResearchMilestone,
@@ -75,6 +77,7 @@ from apps.researchops.services import (
     list_project_documents,
     list_project_guides,
     list_project_members,
+    require_eligible_faculty_guide,
     validate_researchops_file_for_linking,
 )
 from apps.researchops.views import (
@@ -492,6 +495,13 @@ def test_m53_guide_allocation_list_and_guards_unit() -> None:
             assigned_at=timezone.now(),
             is_active=True,
         )
+        valid_profile = FacultyProfile(
+            id=uuid.uuid4(),
+            tenant_id=tid,
+            membership_id=guide_mid,
+            campus_id=proj.campus_id,
+            department_id=proj.department_id,
+        )
         with (
             patch("apps.researchops.services.teams.transaction.atomic"),
             patch(
@@ -501,12 +511,20 @@ def test_m53_guide_allocation_list_and_guards_unit() -> None:
                     _fake_member(tenant_id=tid, membership_id=guide_mid),
                 ],
             ),
+            patch("apps.researchops.services.teams.MembershipRole") as mock_mr,
+            patch("apps.researchops.services.teams.Role") as mock_role,
+            patch("apps.researchops.services.teams.FacultyProfile") as mock_fp,
             patch(
                 "apps.researchops.services.teams.get_project_for_scope",
                 return_value=proj,
             ),
             patch("apps.researchops.services.teams.ProjectGuide") as mock_pg,
         ):
+            mock_mr.objects.filter.return_value.values_list.return_value = [
+                uuid.uuid4()
+            ]
+            mock_role.objects.filter.return_value.exists.return_value = True
+            mock_fp.objects.for_tenant.return_value.filter.return_value.select_for_update.return_value.only.return_value.first.return_value = valid_profile  # noqa: E501
             pg_lock = (
                 mock_pg.objects.for_tenant.return_value.select_for_update.return_value
             )
@@ -1599,3 +1617,274 @@ def test_m53_serializers_urls_views_and_openapi_contracts_unit() -> None:
     ]
     assert attach_props["title"]["maxLength"] == 160
     _ = ObjectStorageConfig
+
+
+def test_m53_faculty_guide_eligibility_and_rollback_unit() -> None:
+    """Verify server-side faculty guide eligibility and zero-side-effect failure."""
+    tid = uuid.uuid4()
+    other_tid = uuid.uuid4()
+    uid = uuid.uuid4()
+    actor_mid = uuid.uuid4()
+    fac_mid = uuid.uuid4()
+    co_mid = uuid.uuid4()
+    proj = _sample_project(tenant_id=tid, owner_id=actor_mid)
+    scope = _fake_scope(membership_id=actor_mid)
+    perms_approve = frozenset(
+        {"researchops.projects.view", "researchops.projects.approve"}
+    )
+    register_commercial_quota_provider(_OfflineQuotaProvider(write_restricted=False))
+
+    def _member_stub(
+        mid: uuid.UUID,
+        *,
+        m_status: str = MembershipStatus.ACTIVE,
+        u_status: str = UserStatus.ACTIVE,
+        designation: str = "Professor",
+    ) -> MagicMock:
+        m = _fake_member(tenant_id=tid, membership_id=mid)
+        m.status = m_status
+        m.designation = designation
+        m.user.status = u_status
+        return m
+
+    existing_primary = ProjectGuide(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        research_project_id=proj.id,
+        guide_membership_id=co_mid,
+        guide_role=GuideRole.PRIMARY_GUIDE,
+        assigned_by_membership_id=actor_mid,
+        is_active=True,
+    )
+    existing_primary.save = MagicMock()  # type: ignore[method-assign]
+    inactive_hist = ProjectGuide(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        research_project_id=proj.id,
+        guide_membership_id=fac_mid,
+        guide_role=GuideRole.CO_GUIDE,
+        assigned_by_membership_id=actor_mid,
+        is_active=False,
+    )
+    inactive_hist.save = MagicMock()  # type: ignore[method-assign]
+
+    valid_profile = FacultyProfile(
+        id=uuid.uuid4(),
+        tenant_id=tid,
+        membership_id=fac_mid,
+        campus_id=proj.campus_id,
+        department_id=proj.department_id,
+    )
+
+    c1, c2, ctx = _offline_tenant(tid)
+    with c1, c2, ctx:
+        # Helper requires matching tenant context & rejects invalid cases
+        with (
+            patch("apps.researchops.services.access.Membership") as mock_acc_mem,
+            patch("apps.researchops.services.teams.MembershipRole") as mock_mr,
+            patch("apps.researchops.services.teams.Role") as mock_role,
+            patch("apps.researchops.services.teams.FacultyProfile") as mock_fp,
+        ):
+            acc_qs = mock_acc_mem.objects.select_related.return_value.filter
+            # 1) Cross-tenant or missing membership -> ResourceNotFoundDomainError
+            acc_qs.return_value.first.return_value = None
+            with pytest.raises(ResourceNotFoundDomainError):
+                require_eligible_faculty_guide(
+                    tenant_id=tid, guide_membership_id=fac_mid
+                )
+
+            # 2) Inactive membership (SUSPENDED) -> ValidationDomainError
+            acc_qs.return_value.first.return_value = _member_stub(
+                fac_mid, m_status=MembershipStatus.SUSPENDED
+            )
+            with pytest.raises(ValidationDomainError, match="ACTIVE"):
+                require_eligible_faculty_guide(
+                    tenant_id=tid, guide_membership_id=fac_mid
+                )
+
+            # 3) Inactive user (DISABLED) -> ValidationDomainError
+            acc_qs.return_value.first.return_value = _member_stub(
+                fac_mid, u_status=UserStatus.DISABLED
+            )
+            with pytest.raises(ValidationDomainError, match="user account"):
+                require_eligible_faculty_guide(
+                    tenant_id=tid, guide_membership_id=fac_mid
+                )
+
+            # 4) Active member with faculty_member-looking designation but non-faculty
+            #    role (e.g. HOD / Coordinator / custom display name) -> ValidationError
+            acc_qs.return_value.first.return_value = _member_stub(
+                fac_mid, designation="Faculty Member"
+            )
+            mock_mr.objects.filter.return_value.values_list.return_value = []
+            with pytest.raises(ValidationDomainError, match="faculty_member"):
+                require_eligible_faculty_guide(
+                    tenant_id=tid, guide_membership_id=fac_mid
+                )
+
+            mock_mr.objects.filter.return_value.values_list.return_value = [
+                uuid.uuid4()
+            ]
+            mock_role.objects.filter.return_value.exists.return_value = False
+            with pytest.raises(ValidationDomainError, match="faculty_member"):
+                require_eligible_faculty_guide(
+                    tenant_id=tid, guide_membership_id=fac_mid
+                )
+
+            # 5) Active faculty_member without FacultyProfile -> ValidationDomainError
+            mock_role.objects.filter.return_value.exists.return_value = True
+            mock_fp.objects.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = None  # noqa: E501
+            with pytest.raises(ValidationDomainError, match="FacultyProfile"):
+                require_eligible_faculty_guide(
+                    tenant_id=tid, guide_membership_id=fac_mid
+                )
+
+            # 6) Cross-tenant FacultyProfile object fails closed
+            mock_fp.objects.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = FacultyProfile(  # noqa: E501
+                id=uuid.uuid4(),
+                tenant_id=other_tid,
+                membership_id=fac_mid,
+                campus_id=proj.campus_id,
+                department_id=proj.department_id,
+            )
+            with pytest.raises(ValidationDomainError, match="FacultyProfile"):
+                require_eligible_faculty_guide(
+                    tenant_id=tid, guide_membership_id=fac_mid
+                )
+
+            # 7) Valid active faculty_member + same-tenant FacultyProfile passes
+            mock_fp.objects.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = valid_profile  # noqa: E501
+            g_ok, fp_ok = require_eligible_faculty_guide(
+                tenant_id=tid, guide_membership_id=fac_mid
+            )
+            assert g_ok.id == fac_mid
+            assert fp_ok.id == valid_profile.id
+
+        # Side-effect invariant inside assign_project_guide on rejection
+        for err in (
+            ValidationDomainError("Ineligible guide"),
+            ResourceNotFoundDomainError("Missing guide"),
+        ):
+            with (
+                patch("apps.researchops.services.teams.transaction.atomic"),
+                patch(
+                    "apps.researchops.services.teams.require_active_membership",
+                    return_value=_member_stub(actor_mid),
+                ),
+                patch(
+                    "apps.researchops.services.teams.get_project_for_scope",
+                    return_value=proj,
+                ),
+                patch(
+                    "apps.researchops.services.teams.require_eligible_faculty_guide",
+                    side_effect=err,
+                ),
+                patch("apps.researchops.services.teams.ProjectGuide") as mock_pg,
+                patch("apps.researchops.services.teams.AuditService") as mock_audit,
+                patch("apps.researchops.services.teams.OutboxService") as mock_outbox,
+            ):
+                pg_qs = MagicMock()
+                pg_qs.__iter__.return_value = iter([existing_primary, inactive_hist])
+                mock_pg.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value = pg_qs  # noqa: E501
+                with pytest.raises(type(err)):
+                    assign_project_guide(
+                        tenant_id=tid,
+                        project_id=proj.id,
+                        guide_membership_id=fac_mid,
+                        guide_role=GuideRole.PRIMARY_GUIDE,
+                        scope=scope,
+                        caller_permissions=perms_approve,
+                        actor_user_id=uid,
+                        actor_membership_id=actor_mid,
+                    )
+                existing_primary.save.assert_not_called()
+                inactive_hist.save.assert_not_called()
+                mock_pg.objects.create.assert_not_called()
+                mock_audit.log_tenant_event.assert_not_called()
+                mock_outbox.publish.assert_not_called()
+                assert existing_primary.is_active is True
+                assert inactive_hist.is_active is False
+
+        # Positive CO_GUIDE & PRIMARY_GUIDE acceptance through assign_project_guide
+        co_profile = FacultyProfile(
+            id=uuid.uuid4(),
+            tenant_id=tid,
+            membership_id=co_mid,
+            campus_id=proj.campus_id,
+            department_id=proj.department_id,
+        )
+        with (
+            patch("apps.researchops.services.teams.transaction.atomic"),
+            patch(
+                "apps.researchops.services.teams.require_active_membership",
+                side_effect=[
+                    _member_stub(actor_mid),
+                    _member_stub(co_mid),
+                    _member_stub(actor_mid),
+                    _member_stub(fac_mid),
+                ],
+            ),
+            patch("apps.researchops.services.teams.MembershipRole") as mock_mr,
+            patch("apps.researchops.services.teams.Role") as mock_role,
+            patch("apps.researchops.services.teams.FacultyProfile") as mock_fp,
+            patch(
+                "apps.researchops.services.teams.get_project_for_scope",
+                return_value=proj,
+            ),
+            patch("apps.researchops.services.teams.ProjectGuide") as mock_pg,
+            patch("apps.researchops.services.teams.AuditService") as mock_audit,
+            patch("apps.researchops.services.teams.OutboxService") as mock_outbox,
+        ):
+            mock_mr.objects.filter.return_value.values_list.return_value = [
+                uuid.uuid4()
+            ]
+            mock_role.objects.filter.return_value.exists.return_value = True
+            mock_fp.objects.for_tenant.return_value.filter.return_value.select_for_update.return_value.only.return_value.first.side_effect = [  # noqa: E501
+                co_profile,
+                valid_profile,
+            ]
+            mock_pg.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value = []  # noqa: E501
+            mock_pg.objects.create.side_effect = [
+                ProjectGuide(
+                    id=uuid.uuid4(),
+                    tenant_id=tid,
+                    research_project_id=proj.id,
+                    guide_membership_id=co_mid,
+                    guide_role=GuideRole.CO_GUIDE,
+                    assigned_by_membership_id=actor_mid,
+                    is_active=True,
+                ),
+                ProjectGuide(
+                    id=uuid.uuid4(),
+                    tenant_id=tid,
+                    research_project_id=proj.id,
+                    guide_membership_id=fac_mid,
+                    guide_role=GuideRole.PRIMARY_GUIDE,
+                    assigned_by_membership_id=actor_mid,
+                    is_active=True,
+                ),
+            ]
+            g_co = assign_project_guide(
+                tenant_id=tid,
+                project_id=proj.id,
+                guide_membership_id=co_mid,
+                guide_role=GuideRole.CO_GUIDE,
+                scope=scope,
+                caller_permissions=perms_approve,
+                actor_user_id=uid,
+                actor_membership_id=actor_mid,
+            )
+            g_pri = assign_project_guide(
+                tenant_id=tid,
+                project_id=proj.id,
+                guide_membership_id=fac_mid,
+                guide_role=GuideRole.PRIMARY_GUIDE,
+                scope=scope,
+                caller_permissions=perms_approve,
+                actor_user_id=uid,
+                actor_membership_id=actor_mid,
+            )
+            assert g_co.guide_role == GuideRole.CO_GUIDE
+            assert g_pri.guide_role == GuideRole.PRIMARY_GUIDE
+            assert mock_audit.log_tenant_event.call_count == 2
+            assert mock_outbox.publish.call_count == 2

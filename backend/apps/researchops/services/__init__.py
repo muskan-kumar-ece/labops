@@ -75,6 +75,7 @@ from apps.researchops.services.projects import (
     update_research_project,
 )
 from apps.researchops.services.teams import (
+    CANONICAL_FACULTY_ROLE_SLUG,
     GUIDE_ASSIGN_PERMISSIONS,
     TEAM_MANAGE_PERMISSIONS,
     TEAM_VIEW_PERMISSIONS,
@@ -90,9 +91,11 @@ from apps.researchops.services.teams import (
     list_project_guides_queryset,
     list_project_members,
     list_project_members_queryset,
+    require_eligible_faculty_guide,
 )
 
 __all__ = [
+    "CANONICAL_FACULTY_ROLE_SLUG",
     "FACULTY_PROFILE_MANAGE_PERMISSIONS",
     "FACULTY_PROFILE_VIEW_PERMISSIONS",
     "GUIDE_ASSIGN_PERMISSIONS",
@@ -163,6 +166,7 @@ __all__ = [
     "record_funding_transaction",
     "require_active_department",
     "require_active_membership",
+    "require_eligible_faculty_guide",
     "require_matching_tenant",
     "require_student_profile",
     "require_writable_subscription",
