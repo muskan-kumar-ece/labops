@@ -841,7 +841,7 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
 
         # Dispatch outbox events -> notifications_v1 consumer
         for _ in range(5):
-            if dispatch_outbox_batch(limit=50).claimed == 0:
+            if dispatch_outbox_batch(limit=50, jitter=False).claimed == 0:
                 break
 
         with tenant_context(tenant_a.id):
@@ -925,11 +925,14 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
             format="json",
         )
         assert r_postpone.status_code == 200
-        with freeze_time("2026-12-18T08:00:00Z"):
-            sweep_postpone = run_daily_milestone_deadline_sweep_task()
-            assert sweep_postpone["approaching_alerts_emitted"] >= 1
+        # Simulate 2026-12-18 via as_of_date (rather than future freeze_time) so
+        # OutboxEvent.next_retry_at stays <= PostgreSQL clock_timestamp() for dispatch.
+        sweep_postpone = run_daily_milestone_deadline_sweep(
+            as_of_date=date(2026, 12, 18)
+        )
+        assert sweep_postpone["approaching_alerts_emitted"] >= 1
         for _ in range(5):
-            if dispatch_outbox_batch(limit=50).claimed == 0:
+            if dispatch_outbox_batch(limit=50, jitter=False).claimed == 0:
                 break
 
         new_key_prefix = milestone_approaching_idempotency_key(
@@ -1001,14 +1004,13 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
             try:
                 barrier.wait(timeout=10)
                 with tenant_context(tenant_a.id):
-                    return run_daily_milestone_deadline_sweep()
+                    return run_daily_milestone_deadline_sweep(
+                        as_of_date=date(2026, 12, 19)
+                    )
             finally:
                 connections.close_all()
 
-        with (
-            freeze_time("2026-12-19T08:00:00Z"),
-            ThreadPoolExecutor(max_workers=2) as pool,
-        ):
+        with ThreadPoolExecutor(max_workers=2) as pool:
             f1 = pool.submit(_concurrent_sweep)
             f2 = pool.submit(_concurrent_sweep)
             r1 = f1.result(timeout=30)
