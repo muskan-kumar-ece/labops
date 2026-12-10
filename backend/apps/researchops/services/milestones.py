@@ -9,7 +9,8 @@ from typing import Any, Final, cast
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Exists, Func, OuterRef, Q, QuerySet, TextField, Value
+from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 
 from apps.accounts.models import UserStatus
@@ -19,7 +20,13 @@ from apps.core.exceptions import (
     ValidationDomainError,
 )
 from apps.core.tenancy import active_tenant_id, coerce_uuid, tenant_context
-from apps.organizations.models import Membership, MembershipStatus, Tenant, TenantStatus
+from apps.organizations.models import (
+    Membership,
+    MembershipStatus,
+    ScopeLevel,
+    Tenant,
+    TenantStatus,
+)
 from apps.outbox.models import OutboxEvent
 from apps.outbox.services import OutboxService
 from apps.permissions.evaluator import ScopeResolver
@@ -45,12 +52,24 @@ from apps.researchops.services.access import (
 from config.db_routers import platform_admin_db_context
 
 MILESTONE_VIEW_PERMISSIONS: Final[tuple[str, ...]] = ("researchops.projects.view",)
-MILESTONE_WRITE_PERMISSIONS: Final[tuple[str, ...]] = (
-    "researchops.projects.update",
-    "researchops.projects.approve",
-)
+MILESTONE_CREATE_PERMISSIONS: Final[tuple[str, ...]] = ("researchops.projects.create",)
+MILESTONE_UPDATE_PERMISSIONS: Final[tuple[str, ...]] = ("researchops.projects.update",)
 MILESTONE_COORDINATOR_NOTIFICATION_PERMISSIONS: Final[tuple[str, ...]] = (
-    "researchops.projects.approve",
+    "researchops.projects.view",
+)
+MILESTONE_AUDIT_ACTION_CREATED: Final[str] = "researchops.milestone.created"
+MILESTONE_AUDIT_ACTION_UPDATED: Final[str] = "researchops.milestone.updated"
+MILESTONE_AUDIT_ACTION_COMPLETED: Final[str] = "researchops.milestone.completed"
+MILESTONE_AUDIT_ACTION_CANCELLED: Final[str] = "researchops.milestone.cancelled"
+MILESTONE_AUDIT_ACTION_MARKED_OVERDUE: Final[str] = (
+    "researchops.milestone.marked_overdue"
+)
+MILESTONE_SWEEP_ELIGIBLE_STATUSES: Final[frozenset[str]] = frozenset(
+    {
+        ResearchMilestoneStatus.PENDING,
+        ResearchMilestoneStatus.IN_PROGRESS,
+        ResearchMilestoneStatus.OVERDUE,
+    }
 )
 MILESTONE_CREATE_ALLOWED_STATUSES: Final[frozenset[str]] = frozenset(
     {
@@ -73,12 +92,19 @@ _UNSET: Final[Any] = MILESTONE_UNSET
 __all__ = [
     "DEFAULT_MILESTONE_SWEEP_BATCH_SIZE",
     "MAX_MILESTONE_TITLE_LENGTH",
+    "MILESTONE_AUDIT_ACTION_CANCELLED",
+    "MILESTONE_AUDIT_ACTION_COMPLETED",
+    "MILESTONE_AUDIT_ACTION_CREATED",
+    "MILESTONE_AUDIT_ACTION_MARKED_OVERDUE",
+    "MILESTONE_AUDIT_ACTION_UPDATED",
     "MILESTONE_COORDINATOR_NOTIFICATION_PERMISSIONS",
     "MILESTONE_CREATE_ALLOWED_STATUSES",
+    "MILESTONE_CREATE_PERMISSIONS",
+    "MILESTONE_SWEEP_ELIGIBLE_STATUSES",
     "MILESTONE_TERMINAL_PROJECT_LOCK_STATUSES",
     "MILESTONE_UNSET",
+    "MILESTONE_UPDATE_PERMISSIONS",
     "MILESTONE_VIEW_PERMISSIONS",
-    "MILESTONE_WRITE_PERMISSIONS",
     "build_milestone_action_url",
     "create_project_milestone",
     "get_project_milestone",
@@ -183,12 +209,12 @@ def _milestone_transition_audit_action(
 ) -> str:
     if from_status != to_status:
         if to_status == ResearchMilestoneStatus.COMPLETED:
-            return "researchops.milestone_completed"
+            return MILESTONE_AUDIT_ACTION_COMPLETED
         if to_status == ResearchMilestoneStatus.OVERDUE:
-            return "researchops.milestone_marked_overdue"
+            return MILESTONE_AUDIT_ACTION_MARKED_OVERDUE
         if to_status == ResearchMilestoneStatus.CANCELLED:
-            return "researchops.milestone_cancelled"
-    return "researchops.milestone_updated"
+            return MILESTONE_AUDIT_ACTION_CANCELLED
+    return MILESTONE_AUDIT_ACTION_UPDATED
 
 
 def list_project_milestones_queryset(
@@ -343,10 +369,10 @@ def create_project_milestone(
     validated_tenant = require_matching_tenant(tenant_id)
     assert_has_any_permission(
         caller_permissions,
-        MILESTONE_WRITE_PERMISSIONS,
+        MILESTONE_CREATE_PERMISSIONS,
         detail=(
             "Creating research project milestones requires "
-            "researchops.projects.update or researchops.projects.approve."
+            "researchops.projects.create permission."
         ),
         trusted_internal=trusted_internal,
     )
@@ -395,7 +421,7 @@ def create_project_milestone(
 
         AuditService.log_tenant_event(
             tenant_id=validated_tenant,
-            action="researchops.milestone_created",
+            action=MILESTONE_AUDIT_ACTION_CREATED,
             resource_type="research_milestone",
             resource_id=milestone.id,
             actor_user_id=actor_user_id,
@@ -439,10 +465,10 @@ def update_project_milestone(
     validated_tenant = require_matching_tenant(tenant_id)
     assert_has_any_permission(
         caller_permissions,
-        MILESTONE_WRITE_PERMISSIONS,
+        MILESTONE_UPDATE_PERMISSIONS,
         detail=(
             "Updating research project milestones requires "
-            "researchops.projects.update or researchops.projects.approve."
+            "researchops.projects.update permission."
         ),
         trusted_internal=trusted_internal,
     )
@@ -596,20 +622,73 @@ def _batch_active_guides_for_projects(
     return guides_by_proj
 
 
-def _resolve_active_member_filter(
+def _resolve_active_stakeholder_members(
     *,
     tenant_id: uuid.UUID,
     candidate_ids: set[uuid.UUID],
-) -> set[uuid.UUID]:
+) -> dict[uuid.UUID, Membership]:
     if not candidate_ids:
-        return set()
-    return set(
-        Membership.objects.filter(
+        return {}
+    return {
+        member.id: member
+        for member in Membership.objects.filter(
             tenant_id=tenant_id,
             id__in=candidate_ids,
             status=MembershipStatus.ACTIVE,
             user__status=UserStatus.ACTIVE,
-        ).values_list("id", flat=True)
+        ).only(
+            "id",
+            "scope_level",
+            "primary_campus_id",
+            "primary_department_id",
+            "scoped_campus_ids",
+            "scoped_department_ids",
+        )
+    }
+
+
+def _stakeholder_in_project_scope(
+    *,
+    member: Membership,
+    project: ResearchProject,
+) -> bool:
+    if member.scope_level == ScopeLevel.OWNED_ONLY:
+        return True
+    return ScopeResolver(member).allows_location(
+        campus_id=project.campus_id,
+        department_id=project.department_id,
+    )
+
+
+def _build_milestone_sweep_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    ref_date: date,
+    horizon_date: date,
+) -> QuerySet[ResearchMilestone]:
+    overdue_published_subquery = OutboxEvent.objects.for_tenant(tenant_id).filter(
+        event_type="researchops.milestone.overdue",
+        aggregate_type="research_milestone",
+        aggregate_id=OuterRef("id"),
+        idempotency_key=Concat(
+            Value("ms_over:", output_field=TextField()),
+            Cast(OuterRef("id"), output_field=TextField()),
+            Value(":", output_field=TextField()),
+            Func(
+                OuterRef("due_date"),
+                Value("YYYY-MM-DD", output_field=TextField()),
+                function="TO_CHAR",
+                output_field=TextField(),
+            ),
+            output_field=TextField(),
+        ),
+    )
+    return ResearchMilestone.objects.for_tenant(tenant_id).filter(
+        Q(status__in=MILESTONE_OPEN_DEADLINE_STATUSES, due_date__lte=horizon_date)
+        | (
+            Q(status=ResearchMilestoneStatus.OVERDUE, due_date__lt=ref_date)
+            & ~Exists(overdue_published_subquery)
+        )
     )
 
 
@@ -631,9 +710,10 @@ def _sweep_tenant_milestone_deadlines(
     last_seen_id: uuid.UUID | None = None
 
     while True:
-        chunk_qs = ResearchMilestone.objects.for_tenant(tenant_id).filter(
-            status__in=MILESTONE_OPEN_DEADLINE_STATUSES,
-            due_date__lte=horizon_date,
+        chunk_qs = _build_milestone_sweep_queryset(
+            tenant_id=tenant_id,
+            ref_date=ref_date,
+            horizon_date=horizon_date,
         )
         if last_seen_id is not None:
             chunk_qs = chunk_qs.filter(id__gt=last_seen_id)
@@ -670,7 +750,7 @@ def _sweep_tenant_milestone_deadlines(
             if proj.principal_investigator_id is not None:
                 raw_stakeholders.add(proj.principal_investigator_id)
             raw_stakeholders.update(guides_by_proj.get(proj.id, ()))
-        active_stakeholders = _resolve_active_member_filter(
+        active_stakeholders = _resolve_active_stakeholder_members(
             tenant_id=tenant_id, candidate_ids=raw_stakeholders
         )
 
@@ -688,7 +768,8 @@ def _sweep_tenant_milestone_deadlines(
             )
             if (
                 locked_ms is None
-                or locked_ms.status not in MILESTONE_OPEN_DEADLINE_STATUSES
+                or locked_ms.status in MILESTONE_TERMINAL_STATUSES
+                or locked_ms.status not in MILESTONE_SWEEP_ELIGIBLE_STATUSES
             ):
                 dedup_skipped += 1
                 continue
@@ -699,38 +780,43 @@ def _sweep_tenant_milestone_deadlines(
                 milestone_id=locked_ms.id,
             )
             stakeholder_ids: set[uuid.UUID] = set()
-            if (
-                project.principal_investigator_id is not None
-                and project.principal_investigator_id in active_stakeholders
-            ):
-                stakeholder_ids.add(project.principal_investigator_id)
+            if project.principal_investigator_id is not None:
+                pi_member = active_stakeholders.get(project.principal_investigator_id)
+                if pi_member is not None and _stakeholder_in_project_scope(
+                    member=pi_member, project=project
+                ):
+                    stakeholder_ids.add(pi_member.id)
             for guide_mid in guides_by_proj.get(project.id, ()):
-                if guide_mid in active_stakeholders:
-                    stakeholder_ids.add(guide_mid)
+                guide_member = active_stakeholders.get(guide_mid)
+                if guide_member is not None and _stakeholder_in_project_scope(
+                    member=guide_member, project=project
+                ):
+                    stakeholder_ids.add(guide_member.id)
 
             if days_left < 0:
-                prior_status = locked_ms.status
-                locked_ms.status = ResearchMilestoneStatus.OVERDUE
-                locked_ms.clean_fields()
-                locked_ms.clean()
-                locked_ms.save(update_fields=["status", "updated_at"])
-                overdue_transitioned += 1
+                if locked_ms.status in MILESTONE_OPEN_DEADLINE_STATUSES:
+                    prior_status = locked_ms.status
+                    locked_ms.status = ResearchMilestoneStatus.OVERDUE
+                    locked_ms.clean_fields()
+                    locked_ms.clean()
+                    locked_ms.save(update_fields=["status", "updated_at"])
+                    overdue_transitioned += 1
 
-                AuditService.log_tenant_event(
-                    tenant_id=tenant_id,
-                    action="researchops.milestone_marked_overdue",
-                    resource_type="research_milestone",
-                    resource_id=locked_ms.id,
-                    changes={
-                        "research_project_id": str(project.id),
-                        "project_code": project.project_code,
-                        "from_status": prior_status,
-                        "to_status": ResearchMilestoneStatus.OVERDUE,
-                        "due_date": locked_ms.due_date.isoformat(),
-                        "days_overdue": abs(days_left),
-                        "automated": True,
-                    },
-                )
+                    AuditService.log_tenant_event(
+                        tenant_id=tenant_id,
+                        action=MILESTONE_AUDIT_ACTION_MARKED_OVERDUE,
+                        resource_type="research_milestone",
+                        resource_id=locked_ms.id,
+                        changes={
+                            "research_project_id": str(project.id),
+                            "project_code": project.project_code,
+                            "from_status": prior_status,
+                            "to_status": ResearchMilestoneStatus.OVERDUE,
+                            "due_date": locked_ms.due_date.isoformat(),
+                            "days_overdue": abs(days_left),
+                            "automated": True,
+                        },
+                    )
 
                 idem_key = milestone_overdue_idempotency_key(
                     milestone_id=locked_ms.id,
@@ -760,6 +846,8 @@ def _sweep_tenant_milestone_deadlines(
                     key=str,
                 )
                 if not recipient_ids:
+                    # Leave un-notified until an eligible recipient exists so future
+                    # Beat sweeps retry recipient resolution without a false outbox hit.
                     continue
                 OutboxService.publish(
                     event_type="researchops.milestone.overdue",
@@ -781,7 +869,10 @@ def _sweep_tenant_milestone_deadlines(
                     idempotency_key=idem_key,
                 )
                 overdue_alerts += 1
-            elif 0 <= days_left <= approaching_days:
+            elif (
+                locked_ms.status in MILESTONE_OPEN_DEADLINE_STATUSES
+                and 0 <= days_left <= approaching_days
+            ):
                 idem_key = milestone_approaching_idempotency_key(
                     milestone_id=locked_ms.id,
                     approaching_days=approaching_days,

@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Any, cast
+from unittest.mock import patch
 
 import pytest
 from django.db import DatabaseError, connections, transaction
@@ -34,10 +35,15 @@ from apps.organizations.models import (
     TenantStatus,
 )
 from apps.outbox.models import OutboxEvent, OutboxProcessingStatus
-from apps.outbox.services import OutboxService, dispatch_outbox_batch
+from apps.outbox.services import dispatch_outbox_batch
 from apps.permissions.auth_services import _create_session_for_user
 from apps.permissions.evaluator import ScopeResolver
-from apps.permissions.models import MembershipRole
+from apps.permissions.models import (
+    MembershipPermission,
+    MembershipRole,
+    Permission,
+    PermissionOverrideEffect,
+)
 from apps.permissions.role_services import seed_tenant_default_roles
 from apps.researchops.enums import (
     GuideRole,
@@ -173,13 +179,18 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
             return u
 
         u_adm = _mk_user("adm", "Tenant Admin A", mfa=True)
+        u_dir = _mk_user("dir", "Tenant Research Director", mfa=True)
         u_coord1 = _mk_user("coord1", "Dept 1 Coordinator")
         u_coord2 = _mk_user("coord2", "Dept 2 Coordinator")
+        u_coord3 = _mk_user("coord3", "Dept 3 Coordinator")
         u_pi = _mk_user("pi", "Dr. PI Alpha")
         u_guide = _mk_user("guide", "Dr. Primary Guide")
         u_team = _mk_user("team", "Non-Guide Staff Member")
         u_own_other = _mk_user("ownother", "Unrelated Owned Faculty")
         u_view = _mk_user("view", "ReadOnly Staff")
+        u_create_only = _mk_user("createonly", "Create Only Staff")
+        u_update_only = _mk_user("updateonly", "Update Only Staff")
+        u_approve_only = _mk_user("approveonly", "Approve Only Staff")
         u_inact_m = _mk_user("inactm", "Inactive Member")
         u_b = _mk_user("b", "Tenant B Admin", mfa=True)
 
@@ -197,10 +208,21 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
             d2 = Department.objects.create(
                 tenant_id=tenant_a.id, campus_id=c1.id, name="CSE", code="CSE"
             )
+            d3 = Department.objects.create(
+                tenant_id=tenant_a.id, campus_id=c1.id, name="BioEng", code="BIO"
+            )
 
             m_adm = Membership.objects.create(
                 tenant_id=tenant_a.id,
                 user=u_adm,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.TENANT,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+            )
+            m_dir = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_dir,
                 status=MembershipStatus.ACTIVE,
                 scope_level=ScopeLevel.TENANT,
                 primary_campus_id=c1.id,
@@ -265,6 +287,33 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
                 primary_department_id=d1.id,
                 scoped_department_ids=[str(d1.id)],
             )
+            m_create_only = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_create_only,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scoped_department_ids=[str(d1.id)],
+            )
+            m_update_only = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_update_only,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scoped_department_ids=[str(d1.id)],
+            )
+            m_approve_only = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_approve_only,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scoped_department_ids=[str(d1.id)],
+            )
             m_inact = Membership.objects.create(
                 tenant_id=tenant_a.id,
                 user=u_inact_m,
@@ -277,6 +326,7 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
 
             role_map = [
                 (m_adm, "institution_admin"),
+                (m_dir, "research_director"),
                 (m_coord1, "research_coordinator"),
                 (m_coord2, "research_coordinator"),
                 (m_pi, "faculty_member"),
@@ -284,6 +334,9 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
                 (m_team, "faculty_member"),
                 (m_own_other, "faculty_member"),
                 (m_view, "read_only_user"),
+                (m_create_only, "read_only_user"),
+                (m_update_only, "read_only_user"),
+                (m_approve_only, "read_only_user"),
                 (m_inact, "research_coordinator"),
             ]
             for memb, rslug in role_map:
@@ -291,6 +344,28 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
                     tenant_id=tenant_a.id,
                     membership_id=memb.id,
                     role_id=roles_a[rslug].id,
+                )
+
+            perms_by_code = {
+                p.code: p
+                for p in Permission.objects.filter(
+                    code__in=(
+                        "researchops.projects.create",
+                        "researchops.projects.update",
+                        "researchops.projects.approve",
+                    )
+                )
+            }
+            for target_m, grant_code in (
+                (m_create_only, "researchops.projects.create"),
+                (m_update_only, "researchops.projects.update"),
+                (m_approve_only, "researchops.projects.approve"),
+            ):
+                MembershipPermission.objects.create(
+                    tenant_id=tenant_a.id,
+                    membership_id=target_m.id,
+                    permission=perms_by_code[grant_code],
+                    effect=PermissionOverrideEffect.GRANT,
                 )
 
             adm_scope = ScopeResolver(m_adm)
@@ -486,6 +561,24 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
         c_view = _auth_client_for_member(
             user=u_view, tenant_id=tenant_a.id, membership=m_view, mfa_verified=False
         )
+        c_create_only = _auth_client_for_member(
+            user=u_create_only,
+            tenant_id=tenant_a.id,
+            membership=m_create_only,
+            mfa_verified=False,
+        )
+        c_update_only = _auth_client_for_member(
+            user=u_update_only,
+            tenant_id=tenant_a.id,
+            membership=m_update_only,
+            mfa_verified=False,
+        )
+        c_approve_only = _auth_client_for_member(
+            user=u_approve_only,
+            tenant_id=tenant_a.id,
+            membership=m_approve_only,
+            mfa_verified=False,
+        )
         c_b = _auth_client_for_member(
             user=u_b, tenant_id=tenant_b.id, membership=m_b, mfa_verified=True
         )
@@ -526,6 +619,72 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
             ).status_code
             == 403
         )
+
+        # Finding 3: Create (.create) vs Update (.update) separation on PG16 RBAC
+        assert (
+            c_update_only.post(
+                f"/api/v1/researchops/projects/{p1.id}/milestones/",
+                {"title": "Blocked Update Only", "due_date": "2026-12-20"},
+                format="json",
+            ).status_code
+            == 403
+        )
+        assert (
+            c_approve_only.post(
+                f"/api/v1/researchops/projects/{p1.id}/milestones/",
+                {"title": "Blocked Approve Only", "due_date": "2026-12-20"},
+                format="json",
+            ).status_code
+            == 403
+        )
+        r_create_only = c_create_only.post(
+            f"/api/v1/researchops/projects/{p1.id}/milestones/",
+            {"title": "Created Via Create Only", "due_date": "2026-12-20"},
+            format="json",
+        )
+        assert r_create_only.status_code == 201, r_create_only.json()
+        ms_perm_id = uuid.UUID(r_create_only.json()["id"])
+        assert (
+            c_create_only.patch(
+                f"/api/v1/researchops/projects/{p1.id}/milestones/{ms_perm_id}/",
+                {"title": "Denied Patch"},
+                format="json",
+            ).status_code
+            == 403
+        )
+        assert (
+            c_approve_only.patch(
+                f"/api/v1/researchops/projects/{p1.id}/milestones/{ms_perm_id}/",
+                {"title": "Denied Approver Patch"},
+                format="json",
+            ).status_code
+            == 403
+        )
+        r_upd_only = c_update_only.patch(
+            f"/api/v1/researchops/projects/{p1.id}/milestones/{ms_perm_id}/",
+            {"title": "Completed Via Update Only", "status": "COMPLETED"},
+            format="json",
+        )
+        assert r_upd_only.status_code == 200, r_upd_only.json()
+        with tenant_context(tenant_a.id):
+            assert (
+                AuditLog.objects.for_tenant(tenant_a.id)
+                .filter(
+                    resource_id=ms_perm_id,
+                    action="researchops.milestone.created",
+                )
+                .count()
+                == 1
+            )
+            assert (
+                AuditLog.objects.for_tenant(tenant_a.id)
+                .filter(
+                    resource_id=ms_perm_id,
+                    action="researchops.milestone.completed",
+                )
+                .count()
+                == 1
+            )
 
         # Create milestones via PI & Guide with Idempotency-Key replay check
         idem_key = f"ms-create-{tag}"
@@ -818,7 +977,7 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
                 AuditLog.objects.for_tenant(tenant_a.id)
                 .filter(
                     resource_id=ms_over_id,
-                    action="researchops.milestone_marked_overdue",
+                    action="researchops.milestone.marked_overdue",
                 )
                 .count()
                 == 1
@@ -828,7 +987,7 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
                 AuditLog.objects.for_tenant(tenant_a.id)
                 .filter(
                     resource_id=ms_already_over.id,
-                    action="researchops.milestone_marked_overdue",
+                    action="researchops.milestone.marked_overdue",
                 )
                 .count()
                 == 0
@@ -887,7 +1046,11 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
                 )
             )
             over_recipients = {n.recipient_membership_id for n in over_notifs}
-            assert {m_pi.id, m_guide.id, m_coord1.id, m_adm.id} == over_recipients
+            # Canonical recipients: PI + active guides + scoped research_coordinator
+            assert {m_pi.id, m_guide.id, m_coord1.id} == over_recipients
+            assert m_adm.id not in over_recipients
+            assert m_dir.id not in over_recipients
+            assert m_approve_only.id not in over_recipients
             assert m_coord2.id not in over_recipients
             assert m_team.id not in over_recipients
             assert m_view.id not in over_recipients
@@ -949,23 +1112,16 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
             # Guide received it; muted PI did not
             assert {n.recipient_membership_id for n in new_app_notifs} == {m_guide.id}
 
-        # Rollback atomicity check: exception aborts both milestone write & outbox
+        # Rollback atomicity check: outbox failure rolls back both milestone & outbox
         with (
+            patch(
+                "apps.researchops.services.milestones.OutboxService.publish",
+                side_effect=RuntimeError("outbox-boom"),
+            ),
+            pytest.raises(RuntimeError, match="outbox-boom"),
             tenant_context(tenant_a.id),
-            pytest.raises(RuntimeError, match="boom"),
-            transaction.atomic(),
         ):
-            ms_far.status = ResearchMilestoneStatus.OVERDUE
-            ms_far.save(update_fields=["status"])
-            OutboxService.publish(
-                event_type="researchops.milestone.overdue",
-                aggregate_type="research_milestone",
-                aggregate_id=ms_far.id,
-                tenant_id=tenant_a.id,
-                data={"recipient_membership_ids": [str(m_guide.id)]},
-                idempotency_key=f"rollback-check-{ms_far.id}",
-            )
-            raise RuntimeError("boom")
+            run_daily_milestone_deadline_sweep(as_of_date=date(2027, 1, 25))
         with tenant_context(tenant_a.id):
             assert (
                 ResearchMilestone.objects.for_tenant(tenant_a.id)
@@ -975,9 +1131,174 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
             )
             assert (
                 not OutboxEvent.objects.for_tenant(tenant_a.id)
-                .filter(idempotency_key=f"rollback-check-{ms_far.id}")
+                .filter(aggregate_id=ms_far.id)
                 .exists()
             )
+
+        # ------------------------------------------------------------------
+        # 3b. Overdue No-Recipient Reliability & Concurrent Retry on PG16
+        # ------------------------------------------------------------------
+        with tenant_context(tenant_a.id):
+            p_norecip = create_research_project(
+                tenant_id=tenant_a.id,
+                project_type=ResearchProjectType.STUDENT_PROJECT,
+                department_id=d3.id,
+                project_code="M54-BIO-01",
+                title="Isolated No-Coordinator Project",
+                description="Dept 3 has no coordinator initially",
+                principal_investigator_id=None,
+                status=ResearchProjectStatus.DRAFT,
+                scope=adm_scope,
+                caller_permissions=adm_perms,
+                actor_user_id=u_adm.id,
+                actor_membership_id=m_adm.id,
+            ).project
+            ms_norecip = ResearchMilestone.objects.create(
+                tenant_id=tenant_a.id,
+                research_project_id=p_norecip.id,
+                title="No Recipient Delay Gate",
+                due_date=date(2026, 12, 6),
+                status=ResearchMilestoneStatus.PENDING,
+            )
+
+        # Sweep 1: transitions OVERDUE cleanly even though d3 has 0 coordinators
+        # (TENANT-wide m_adm / m_dir are NOT research_coordinator and stay excluded).
+        with tenant_context(tenant_a.id):
+            sweep_nr_1 = run_daily_milestone_deadline_sweep(
+                as_of_date=date(2026, 12, 10)
+            )
+        assert sweep_nr_1["overdue_transitioned"] == 1
+        assert sweep_nr_1["overdue_alerts_emitted"] == 0
+        with tenant_context(tenant_a.id):
+            assert (
+                ResearchMilestone.objects.for_tenant(tenant_a.id)
+                .get(id=ms_norecip.id)
+                .status
+                == ResearchMilestoneStatus.OVERDUE
+            )
+            assert (
+                AuditLog.objects.for_tenant(tenant_a.id)
+                .filter(
+                    resource_id=ms_norecip.id,
+                    action="researchops.milestone.marked_overdue",
+                )
+                .count()
+                == 1
+            )
+            assert (
+                OutboxEvent.objects.for_tenant(tenant_a.id)
+                .filter(
+                    aggregate_id=ms_norecip.id,
+                    event_type="researchops.milestone.overdue",
+                )
+                .count()
+                == 0
+            )
+
+        # Sweep 2: repeated sweep with 0 recipients writes no duplicate audit or outbox
+        with tenant_context(tenant_a.id):
+            sweep_nr_2 = run_daily_milestone_deadline_sweep(
+                as_of_date=date(2026, 12, 10)
+            )
+        assert sweep_nr_2["overdue_transitioned"] == 0
+        assert sweep_nr_2["overdue_alerts_emitted"] == 0
+        with tenant_context(tenant_a.id):
+            assert (
+                AuditLog.objects.for_tenant(tenant_a.id)
+                .filter(
+                    resource_id=ms_norecip.id,
+                    action="researchops.milestone.marked_overdue",
+                )
+                .count()
+                == 1
+            )
+            assert (
+                OutboxEvent.objects.for_tenant(tenant_a.id)
+                .filter(
+                    aggregate_id=ms_norecip.id,
+                    event_type="researchops.milestone.overdue",
+                )
+                .count()
+                == 0
+            )
+
+        # Add eligible Dept 3 Research Coordinator & verify concurrent recovery once
+        with tenant_context(tenant_a.id):
+            m_coord3 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_coord3,
+                status=MembershipStatus.ACTIVE,
+                scope_level=ScopeLevel.DEPARTMENT,
+                primary_campus_id=c1.id,
+                primary_department_id=d3.id,
+                scoped_department_ids=[str(d3.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership_id=m_coord3.id,
+                role_id=roles_a["research_coordinator"].id,
+            )
+
+        nr_barrier = threading.Barrier(2)
+
+        def _concurrent_nr_recovery() -> dict[str, int]:
+            try:
+                nr_barrier.wait(timeout=10)
+                with tenant_context(tenant_a.id):
+                    return run_daily_milestone_deadline_sweep(
+                        as_of_date=date(2026, 12, 10)
+                    )
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as nr_pool:
+            nr_f1 = nr_pool.submit(_concurrent_nr_recovery)
+            nr_f2 = nr_pool.submit(_concurrent_nr_recovery)
+            nr_r1 = nr_f1.result(timeout=30)
+            nr_r2 = nr_f2.result(timeout=30)
+
+        assert (nr_r1["overdue_transitioned"] + nr_r2["overdue_transitioned"]) == 0
+        assert (nr_r1["overdue_alerts_emitted"] + nr_r2["overdue_alerts_emitted"]) == 1
+        for _ in range(5):
+            if dispatch_outbox_batch(limit=50, jitter=False).claimed == 0:
+                break
+        with tenant_context(tenant_a.id):
+            assert (
+                OutboxEvent.objects.for_tenant(tenant_a.id)
+                .filter(
+                    aggregate_id=ms_norecip.id,
+                    event_type="researchops.milestone.overdue",
+                )
+                .count()
+                == 1
+            )
+            assert (
+                AuditLog.objects.for_tenant(tenant_a.id)
+                .filter(
+                    resource_id=ms_norecip.id,
+                    action="researchops.milestone.marked_overdue",
+                )
+                .count()
+                == 1
+            )
+            nr_notifs = list(
+                Notification.objects.for_tenant(tenant_a.id).filter(
+                    event_type="researchops.milestone.overdue",
+                    dedup_key__startswith=milestone_overdue_idempotency_key(
+                        milestone_id=ms_norecip.id,
+                        due_date=date(2026, 12, 6),
+                    ),
+                )
+            )
+            assert {n.recipient_membership_id for n in nr_notifs} == {m_coord3.id}
+
+        # Immediate repeat sweep emits nothing new
+        with tenant_context(tenant_a.id):
+            sweep_nr_3 = run_daily_milestone_deadline_sweep(
+                as_of_date=date(2026, 12, 10)
+            )
+        assert sweep_nr_3["overdue_transitioned"] == 0
+        assert sweep_nr_3["overdue_alerts_emitted"] == 0
 
         # ------------------------------------------------------------------
         # 4. Concurrent Sweep Execution Race Safety on PG16
@@ -1026,7 +1347,7 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
                 AuditLog.objects.for_tenant(tenant_a.id)
                 .filter(
                     resource_id=ms_race_over.id,
-                    action="researchops.milestone_marked_overdue",
+                    action="researchops.milestone.marked_overdue",
                 )
                 .count()
                 == 1

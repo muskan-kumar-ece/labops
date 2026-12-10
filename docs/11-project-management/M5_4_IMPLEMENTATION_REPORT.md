@@ -28,69 +28,72 @@ Before writing M5.4 code, the existing baseline at `8a54e2e2` was audited read-o
 - **`GET /api/v1/researchops/projects/{project_id}/milestones/`** (`researchops.projects.view`):
   - Enforces tenant context, `ScopeResolver` on parent `ResearchProject`, and `LabOpsPagination`.
   - Supports validated query allowlist (`status`, `due_after`, `due_before`, `overdue_only`, `page`, `page_size`); rejects unknown parameters or `due_after > due_before` with `400 VALIDATION_ERROR`.
-- **`POST /api/v1/researchops/projects/{project_id}/milestones/`** (`researchops.projects.update` or `.approve`):
-  - Enforces `SubscriptionActiveWriteRequired` + service-layer `require_writable_subscription()`, supports optional `Idempotency-Key` (`24h`, `422` on payload mismatch), rejects unknown/spoofed fields (`completed_at`), restricts initial status to `PENDING` or `IN_PROGRESS`, locks parent project row and blocks terminal projects (`COMPLETED`, `CANCELLED`, `REJECTED` -> `409`), and records `AuditService.log_tenant_event("researchops.milestone_created")`.
-- **`GET` & `PATCH /api/v1/researchops/projects/{project_id}/milestones/{milestone_id}/`**:
+- **`POST /api/v1/researchops/projects/{project_id}/milestones/`** (`researchops.projects.create`):
+  - Enforces `SubscriptionActiveWriteRequired` + service-layer `require_writable_subscription()`, supports optional `Idempotency-Key` (`24h`, `422` on payload mismatch), rejects unknown/spoofed fields (`completed_at`), restricts initial status to `PENDING` or `IN_PROGRESS`, locks parent project row and blocks terminal projects (`COMPLETED`, `CANCELLED`, `REJECTED` -> `409`), and records `AuditService.log_tenant_event("researchops.milestone.created")`.
+- **`GET` & `PATCH /api/v1/researchops/projects/{project_id}/milestones/{milestone_id}/`** (`researchops.projects.view` on `SAFE_METHODS` / `researchops.projects.update` on `PATCH`):
   - Enforces `(tenant_id, research_project_id, id)` match (`404` across tenants or across projects) and project `ScopeResolver`.
-  - `PATCH` validates `expected_updated_at` (`409 CONFLICT`), rejects unknown/empty updates (`400`), blocks mutations on terminal projects or terminal (`COMPLETED`, `CANCELLED`) milestones (`409`), enforces `ALLOWED_MILESTONE_STATUS_TRANSITIONS`, automatically sets `completed_at = timezone.now()` on `COMPLETED`, and emits `researchops.milestone_updated` / `_completed` / `_cancelled` / `_marked_overdue` audit events.
+  - `PATCH` validates `expected_updated_at` (`409 CONFLICT`), rejects unknown/empty updates (`400`), blocks mutations on terminal projects or terminal (`COMPLETED`, `CANCELLED`) milestones (`409`), enforces `ALLOWED_MILESTONE_STATUS_TRANSITIONS`, automatically sets `completed_at = timezone.now()` on `COMPLETED`, and emits canonical `researchops.milestone.updated` / `.completed` / `.cancelled` / `.marked_overdue` audit events.
 
-### B. Scheduled Daily Beat Sweep, Concurrency & Deduplication (`tasks.py`, `milestones.py`)
+### B. Scheduled Daily Beat Sweep, Overdue Retry & Deduplication (`tasks.py`, `milestones.py`, `access.py`)
 - **Task & Schedule:** `researchops.run_daily_milestone_deadline_sweep` runs via `"researchops-daily-milestone-deadlines"` (`86400.0s`, `"queue": "scheduled"`) and supports deterministic `now` / `as_of_date` injection (`RESEARCHOPS_MILESTONE_APPROACHING_DAYS = 7` default).
-- **Bounded Keyset Batching & Locking:** Sweeps active/pilot tenants in ascending `id__gt` batches inside isolated per-tenant `with tenant_context(tid), transaction.atomic():` transactions, queries open (`PENDING` / `IN_PROGRESS`) milestones with ascending `id__gt` chunks (`batch_size=200`, zero offset drift), excludes terminal parent projects (`COMPLETED`, `CANCELLED`, `REJECTED`), batch-preloads guides and active member checks (zero N+1 queries), and acquires row locks (`select_for_update()`) in sorted `id` order before checking due dates / transitioning `OVERDUE` / publishing outbox events.
-- **Deduplication Keys & Due-Date Changes:**
+- **Bounded Keyset Batching, Retry & Locking:** Sweeps active/pilot tenants in ascending `id__gt` batches inside isolated per-tenant `with tenant_context(tid), transaction.atomic():` transactions, queries open (`PENDING` / `IN_PROGRESS`, `due_date <= horizon_date`) milestones plus un-notified `OVERDUE` milestones (`due_date < ref_date` with `~Exists(...)` matching `OutboxEvent` `ms_over:{id}:{YYYY-MM-DD}` via `Concat` + `TO_CHAR`) in ascending `id__gt` chunks (`batch_size=200`), excludes terminal parent projects (`COMPLETED`, `CANCELLED`, `REJECTED`), and acquires row locks (`select_for_update()`) in sorted `id` order before checking due dates, transitioning newly overdue rows (without duplicating transition/audit on already-`OVERDUE` retries), and publishing outbox events.
+- **No-Recipient Deferral & Deduplication Keys:**
   - `researchops.milestone.approaching` -> `ms_due:{milestone_id}:{approaching_days}d:{due_date}` (`0 <= days_left <= approaching_days`).
   - `researchops.milestone.overdue` -> `ms_over:{milestone_id}:{due_date}` (`days_left < 0`).
-  - Including `{due_date}` prevents duplicate notifications across daily or concurrent sweeps for the same deadline while cleanly permitting a fresh alert if a milestone's `due_date` is rescheduled.
-  - Milestones with empty active recipient sets transition cleanly and record audit entries without consuming an approaching outbox key prematurely.
+  - Including `{due_date}` prevents duplicate notifications across daily or concurrent sweeps for the same deadline while permitting a fresh alert if a milestone's `due_date` is rescheduled.
+  - Because `notifications_v1` returns early without error on empty `recipient_membership_ids` (which would mark an `OutboxEvent` `PROCESSED` with zero notifications), sweeps skip `OutboxService.publish()` when no eligible recipients exist. The milestone still transitions to `OVERDUE`, avoids false delivery records, and remains selectable by future Beat sweeps via `~Exists(...)` until eligible recipients appear (publishing exactly once under `select_for_update()` + `uq_outbox_tenant_idempotency`).
 - **Recipient Scoping & Privacy:**
-  - `approaching`: active `Membership` + `User` matching `principal_investigator_id` and active `ProjectGuide` rows (`include_active_team=False`).
-  - `overdue`: PI + active guides + active non-`OWNED_ONLY` members holding `"researchops.projects.approve"` whose `ScopeResolver` allows `(campus_id, department_id)`.
+  - `approaching`: active scoped `Membership` + `User` matching `principal_investigator_id` and active scoped `ProjectGuide` rows (`include_active_team=False`).
+  - `overdue`: deduplicated set of active scoped PI + active scoped `ProjectGuide` rows + active non-`OWNED_ONLY` members holding the active canonical `research_coordinator` role (plus effective `researchops.projects.view`) whose `ScopeResolver` allows `(campus_id, department_id)`. Broad non-coordinator staff (`institution_admin`, `institution_owner`, `department_head`, `research_director`, custom `.approve`) and out-of-scope PIs/guides are excluded.
   - Notification payloads and formatted alerts omit `description`, student emails/phones/roll numbers, and document contents; `action_url` uses validated internal paths (`/researchops/projects/{project_id}?tab=milestones&milestone_id={milestone_id}`); `NotificationCategory.RESEARCH_MILESTONES` continues to respect member `in_app_enabled` / `email_enabled` preferences.
 
 ---
 
-## 3. Stage 5 Independent Review & Remediation Summary
+## 3. Independent Review Remediation Summary
 
-An independent read-only security/PG16 subagent review inspected the complete M5.4 diff (`origin/main..working_tree`):
-- **Production application code:** Zero CRITICAL, HIGH, or MEDIUM defects identified.
-- **PG16 integration test fixes (`backend/tests/test_phase5_m54_postgres.py`):**
-  1. `[HIGH-1]` Updated `Subscription` status toggling (`GRACE_PERIOD` / `ACTIVE` restore in `try ... finally`) to run inside `platform_admin_db_context()` + `transaction.atomic(using="platform_admin")` with `Subscription.objects.filter(...).update(...)` (complying with `REVOKE UPDATE ON subscriptions FROM labops_app`), and added `POST` (`403`) assertion alongside `PATCH` (`403`) and `GET` (`200`).
-  2. `[HIGH-2]` Scoped the `app_notifs` verification query by `ms_app_id`'s approaching idempotency prefix (preventing collision with `ms_p2` on `p2`) and explicitly asserted `ms_p2` notified `{m_coord2.id}` separately.
-- **Hardening improvements (`serializers.py`, `milestones.py`):**
-  - `[LOW-2]` Shared unexpected-field validation across both `ResearchMilestoneCreateSerializer` and `ResearchMilestoneUpdateSerializer`.
-  - `[LOW-1]` Skipped `OutboxService.publish` when `recipient_ids` is empty so empty-recipient approaching sweeps do not permanently consume the cycle key before a guide/PI is assigned.
+### A. Initial Stage 5 Audit (`14a3c04` / `959eb0d` / `007c38e`)
+- `test_phase5_m54_postgres.py`: wrapped `Subscription` toggles in `platform_admin_db_context()`, isolated approaching alert assertions by `ms_app_id` prefix, fixed `MembershipRole` UUID keyword arguments (`959eb0d`), and switched future simulated sweep dates to `as_of_date=date(...)` (`007c38e`) so `OutboxEvent.next_retry_at <= clock_timestamp()` for PostgreSQL `claim_outbox_batch()`.
+- `serializers.py` & `milestones.py`: shared unknown-field validation across create/update serializers and skipped premature approaching outbox publish on empty recipient lists.
+
+### B. PR #10 Independent Review Remediation (Findings 1–4)
+| Finding | Root Cause | Resolution & Design Decision |
+|---|---|---|
+| **Finding 1 — Audit Event Naming** | Milestone CRUD and Beat sweep emitted underscore-delimited action names (`researchops.milestone_created`, `_updated`, `_completed`, `_cancelled`, `_marked_overdue`) instead of canonical `BUSINESS_LOGIC_SPEC §2.14` dot notation. | Aligned all M5.4 emissions to `researchops.milestone.created`, `.updated`, `.completed`, `.cancelled`, and `.marked_overdue` in `milestones.py` (without altering historical non-milestone audit events or existing stored rows). |
+| **Finding 2 — Overdue Recipient Scoping** | `resolve_scoped_project_coordinators()` matched any active non-`OWNED_ONLY` member holding `"researchops.projects.approve"`, sweeping in `institution_admin`, `institution_owner`, `department_head`, `research_director`, and custom `.approve` holders; PI/guides lacked explicit non-`OWNED_ONLY` scope filtering. | Restricted coordinator lookup to active canonical `Role(slug="research_coordinator", is_active=True, is_portal_role=False)` memberships (excluding `OWNED_ONLY`) with effective `researchops.projects.view` and `ScopeResolver` location coverage; enforced `ScopeResolver` on non-`OWNED_ONLY` PI/guides; deduplicated `stakeholder_ids \| coordinators`. |
+| **Finding 3 — Milestone Permission Mapping** | `MILESTONE_WRITE_PERMISSIONS` (`update` + `approve`) allowed `.update` / `.approve` users to create milestones while rejecting `.create`-only callers, diverging from `researchops.projects.create` vs `.update`. | Separated `MILESTONE_CREATE_PERMISSIONS = ("researchops.projects.create",)` and `MILESTONE_UPDATE_PERMISSIONS = ("researchops.projects.update",)` across both DRF views (`views.py`, using `SAFE_METHODS` for `read`) and domain services (`milestones.py`). Rejected `.approve`-only callers on both `POST` and `PATCH`. |
+| **Finding 4 — Overdue No-Recipient Reliability** | When an overdue milestone transitioned to `OVERDUE` with zero eligible recipients, skipping `OutboxService.publish()` prevented false delivery, but subsequent Beat sweeps filtered only `PENDING`/`IN_PROGRESS` and permanently stranded the milestone. Meanwhile `notifications_v1` silently ignores empty recipient arrays and marks `OutboxEvent` `PROCESSED`. | Retained atomic skip of empty-recipient outbox publish, and extended `_build_milestone_sweep_queryset()` with `Q(status=OVERDUE, due_date__lt=ref_date) & ~Exists(overdue_published_subquery)` (`Concat` + `TO_CHAR(due_date, 'YYYY-MM-DD')` with `output_field=TextField()`). Subsequent sweeps re-select un-notified `OVERDUE` rows without re-emitting transitions/audits and publish exactly once under `select_for_update()` + `uq_outbox_tenant_idempotency` once eligible recipients exist. |
+
+#### Permission Mapping (`views.py`, `milestones.py`)
+| Operation | HTTP / Entrypoint | View & Service Authorization | Scope |
+|---|---|---|---|
+| List / Retrieve milestones | `GET` / `HEAD` / `OPTIONS` | `researchops.projects.view` (`MILESTONE_VIEW_PERMISSIONS`) | Tenant + Project `ScopeResolver` |
+| Create milestone | `POST` | `researchops.projects.create` (`MILESTONE_CREATE_PERMISSIONS`) | Tenant + Project `ScopeResolver` |
+| Update / Complete / Cancel milestone | `PATCH` | `researchops.projects.update` (`MILESTONE_UPDATE_PERMISSIONS`) | Tenant + Project `ScopeResolver` |
+| Automated overdue sweep | Celery Beat / `run_daily_milestone_deadline_sweep` | `trusted_internal` per-tenant `tenant_context()` + `FORCE RLS` | Tenant + `(campus_id, department_id)` scoped notifications |
 
 ---
 
-## 4. Verification Results
+## 4. Verification Results & Limitations
 
-### Executed & Passed Locally
-- `python -m ruff check .` & `python -m ruff format --check .`: Passed (`0` lint errors, `278` files already formatted).
-- `python -m mypy apps config tests/test_phase5_m54_unit.py tests/test_phase5_m54_postgres.py`: Passed (`0` errors across `226` source files).
+### Executed & Passed Locally (Post-Remediation)
+- `ruff format --check .` & `ruff check .`: Passed (`278` files formatted, `0` lint issues).
+- `mypy apps config tests/test_phase5_m54_unit.py tests/test_phase5_m54_postgres.py`: Passed (`0` issues in `226` source files).
 - `lint-imports --config .importlinter`: Passed (`5 kept, 0 broken`).
-- `python -m bandit -r config apps -c pyproject.toml -q`: Passed (`0` findings).
-- `python manage.py check --settings=config.settings.test`: Passed (`0` issues, `5` silenced).
-- `python manage.py makemigrations --check --dry-run --settings=config.settings.test`: Passed (`No changes detected`).
-- `python manage.py spectacular --settings=config.settings.test --file schema/openapi-v1.yaml --validate --fail-on-warn`: Passed (`0` errors, `0` warnings).
-- `pytest tests/test_phase5_m51_unit.py tests/test_phase5_m52_unit.py tests/test_phase5_m53_unit.py tests/test_phase5_m54_unit.py tests/test_phase4_m41_unit.py -q --cov=apps/researchops --cov-branch --cov-fail-under=85`: **58 passed**, `apps/researchops` branch coverage **94.08%** (`milestones.py` **93%**, `serializers.py` **98%**, `views.py` **93%**, `tasks.py` **100%**, `urls.py` **100%**, `enums.py` **100%**).
-- `pytest -m "not postgres_rls and not cloud_live" -q --cov=apps --cov-branch`: **304 offline backend tests passed**, `0` failures (`apps` offline-only branch coverage `82%` locally solely because `@pytest.mark.postgres_rls` suites require PostgreSQL 16).
-- `pytest --collect-only tests/test_phase5_m54_postgres.py -q`: Collected **1** PostgreSQL 16 integration/concurrency test (`TestPhase5M54PostgresIntegration`).
-- Frontend checks (`c:/workflow/procamp-m54/frontend` with `npm ci`):
-  - `npx prettier --check --end-of-line auto lib/api/generated/v1.ts`: Passed.
-  - `npm run lint` (`eslint .`): Passed (`0` errors).
-  - `npm run typecheck` (`next typegen && tsc --noEmit`): Passed.
-  - `npm test` (`vitest run`): **11 test files, 75 tests passed**.
-  - `npm run build` (`next build`): Passed cleanly.
+- `bandit -r config apps -c pyproject.toml -q`: Passed (`0` findings).
+- `manage.py check --settings=config.settings.test`: Passed (`0` issues, `5` silenced).
+- `manage.py makemigrations --check --dry-run --settings=config.settings.test`: Passed (`No changes detected`).
+- `manage.py spectacular --settings=config.settings.test --file schema/openapi-v1.yaml --validate --fail-on-warn`: Passed (`0` warnings/errors, zero schema diff).
+- `pytest tests/test_phase5_m51_unit.py tests/test_phase5_m52_unit.py tests/test_phase5_m53_unit.py tests/test_phase5_m54_unit.py tests/test_phase4_m41_unit.py --cov=apps/researchops --cov-branch --cov-fail-under=85 -q`: **58 passed**, `apps/researchops` branch coverage **94.06%** (`milestones.py` **93%**, `access.py` **87%**, `serializers.py` **98%**, `views.py` **93%**, `tasks.py` **100%**).
+- `pytest -m "not postgres_rls and not cloud_live" -q --tb=short`: **304 offline backend tests passed**, `0` failures (`postgres_rls` & `cloud_live` deselected locally).
+- `pytest tests/test_phase5_m54_postgres.py --collect-only -q`: Collected **1** PostgreSQL 16 integration/concurrency test (`TestPhase5M54PostgresIntegration`).
+- Frontend checks (`prettier`, `npm run lint`, `npm run typecheck`, `vitest run` — **11 test files, 75 tests**, `npm run build`): Passed (`0` frontend files modified afterward).
 
-### Executed & Passed in GitHub Actions CI Run `#131` (`48575056627`, Commit `007c38e3eb74a7c1496a82533b969e92fd8eedbe`)
-- Following initial PG16 test-fixture fixes (`959eb0d` using `membership_id`/`role_id` UUID fields in `MembershipRole` fixtures, and `007c38e` using `run_daily_milestone_deadline_sweep(as_of_date=...)` for simulated future dates so `OutboxEvent.next_retry_at <= clock_timestamp()` for PostgreSQL `claim_outbox_batch()`), all **4/4** CI jobs passed:
-  - **Backend Lint, Typecheck, DAG, OpenAPI & Real PG 16 Tests** (`149253186035`): `success`
-    - Ruff format/lint, `mypy`, `import-linter`, `bandit`/audit, PG16 role setup, Stage 7a migration upgrade/populated-DB rollback/re-apply, and Stage 7b OpenAPI + live PG/Redis connectivity as `labops_app` all passed.
-    - Stage 8 full backend + PG16 suite: **`339 passed, 6 deselected, 11 warnings`** with **`88.59%`** total branch coverage (`>= 85%` gate).
-    - Stage 8 focused suites: **`52 passed`** (`87.24%`), **`105 passed`** (`86.12%`), and ResearchOps M5.1–M5.4 + PG16 suite **`63 passed`** with **`94.56%`** branch coverage (`milestones.py` `95%`, `serializers.py` `98%`, `views.py` `96%`, `tasks.py` `100%`).
-  - **Frontend Format, Lint, Typecheck, Vitest & Next Build** (`149253185182`): `success` (**11 test files, 75 tests passed**, Prettier, ESLint, strict TS, audit, production Next.js build).
-  - **Secret Detection (Gitleaks)** (`149253185784`): `success`.
-  - **Phase 0-3 Full-Stack Playwright Smoke & Accessibility (PG 16 + Redis)** (`149255815508`): `success` (`50 passed` + `150 passed` E2E/axe checks).
+### Previous Baseline CI & Pending Remediation CI
+- **Pre-Remediation Baseline CI (`d5b4af51876fa91216e24c64713f0bf6b2219fbb`):** Push Run `#132` (`48577639293`) and PR `#10` Run `#133` (`48581220715`) passed `4/4` jobs (with one transient `ubuntu26/20261207.23` `apt-get` runner failure on initial Playwright setup rerun cleanly).
+- **Remediation CI Status:** Pending push of the remediation commit to `feat/researchops-m5.4-milestones-notifications` on PR #10 (tracked via GitHub Actions).
+- **Remaining Limitations:**
+  - Local Windows environment has no PostgreSQL 16 or Redis 7 service, so `@pytest.mark.postgres_rls` execution, populated-DB migration upgrade/rollback/re-apply, Gitleaks, and Playwright + Axe checks require the GitHub Actions pipeline.
+  - Broad ResearchOps frontend workspace/dashboard UI remains scoped to M5.7.
 
 ---
 
@@ -105,27 +108,27 @@ An independent read-only security/PG16 subagent review inspected the complete M5
 
 ---
 
-## 6. Changed Files Inventory
+## 6. Changed Files Inventory (Branch `origin/main..HEAD`, Including Remediation)
 
 - **Modified:**
   - `backend/apps/notifications/services.py`
   - `backend/apps/researchops/enums.py`
   - `backend/apps/researchops/serializers.py`
   - `backend/apps/researchops/services/__init__.py`
-  - `backend/apps/researchops/services/access.py`
+  - `backend/apps/researchops/services/access.py` *(updated in PR #10 remediation)*
   - `backend/apps/researchops/urls.py`
-  - `backend/apps/researchops/views.py`
+  - `backend/apps/researchops/views.py` *(updated in PR #10 remediation)*
   - `backend/config/settings/base.py`
   - `backend/schema/openapi-v1.yaml`
   - `backend/tests/test_phase4_m41_unit.py`
   - `backend/tests/test_phase5_m51_unit.py`
   - `frontend/lib/api/generated/v1.ts`
-  - `docs/05-api/API_SPECIFICATION.md`
+  - `docs/05-api/API_SPECIFICATION.md` *(updated in PR #10 remediation)*
   - `docs/00-project-foundation/DOCUMENTATION_INDEX.md`
-- **Added:**
-  - `backend/apps/researchops/services/milestones.py`
+- **Added (Updated in PR #10 Remediation where noted):**
+  - `backend/apps/researchops/services/milestones.py` *(updated in PR #10 remediation)*
   - `backend/apps/researchops/tasks.py`
-  - `backend/tests/test_phase5_m54_unit.py`
-  - `backend/tests/test_phase5_m54_postgres.py`
-  - `docs/11-project-management/M5_4_IMPLEMENTATION_PLAN.md`
-  - `docs/11-project-management/M5_4_IMPLEMENTATION_REPORT.md`
+  - `backend/tests/test_phase5_m54_unit.py` *(updated in PR #10 remediation)*
+  - `backend/tests/test_phase5_m54_postgres.py` *(updated in PR #10 remediation)*
+  - `docs/11-project-management/M5_4_IMPLEMENTATION_PLAN.md` *(updated in PR #10 remediation)*
+  - `docs/11-project-management/M5_4_IMPLEMENTATION_REPORT.md` *(updated in PR #10 remediation)*

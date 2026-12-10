@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
 from datetime import datetime
-from typing import cast
+from typing import Final, cast
 
 from django.db.models import Q, QuerySet, Subquery
 
@@ -44,7 +44,10 @@ from apps.researchops.models import (
     StudentProfile,
 )
 
+CANONICAL_RESEARCH_COORDINATOR_ROLE_SLUG: Final[str] = "research_coordinator"
+
 __all__ = [
+    "CANONICAL_RESEARCH_COORDINATOR_ROLE_SLUG",
     "assert_campus_department_scope",
     "assert_expected_updated_at",
     "assert_has_any_permission",
@@ -529,13 +532,35 @@ def resolve_scoped_project_coordinators(
     tenant_id: uuid.UUID,
     campus_id: uuid.UUID,
     department_id: uuid.UUID,
-    permission_codes: tuple[str, ...] = ("researchops.projects.approve",),
+    permission_codes: tuple[str, ...] = ("researchops.projects.view",),
+    role_slugs: tuple[str, ...] = (CANONICAL_RESEARCH_COORDINATOR_ROLE_SLUG,),
 ) -> list[uuid.UUID]:
-    """Return active non-OWNED_ONLY members with project coordinator RBAC in scope."""
+    """Return active scoped Research Coordinators eligible for project alerts."""
     validated_tenant = require_matching_tenant(tenant_id)
+    if not role_slugs:
+        return []
+    coordinator_role_ids = list(
+        Role.objects.filter(
+            tenant_id=validated_tenant,
+            slug__in=role_slugs,
+            is_active=True,
+            is_portal_role=False,
+        ).values_list("id", flat=True)
+    )
+    if not coordinator_role_ids:
+        return []
+    assigned_coordinator_ids = set(
+        MembershipRole.objects.filter(
+            tenant_id=validated_tenant,
+            role_id__in=coordinator_role_ids,
+        ).values_list("membership_id", flat=True)
+    )
+    if not assigned_coordinator_ids:
+        return []
     active_members = list(
         Membership.objects.filter(
             tenant_id=validated_tenant,
+            id__in=assigned_coordinator_ids,
             status=MembershipStatus.ACTIVE,
             user__status=UserStatus.ACTIVE,
         )

@@ -62,9 +62,9 @@
    - Updating or creating milestones on terminal projects (`COMPLETED`, `CANCELLED`, `REJECTED`) or mutating terminal milestones (`COMPLETED`, `CANCELLED`) fails with `InvalidStateTransitionError` (`409 INVALID_STATE_TRANSITION`).
 3. **API Contract (`API_SPECIFICATION §5.1`):**
    - `GET /api/v1/researchops/projects/{project_id}/milestones/` (`researchops.projects.view`): paginated (`LabOpsPagination`), supports `?status=`, `?due_before=`, `?due_after=`, `?overdue_only=`, `?page=`, `?page_size=`; rejects unknown query parameters (`400`).
-   - `POST /api/v1/researchops/projects/{project_id}/milestones/` (`researchops.projects.update` or `.approve`): supports optional `Idempotency-Key` (`24h`), validates trimmed `title` (`1..180`), `description`, `due_date`, `sort_order >= 0`, `status`; writes `researchops.milestone_created` audit log; returns `201`.
+   - `POST /api/v1/researchops/projects/{project_id}/milestones/` (`researchops.projects.create`): supports optional `Idempotency-Key` (`24h`), validates trimmed `title` (`1..180`), `description`, `due_date`, `sort_order >= 0`, `status`; writes `researchops.milestone.created` audit log; returns `201`.
    - `GET /api/v1/researchops/projects/{project_id}/milestones/{milestone_id}/` (`researchops.projects.view`): enforces `ScopeResolver` and `(tenant_id, project_id, milestone_id)` match (`404` across tenants or mismatched project); returns `200`.
-   - `PATCH /api/v1/researchops/projects/{project_id}/milestones/{milestone_id}/` (`researchops.projects.update` or `.approve`): supports partial update + optimistic concurrency (`expected_updated_at` -> `409 CONFLICT`), enforces transition rules, sets `completed_at` on `COMPLETED`, writes `AuditLog` (`researchops.milestone_updated` / `_completed` / `_cancelled` / `_marked_overdue`); returns `200`.
+   - `PATCH /api/v1/researchops/projects/{project_id}/milestones/{milestone_id}/` (`researchops.projects.update`): supports partial update + optimistic concurrency (`expected_updated_at` -> `409 CONFLICT`), enforces transition rules, sets `completed_at` on `COMPLETED`, writes `AuditLog` (`researchops.milestone.updated` / `.completed` / `.cancelled` / `.marked_overdue`); returns `200`.
 
 ---
 
@@ -76,7 +76,7 @@
    - Domain entrypoint `run_daily_milestone_deadline_sweep(*, now=None, as_of_date=None, approaching_days=None, batch_size=200)` supports deterministic `now` / `as_of_date` injection (or `freezegun`).
 2. **Bounded Tenant & Keyset Batch Execution:**
    - If `active_tenant_id()` is already bound, sweeps only that tenant; otherwise queries active/pilot tenants in ascending UUID keyset batches via `platform_admin_db_context()` and enters `with tenant_context(tid), transaction.atomic():` per tenant.
-   - Inside each tenant, identifies non-terminal projects (`status NOT IN ('COMPLETED', 'CANCELLED', 'REJECTED')`) and scans `ResearchMilestone` rows (`status IN ('PENDING', 'IN_PROGRESS')`, `due_date <= ref_date + timedelta(days=approaching_days)`) via ascending `id__gt=last_id` keyset pagination (`batch_size=200`), preventing offset drift when statuses transition mid-sweep and avoiding N+1 queries.
+   - Inside each tenant, identifies non-terminal projects (`status NOT IN ('COMPLETED', 'CANCELLED', 'REJECTED')`) and scans `ResearchMilestone` rows (`status IN ('PENDING', 'IN_PROGRESS')` with `due_date <= ref_date + timedelta(days=approaching_days)`, plus un-notified `OVERDUE` rows with `due_date < ref_date` lacking `ms_over:{id}:{due_date}` in `outbox_events`) via ascending `id__gt=last_id` keyset pagination (`batch_size=200`), preventing offset drift when statuses transition mid-sweep and retrying recipient resolution if initial overdue transition had no eligible recipients.
    - Each due/overdue candidate milestone is row-locked in sorted `id` order (`select_for_update()`) immediately before checking existing outbox dedup state / mutating `status` to `OVERDUE`, eliminating concurrent worker double-transition and deadlock hazards.
 3. **Deduplication Across Cycles & Changed Due Dates:**
    - Approaching key: `ms_due:{milestone.id}:{approaching_days}d:{milestone.due_date.isoformat()}`
@@ -85,8 +85,8 @@
      - Guarantees repeated daily or concurrent sweeps for the **same** deadline never emit duplicate `OutboxEvent` (`uq_outbox_tenant_idempotency`) or per-member `Notification` (`uq_notifications_dedup_key`, `ms_due:...:mid` / `ms_over:...:mid`) rows.
      - Guarantees that if a milestone's `due_date` is later adjusted on a `PENDING`/`IN_PROGRESS` milestone, the new deadline cycle triggers the appropriate new approaching/overdue alert cleanly without manual cleanup.
 4. **Recipient Scoping, Preferences & Student Privacy:**
-   - `researchops.milestone.approaching`: notifies active `Membership` + active `User` matching the project's `principal_investigator_id` and active `ProjectGuide` rows (`include_active_team=False`).
-   - `researchops.milestone.overdue`: notifies PI + active `ProjectGuide` rows + active non-`OWNED_ONLY` members holding `"researchops.projects.approve"` whose `ScopeResolver` covers `(project.campus_id, project.department_id)`.
+   - `researchops.milestone.approaching`: notifies active scoped `Membership` + active `User` matching the project's `principal_investigator_id` and active `ProjectGuide` rows (`include_active_team=False`).
+   - `researchops.milestone.overdue`: notifies active scoped PI + active scoped `ProjectGuide` rows + active non-`OWNED_ONLY` members holding the canonical `research_coordinator` role (with `researchops.projects.view` intact) whose `ScopeResolver` covers `(project.campus_id, project.department_id)`. Unrelated staff holding broad permissions (`institution_admin`, `department_head`, `research_director`, custom `.approve`) are excluded.
    - `NotificationCategory.RESEARCH_MILESTONES` remains user-mutable (`in_app_enabled` / `email_enabled` respected automatically in `dispatch_notification_to_member()`).
    - Payloads contain only non-sensitive metadata (`project_id`, `project_code`, `project_title`, `milestone_id`, `milestone_title`, `due_date`, `days_remaining`/`days_overdue`, `action_url`) — **never** student PII, `description`, or document contents.
 

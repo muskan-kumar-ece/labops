@@ -10,6 +10,7 @@ from typing import Any, cast
 from django.utils.dateparse import parse_date
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.request import Request
 from rest_framework.response import Response
 
@@ -51,9 +52,10 @@ from apps.researchops.serializers import (
 )
 from apps.researchops.services import (
     GUIDE_ASSIGN_PERMISSIONS,
+    MILESTONE_CREATE_PERMISSIONS,
     MILESTONE_UNSET,
+    MILESTONE_UPDATE_PERMISSIONS,
     MILESTONE_VIEW_PERMISSIONS,
-    MILESTONE_WRITE_PERMISSIONS,
     PROJECT_DOCUMENT_UPLOAD_PERMISSIONS,
     PROJECT_DOCUMENT_VIEW_PERMISSIONS,
     PROJECT_DOCUMENT_WRITE_PERMISSIONS,
@@ -473,14 +475,14 @@ class ProjectMilestoneListCreateView(TenantBoundAPIView):
     serializer_class = ResearchMilestoneSerializer
 
     def get_permissions(self) -> list[Any]:
-        if self.request.method == "GET":
+        if self.request.method in SAFE_METHODS:
             return [
                 SubscriptionActiveWriteRequired(),
                 require_tenant_permissions(read=MILESTONE_VIEW_PERMISSIONS)(),
             ]
         return [
             SubscriptionActiveWriteRequired(),
-            require_tenant_permissions(write=MILESTONE_WRITE_PERMISSIONS)(),
+            require_tenant_permissions(write=MILESTONE_CREATE_PERMISSIONS)(),
         ]
 
     @extend_schema(
@@ -607,14 +609,14 @@ class ProjectMilestoneDetailView(TenantBoundAPIView):
     serializer_class = ResearchMilestoneSerializer
 
     def get_permissions(self) -> list[Any]:
-        if self.request.method == "GET":
+        if self.request.method in SAFE_METHODS:
             return [
                 SubscriptionActiveWriteRequired(),
                 require_tenant_permissions(read=MILESTONE_VIEW_PERMISSIONS)(),
             ]
         return [
             SubscriptionActiveWriteRequired(),
-            require_tenant_permissions(write=MILESTONE_WRITE_PERMISSIONS)(),
+            require_tenant_permissions(write=MILESTONE_UPDATE_PERMISSIONS)(),
         ]
 
     @extend_schema(responses={200: ResearchMilestoneSerializer})
