@@ -852,10 +852,27 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
         is authorize_researchops_document_access
     )
 
-    # GOV-015 & M5.1 non-API guarantees
+    # GOV-015 & ResearchOps M5.3 URL boundary (M5.4+ routes stay deferred)
     assert settings.LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS is False
     url_patterns = [str(getattr(p, "pattern", p)) for p in root_urls.urlpatterns]
-    assert not any("researchops" in pat for pat in url_patterns)
+    assert "api/v1/researchops/" in url_patterns
+    from apps.researchops import urls as researchops_urls
+
+    ro_patterns = [str(p.pattern) for p in researchops_urls.urlpatterns]
+    assert not any(
+        kw in pat
+        for pat in ro_patterns
+        for kw in (
+            "milestones",
+            "funding",
+            "publications",
+            "patents",
+            "prototypes",
+            "faculty-profiles",
+            "student-profiles",
+            "dashboard",
+        )
+    )
 
 
 def test_gov004_quota_guards_split_and_innovation_blocker() -> None:
@@ -1317,6 +1334,7 @@ def test_teams_and_guide_contracts_unit() -> None:
     cid = uuid.uuid4()
     did = uuid.uuid4()
     scope = _fake_scope(membership_id=actor_mid)
+    register_commercial_quota_provider(_FakeQuotaProvider(limit=5))
 
     c1, c2, ctx = _offline_tenant(tid)
     with c1, c2, ctx:
@@ -1520,6 +1538,13 @@ def test_teams_and_guide_contracts_unit() -> None:
         )
         existing_co.save = MagicMock()  # type: ignore[method-assign]
 
+        valid_profile = FacultyProfile(
+            id=uuid.uuid4(),
+            tenant_id=tid,
+            membership_id=guide_new_mid,
+            campus_id=cid,
+            department_id=did,
+        )
         with (
             patch("apps.researchops.services.teams.transaction.atomic"),
             patch(
@@ -1531,6 +1556,9 @@ def test_teams_and_guide_contracts_unit() -> None:
                     _fake_active_membership(tenant_id=tid, membership_id=actor_mid),
                 ],
             ),
+            patch("apps.researchops.services.teams.MembershipRole") as mock_mr,
+            patch("apps.researchops.services.teams.Role") as mock_role,
+            patch("apps.researchops.services.teams.FacultyProfile") as mock_fp,
             patch(
                 "apps.researchops.services.teams.get_project_for_scope",
                 return_value=proj,
@@ -1539,6 +1567,11 @@ def test_teams_and_guide_contracts_unit() -> None:
             patch("apps.researchops.services.teams.AuditService") as mock_audit,
             patch("apps.researchops.services.teams.OutboxService") as mock_outbox,
         ):
+            mock_mr.objects.filter.return_value.values_list.return_value = [
+                uuid.uuid4()
+            ]
+            mock_role.objects.filter.return_value.exists.return_value = True
+            mock_fp.objects.for_tenant.return_value.filter.return_value.select_for_update.return_value.only.return_value.first.return_value = valid_profile  # noqa: E501
             pg_qs = MagicMock()
             pg_qs.__iter__.return_value = iter([old_primary, existing_co])
             pg_qs.first.return_value = existing_co

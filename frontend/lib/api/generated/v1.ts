@@ -2360,6 +2360,145 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/researchops/projects/{project_id}/documents/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped project document links or attach an AVAILABLE file. */
+        get: operations["api_v1_researchops_projects_documents_list"];
+        put?: never;
+        /** @description List scoped project document links or attach an AVAILABLE file. */
+        post: operations["api_v1_researchops_projects_documents_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/{project_id}/documents/{document_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Unlink a ProjectDocument without deleting the underlying FileRecord. */
+        delete: operations["api_v1_researchops_projects_documents_destroy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/{project_id}/documents/{document_id}/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue a scoped presigned download URL using shared document authorization. */
+        get: operations["api_v1_researchops_projects_documents_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/{project_id}/documents/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue a scoped presigned upload URL for a research project or milestone. */
+        post: operations["api_v1_researchops_projects_documents_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/{project_id}/guides/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped faculty guides or assign/reassign a guide. */
+        get: operations["api_v1_researchops_projects_guides_list"];
+        put?: never;
+        /** @description List scoped faculty guides or assign/reassign a guide. */
+        post: operations["api_v1_researchops_projects_guides_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/{project_id}/guides/{guide_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Deactivate an active faculty guide assignment without deleting history. */
+        delete: operations["api_v1_researchops_projects_guides_destroy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/{project_id}/members/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped research project members or add/reactivate a participant. */
+        get: operations["api_v1_researchops_projects_members_list"];
+        put?: never;
+        /** @description List scoped research project members or add/reactivate a participant. */
+        post: operations["api_v1_researchops_projects_members_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/{project_id}/members/{member_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Deactivate an existing active team member without deleting history. */
+        delete: operations["api_v1_researchops_projects_members_destroy"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health/live/": {
         parameters: {
             query?: never;
@@ -3375,6 +3514,12 @@ export interface components {
          * @enum {string}
          */
         FileUploadStatusEnum: "PENDING_UPLOAD" | "AVAILABLE" | "QUARANTINED" | "DELETED";
+        /**
+         * @description * `PRIMARY_GUIDE` - Primary Guide
+         *     * `CO_GUIDE` - Co-Guide
+         * @enum {string}
+         */
+        GuideRoleEnum: "PRIMARY_GUIDE" | "CO_GUIDE";
         /** @description OpenAPI schema serializer for health probe responses. */
         HealthStatus: {
             status: string;
@@ -4664,6 +4809,51 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["PlatformTenant"][];
         };
+        PaginatedProjectDocumentList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ProjectDocument"][];
+        };
+        PaginatedProjectGuideList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ProjectGuide"][];
+        };
+        PaginatedProjectMemberList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ProjectMember"][];
+        };
         PaginatedPurchaseRecordList: {
             /** @example 123 */
             count: number;
@@ -4784,6 +4974,12 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["TenantAuditLog"][];
         };
+        /**
+         * @description * `STAFF` - Staff
+         *     * `STUDENT` - Student
+         * @enum {string}
+         */
+        ParticipantTypeEnum: "STAFF" | "STUDENT";
         /** @description Consume single-use password reset token and apply new password. */
         PasswordResetConfirmRequestRequest: {
             token: string;
@@ -5252,6 +5448,142 @@ export interface components {
             expires_at: string;
             accept_path?: string;
         };
+        /** @description Enriched ProjectDocument association joined with FileRecord metadata. */
+        ProjectDocument: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly research_project_id: string;
+            /** Format: uuid */
+            readonly file_record_id: string;
+            /** Format: uuid */
+            readonly milestone_id: string | null;
+            readonly milestone_title: string | null;
+            readonly document_type: components["schemas"]["ProjectDocumentTypeEnum"];
+            readonly title: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly original_filename: string;
+            readonly mime_type: string;
+            readonly size_bytes: number;
+            readonly upload_status: string;
+            readonly scan_status: string;
+        };
+        /** @description Attach a confirmed AVAILABLE RESEARCHOPS FileRecord to a project. */
+        ProjectDocumentAttachRequest: {
+            /** Format: uuid */
+            file_record_id: string;
+            /** Format: uuid */
+            milestone_id?: string | null;
+            /** @default OTHER */
+            document_type: components["schemas"]["ProjectDocumentTypeEnum"];
+            title: string;
+        };
+        /** @description Scoped short-lived download URL response for a project document. */
+        ProjectDocumentDownloadUrlResponse: {
+            /** Format: uuid */
+            document_id: string;
+            /** Format: uuid */
+            file_record_id: string;
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+            /** Format: uri */
+            download_url: string;
+            expires_in: number;
+        };
+        /**
+         * @description * `PROPOSAL` - Proposal
+         *     * `REPORT` - Report
+         *     * `ETHICS` - Ethics Clearance
+         *     * `DELIVERABLE` - Deliverable
+         *     * `OTHER` - Other
+         * @enum {string}
+         */
+        ProjectDocumentTypeEnum: "PROPOSAL" | "REPORT" | "ETHICS" | "DELIVERABLE" | "OTHER";
+        /** @description Issue a scoped presigned upload URL targeting a research project. */
+        ProjectDocumentUploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+            /** Format: uuid */
+            milestone_id?: string | null;
+        };
+        /** @description Presigned PUT payload returned for ResearchOps project uploads. */
+        ProjectDocumentUploadUrlResponse: {
+            /** Format: uuid */
+            file_record_id: string;
+            /** Format: uri */
+            upload_url: string;
+            headers: {
+                [key: string]: string;
+            };
+            expires_in: number;
+            s3_key: string;
+        };
+        /** @description Enriched read representation of a project faculty guide assignment. */
+        ProjectGuide: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly research_project_id: string;
+            /** Format: uuid */
+            readonly guide_membership_id: string;
+            readonly guide_role: components["schemas"]["GuideRoleEnum"];
+            /** Format: uuid */
+            readonly assigned_by_membership_id: string;
+            /** Format: date-time */
+            readonly assigned_at: string;
+            readonly is_active: boolean;
+            readonly guide_name: string;
+            readonly guide_designation: string;
+            readonly assigned_by_name: string;
+        };
+        /** @description Assign a faculty guide or co-guide onto a scoped research project. */
+        ProjectGuideAssignRequest: {
+            /** Format: uuid */
+            guide_membership_id: string;
+            /** @default PRIMARY_GUIDE */
+            guide_role: components["schemas"]["GuideRoleEnum"];
+        };
+        /** @description Enriched read representation of a staff XOR student project member. */
+        ProjectMember: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly research_project_id: string;
+            readonly participant_type: components["schemas"]["ParticipantTypeEnum"];
+            /** Format: uuid */
+            readonly membership_id: string | null;
+            /** Format: uuid */
+            readonly student_profile_id: string | null;
+            readonly member_role: components["schemas"]["ProjectMemberRoleEnum"];
+            /** Format: date */
+            readonly joined_at: string;
+            readonly is_active: boolean;
+            readonly display_name: string;
+            readonly designation: string | null;
+            readonly roll_number: string | null;
+            readonly program: string | null;
+        };
+        /** @description Attach a staff membership XOR student_profile participant to a project. */
+        ProjectMemberCreateRequest: {
+            /** Format: uuid */
+            membership_id?: string | null;
+            /** Format: uuid */
+            student_profile_id?: string | null;
+            /** @default TEAM_MEMBER */
+            member_role: components["schemas"]["ProjectMemberRoleEnum"];
+        };
+        /**
+         * @description * `PI` - Principal Investigator
+         *     * `CO_PI` - Co-Principal Investigator
+         *     * `STUDENT_LEAD` - Student Lead
+         *     * `TEAM_MEMBER` - Team Member
+         *     * `MENTOR` - Mentor
+         * @enum {string}
+         */
+        ProjectMemberRoleEnum: "PI" | "CO_PI" | "STUDENT_LEAD" | "TEAM_MEMBER" | "MENTOR";
         /** @description Input payload for binding a confirmed invoice FileRecord to a purchase. */
         PurchaseInvoiceAttachRequest: {
             /** Format: uuid */
@@ -11037,6 +11369,318 @@ export interface operations {
         responses: {
             /** @description User MFA reset & sessions revoked. */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_projects_documents_list: {
+        parameters: {
+            query?: {
+                /** @description Filter attached documents by ProjectDocumentType. */
+                document_type?: "DELIVERABLE" | "ETHICS" | "OTHER" | "PROPOSAL" | "REPORT";
+                /** @description Filter attached documents by project milestone UUID. */
+                milestone_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedProjectDocumentList"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_documents_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectDocumentAttachRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ProjectDocumentAttachRequest"];
+                "multipart/form-data": components["schemas"]["ProjectDocumentAttachRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDocument"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_projects_documents_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                document_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Document unlinked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_projects_documents_download_url_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Requested presigned download URL TTL in seconds (clamped 60-300). */
+                expires_in?: number;
+            };
+            header?: never;
+            path: {
+                document_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDocumentDownloadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_documents_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectDocumentUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ProjectDocumentUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["ProjectDocumentUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDocumentUploadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_guides_list: {
+        parameters: {
+            query?: {
+                /** @description Include previously deactivated historical guide rows when true. */
+                include_inactive?: boolean;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedProjectGuideList"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_guides_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectGuideAssignRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ProjectGuideAssignRequest"];
+                "multipart/form-data": components["schemas"]["ProjectGuideAssignRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectGuide"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_projects_guides_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                guide_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Guide deactivated. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_projects_members_list: {
+        parameters: {
+            query?: {
+                /** @description Include previously deactivated historical members when true. */
+                include_inactive?: boolean;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedProjectMemberList"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_members_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ProjectMemberCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ProjectMemberCreateRequest"];
+                "multipart/form-data": components["schemas"]["ProjectMemberCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMember"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_projects_members_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                member_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Member deactivated. */
+            204: {
                 headers: {
                     [name: string]: unknown;
                 };

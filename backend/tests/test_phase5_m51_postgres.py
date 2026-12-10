@@ -44,6 +44,7 @@ from apps.organizations.models import (
 )
 from apps.outbox.models import OutboxEvent
 from apps.permissions.evaluator import ScopeResolver
+from apps.permissions.models import MembershipRole, Role
 from apps.researchops.enums import (
     FundingSourceType,
     FundingTransactionType,
@@ -751,6 +752,30 @@ class TestPhase5M51PostgresIntegration(TransactionTestCase):
                 primary_department_id=dept.id,
                 scope_level=ScopeLevel.OWNED_ONLY,
             )
+            faculty_role = Role.objects.create(
+                tenant_id=tenant.id,
+                slug="faculty_member",
+                name="Faculty Member",
+                default_scope=ScopeLevel.DEPARTMENT,
+                is_system_role=True,
+                is_active=True,
+            )
+            for fac_member, fac_desig in (
+                (m_pi, "Associate Professor"),
+                (m_g2, "Assistant Professor"),
+            ):
+                MembershipRole.objects.create(
+                    tenant_id=tenant.id,
+                    membership_id=fac_member.id,
+                    role_id=faculty_role.id,
+                )
+                FacultyProfile.objects.create(
+                    tenant_id=tenant.id,
+                    membership_id=fac_member.id,
+                    campus_id=campus.id,
+                    department_id=dept.id,
+                    designation=fac_desig,
+                )
             stu = StudentProfile.objects.create(
                 tenant_id=tenant.id,
                 campus_id=campus.id,

@@ -437,6 +437,11 @@ SPECTACULAR_SETTINGS = {
             "apps.labops.enums.BookingApprovalDecision.choices"
         ),
         "ImportJobStatusEnum": "apps.labops.enums.ImportJobStatus.choices",
+        "ProjectMemberRoleEnum": ("apps.researchops.enums.ProjectMemberRole.choices"),
+        "GuideRoleEnum": "apps.researchops.enums.GuideRole.choices",
+        "ProjectDocumentTypeEnum": (
+            "apps.researchops.enums.ProjectDocumentType.choices"
+        ),
     },
 }
 
