@@ -88,11 +88,18 @@ Before writing M5.4 code, the existing baseline at `8a54e2e2` was audited read-o
 - `pytest tests/test_phase5_m54_postgres.py --collect-only -q`: Collected **1** PostgreSQL 16 integration/concurrency test (`TestPhase5M54PostgresIntegration`).
 - Frontend checks (`prettier`, `npm run lint`, `npm run typecheck`, `vitest run` — **11 test files, 75 tests**, `npm run build`): Passed (`0` frontend files modified afterward).
 
-### Previous Baseline CI & Pending Remediation CI
-- **Pre-Remediation Baseline CI (`d5b4af51876fa91216e24c64713f0bf6b2219fbb`):** Push Run `#132` (`48577639293`) and PR `#10` Run `#133` (`48581220715`) passed `4/4` jobs (with one transient `ubuntu26/20261207.23` `apt-get` runner failure on initial Playwright setup rerun cleanly).
-- **Remediation CI Status:** Pending push of the remediation commit to `feat/researchops-m5.4-milestones-notifications` on PR #10 (tracked via GitHub Actions).
+### Executed & Passed in GitHub Actions CI (`cb156bd0a6dd8181259de25727589e833f5ca225`)
+- **Push Run `#134` (`48609463669`) & PR #10 `pull_request` Run `#135` (`48609478875`):** **4/4 jobs `success`** on both runs with zero reruns required:
+  - **Backend Lint, Typecheck, DAG, OpenAPI & Real PG 16 Tests** (`149377496993` / `149377558263`): `success`
+    - Ruff format/lint, `mypy`, `import-linter` (`5 kept, 0 broken`), Bandit/audit, Stage 7a migration upgrade/populated-DB rollback/re-apply, and Stage 7b OpenAPI + live PG16/Redis connectivity as `labops_app` all passed.
+    - Stage 8 full backend + PG16 suite: **`339 passed, 6 deselected, 11 warnings`** with **`88.62%`** total branch coverage (`>= 85%` gate).
+    - Stage 8 focused suites: **`52 passed`** (`87.24%`), **`105 passed`** (`86.19%`), and ResearchOps M5.1–M5.4 + PG16 suite **`63 passed`** at **`94.66%`** branch coverage (`milestones.py` `96%`, `access.py` `93%`, `serializers.py` `98%`, `views.py` `96%`, `tasks.py` `100%`).
+  - **Frontend Format, Lint, Typecheck, Vitest & Next Build** (`149377497377` / `149377550982`): `success` (**11 test files, 75 tests passed**, Prettier, ESLint, strict TS, audit, production Next.js build).
+  - **Secret Detection (Gitleaks)** (`149377497380` / `149377551699`): `success`.
+  - **Phase 0-3 Full-Stack Playwright Smoke & Accessibility (PG 16 + Redis)** (`149379874022` / `149380818482`): `success` (`50 passed` + `150 passed` E2E/axe checks).
+- **Pre-Remediation Baseline CI (`d5b4af51876fa91216e24c64713f0bf6b2219fbb`):** Push Run `#132` (`48577639293`) and PR `#10` Run `#133` (`48581220715`) passed `4/4` jobs.
 - **Remaining Limitations:**
-  - Local Windows environment has no PostgreSQL 16 or Redis 7 service, so `@pytest.mark.postgres_rls` execution, populated-DB migration upgrade/rollback/re-apply, Gitleaks, and Playwright + Axe checks require the GitHub Actions pipeline.
+  - Local Windows environment has no PostgreSQL 16 or Redis 7 service, so `@pytest.mark.postgres_rls` execution, populated-DB migration upgrade/rollback/re-apply, Gitleaks, and Playwright + Axe checks execute in GitHub Actions.
   - Broad ResearchOps frontend workspace/dashboard UI remains scoped to M5.7.
 
 ---
