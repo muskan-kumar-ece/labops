@@ -82,8 +82,15 @@ An independent read-only security/PG16 subagent review inspected the complete M5
   - `npm test` (`vitest run`): **11 test files, 75 tests passed**.
   - `npm run build` (`next build`): Passed cleanly.
 
-### Pending Remote CI Verification (GitHub Actions)
-- Local Windows environment does not run PostgreSQL 16 or Redis 7 locally; execution of `@pytest.mark.postgres_rls` tests (including `tests/test_phase5_m54_postgres.py` `FORCE RLS`, composite FK enforcement, `freezegun` Beat sweeps, outbox consumer dispatch, `NotificationPreference` filtering, rollback atomicity, and `ThreadPoolExecutor` concurrency race safety), combined `>= 85%` `apps` branch coverage, `pip-audit`/Gitleaks CI scans, and Playwright + Axe checks occurs on GitHub Actions upon branch push.
+### Executed & Passed in GitHub Actions CI Run `#131` (`48575056627`, Commit `007c38e3eb74a7c1496a82533b969e92fd8eedbe`)
+- Following initial PG16 test-fixture fixes (`959eb0d` using `membership_id`/`role_id` UUID fields in `MembershipRole` fixtures, and `007c38e` using `run_daily_milestone_deadline_sweep(as_of_date=...)` for simulated future dates so `OutboxEvent.next_retry_at <= clock_timestamp()` for PostgreSQL `claim_outbox_batch()`), all **4/4** CI jobs passed:
+  - **Backend Lint, Typecheck, DAG, OpenAPI & Real PG 16 Tests** (`149253186035`): `success`
+    - Ruff format/lint, `mypy`, `import-linter`, `bandit`/audit, PG16 role setup, Stage 7a migration upgrade/populated-DB rollback/re-apply, and Stage 7b OpenAPI + live PG/Redis connectivity as `labops_app` all passed.
+    - Stage 8 full backend + PG16 suite: **`339 passed, 6 deselected, 11 warnings`** with **`88.59%`** total branch coverage (`>= 85%` gate).
+    - Stage 8 focused suites: **`52 passed`** (`87.24%`), **`105 passed`** (`86.12%`), and ResearchOps M5.1–M5.4 + PG16 suite **`63 passed`** with **`94.56%`** branch coverage (`milestones.py` `95%`, `serializers.py` `98%`, `views.py` `96%`, `tasks.py` `100%`).
+  - **Frontend Format, Lint, Typecheck, Vitest & Next Build** (`149253185182`): `success` (**11 test files, 75 tests passed**, Prettier, ESLint, strict TS, audit, production Next.js build).
+  - **Secret Detection (Gitleaks)** (`149253185784`): `success`.
+  - **Phase 0-3 Full-Stack Playwright Smoke & Accessibility (PG 16 + Redis)** (`149255815508`): `success` (`50 passed` + `150 passed` E2E/axe checks).
 
 ---
 
