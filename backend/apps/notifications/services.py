@@ -726,6 +726,69 @@ def _format_event_copy(event: OutboxEvent) -> tuple[str, str, str, str]:
             action_url,
             str(event.idempotency_key),
         )
+    if ev == "researchops.milestone.approaching":
+        proj_code = str(data.get("project_code", "")).strip()
+        ms_title = str(data.get("milestone_title", "")).strip() or "Milestone"
+        due = str(data.get("due_date", "")).strip()
+        proj_id = str(data.get("project_id", "")).strip()
+        days_left = data.get("days_remaining")
+        fallback_url = (
+            f"/researchops/projects/{proj_id}?tab=milestones"
+            if proj_id
+            else "/researchops/projects"
+        )
+        raw_url = str(data.get("action_url", "") or "").strip()
+        action_url = (
+            raw_url
+            if raw_url.startswith("/") and not raw_url.startswith("//")
+            else fallback_url
+        )
+        title_prefix = (
+            f"Milestone Due Soon ({proj_code})" if proj_code else "Milestone Due Soon"
+        )
+        proj_label = f" for project {proj_code}" if proj_code else ""
+        if days_left == 0 and due:
+            due_phrase = f"is due today ({due})."
+        elif days_left is not None and due:
+            due_phrase = f"is due on {due} ({days_left} day(s) remaining)."
+        elif due:
+            due_phrase = f"is due on {due}."
+        else:
+            due_phrase = "is approaching its deadline."
+        return (
+            f"{title_prefix}: {ms_title}",
+            f"Milestone '{ms_title}'{proj_label} {due_phrase}",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "researchops.milestone.overdue":
+        proj_code = str(data.get("project_code", "")).strip()
+        ms_title = str(data.get("milestone_title", "")).strip() or "Milestone"
+        due = str(data.get("due_date", "")).strip()
+        proj_id = str(data.get("project_id", "")).strip()
+        fallback_url = (
+            f"/researchops/projects/{proj_id}?tab=milestones"
+            if proj_id
+            else "/researchops/projects"
+        )
+        raw_url = str(data.get("action_url", "") or "").strip()
+        action_url = (
+            raw_url
+            if raw_url.startswith("/") and not raw_url.startswith("//")
+            else fallback_url
+        )
+        title_prefix = (
+            f"Milestone Overdue ({proj_code})" if proj_code else "Milestone Overdue"
+        )
+        proj_label = f" for project {proj_code}" if proj_code else ""
+        due_phrase = f" ({due})" if due else ""
+        return (
+            f"{title_prefix}: {ms_title}",
+            f"Milestone '{ms_title}'{proj_label} passed its due date{due_phrase} "
+            "and is now OVERDUE.",
+            action_url,
+            str(event.idempotency_key),
+        )
     if ev.startswith(("auth.", "security.")):
         return (
             "Security Alert",

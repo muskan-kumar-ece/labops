@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from datetime import date
 from typing import Any, cast
 
+from django.utils.dateparse import parse_date
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework.request import Request
@@ -32,7 +34,7 @@ from apps.permissions.org_views import (
     _scope,
     _ua,
 )
-from apps.researchops.enums import ProjectDocumentType
+from apps.researchops.enums import ProjectDocumentType, ResearchMilestoneStatus
 from apps.researchops.serializers import (
     ProjectDocumentAttachSerializer,
     ProjectDocumentDownloadUrlResponseSerializer,
@@ -43,9 +45,15 @@ from apps.researchops.serializers import (
     ProjectGuideSerializer,
     ProjectMemberCreateSerializer,
     ProjectMemberSerializer,
+    ResearchMilestoneCreateSerializer,
+    ResearchMilestoneSerializer,
+    ResearchMilestoneUpdateSerializer,
 )
 from apps.researchops.services import (
     GUIDE_ASSIGN_PERMISSIONS,
+    MILESTONE_UNSET,
+    MILESTONE_VIEW_PERMISSIONS,
+    MILESTONE_WRITE_PERMISSIONS,
     PROJECT_DOCUMENT_UPLOAD_PERMISSIONS,
     PROJECT_DOCUMENT_VIEW_PERMISSIONS,
     PROJECT_DOCUMENT_WRITE_PERMISSIONS,
@@ -56,15 +64,19 @@ from apps.researchops.services import (
     attach_project_document,
     create_project_document_download_url,
     create_project_document_upload_url,
+    create_project_milestone,
     deactivate_project_guide,
     deactivate_project_member,
     detach_project_document,
     enrich_project_documents,
     enrich_project_guides,
     enrich_project_members,
+    get_project_milestone,
     list_project_documents_queryset,
     list_project_guides_queryset,
     list_project_members_queryset,
+    list_project_milestones_queryset,
+    update_project_milestone,
 )
 from apps.subscriptions.guards import SubscriptionActiveWriteRequired
 
@@ -123,6 +135,25 @@ def _coerce_optional_bool(
     if norm in {"false", "0", "no"}:
         return False
     raise ValidationDomainError(f"Invalid boolean for query parameter '{param_name}'.")
+
+
+def _coerce_optional_date(raw_value: str | None, *, param_name: str) -> date | None:
+    clean = (raw_value or "").strip()
+    if not clean:
+        return None
+    try:
+        parsed = parse_date(clean)
+    except ValueError as exc:
+        raise ValidationDomainError(
+            f"Invalid date format for query parameter '{param_name}' "
+            "(expected YYYY-MM-DD)."
+        ) from exc
+    if parsed is None:
+        raise ValidationDomainError(
+            f"Invalid date format for query parameter '{param_name}' "
+            "(expected YYYY-MM-DD)."
+        )
+    return parsed
 
 
 def _query_param(
@@ -433,6 +464,203 @@ class ProjectGuideDetailView(TenantBoundAPIView):
             user_agent=_ua(request),
         )
         return Response(status=204)
+
+
+class ProjectMilestoneListCreateView(TenantBoundAPIView):
+    """List scoped ResearchMilestone rows or create a new project deliverable."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = ResearchMilestoneSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=MILESTONE_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=MILESTONE_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter milestones by ResearchMilestoneStatus.",
+                enum=list(ResearchMilestoneStatus.values),
+            ),
+            _query_param(
+                "due_after",
+                OpenApiTypes.DATE,
+                "Include milestones with due_date on or after YYYY-MM-DD.",
+            ),
+            _query_param(
+                "due_before",
+                OpenApiTypes.DATE,
+                "Include milestones with due_date on or before YYYY-MM-DD.",
+            ),
+            _query_param(
+                "overdue_only",
+                OpenApiTypes.BOOL,
+                "Return OVERDUE or past-due open milestones when true.",
+            ),
+        ],
+        responses={200: ResearchMilestoneSerializer(many=True)},
+    )
+    def get(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "status",
+                "due_after",
+                "due_before",
+                "overdue_only",
+                "page",
+                "page_size",
+            },
+        )
+        status_filter = request.query_params.get("status") or None
+        due_after = _coerce_optional_date(
+            request.query_params.get("due_after"), param_name="due_after"
+        )
+        due_before = _coerce_optional_date(
+            request.query_params.get("due_before"), param_name="due_before"
+        )
+        overdue_only = _coerce_optional_bool(
+            request.query_params.get("overdue_only"),
+            param_name="overdue_only",
+            default=False,
+        )
+        qs = list_project_milestones_queryset(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            status=status_filter,
+            due_before=due_before,
+            due_after=due_after,
+            overdue_only=overdue_only,
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        serialized = ResearchMilestoneSerializer(items, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=ResearchMilestoneCreateSerializer,
+        responses={
+            201: ResearchMilestoneSerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = ResearchMilestoneCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        payload = {
+            "project_id": str(project_id),
+            "title": str(data["title"]),
+            "description": str(data.get("description", "")),
+            "due_date": data["due_date"].isoformat(),
+            "sort_order": int(data.get("sort_order", 0)),
+            "status": str(data.get("status", ResearchMilestoneStatus.PENDING)),
+        }
+
+        def _do_create() -> tuple[int, dict[str, Any]]:
+            ms = create_project_milestone(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                title=str(data["title"]),
+                description=str(data.get("description", "")),
+                due_date=data["due_date"],
+                sort_order=int(data.get("sort_order", 0)),
+                status=str(data.get("status", ResearchMilestoneStatus.PENDING)),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            return 201, cast(dict[str, Any], ResearchMilestoneSerializer(ms).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/researchops/projects/{project_id}/milestones/",
+            request_payload=payload,
+            handler=_do_create,
+        )
+
+
+class ProjectMilestoneDetailView(TenantBoundAPIView):
+    """Retrieve or update/transition a single scoped ResearchMilestone."""
+
+    serializer_class = ResearchMilestoneSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=MILESTONE_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=MILESTONE_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: ResearchMilestoneSerializer})
+    def get(
+        self, request: Request, project_id: uuid.UUID, milestone_id: uuid.UUID
+    ) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        ms = get_project_milestone(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            milestone_id=milestone_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+        )
+        return Response(ResearchMilestoneSerializer(ms).data, status=200)
+
+    @extend_schema(
+        request=ResearchMilestoneUpdateSerializer,
+        responses={200: ResearchMilestoneSerializer},
+    )
+    def patch(
+        self, request: Request, project_id: uuid.UUID, milestone_id: uuid.UUID
+    ) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = ResearchMilestoneUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        ms = update_project_milestone(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            milestone_id=milestone_id,
+            title=data.get("title", MILESTONE_UNSET),
+            description=data.get("description", MILESTONE_UNSET),
+            due_date=data.get("due_date", MILESTONE_UNSET),
+            sort_order=data.get("sort_order", MILESTONE_UNSET),
+            status=data.get("status", MILESTONE_UNSET),
+            expected_updated_at=data.get("expected_updated_at"),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(ResearchMilestoneSerializer(ms).data, status=200)
 
 
 class ProjectDocumentUploadUrlView(TenantBoundAPIView):

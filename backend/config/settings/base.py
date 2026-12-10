@@ -193,6 +193,10 @@ LABOPS_DEFAULT_BOOKABLE_HOURS_PER_DAY = get_env_int(
 )
 # M4.4 calibration reminder day thresholds prior to next_due_date
 CALIBRATION_DUE_ALERT_WINDOWS: tuple[int, ...] = (30, 7)
+# M5.4 ResearchOps milestone approaching deadline notice window (days prior to due_date)
+RESEARCHOPS_MILESTONE_APPROACHING_DAYS = get_env_int(
+    "RESEARCHOPS_MILESTONE_APPROACHING_DAYS", 7
+)
 MFA_ENCRYPTION_KEY = os.environ.get("MFA_ENCRYPTION_KEY", "")
 DEFAULT_GRACE_PERIOD_DAYS = get_env_int("DEFAULT_GRACE_PERIOD_DAYS", 15)
 
@@ -281,6 +285,8 @@ CELERY_TASK_ROUTES = {
     "billing.*": {"queue": "scheduled"},
     "labops.run_daily_calibration_alert_sweep": {"queue": "scheduled"},
     "labops.*": {"queue": "imports_exports"},
+    "researchops.run_daily_milestone_deadline_sweep": {"queue": "scheduled"},
+    "researchops.*": {"queue": "imports_exports"},
 }
 CELERY_BEAT_SCHEDULE = {
     "outbox-fallback-sweep": {
@@ -310,6 +316,11 @@ CELERY_BEAT_SCHEDULE = {
     },
     "labops-daily-calibration-alerts": {
         "task": "labops.run_daily_calibration_alert_sweep",
+        "schedule": 86400.0,
+        "options": {"queue": "scheduled"},
+    },
+    "researchops-daily-milestone-deadlines": {
+        "task": "researchops.run_daily_milestone_deadline_sweep",
         "schedule": 86400.0,
         "options": {"queue": "scheduled"},
     },
@@ -441,6 +452,9 @@ SPECTACULAR_SETTINGS = {
         "GuideRoleEnum": "apps.researchops.enums.GuideRole.choices",
         "ProjectDocumentTypeEnum": (
             "apps.researchops.enums.ProjectDocumentType.choices"
+        ),
+        "ResearchMilestoneStatusEnum": (
+            "apps.researchops.enums.ResearchMilestoneStatus.choices"
         ),
     },
 }

@@ -852,18 +852,18 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
         is authorize_researchops_document_access
     )
 
-    # GOV-015 & ResearchOps M5.3 URL boundary (M5.4+ routes stay deferred)
+    # GOV-015 & ResearchOps M5.4 URL boundary (M5.5+ routes stay deferred)
     assert settings.LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS is False
     url_patterns = [str(getattr(p, "pattern", p)) for p in root_urls.urlpatterns]
     assert "api/v1/researchops/" in url_patterns
     from apps.researchops import urls as researchops_urls
 
     ro_patterns = [str(p.pattern) for p in researchops_urls.urlpatterns]
+    assert any("milestones" in pat for pat in ro_patterns)
     assert not any(
         kw in pat
         for pat in ro_patterns
         for kw in (
-            "milestones",
             "funding",
             "publications",
             "patents",

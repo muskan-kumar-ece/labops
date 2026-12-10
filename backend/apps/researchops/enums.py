@@ -131,6 +131,47 @@ class ResearchMilestoneStatus(models.TextChoices):
     CANCELLED = "CANCELLED", "Cancelled"
 
 
+MILESTONE_TERMINAL_STATUSES: frozenset[str] = frozenset(
+    {
+        ResearchMilestoneStatus.COMPLETED,
+        ResearchMilestoneStatus.CANCELLED,
+    }
+)
+
+MILESTONE_OPEN_DEADLINE_STATUSES: frozenset[str] = frozenset(
+    {
+        ResearchMilestoneStatus.PENDING,
+        ResearchMilestoneStatus.IN_PROGRESS,
+    }
+)
+
+ALLOWED_MILESTONE_STATUS_TRANSITIONS: dict[str, frozenset[str]] = {
+    ResearchMilestoneStatus.PENDING: frozenset(
+        {
+            ResearchMilestoneStatus.IN_PROGRESS,
+            ResearchMilestoneStatus.COMPLETED,
+            ResearchMilestoneStatus.OVERDUE,
+            ResearchMilestoneStatus.CANCELLED,
+        }
+    ),
+    ResearchMilestoneStatus.IN_PROGRESS: frozenset(
+        {
+            ResearchMilestoneStatus.COMPLETED,
+            ResearchMilestoneStatus.OVERDUE,
+            ResearchMilestoneStatus.CANCELLED,
+        }
+    ),
+    ResearchMilestoneStatus.OVERDUE: frozenset(
+        {
+            ResearchMilestoneStatus.COMPLETED,
+            ResearchMilestoneStatus.CANCELLED,
+        }
+    ),
+    ResearchMilestoneStatus.COMPLETED: frozenset(),
+    ResearchMilestoneStatus.CANCELLED: frozenset(),
+}
+
+
 class FundingSourceType(models.TextChoices):
     """Sponsor classification values for research_funding (DD §5.8)."""
 
