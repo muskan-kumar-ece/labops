@@ -288,7 +288,9 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
             ]
             for memb, rslug in role_map:
                 MembershipRole.objects.create(
-                    tenant_id=tenant_a.id, membership=memb, role=roles_a[rslug]
+                    tenant_id=tenant_a.id,
+                    membership_id=memb.id,
+                    role_id=roles_a[rslug].id,
                 )
 
             adm_scope = ScopeResolver(m_adm)
@@ -433,8 +435,8 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_b.id,
-                membership=m_b,
-                role=roles_b["institution_admin"],
+                membership_id=m_b.id,
+                role_id=roles_b["institution_admin"].id,
             )
             pb = create_research_project(
                 tenant_id=tenant_b.id,
