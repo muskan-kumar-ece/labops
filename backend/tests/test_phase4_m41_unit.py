@@ -421,14 +421,15 @@ def test_researchops_migrations_reversible_and_rls_fks_complete() -> None:
     loader.load_disk()
     loader.build_graph()
     leaves = loader.graph.leaf_nodes("researchops")
-    assert leaves == [
-        ("researchops", "0005_researchops_m52_case_insensitive_uniqueness")
-    ]
+    assert leaves == [("researchops", "0006_researchops_m56_schema_and_constraints")]
 
     for mod_path in (
         "apps.researchops.migrations.0001_initial",
         "apps.researchops.migrations.0002_research_project_constraints_rls",
+        "apps.researchops.migrations.0003_researchops_m51_core_tables",
+        "apps.researchops.migrations.0004_researchops_m51_fks_rls_and_triggers",
         "apps.researchops.migrations.0005_researchops_m52_case_insensitive_uniqueness",
+        "apps.researchops.migrations.0006_researchops_m56_schema_and_constraints",
     ):
         mod = importlib.import_module(mod_path)
         assert mod.Migration.operations

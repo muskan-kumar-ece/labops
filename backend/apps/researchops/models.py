@@ -20,8 +20,9 @@ from typing import Any, NoReturn
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator, validate_email
 from django.db import models
-from django.db.models import F, Q
-from django.db.models.functions import Lower, Trim
+from django.db.models import F, Q, Value
+from django.db.models.functions import Lower, Trim, Upper
+from django.db.models.lookups import Exact
 from django.utils import timezone
 
 from apps.audit.models import AppendOnlyTenantManager, AppendOnlyViolationError
@@ -1032,7 +1033,7 @@ class FundingTransaction(TenantCreatedModel):
 # ---------------------------------------------------------------------------
 
 
-class Publication(TenantCreatedModel):
+class Publication(TenantScopedModel):
     """Academic publication metadata with institutional verification (DD §5.10)."""
 
     campus_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField()
@@ -1063,6 +1064,9 @@ class Publication(TenantCreatedModel):
     verified_by_membership_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
         models.UUIDField(null=True, blank=True)
     )
+    verified_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
     created_by_membership_id: models.UUIDField[uuid.UUID, uuid.UUID] = (
         models.UUIDField()
     )
@@ -1076,6 +1080,12 @@ class Publication(TenantCreatedModel):
                 fields=["tenant_id", "id"],
                 name="uq_publications_tenant_id_id",
             ),
+            models.UniqueConstraint(
+                F("tenant_id"),
+                Lower(Trim("doi")),
+                condition=~Q(Exact(Trim("doi"), Value(""))),
+                name="uq_publications_tenant_doi_lower",
+            ),
             models.CheckConstraint(
                 condition=Q(publication_type__in=PublicationType.values),
                 name="chk_publications_type",
@@ -1083,6 +1093,10 @@ class Publication(TenantCreatedModel):
             models.CheckConstraint(
                 condition=Q(verification_status__in=VerificationStatus.values),
                 name="chk_publications_ver_status",
+            ),
+            models.CheckConstraint(
+                condition=Q(publication_year__gte=1900, publication_year__lte=2100),
+                name="chk_publications_year_bounds",
             ),
         ]
         indexes = [
@@ -1099,10 +1113,18 @@ class Publication(TenantCreatedModel):
 
     def clean(self) -> None:
         super().clean()
-        if not (self.title or "").strip():
-            raise ValidationError({"title": "Publication title cannot be blank."})
-        if not (self.venue_name or "").strip():
-            raise ValidationError({"venue_name": "Venue name cannot be blank."})
+        self.title = normalize_text_field(
+            self.title, field_name="title", max_length=300, required=True
+        )
+        self.venue_name = normalize_text_field(
+            self.venue_name, field_name="venue_name", max_length=220, required=True
+        )
+        self.indexing = normalize_text_field(
+            self.indexing, field_name="indexing", max_length=80, required=False
+        )
+        self.doi = normalize_text_field(
+            self.doi, field_name="doi", max_length=120, required=False
+        )
         if self.publication_type not in PublicationType.values:
             raise ValidationError(
                 {
@@ -1116,6 +1138,18 @@ class Publication(TenantCreatedModel):
                 {
                     "verification_status": (
                         f"Invalid verification_status '{self.verification_status}'."
+                    )
+                }
+            )
+        if (
+            self.publication_year is None
+            or isinstance(self.publication_year, bool)
+            or not 1900 <= self.publication_year <= 2100
+        ):
+            raise ValidationError(
+                {
+                    "publication_year": (
+                        "publication_year must be an integer between 1900 and 2100."
                     )
                 }
             )
@@ -1151,6 +1185,21 @@ class PublicationAuthor(TenantBaseModel):
                 fields=["tenant_id", "publication_id", "author_order"],
                 name="uq_pub_authors_order",
             ),
+            models.UniqueConstraint(
+                fields=["tenant_id", "publication_id", "membership_id"],
+                condition=Q(membership_id__isnull=False),
+                name="uq_pub_authors_member",
+            ),
+            models.UniqueConstraint(
+                fields=["tenant_id", "publication_id", "student_profile_id"],
+                condition=Q(student_profile_id__isnull=False),
+                name="uq_pub_authors_student",
+            ),
+            models.UniqueConstraint(
+                fields=["tenant_id", "publication_id"],
+                condition=Q(is_corresponding=True),
+                name="uq_pub_authors_corresponding",
+            ),
             models.CheckConstraint(
                 condition=~(
                     Q(membership_id__isnull=False) & Q(student_profile_id__isnull=False)
@@ -1169,6 +1218,25 @@ class PublicationAuthor(TenantBaseModel):
                 ),
                 name="chk_pub_authors_identity_present",
             ),
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        membership_id__isnull=False,
+                        student_profile_id__isnull=True,
+                        external_author_name="",
+                    )
+                    | Q(
+                        membership_id__isnull=True,
+                        student_profile_id__isnull=False,
+                        external_author_name="",
+                    )
+                    | (
+                        Q(membership_id__isnull=True, student_profile_id__isnull=True)
+                        & ~Q(Exact(Trim("external_author_name"), Value("")))
+                    )
+                ),
+                name="chk_pub_authors_exact_one_identity",
+            ),
         ]
         indexes = [
             models.Index(
@@ -1183,22 +1251,21 @@ class PublicationAuthor(TenantBaseModel):
 
     def clean(self) -> None:
         super().clean()
-        if self.membership_id is not None and self.student_profile_id is not None:
+        self.external_author_name = normalize_text_field(
+            self.external_author_name,
+            field_name="external_author_name",
+            max_length=150,
+            required=False,
+        )
+        identity_count = (
+            int(self.membership_id is not None)
+            + int(self.student_profile_id is not None)
+            + int(bool(self.external_author_name))
+        )
+        if identity_count != 1:
             raise ValidationError(
-                "Author row cannot link both membership_id and student_profile_id."
-            )
-        if (
-            self.membership_id is None
-            and self.student_profile_id is None
-            and not (self.external_author_name or "").strip()
-        ):
-            raise ValidationError(
-                {
-                    "external_author_name": (
-                        "Provide membership_id, student_profile_id, or "
-                        "external_author_name."
-                    )
-                }
+                "Author row must specify exactly one of membership_id, "
+                "student_profile_id, or external_author_name."
             )
         if self.author_order is None or self.author_order < 1:
             raise ValidationError({"author_order": "author_order must be at least 1."})
@@ -1207,7 +1274,7 @@ class PublicationAuthor(TenantBaseModel):
         return f"Pub {self.publication_id} author #{self.author_order}"
 
 
-class Patent(TenantCreatedModel):
+class Patent(TenantScopedModel):
     """Institutional IP / patent filing and grant record (DD §5.12)."""
 
     campus_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField()
@@ -1240,6 +1307,15 @@ class Patent(TenantCreatedModel):
     lead_inventor_membership_id: models.UUIDField[
         uuid.UUID | None, uuid.UUID | None
     ] = models.UUIDField(null=True, blank=True)
+    verified_by_membership_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
+        models.UUIDField(null=True, blank=True)
+    )
+    verified_at: models.DateTimeField[datetime | None, datetime | None] = (
+        models.DateTimeField(null=True, blank=True)
+    )
+    created_by_membership_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
+        models.UUIDField(null=True, blank=True)
+    )
     document_file_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
         models.UUIDField(null=True, blank=True)
     )
@@ -1252,6 +1328,12 @@ class Patent(TenantCreatedModel):
             models.UniqueConstraint(
                 fields=["tenant_id", "id"],
                 name="uq_patents_tenant_id_id",
+            ),
+            models.UniqueConstraint(
+                F("tenant_id"),
+                Upper(Trim("jurisdiction")),
+                Upper(Trim("application_number")),
+                name="uq_patents_tenant_jur_app_num",
             ),
             models.CheckConstraint(
                 condition=Q(status__in=PatentStatus.values),
@@ -1277,14 +1359,24 @@ class Patent(TenantCreatedModel):
 
     def clean(self) -> None:
         super().clean()
-        if not (self.title or "").strip():
-            raise ValidationError({"title": "Patent title cannot be blank."})
-        if not (self.application_number or "").strip():
-            raise ValidationError(
-                {"application_number": "Application number cannot be blank."}
-            )
-        if not (self.jurisdiction or "").strip():
-            raise ValidationError({"jurisdiction": "Jurisdiction cannot be blank."})
+        self.title = normalize_text_field(
+            self.title, field_name="title", max_length=255, required=True
+        )
+        self.application_number = normalize_text_field(
+            self.application_number,
+            field_name="application_number",
+            max_length=80,
+            required=True,
+        )
+        self.patent_number = normalize_text_field(
+            self.patent_number,
+            field_name="patent_number",
+            max_length=80,
+            required=False,
+        )
+        self.jurisdiction = normalize_text_field(
+            self.jurisdiction, field_name="jurisdiction", max_length=40, required=True
+        )
         if self.status not in PatentStatus.values:
             raise ValidationError({"status": f"Invalid status '{self.status}'."})
         if self.verification_status not in VerificationStatus.values:
@@ -1313,7 +1405,7 @@ class Patent(TenantCreatedModel):
 # ---------------------------------------------------------------------------
 
 
-class InnovationProject(TenantCreatedModel):
+class InnovationProject(TenantScopedModel):
     """1:1 TRL & incubation extension for INNOVATION research_projects (DD §5.13)."""
 
     research_project_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField()
@@ -1356,7 +1448,11 @@ class InnovationProject(TenantCreatedModel):
 
     def clean(self) -> None:
         super().clean()
-        if self.trl_level is None or not 1 <= self.trl_level <= 9:
+        if (
+            self.trl_level is None
+            or isinstance(self.trl_level, bool)
+            or not 1 <= self.trl_level <= 9
+        ):
             raise ValidationError(
                 {"trl_level": "TRL level must be an integer between 1 and 9."}
             )
@@ -1376,8 +1472,8 @@ class InnovationProject(TenantCreatedModel):
         )
 
 
-class PrototypeRecord(TenantCreatedModel):
-    """Iterative hardware/software prototype builds under a project (DD §5.14)."""
+class PrototypeRecord(TenantScopedModel):
+    """Iterative hardware/software prototype builds under INNOVATION projects."""
 
     research_project_id: models.UUIDField[uuid.UUID, uuid.UUID] = models.UUIDField()
     name: models.CharField[str, str] = models.CharField(max_length=160)
@@ -1416,12 +1512,12 @@ class PrototypeRecord(TenantCreatedModel):
 
     def clean(self) -> None:
         super().clean()
-        if not (self.name or "").strip():
-            raise ValidationError({"name": "Prototype name cannot be blank."})
-        if not (self.version_label or "").strip():
-            raise ValidationError(
-                {"version_label": "Prototype version_label cannot be blank."}
-            )
+        self.name = normalize_text_field(
+            self.name, field_name="name", max_length=160, required=True
+        )
+        self.version_label = normalize_text_field(
+            self.version_label, field_name="version_label", max_length=32, required=True
+        )
         if self.status not in PrototypeStatus.values:
             raise ValidationError({"status": f"Invalid status '{self.status}'."})
 

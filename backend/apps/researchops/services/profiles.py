@@ -52,7 +52,9 @@ from apps.researchops.services.access import (
     assert_campus_department_scope,
     assert_expected_updated_at,
     assert_has_any_permission,
+    filter_patents_by_scope,
     filter_projects_by_scope,
+    filter_publications_by_scope,
     normalize_pagination_window,
     require_active_department,
     require_active_membership,
@@ -690,36 +692,42 @@ def get_faculty_profile(
         .filter(membership_id=profile.membership_id)
         .values("publication_id")
     )
-    pub_agg = (
-        Publication.objects.for_tenant(validated_tenant)
-        .filter(id__in=Subquery(author_pub_ids))
-        .aggregate(
-            verified=Count(
-                "id",
-                filter=Q(verification_status=VerificationStatus.VERIFIED),
-            ),
-            submitted=Count(
-                "id",
-                filter=Q(verification_status=VerificationStatus.SUBMITTED),
-            ),
-        )
+    scoped_publications_qs = filter_publications_by_scope(
+        tenant_id=validated_tenant,
+        queryset=Publication.objects.for_tenant(validated_tenant),
+        scope=scope,
+        trusted_internal=trusted_internal,
     )
-    patent_agg = (
-        Patent.objects.for_tenant(validated_tenant)
-        .filter(lead_inventor_membership_id=profile.membership_id)
-        .aggregate(
-            verified=Count(
-                "id",
-                filter=Q(verification_status=VerificationStatus.VERIFIED),
+    pub_agg = scoped_publications_qs.filter(id__in=Subquery(author_pub_ids)).aggregate(
+        verified=Count(
+            "id",
+            filter=Q(verification_status=VerificationStatus.VERIFIED),
+        ),
+        submitted=Count(
+            "id",
+            filter=Q(verification_status=VerificationStatus.SUBMITTED),
+        ),
+    )
+    scoped_patents_qs = filter_patents_by_scope(
+        tenant_id=validated_tenant,
+        queryset=Patent.objects.for_tenant(validated_tenant),
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    patent_agg = scoped_patents_qs.filter(
+        lead_inventor_membership_id=profile.membership_id
+    ).aggregate(
+        verified=Count(
+            "id",
+            filter=Q(verification_status=VerificationStatus.VERIFIED),
+        ),
+        granted=Count(
+            "id",
+            filter=Q(
+                verification_status=VerificationStatus.VERIFIED,
+                status=PatentStatus.GRANTED,
             ),
-            granted=Count(
-                "id",
-                filter=Q(
-                    verification_status=VerificationStatus.VERIFIED,
-                    status=PatentStatus.GRANTED,
-                ),
-            ),
-        )
+        ),
     )
 
     return FacultyProfileAggregatedSummary(

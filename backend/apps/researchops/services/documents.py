@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Final, cast
 
 from django.db import IntegrityError, transaction
@@ -17,6 +18,7 @@ from apps.core.exceptions import (
     LabOpsAPIError,
     PermissionDeniedDomainError,
     ResourceNotFoundDomainError,
+    UnsupportedFileTypeError,
     ValidationDomainError,
 )
 from apps.core.tenancy import coerce_uuid
@@ -34,6 +36,7 @@ from apps.documents.services import (
     create_download_url,
     create_presigned_upload,
 )
+from apps.documents.validators import ALLOWED_FILE_POLICIES
 from apps.organizations.models import ScopeLevel
 from apps.permissions.evaluator import ScopeResolver
 from apps.researchops.enums import ProjectDocumentType, ResearchProjectStatus
@@ -50,6 +53,7 @@ from apps.researchops.models import (
 from apps.researchops.services.access import (
     assert_has_any_permission,
     get_project_for_scope,
+    patent_allowed_in_scope,
     require_active_membership,
     require_matching_tenant,
     require_writable_subscription,
@@ -79,20 +83,27 @@ _TERMINAL_PROJECT_LOCK_STATUSES: Final[frozenset[str]] = frozenset(
     {ResearchProjectStatus.CANCELLED, ResearchProjectStatus.REJECTED}
 )
 MAX_PROJECT_DOCUMENT_TITLE_LENGTH: Final[int] = 160
-_PATENT_WRITE_PERMS: tuple[str, ...] = (
-    "researchops.patents.manage",
-    "researchops.patents.verify",
-)
+_PATENT_WRITE_PERMS: tuple[str, ...] = ("researchops.patents.manage",)
 _INNOVATION_WRITE_PERMS: tuple[str, ...] = (
     "researchops.innovation.manage",
     "researchops.projects.update",
 )
+PATENT_DOCUMENT_RESOURCE_TYPES: Final[frozenset[str]] = _PATENT_RESOURCE_TYPES
+PATENT_DOCUMENT_ALLOWED_EXTENSIONS: Final[frozenset[str]] = frozenset({".pdf", ".docx"})
+PROTOTYPE_PHOTO_RESOURCE_TYPES: Final[frozenset[str]] = _INNOVATION_RESOURCE_TYPES
+PROTOTYPE_PHOTO_ALLOWED_EXTENSIONS: Final[frozenset[str]] = frozenset(
+    {".png", ".jpg", ".jpeg", ".webp"}
+)
 
 __all__ = [
     "MAX_PROJECT_DOCUMENT_TITLE_LENGTH",
+    "PATENT_DOCUMENT_ALLOWED_EXTENSIONS",
+    "PATENT_DOCUMENT_RESOURCE_TYPES",
     "PROJECT_DOCUMENT_UPLOAD_PERMISSIONS",
     "PROJECT_DOCUMENT_VIEW_PERMISSIONS",
     "PROJECT_DOCUMENT_WRITE_PERMISSIONS",
+    "PROTOTYPE_PHOTO_ALLOWED_EXTENSIONS",
+    "PROTOTYPE_PHOTO_RESOURCE_TYPES",
     "ProjectDocumentDetail",
     "ProjectDocumentDownloadResult",
     "attach_project_document",
@@ -159,7 +170,11 @@ def _authorize_patent_scope(
             action_label="Accessing this patent document",
         )
         return
-    if not scope.allows_object(patent, owner_attrs=("lead_inventor_membership_id",)):
+    if not patent_allowed_in_scope(
+        tenant_id=tenant_id,
+        patent=patent,
+        scope=scope,
+    ):
         raise PermissionDeniedDomainError(
             "Access to this patent document lies outside your institutional scope."
         )
@@ -174,6 +189,10 @@ def validate_researchops_file_for_linking(
     caller_membership_id: uuid.UUID | None = None,
     check_unlinked_ownership: bool = False,
     exclude_project_id: uuid.UUID | None = None,
+    exclude_patent_id: uuid.UUID | None = None,
+    exclude_prototype_id: uuid.UUID | None = None,
+    allowed_resource_types: AbstractSet[str] | None = None,
+    allowed_extensions: AbstractSet[str] | None = None,
     ensure_unattached: bool = False,
     trusted_internal: bool = False,
 ) -> FileRecord:
@@ -203,22 +222,76 @@ def validate_researchops_file_for_linking(
         raise ValidationDomainError(
             "Referenced file upload must be confirmed AVAILABLE before linking."
         )
+    if allowed_resource_types is not None:
+        normalized_allowed_rtypes = {
+            rt.strip().lower() for rt in allowed_resource_types if rt and rt.strip()
+        }
+        actual_rtype = _extract_s3_resource_type(record)
+        if actual_rtype not in normalized_allowed_rtypes:
+            raise ValidationDomainError(
+                "Uploaded file resource path is not valid for this ResearchOps entity."
+            )
+    if allowed_extensions is not None:
+        normalized_exts = {ext.lower() for ext in allowed_extensions}
+        filename_val = (
+            record.original_filename
+            if isinstance(record.original_filename, str)
+            else ""
+        )
+        file_ext = Path(filename_val.strip()).suffix.lower()
+        if not file_ext or file_ext not in normalized_exts:
+            allowed_display = ", ".join(sorted(normalized_exts))
+            raise UnsupportedFileTypeError(
+                f"File extension '{file_ext or '<none>'}' is not permitted; "
+                f"allowed extensions: {allowed_display}."
+            )
+        policy = ALLOWED_FILE_POLICIES.get(file_ext)
+        if (
+            policy is not None
+            and isinstance(record.mime_type, str)
+            and record.mime_type
+        ):
+            normalized_mime = record.mime_type.split(";")[0].strip().lower()
+            if normalized_mime not in policy.allowed_mimes:
+                raise UnsupportedFileTypeError(
+                    f"MIME type '{normalized_mime}' is not valid for '{file_ext}'."
+                )
     if (
         check_unlinked_ownership
         and not trusted_internal
         and scope is not None
         and scope.scope_level != ScopeLevel.TENANT
     ):
-        already_same_project = (
-            exclude_project_id is not None
-            and ProjectDocument.objects.for_tenant(validated_tenant)
-            .filter(
-                research_project_id=exclude_project_id,
-                file_record_id=record.id,
+        already_same_record = (
+            (
+                exclude_project_id is not None
+                and ProjectDocument.objects.for_tenant(validated_tenant)
+                .filter(
+                    research_project_id=exclude_project_id,
+                    file_record_id=record.id,
+                )
+                .exists()
             )
-            .exists()
+            or (
+                exclude_patent_id is not None
+                and Patent.objects.for_tenant(validated_tenant)
+                .filter(
+                    id=exclude_patent_id,
+                    document_file_id=record.id,
+                )
+                .exists()
+            )
+            or (
+                exclude_prototype_id is not None
+                and PrototypeRecord.objects.for_tenant(validated_tenant)
+                .filter(
+                    id=exclude_prototype_id,
+                    photo_file_id=record.id,
+                )
+                .exists()
+            )
         )
-        if not already_same_project and (
+        if not already_same_record and (
             caller_membership_id is None
             or record.uploaded_by_membership_id != caller_membership_id
         ):
@@ -240,14 +313,17 @@ def validate_researchops_file_for_linking(
             raise DuplicateResourceError(
                 "This file record is already linked to another research project."
             )
-        if (
-            Patent.objects.for_tenant(validated_tenant)
-            .filter(document_file_id=record.id)
-            .exists()
-            or PrototypeRecord.objects.for_tenant(validated_tenant)
-            .filter(photo_file_id=record.id)
-            .exists()
-        ):
+        patent_qs = Patent.objects.for_tenant(validated_tenant).filter(
+            document_file_id=record.id
+        )
+        if exclude_patent_id is not None:
+            patent_qs = patent_qs.exclude(id=exclude_patent_id)
+        proto_qs = PrototypeRecord.objects.for_tenant(validated_tenant).filter(
+            photo_file_id=record.id
+        )
+        if exclude_prototype_id is not None:
+            proto_qs = proto_qs.exclude(id=exclude_prototype_id)
+        if patent_qs.exists() or proto_qs.exists():
             raise DuplicateResourceError(
                 "This file record is already linked to another ResearchOps record."
             )
@@ -276,7 +352,7 @@ def authorize_researchops_document_access(
                 _PATENT_WRITE_PERMS,
                 detail=(
                     "Uploading patent documents requires "
-                    "researchops.patents.manage or .verify permission."
+                    "researchops.patents.manage permission."
                 ),
             )
         elif rtype in _INNOVATION_RESOURCE_TYPES:
@@ -396,9 +472,22 @@ def authorize_researchops_document_access(
     if not auth_ctx.trusted_internal and unlinked_rtype in _PATENT_RESOURCE_TYPES:
         assert_has_any_permission(
             auth_ctx.caller_permissions,
-            ("researchops.projects.view", *_PATENT_WRITE_PERMS),
+            (
+                "researchops.projects.view",
+                "researchops.patents.manage",
+                "researchops.patents.verify",
+            ),
             detail=(
-                "Viewing patent uploads requires researchops view/manage permission."
+                "Viewing patent uploads requires researchops view/manage/verify "
+                "permission."
+            ),
+        )
+    elif not auth_ctx.trusted_internal and unlinked_rtype in _INNOVATION_RESOURCE_TYPES:
+        assert_has_any_permission(
+            auth_ctx.caller_permissions,
+            ("researchops.projects.view", *_INNOVATION_WRITE_PERMS),
+            detail=(
+                "Viewing prototype uploads requires researchops view/manage permission."
             ),
         )
 
