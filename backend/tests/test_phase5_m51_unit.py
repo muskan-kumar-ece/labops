@@ -852,7 +852,7 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
         is authorize_researchops_document_access
     )
 
-    # GOV-015 & ResearchOps M5.4 URL boundary (M5.5+ routes stay deferred)
+    # GOV-015 & ResearchOps M5.5 URL boundary (M5.6+ routes stay deferred)
     assert settings.LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS is False
     url_patterns = [str(getattr(p, "pattern", p)) for p in root_urls.urlpatterns]
     assert "api/v1/researchops/" in url_patterns
@@ -860,11 +860,11 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
 
     ro_patterns = [str(p.pattern) for p in researchops_urls.urlpatterns]
     assert any("milestones" in pat for pat in ro_patterns)
+    assert any("funding" in pat for pat in ro_patterns)
     assert not any(
         kw in pat
         for pat in ro_patterns
         for kw in (
-            "funding",
             "publications",
             "patents",
             "prototypes",
@@ -1628,6 +1628,7 @@ def test_funding_ledger_and_balance_summary_unit() -> None:
     cid = uuid.uuid4()
     did = uuid.uuid4()
     scope = _fake_scope(membership_id=mid)
+    register_commercial_quota_provider(_FakeQuotaProvider(limit=5))
 
     c1, c2, ctx = _offline_tenant(tid)
     with c1, c2, ctx:
@@ -2119,6 +2120,7 @@ def test_funding_edge_cases_and_ci_m51_sync() -> None:
     cid = uuid.uuid4()
     did = uuid.uuid4()
     scope = _fake_scope(membership_id=mid)
+    register_commercial_quota_provider(_FakeQuotaProvider(limit=5))
     proj = ResearchProject(
         id=uuid.uuid4(),
         tenant_id=tid,
@@ -2148,6 +2150,7 @@ def test_funding_edge_cases_and_ci_m51_sync() -> None:
         patch("apps.researchops.services.funding.FundingTransaction") as mock_ft,
     ):
         rf_flt = mock_rf.objects.for_tenant.return_value
+        rf_flt.filter.return_value.first.return_value = None
         rf_lock = rf_flt.select_for_update.return_value.filter.return_value
         rf_lock.first.return_value = None
         with pytest.raises(ResourceNotFoundDomainError):
@@ -2172,6 +2175,20 @@ def test_funding_edge_cases_and_ci_m51_sync() -> None:
             allocated_amount_paise=10_000,
             status=ResearchFundingStatus.CLOSED,
         )
+        rf_flt.filter.return_value.first.return_value = closed_grant
+        rf_lock.first.return_value = None
+        with pytest.raises(ResourceNotFoundDomainError):
+            record_funding_transaction(
+                tenant_id=tid,
+                funding_id=closed_grant.id,
+                transaction_type=FundingTransactionType.DISBURSEMENT,
+                amount_paise=100,
+                transaction_date=date(2026, 12, 7),
+                scope=scope,
+                caller_permissions={"researchops.funding.manage"},
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
         rf_lock.first.return_value = closed_grant
         with pytest.raises(InvalidStateTransitionError):
             record_funding_transaction(
@@ -2195,6 +2212,7 @@ def test_funding_edge_cases_and_ci_m51_sync() -> None:
             allocated_amount_paise=10_000,
             status=ResearchFundingStatus.EXHAUSTED,
         )
+        rf_flt.filter.return_value.first.return_value = exhausted
         rf_lock.first.return_value = exhausted
         ft_agg = mock_ft.objects.for_tenant.return_value.filter.return_value
         ft_agg.aggregate.return_value = {
@@ -2224,6 +2242,7 @@ def test_funding_edge_cases_and_ci_m51_sync() -> None:
             allocated_amount_paise=10_000,
             status=ResearchFundingStatus.ACTIVE,
         )
+        rf_flt.filter.return_value.first.return_value = active_grant
         rf_lock.first.return_value = active_grant
         ft_agg.aggregate.return_value = {
             "disbursements": 5_000,
@@ -2292,6 +2311,7 @@ def test_create_research_funding_accepts_valid_integer_paise(
     cid = uuid.uuid4()
     did = uuid.uuid4()
     scope = _fake_scope(membership_id=mid)
+    register_commercial_quota_provider(_FakeQuotaProvider(limit=5))
     proj = ResearchProject(
         id=uuid.uuid4(),
         tenant_id=tid,
@@ -2408,6 +2428,7 @@ def test_record_funding_transaction_accepts_positive_integer_paise() -> None:
     cid = uuid.uuid4()
     did = uuid.uuid4()
     scope = _fake_scope(membership_id=mid)
+    register_commercial_quota_provider(_FakeQuotaProvider(limit=5))
     proj = ResearchProject(
         id=uuid.uuid4(),
         tenant_id=tid,
@@ -2448,6 +2469,7 @@ def test_record_funding_transaction_accepts_positive_integer_paise() -> None:
         patch("apps.researchops.services.funding.AuditService") as mock_audit,
     ):
         rf_q = mock_rf.objects.for_tenant.return_value
+        rf_q.filter.return_value.first.return_value = grant
         rf_lock = rf_q.select_for_update.return_value.filter.return_value
         rf_lock.first.return_value = grant
         ft_agg = mock_ft.objects.for_tenant.return_value.filter.return_value

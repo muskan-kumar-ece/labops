@@ -1,14 +1,16 @@
-"""URL routing for ResearchOps M5.3 endpoints under /api/v1/researchops/."""
+"""URL routing for ResearchOps endpoints under /api/v1/researchops/."""
 
 from __future__ import annotations
 
 from django.urls import path
 
 from apps.researchops.views import (
+    FundingTransactionListCreateView,
     ProjectDocumentDetailView,
     ProjectDocumentDownloadUrlView,
     ProjectDocumentListAttachView,
     ProjectDocumentUploadUrlView,
+    ProjectFundingListCreateView,
     ProjectGuideDetailView,
     ProjectGuideListAssignView,
     ProjectMemberDetailView,
@@ -67,5 +69,15 @@ urlpatterns = [
         "projects/<uuid:project_id>/documents/<uuid:document_id>/download-url/",
         ProjectDocumentDownloadUrlView.as_view(),
         name="researchops-project-document-download-url",
+    ),
+    path(
+        "projects/<uuid:project_id>/funding/",
+        ProjectFundingListCreateView.as_view(),
+        name="researchops-project-funding",
+    ),
+    path(
+        "funding/<uuid:funding_id>/transactions/",
+        FundingTransactionListCreateView.as_view(),
+        name="researchops-funding-transactions",
     ),
 ]

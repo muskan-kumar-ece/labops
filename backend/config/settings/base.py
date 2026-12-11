@@ -197,6 +197,13 @@ CALIBRATION_DUE_ALERT_WINDOWS: tuple[int, ...] = (30, 7)
 RESEARCHOPS_MILESTONE_APPROACHING_DAYS = get_env_int(
     "RESEARCHOPS_MILESTONE_APPROACHING_DAYS", 7
 )
+# M5.5 ResearchOps funding ledger budget/cash policies (RESEARCHOPS_SPECIFICATION §4.6)
+RESEARCHOPS_FUNDING_STRICT_BUDGET = get_env_bool(
+    "RESEARCHOPS_FUNDING_STRICT_BUDGET", default=True
+)
+RESEARCHOPS_FUNDING_ENFORCE_CASH_IN_HAND = get_env_bool(
+    "RESEARCHOPS_FUNDING_ENFORCE_CASH_IN_HAND", default=False
+)
 MFA_ENCRYPTION_KEY = os.environ.get("MFA_ENCRYPTION_KEY", "")
 DEFAULT_GRACE_PERIOD_DAYS = get_env_int("DEFAULT_GRACE_PERIOD_DAYS", 15)
 
@@ -455,6 +462,13 @@ SPECTACULAR_SETTINGS = {
         ),
         "ResearchMilestoneStatusEnum": (
             "apps.researchops.enums.ResearchMilestoneStatus.choices"
+        ),
+        "FundingSourceTypeEnum": ("apps.researchops.enums.FundingSourceType.choices"),
+        "ResearchFundingStatusEnum": (
+            "apps.researchops.enums.ResearchFundingStatus.choices"
+        ),
+        "FundingTransactionTypeEnum": (
+            "apps.researchops.enums.FundingTransactionType.choices"
         ),
     },
 }

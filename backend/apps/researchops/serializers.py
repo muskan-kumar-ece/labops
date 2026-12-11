@@ -8,12 +8,19 @@ from typing import Any
 from rest_framework import serializers
 
 from apps.researchops.enums import (
+    FundingSourceType,
+    FundingTransactionType,
     GuideRole,
     ProjectDocumentType,
     ProjectMemberRole,
+    ResearchFundingStatus,
     ResearchMilestoneStatus,
 )
 from apps.researchops.services import (
+    MAX_BIGINT_PAISE,
+    MAX_FUNDING_AGENCY_LENGTH,
+    MAX_FUNDING_BUDGET_HEAD_LENGTH,
+    MAX_FUNDING_REFERENCE_LENGTH,
     MAX_MILESTONE_TITLE_LENGTH,
     MAX_PROJECT_DOCUMENT_TITLE_LENGTH,
 )
@@ -243,3 +250,158 @@ class ResearchMilestoneUpdateSerializer(serializers.Serializer[dict[str, Any]]):
                 "Provide at least one milestone field to update."
             )
         return attrs
+
+
+class StrictIntegerPaiseField(serializers.IntegerField):
+    """Reject booleans, floats, Decimals, and numeric strings for paise values."""
+
+    def to_internal_value(self, data: Any) -> int:
+        if isinstance(data, bool) or not isinstance(data, int):
+            self.fail("invalid")
+        return super().to_internal_value(data)
+
+
+class FundingBalanceSummarySerializer(serializers.Serializer[Any]):
+    """Computed integer-paise balance breakdown for a research funding grant."""
+
+    funding_id = serializers.UUIDField(read_only=True)
+    research_project_id = serializers.UUIDField(read_only=True)
+    allocated_amount_paise = serializers.IntegerField(read_only=True)
+    disbursed_paise = serializers.IntegerField(read_only=True)
+    spent_paise = serializers.IntegerField(read_only=True)
+    remaining_allocated_paise = serializers.IntegerField(read_only=True)
+    cash_in_hand_paise = serializers.IntegerField(read_only=True)
+
+
+class ResearchFundingSerializer(serializers.Serializer[Any]):
+    """Read representation of a ResearchFunding allocation with computed balances."""
+
+    id = serializers.UUIDField(read_only=True)
+    research_project_id = serializers.UUIDField(read_only=True)
+    funding_agency = serializers.CharField(read_only=True)
+    source_type = serializers.ChoiceField(
+        choices=FundingSourceType.choices, read_only=True
+    )
+    sanction_reference = serializers.CharField(read_only=True)
+    sanctioned_date = serializers.DateField(allow_null=True, read_only=True)
+    allocated_amount_paise = serializers.IntegerField(read_only=True)
+    currency = serializers.CharField(read_only=True)
+    status = serializers.ChoiceField(
+        choices=ResearchFundingStatus.choices, read_only=True
+    )
+    created_at = serializers.DateTimeField(read_only=True)
+    disbursed_paise = serializers.IntegerField(read_only=True)
+    spent_paise = serializers.IntegerField(read_only=True)
+    remaining_allocated_paise = serializers.IntegerField(read_only=True)
+    cash_in_hand_paise = serializers.IntegerField(read_only=True)
+
+
+class ResearchFundingCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create payload for adding a research funding grant to a scoped project."""
+
+    funding_agency = serializers.CharField(max_length=MAX_FUNDING_AGENCY_LENGTH)
+    source_type = serializers.ChoiceField(choices=FundingSourceType.choices)
+    sanction_reference = serializers.CharField(
+        max_length=MAX_FUNDING_REFERENCE_LENGTH,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+    sanctioned_date = serializers.DateField(
+        required=False, allow_null=True, default=None
+    )
+    allocated_amount_paise = StrictIntegerPaiseField(
+        min_value=0, max_value=MAX_BIGINT_PAISE
+    )
+    currency = serializers.CharField(max_length=3, required=False, default="INR")
+    status = serializers.ChoiceField(
+        choices=[
+            (ResearchFundingStatus.SANCTIONED, "Sanctioned"),
+            (ResearchFundingStatus.PROPOSED, "Proposed"),
+        ],
+        required=False,
+        default=ResearchFundingStatus.SANCTIONED,
+    )
+
+    def validate_funding_agency(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Funding agency cannot be blank.")
+        return clean
+
+    def validate_sanction_reference(self, value: str) -> str:
+        return value.strip()
+
+    def validate_currency(self, value: str) -> str:
+        clean = value.strip().upper()
+        if len(clean) != 3 or not clean.isascii() or not clean.isalpha():
+            raise serializers.ValidationError(
+                "Currency must be a 3-letter ISO-4217 code."
+            )
+        return clean
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        return attrs
+
+
+class FundingTransactionSerializer(serializers.Serializer[Any]):
+    """Read-only representation of an immutable FundingTransaction ledger entry."""
+
+    id = serializers.UUIDField(read_only=True)
+    research_funding_id = serializers.UUIDField(read_only=True)
+    transaction_type = serializers.ChoiceField(
+        choices=FundingTransactionType.choices, read_only=True
+    )
+    budget_head = serializers.CharField(read_only=True)
+    amount_paise = serializers.IntegerField(read_only=True)
+    transaction_date = serializers.DateField(read_only=True)
+    voucher_reference = serializers.CharField(read_only=True)
+    description = serializers.CharField(read_only=True)
+    recorded_by_membership_id = serializers.UUIDField(read_only=True)
+    recorded_by_name = serializers.CharField(read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+
+
+class FundingTransactionCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Append-only payload for posting a disbursement, expenditure, or refund."""
+
+    transaction_type = serializers.ChoiceField(choices=FundingTransactionType.choices)
+    budget_head = serializers.CharField(max_length=MAX_FUNDING_BUDGET_HEAD_LENGTH)
+    amount_paise = StrictIntegerPaiseField(min_value=1, max_value=MAX_BIGINT_PAISE)
+    transaction_date = serializers.DateField()
+    voucher_reference = serializers.CharField(
+        max_length=MAX_FUNDING_REFERENCE_LENGTH,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate_budget_head(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Budget head cannot be blank.")
+        return clean
+
+    def validate_voucher_reference(self, value: str) -> str:
+        return value.strip()
+
+    def validate_description(self, value: str) -> str:
+        return value.strip()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        return attrs
+
+
+class FundingTransactionCreateResponseSerializer(FundingTransactionSerializer):
+    """Created ledger entry paired with updated grant status and live balances."""
+
+    grant_status = serializers.ChoiceField(
+        choices=ResearchFundingStatus.choices, read_only=True
+    )
+    balance = FundingBalanceSummarySerializer(read_only=True)
+    warnings = serializers.ListField(
+        child=serializers.CharField(), read_only=True, default=list
+    )
