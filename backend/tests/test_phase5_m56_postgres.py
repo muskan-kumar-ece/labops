@@ -40,7 +40,9 @@ from apps.permissions.evaluator import ScopeResolver
 from apps.permissions.models import MembershipRole
 from apps.permissions.role_services import seed_tenant_default_roles
 from apps.researchops.enums import (
+    IncubationStage,
     PatentStatus,
+    PrototypeStatus,
     PublicationType,
     ResearchProjectStatus,
     ResearchProjectType,
@@ -1366,4 +1368,307 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 "researchops.patent.resubmitted",
                 "researchops.patent.verified",
                 "researchops.patent.prosecution_updated",
+            ]
+
+    def test_m56_pg16_innovation_trl_and_prototypes_lifecycle_and_concurrency(
+        self,
+    ) -> None:
+        """Exercise M5.6-C/D TRL & Prototype APIs, PO-M56-01, GOV-004 & PG16 locks."""
+        tag = generate_uuid7().hex[-10:]
+        with platform_admin_db_context():
+            tenant_a = Tenant.objects.create(
+                name=f"M56 Innov Univ {tag}",
+                slug=f"m56-inn-{tag}",
+                institution_type=InstitutionType.MULTI_CAMPUS_UNIVERSITY,
+                legal_name="Innov Univ M56",
+                billing_email=f"m56-inn-a-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            tenant_b = Tenant.objects.create(
+                name=f"M56 Innov Beta {tag}",
+                slug=f"m56-inn-b-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="Innov Beta M56",
+                billing_email=f"m56-inn-b-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+        self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
+        provision_subscription_for_tenant(
+            tenant_id=tenant_a.id, initial_status=SubscriptionStatus.ACTIVE
+        )
+        provision_subscription_for_tenant(
+            tenant_id=tenant_b.id, initial_status=SubscriptionStatus.ACTIVE
+        )
+
+        def _mk_user(prefix: str, full_name: str, *, mfa: bool = False) -> User:
+            u = User.objects.create_user(
+                email=f"m56inn-{prefix}-{tag}@labops.internal",
+                password="UserM56Inn!2026",
+                full_name=full_name,
+                mfa_enabled=mfa,
+            )
+            self._cleanup_users.append(u.id)
+            return u
+
+        u_fac = _mk_user("fac", "Dr. Innovator Lead")
+        u_coord = _mk_user("coord", "Dr. ECE Coordinator")
+        u_cse = _mk_user("cse", "Dr. CSE Head")
+        u_b = _mk_user("b", "Tenant B Owner", mfa=True)
+
+        with tenant_context(tenant_a.id):
+            roles_a = seed_tenant_default_roles(tenant_id=tenant_a.id).roles_by_slug
+            c1 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="North", code="NORTH", is_default=True
+            )
+            d_ece = Department.objects.create(
+                tenant_id=tenant_a.id, campus=c1, name="ECE", code="ECE"
+            )
+            d_cse = Department.objects.create(
+                tenant_id=tenant_a.id, campus=c1, name="CSE", code="CSE"
+            )
+
+            def _mk_member(
+                user: User, role_slug: str, dept: Department, code: str
+            ) -> Membership:
+                m = Membership.objects.create(
+                    tenant_id=tenant_a.id,
+                    user=user,
+                    primary_campus=c1,
+                    primary_department=dept,
+                    scope_level=ScopeLevel.DEPARTMENT,
+                    scoped_campus_ids=[str(c1.id)],
+                    scoped_department_ids=[str(dept.id)],
+                    employee_code=code,
+                )
+                MembershipRole.objects.create(
+                    tenant_id=tenant_a.id, membership=m, role=roles_a[role_slug]
+                )
+                return m
+
+            m_fac = _mk_member(u_fac, "faculty_member", d_ece, "INN-FAC-1")
+            m_coord = _mk_member(u_coord, "research_coordinator", d_ece, "INN-CRD-1")
+            m_cse = _mk_member(u_cse, "research_coordinator", d_cse, "INN-CSE-1")
+
+            innov_proj = create_research_project(
+                tenant_id=tenant_a.id,
+                campus_id=c1.id,
+                department_id=d_ece.id,
+                project_code="INNOV-2026-01",
+                title="Autonomous Drone Harvester",
+                project_type=ResearchProjectType.INNOVATION,
+                principal_investigator_id=m_fac.id,
+                initial_status=ResearchProjectStatus.DRAFT,
+                scope=ScopeResolver(m_coord),
+                caller_permissions=frozenset({"researchops.projects.create"}),
+                actor_user_id=u_coord.id,
+                actor_membership_id=m_coord.id,
+                trusted_internal=True,
+            ).project
+
+            fac_proj = create_research_project(
+                tenant_id=tenant_a.id,
+                campus_id=c1.id,
+                department_id=d_ece.id,
+                project_code="FAC-2026-01",
+                title="Basic Physics Grant",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                principal_investigator_id=m_fac.id,
+                initial_status=ResearchProjectStatus.DRAFT,
+                scope=ScopeResolver(m_coord),
+                caller_permissions=frozenset({"researchops.projects.create"}),
+                actor_user_id=u_coord.id,
+                actor_membership_id=m_coord.id,
+                trusted_internal=True,
+            ).project
+
+            photo_png = FileRecord.objects.create(
+                tenant_id=tenant_a.id,
+                module=DocumentModule.RESEARCHOPS,
+                original_filename="drone_bench.png",
+                s3_key=f"tenants/{tenant_a.id}/researchops/prototype/{tag}/drone.png",
+                mime_type="image/png",
+                size_bytes=8192,
+                upload_status=FileUploadStatus.AVAILABLE,
+                scan_status=FileScanStatus.SKIPPED,
+                uploaded_by_membership_id=m_fac.id,
+            )
+            bad_pdf = FileRecord.objects.create(
+                tenant_id=tenant_a.id,
+                module=DocumentModule.RESEARCHOPS,
+                original_filename="datasheet.pdf",
+                s3_key=f"tenants/{tenant_a.id}/researchops/prototype/{tag}/ds.pdf",
+                mime_type="application/pdf",
+                size_bytes=1024,
+                upload_status=FileUploadStatus.AVAILABLE,
+                scan_status=FileScanStatus.CLEAN,
+                uploaded_by_membership_id=m_fac.id,
+            )
+
+        with tenant_context(tenant_b.id):
+            roles_b = seed_tenant_default_roles(tenant_id=tenant_b.id).roles_by_slug
+            cb = Campus.objects.create(
+                tenant_id=tenant_b.id, name="Beta", code="BETA", is_default=True
+            )
+            db_ = Department.objects.create(
+                tenant_id=tenant_b.id, campus=cb, name="MECH", code="MECH"
+            )
+            m_b = Membership.objects.create(
+                tenant_id=tenant_b.id,
+                user=u_b,
+                primary_campus=cb,
+                primary_department=db_,
+                scope_level=ScopeLevel.TENANT,
+                employee_code="INN-B-1",
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_b.id, membership=m_b, role=roles_b["tenant_owner"]
+            )
+
+        c_fac = _auth_client_for_member(
+            user=u_fac, tenant_id=tenant_a.id, membership=m_fac
+        )
+        c_cse = _auth_client_for_member(
+            user=u_cse, tenant_id=tenant_a.id, membership=m_cse
+        )
+        c_b = _auth_client_for_member(
+            user=u_b, tenant_id=tenant_b.id, membership=m_b, mfa_verified=True
+        )
+
+        # PO-M56-01: FACULTY_RESEARCH project rejected (400) for innovation & prototypes
+        assert (
+            c_fac.get(
+                f"/api/v1/researchops/projects/{fac_proj.id}/innovation/"
+            ).status_code
+            == 400
+        )
+        assert (
+            c_fac.post(
+                f"/api/v1/researchops/projects/{fac_proj.id}/prototypes/",
+                {"name": "Disallowed"},
+                format="json",
+            ).status_code
+            == 400
+        )
+
+        # Cross-tenant 404 vs same-tenant out-of-scope CSE 403
+        assert (
+            c_b.get(
+                f"/api/v1/researchops/projects/{innov_proj.id}/innovation/"
+            ).status_code
+            == 404
+        )
+        assert (
+            c_cse.get(
+                f"/api/v1/researchops/projects/{innov_proj.id}/innovation/"
+            ).status_code
+            == 403
+        )
+
+        # Innovation GET & PATCH TRL / stage updates + concurrent optimistic lock
+        r_inn_get = c_fac.get(
+            f"/api/v1/researchops/projects/{innov_proj.id}/innovation/"
+        )
+        assert r_inn_get.status_code == 200
+        assert r_inn_get.data["trl_level"] == 1
+
+        def _concurrent_trl(target_trl: int) -> int:
+            try:
+                c = _auth_client_for_member(
+                    user=u_fac, tenant_id=tenant_a.id, membership=m_fac
+                )
+                return c.patch(
+                    f"/api/v1/researchops/projects/{innov_proj.id}/innovation/",
+                    {
+                        "expected_updated_at": r_inn_get.data["updated_at"],
+                        "trl_level": target_trl,
+                        "incubation_stage": IncubationStage.PROTOTYPING,
+                    },
+                    format="json",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            inn_codes = list(pool.map(_concurrent_trl, [4, 5]))
+        assert sorted(inn_codes) == [200, 409]
+
+        # Prototype photo rejects .pdf (415) & accepts .png (201) + replay (201) + 422
+        assert (
+            c_fac.post(
+                f"/api/v1/researchops/projects/{innov_proj.id}/prototypes/",
+                {"name": "Bad Photo", "photo_file_id": str(bad_pdf.id)},
+                format="json",
+            ).status_code
+            == 415
+        )
+        proto_body = {
+            "name": "Alpha Bench Prototype",
+            "version_label": "v1.0",
+            "description": "First bench test build",
+            "demonstration_date": "2026-09-01",
+            "status": PrototypeStatus.TESTED,
+            "photo_file_id": str(photo_png.id),
+        }
+        r_proto = c_fac.post(
+            f"/api/v1/researchops/projects/{innov_proj.id}/prototypes/",
+            proto_body,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"proto-create-{tag}",
+        )
+        assert r_proto.status_code == 201, r_proto.content
+        proto_id = uuid.UUID(r_proto.data["id"])
+        assert c_fac.post(
+            f"/api/v1/researchops/projects/{innov_proj.id}/prototypes/",
+            proto_body,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"proto-create-{tag}",
+        ).data["id"] == str(proto_id)
+        assert (
+            c_fac.post(
+                f"/api/v1/researchops/projects/{innov_proj.id}/prototypes/",
+                {**proto_body, "name": "Conflict"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=f"proto-create-{tag}",
+            ).status_code
+            == 422
+        )
+
+        # Prototype list query budget + detail + PATCH keeping photo_file_id
+        with CaptureQueriesContext(connection) as qctx:
+            r_plist = c_fac.get(
+                f"/api/v1/researchops/projects/{innov_proj.id}/prototypes/"
+            )
+            assert r_plist.status_code == 200
+            assert r_plist.data["count"] == 1
+        assert len(qctx) <= 10
+
+        r_p_patch = c_fac.patch(
+            f"/api/v1/researchops/projects/{innov_proj.id}/prototypes/{proto_id}/",
+            {
+                "expected_updated_at": r_proto.data["updated_at"],
+                "status": PrototypeStatus.DEMONSTRATED,
+                "photo_file_id": str(photo_png.id),
+            },
+            format="json",
+        )
+        assert r_p_patch.status_code == 200
+        assert r_p_patch.data["status"] == PrototypeStatus.DEMONSTRATED
+
+        # AuditLog dot-delimited events recorded
+        with tenant_context(tenant_a.id):
+            inn_actions = list(
+                AuditLog.objects.for_tenant(tenant_a.id)
+                .filter(resource_type="innovation_project")
+                .values_list("action", flat=True)
+            )
+            assert "researchops.innovation.updated" in inn_actions
+            proto_actions = list(
+                AuditLog.objects.for_tenant(tenant_a.id)
+                .filter(resource_type="prototype_record", resource_id=proto_id)
+                .order_by("created_at", "id")
+                .values_list("action", flat=True)
+            )
+            assert proto_actions == [
+                "researchops.prototype.created",
+                "researchops.prototype.updated",
             ]

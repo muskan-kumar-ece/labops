@@ -41,12 +41,16 @@ from apps.permissions.evaluator import EvaluatedRBAC, ScopeResolver
 from apps.researchops.enums import (
     ELIGIBLE_PUBLICATION_STUDENT_STATUSES,
     VERIFICATION_DECISION_TARGET_STATUSES,
+    IncubationStage,
     PatentStatus,
     PublicationType,
+    ResearchProjectStatus,
+    ResearchProjectType,
     StudentProfileStatus,
     VerificationStatus,
 )
 from apps.researchops.exceptions import (
+    GovernanceBlockerError,
     InvalidStateTransitionError,
 )
 from apps.researchops.models import (
@@ -57,10 +61,13 @@ from apps.researchops.models import (
     PublicationAuthor,
 )
 from apps.researchops.serializers import (
+    InnovationProjectUpdateSerializer,
     PatentCreateSerializer,
     PatentResubmitSerializer,
     PatentUpdateSerializer,
     PatentVerifySerializer,
+    PrototypeRecordCreateSerializer,
+    PrototypeRecordUpdateSerializer,
     PublicationAuthorInputSerializer,
     PublicationAuthorSerializer,
     PublicationCreateSerializer,
@@ -69,6 +76,7 @@ from apps.researchops.serializers import (
     PublicationVerifySerializer,
 )
 from apps.researchops.services import (
+    INNOVATION_AUDIT_ACTION_UPDATED,
     PATENT_AUDIT_ACTION_CREATED,
     PATENT_AUDIT_ACTION_PROSECUTION_UPDATED,
     PATENT_AUDIT_ACTION_REJECTED,
@@ -77,6 +85,8 @@ from apps.researchops.services import (
     PATENT_AUDIT_ACTION_VERIFIED,
     PATENT_DOCUMENT_ALLOWED_EXTENSIONS,
     PATENT_DOCUMENT_RESOURCE_TYPES,
+    PROTOTYPE_AUDIT_ACTION_CREATED,
+    PROTOTYPE_AUDIT_ACTION_UPDATED,
     PROTOTYPE_PHOTO_ALLOWED_EXTENSIONS,
     PROTOTYPE_PHOTO_RESOURCE_TYPES,
     PUBLICATION_AUDIT_ACTION_CREATED,
@@ -87,22 +97,28 @@ from apps.researchops.services import (
     PublicationAuthorInput,
     authorize_researchops_document_access,
     create_patent,
+    create_prototype_record,
     create_publication,
     enrich_patents,
     enrich_publications,
     filter_patents_by_scope,
     filter_publications_by_scope,
     get_faculty_profile,
+    get_innovation_project,
     get_patent_for_scope,
+    get_prototype_record,
     get_publication_for_scope,
     list_patents_queryset,
+    list_prototype_records,
     list_publications_queryset,
     patent_allowed_in_scope,
     publication_allowed_in_scope,
     require_student_profile,
     resubmit_patent,
     resubmit_publication,
+    update_innovation_project,
     update_patent,
+    update_prototype_record,
     update_publication,
     validate_researchops_file_for_linking,
     verify_patent,
@@ -113,6 +129,9 @@ from apps.researchops.views import (
     PatentListCreateView,
     PatentResubmitView,
     PatentVerifyView,
+    ProjectInnovationView,
+    ProjectPrototypeDetailView,
+    ProjectPrototypeListCreateView,
     PublicationDetailView,
     PublicationListCreateView,
     PublicationResubmitView,
@@ -2375,3 +2394,344 @@ def test_patent_serializers_urls_and_prosecution_lifecycle_guards() -> None:
     assert PATENT_AUDIT_ACTION_UPDATED == "researchops.patent.updated"
     assert PATENT_AUDIT_ACTION_VERIFIED == "researchops.patent.verified"
     assert PATENT_AUDIT_ACTION_REJECTED == "researchops.patent.rejected"
+
+
+# ---------------------------------------------------------------------------
+# M5.6.4 — Innovation TRL & Prototypes (PO-M56-01, PO-M56-02, GOV-004)
+# ---------------------------------------------------------------------------
+
+
+def test_innovation_and_prototype_serializers_routes_and_domain_guards() -> None:
+    """Verify TRL bounds, PO-M56-01 INNOVATION-only prototypes & fail-closed 404."""
+    tenant_id = generate_uuid7()
+    user_id = generate_uuid7()
+    member_id = generate_uuid7()
+    proj_id = generate_uuid7()
+    proto_id = generate_uuid7()
+    c1, d1 = generate_uuid7(), generate_uuid7()
+
+    assert (
+        resolve(f"/api/v1/researchops/projects/{proj_id}/innovation/").func.view_class
+        is ProjectInnovationView
+    )
+    assert (
+        resolve(f"/api/v1/researchops/projects/{proj_id}/prototypes/").func.view_class
+        is ProjectPrototypeListCreateView
+    )
+    assert (
+        resolve(
+            f"/api/v1/researchops/projects/{proj_id}/prototypes/{proto_id}/"
+        ).func.view_class
+        is ProjectPrototypeDetailView
+    )
+
+    # Strict TRL integer validation (1..9; reject bool/float/str/0/10)
+    assert InnovationProjectUpdateSerializer(
+        data={
+            "trl_level": 4,
+            "incubation_stage": IncubationStage.PROTOTYPING,
+            "target_sector": "CleanTech",
+        }
+    ).is_valid()
+    for bad_trl in (0, 10, True, False, 4.0, "4"):
+        assert not InnovationProjectUpdateSerializer(
+            data={"trl_level": bad_trl}
+        ).is_valid()
+    assert not InnovationProjectUpdateSerializer(data={}).is_valid()
+    assert not InnovationProjectUpdateSerializer(
+        data={"trl_level": 2, "tenant_id": str(tenant_id)}
+    ).is_valid()
+
+    assert PrototypeRecordCreateSerializer(
+        data={"name": "Benchtop V2", "version_label": "v2.0"}
+    ).is_valid()
+    assert not PrototypeRecordCreateSerializer(
+        data={"name": "   ", "version_label": "v1.0"}
+    ).is_valid()
+    assert not PrototypeRecordCreateSerializer(
+        data={"name": "Proto", "research_project_id": str(proj_id)}
+    ).is_valid()
+    assert not PrototypeRecordUpdateSerializer(data={}).is_valid()
+
+    dept_scope = _make_scope(
+        scope_level=ScopeLevel.DEPARTMENT,
+        tenant_id=tenant_id,
+        membership_id=member_id,
+        campus_ids=[str(c1)],
+        department_ids=[str(d1)],
+    )
+
+    # PO-M56-01: FACULTY_RESEARCH & STUDENT_PROJECT rejected for innovation & prototypes
+    for non_innov_type in (
+        ResearchProjectType.FACULTY_RESEARCH,
+        ResearchProjectType.STUDENT_PROJECT,
+    ):
+        non_innov_proj = SimpleNamespace(
+            id=proj_id,
+            tenant_id=tenant_id,
+            project_type=non_innov_type,
+            status=ResearchProjectStatus.IN_PROGRESS,
+        )
+        with (
+            patch(
+                "apps.researchops.services.innovation.require_matching_tenant",
+                return_value=tenant_id,
+            ),
+            patch(
+                "apps.researchops.services.innovation.get_project_for_scope",
+                return_value=non_innov_proj,
+            ),
+        ):
+            with pytest.raises(ValidationDomainError, match="INNOVATION"):
+                get_innovation_project(
+                    tenant_id=tenant_id,
+                    project_id=proj_id,
+                    scope=dept_scope,
+                    caller_permissions=frozenset({"researchops.projects.view"}),
+                )
+            with pytest.raises(ValidationDomainError, match="INNOVATION"):
+                list_prototype_records(
+                    tenant_id=tenant_id,
+                    project_id=proj_id,
+                    scope=dept_scope,
+                    caller_permissions=frozenset({"researchops.projects.view"}),
+                )
+
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch("apps.researchops.services.innovation.transaction.atomic")
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.innovation.require_matching_tenant",
+                    return_value=tenant_id,
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.innovation.require_writable_subscription"
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.innovation.require_active_membership",
+                    return_value=SimpleNamespace(id=member_id),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.innovation.get_project_for_scope",
+                    return_value=non_innov_proj,
+                )
+            )
+            with pytest.raises(ValidationDomainError, match="INNOVATION"):
+                create_prototype_record(
+                    tenant_id=tenant_id,
+                    project_id=proj_id,
+                    name="Disallowed Prototype",
+                    scope=dept_scope,
+                    caller_permissions=frozenset({"researchops.innovation.manage"}),
+                    actor_user_id=user_id,
+                    actor_membership_id=member_id,
+                )
+
+    # Missing 1:1 InnovationProject fails closed (404 ResourceNotFoundDomainError)
+    innov_draft_proj = SimpleNamespace(
+        id=proj_id,
+        tenant_id=tenant_id,
+        project_type=ResearchProjectType.INNOVATION,
+        status=ResearchProjectStatus.DRAFT,
+    )
+    missing_qs = MagicMock()
+    missing_qs.filter.return_value.first.return_value = None
+    with (
+        patch(
+            "apps.researchops.services.innovation.require_matching_tenant",
+            return_value=tenant_id,
+        ),
+        patch(
+            "apps.researchops.services.innovation.get_project_for_scope",
+            return_value=innov_draft_proj,
+        ),
+        patch(
+            "apps.researchops.services.innovation.InnovationProject.objects.for_tenant",
+            return_value=missing_qs,
+        ),
+        pytest.raises(ResourceNotFoundDomainError),
+    ):
+        get_innovation_project(
+            tenant_id=tenant_id,
+            project_id=proj_id,
+            scope=dept_scope,
+            caller_permissions=frozenset({"researchops.projects.view"}),
+        )
+
+    # Terminal CANCELLED / REJECTED parent project rejects prototype & TRL writes
+    for term_status in (
+        ResearchProjectStatus.CANCELLED,
+        ResearchProjectStatus.REJECTED,
+    ):
+        term_proj = SimpleNamespace(
+            id=proj_id,
+            tenant_id=tenant_id,
+            project_type=ResearchProjectType.INNOVATION,
+            status=term_status,
+        )
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch("apps.researchops.services.innovation.transaction.atomic")
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.innovation.require_matching_tenant",
+                    return_value=tenant_id,
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.innovation.require_writable_subscription"
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.innovation.require_active_membership",
+                    return_value=SimpleNamespace(id=member_id),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.innovation.get_project_for_scope",
+                    return_value=term_proj,
+                )
+            )
+            with pytest.raises(InvalidStateTransitionError):
+                update_innovation_project(
+                    tenant_id=tenant_id,
+                    project_id=proj_id,
+                    trl_level=5,
+                    scope=dept_scope,
+                    caller_permissions=frozenset({"researchops.innovation.manage"}),
+                    actor_user_id=user_id,
+                    actor_membership_id=member_id,
+                )
+            with pytest.raises(InvalidStateTransitionError):
+                create_prototype_record(
+                    tenant_id=tenant_id,
+                    project_id=proj_id,
+                    name="Terminal Blocked",
+                    scope=dept_scope,
+                    caller_permissions=frozenset({"researchops.innovation.manage"}),
+                    actor_user_id=user_id,
+                    actor_membership_id=member_id,
+                )
+
+    # Views HTTP 405, query allowlist, Idempotency-Key 422 & GOV-004 marker check
+    factory = APIRequestFactory()
+    mock_conn = MagicMock()
+    mock_conn.in_atomic_block = False
+    mock_conn.needs_rollback = False
+    mock_conn.cursor.return_value.__enter__.return_value = MagicMock()
+    rbac_innov = EvaluatedRBAC(
+        roles=("research_coordinator",),
+        permissions=frozenset(
+            {"researchops.projects.view", "researchops.innovation.manage"}
+        ),
+        requires_mfa=False,
+    )
+    sub_ok = SubscriptionAccessState(
+        status=SubscriptionStatus.ACTIVE, is_write_restricted=False
+    )
+
+    def _bind_req(req: Any) -> Any:
+        bind_verified_request_context(
+            req,
+            tenant_id=tenant_id,
+            user=SimpleNamespace(
+                id=user_id,
+                is_authenticated=True,
+                is_platform_admin=False,
+                mfa_enabled=False,
+                status=UserStatus.ACTIVE,
+            ),
+            session=SimpleNamespace(
+                id=generate_uuid7(), mfa_verified_at=timezone.now()
+            ),
+            membership=dept_scope.membership,
+            mfa_verified=True,
+        )
+        return req
+
+    with (
+        patch("apps.core.tenancy.connection", mock_conn),
+        patch("apps.core.tenancy.transaction.atomic"),
+        patch(
+            "apps.permissions.evaluator.evaluate_membership_rbac",
+            return_value=rbac_innov,
+        ),
+        patch(
+            "apps.subscriptions.guards.resolve_subscription_state",
+            return_value=sub_ok,
+        ),
+        patch(
+            "apps.permissions.org_views.resolve_subscription_state",
+            return_value=sub_ok,
+        ),
+    ):
+        assert (
+            ProjectPrototypeListCreateView.as_view()(
+                _bind_req(
+                    factory.get(
+                        f"/api/v1/researchops/projects/{proj_id}/prototypes/?bad=1"
+                    )
+                ),
+                project_id=proj_id,
+            ).status_code
+            == 400
+        )
+        for method in ("put", "delete"):
+            assert (
+                ProjectInnovationView.as_view()(
+                    _bind_req(
+                        getattr(factory, method)(
+                            f"/api/v1/researchops/projects/{proj_id}/innovation/"
+                        )
+                    ),
+                    project_id=proj_id,
+                ).status_code
+                == 405
+            )
+            assert (
+                ProjectPrototypeDetailView.as_view()(
+                    _bind_req(
+                        getattr(factory, method)(
+                            f"/api/v1/researchops/projects/{proj_id}/prototypes/{proto_id}/"
+                        )
+                    ),
+                    project_id=proj_id,
+                    prototype_id=proto_id,
+                ).status_code
+                == 405
+            )
+        with patch(
+            "apps.researchops.views._run_optional_idempotent_post",
+            side_effect=IdempotencyKeyMismatchError("Mismatch"),
+        ):
+            r_p422 = ProjectPrototypeListCreateView.as_view()(
+                _bind_req(
+                    factory.post(
+                        f"/api/v1/researchops/projects/{proj_id}/prototypes/",
+                        {"name": "Proto V1", "version_label": "v1.0"},
+                        format="json",
+                        HTTP_IDEMPOTENCY_KEY="proto-1",
+                    )
+                ),
+                project_id=proj_id,
+            )
+            assert r_p422.status_code == 422
+
+    assert get_prototype_record.__name__ == "get_prototype_record"
+    assert update_prototype_record.__name__ == "update_prototype_record"
+    assert GovernanceBlockerError.default_code == "GOVERNANCE_POLICY_PENDING"
+    assert INNOVATION_AUDIT_ACTION_UPDATED == "researchops.innovation.updated"
+    assert PROTOTYPE_AUDIT_ACTION_CREATED == "researchops.prototype.created"
+    assert PROTOTYPE_AUDIT_ACTION_UPDATED == "researchops.prototype.updated"

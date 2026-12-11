@@ -12,25 +12,32 @@ from apps.researchops.enums import (
     FundingSourceType,
     FundingTransactionType,
     GuideRole,
+    IncubationStage,
     PatentStatus,
     ProjectDocumentType,
     ProjectMemberRole,
+    PrototypeStatus,
     PublicationType,
     ResearchFundingStatus,
     ResearchMilestoneStatus,
     VerificationStatus,
 )
 from apps.researchops.services import (
+    INNOVATION_TRL_MAX,
+    INNOVATION_TRL_MIN,
     MAX_BIGINT_PAISE,
     MAX_EXTERNAL_AUTHOR_NAME_LENGTH,
     MAX_FUNDING_AGENCY_LENGTH,
     MAX_FUNDING_BUDGET_HEAD_LENGTH,
     MAX_FUNDING_REFERENCE_LENGTH,
+    MAX_INNOVATION_TARGET_SECTOR_LENGTH,
     MAX_MILESTONE_TITLE_LENGTH,
     MAX_PATENT_JURISDICTION_LENGTH,
     MAX_PATENT_NUMBER_LENGTH,
     MAX_PATENT_TITLE_LENGTH,
     MAX_PROJECT_DOCUMENT_TITLE_LENGTH,
+    MAX_PROTOTYPE_NAME_LENGTH,
+    MAX_PROTOTYPE_VERSION_LABEL_LENGTH,
     MAX_PUBLICATION_DOI_LENGTH,
     MAX_PUBLICATION_INDEXING_LENGTH,
     MAX_PUBLICATION_TITLE_LENGTH,
@@ -910,3 +917,166 @@ class PatentVerifySerializer(_BaseOutputVerifySerializer):
 
 class PatentResubmitSerializer(_BaseOutputResubmitSerializer):
     """Controlled REJECTED -> SUBMITTED resubmission payload for patents."""
+
+
+class InnovationProjectSerializer(serializers.Serializer[Any]):
+    """Read representation of 1:1 InnovationProject TRL & incubation extension."""
+
+    id = serializers.UUIDField(read_only=True)
+    research_project_id = serializers.UUIDField(read_only=True)
+    problem_statement = serializers.CharField(read_only=True)
+    trl_level = serializers.IntegerField(read_only=True)
+    incubation_stage = serializers.ChoiceField(
+        choices=IncubationStage.choices, read_only=True
+    )
+    target_sector = serializers.CharField(read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+
+
+class InnovationProjectUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Partial update payload for INNOVATION project TRL & incubation metadata."""
+
+    trl_level = StrictIntField(
+        min_value=INNOVATION_TRL_MIN, max_value=INNOVATION_TRL_MAX, required=False
+    )
+    incubation_stage = serializers.ChoiceField(
+        choices=IncubationStage.choices, required=False
+    )
+    problem_statement = serializers.CharField(
+        max_length=5000, required=False, allow_blank=True
+    )
+    target_sector = serializers.CharField(
+        max_length=MAX_INNOVATION_TARGET_SECTOR_LENGTH,
+        required=False,
+        allow_blank=True,
+    )
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_problem_statement(self, value: str) -> str:
+        return value.strip()
+
+    def validate_target_sector(self, value: str) -> str:
+        return value.strip()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        mutable_keys = (
+            "trl_level",
+            "incubation_stage",
+            "problem_statement",
+            "target_sector",
+        )
+        if not any(k in attrs for k in mutable_keys):
+            raise serializers.ValidationError(
+                "Provide at least one innovation field to update."
+            )
+        return attrs
+
+
+class PrototypeRecordSerializer(serializers.Serializer[Any]):
+    """Read representation of a PrototypeRecord under an INNOVATION project."""
+
+    id = serializers.UUIDField(read_only=True)
+    research_project_id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+    version_label = serializers.CharField(read_only=True)
+    description = serializers.CharField(read_only=True)
+    demonstration_date = serializers.DateField(allow_null=True, read_only=True)
+    status = serializers.ChoiceField(choices=PrototypeStatus.choices, read_only=True)
+    photo_file_id = serializers.UUIDField(allow_null=True, read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+
+
+class PrototypeRecordCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create payload for recording a prototype build on an INNOVATION project."""
+
+    name = serializers.CharField(max_length=MAX_PROTOTYPE_NAME_LENGTH)
+    version_label = serializers.CharField(
+        max_length=MAX_PROTOTYPE_VERSION_LABEL_LENGTH,
+        required=False,
+        default="v1.0",
+    )
+    description = serializers.CharField(
+        max_length=5000, required=False, allow_blank=True, default=""
+    )
+    demonstration_date = serializers.DateField(
+        required=False, allow_null=True, default=None
+    )
+    status = serializers.ChoiceField(
+        choices=PrototypeStatus.choices,
+        required=False,
+        default=PrototypeStatus.IN_BUILD,
+    )
+    photo_file_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+
+    def validate_name(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Prototype name cannot be blank.")
+        return clean
+
+    def validate_version_label(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("version_label cannot be blank.")
+        return clean
+
+    def validate_description(self, value: str) -> str:
+        return value.strip()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        return attrs
+
+
+class PrototypeRecordUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Partial update payload for a PrototypeRecord."""
+
+    name = serializers.CharField(max_length=MAX_PROTOTYPE_NAME_LENGTH, required=False)
+    version_label = serializers.CharField(
+        max_length=MAX_PROTOTYPE_VERSION_LABEL_LENGTH, required=False
+    )
+    description = serializers.CharField(
+        max_length=5000, required=False, allow_blank=True
+    )
+    demonstration_date = serializers.DateField(required=False, allow_null=True)
+    status = serializers.ChoiceField(choices=PrototypeStatus.choices, required=False)
+    photo_file_id = serializers.UUIDField(required=False, allow_null=True)
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_name(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Prototype name cannot be blank.")
+        return clean
+
+    def validate_version_label(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("version_label cannot be blank.")
+        return clean
+
+    def validate_description(self, value: str) -> str:
+        return value.strip()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        mutable_keys = (
+            "name",
+            "version_label",
+            "description",
+            "demonstration_date",
+            "status",
+            "photo_file_id",
+        )
+        if not any(k in attrs for k in mutable_keys):
+            raise serializers.ValidationError(
+                "Provide at least one prototype field to update."
+            )
+        return attrs

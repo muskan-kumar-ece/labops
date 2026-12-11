@@ -40,6 +40,7 @@ from apps.researchops.enums import (
     FundingTransactionType,
     PatentStatus,
     ProjectDocumentType,
+    PrototypeStatus,
     PublicationType,
     ResearchFundingStatus,
     ResearchMilestoneStatus,
@@ -49,6 +50,8 @@ from apps.researchops.serializers import (
     FundingTransactionCreateResponseSerializer,
     FundingTransactionCreateSerializer,
     FundingTransactionSerializer,
+    InnovationProjectSerializer,
+    InnovationProjectUpdateSerializer,
     PatentCreateSerializer,
     PatentResubmitSerializer,
     PatentSerializer,
@@ -63,6 +66,9 @@ from apps.researchops.serializers import (
     ProjectGuideSerializer,
     ProjectMemberCreateSerializer,
     ProjectMemberSerializer,
+    PrototypeRecordCreateSerializer,
+    PrototypeRecordSerializer,
+    PrototypeRecordUpdateSerializer,
     PublicationCreateSerializer,
     PublicationResubmitSerializer,
     PublicationSerializer,
@@ -78,6 +84,9 @@ from apps.researchops.services import (
     FUNDING_MANAGE_PERMISSIONS,
     FUNDING_VIEW_PERMISSIONS,
     GUIDE_ASSIGN_PERMISSIONS,
+    INNOVATION_MANAGE_PERMISSIONS,
+    INNOVATION_UNSET,
+    INNOVATION_VIEW_PERMISSIONS,
     MILESTONE_CREATE_PERMISSIONS,
     MILESTONE_UNSET,
     MILESTONE_UPDATE_PERMISSIONS,
@@ -104,6 +113,7 @@ from apps.researchops.services import (
     create_project_document_download_url,
     create_project_document_upload_url,
     create_project_milestone,
+    create_prototype_record,
     create_publication,
     create_research_funding,
     deactivate_project_guide,
@@ -116,9 +126,11 @@ from apps.researchops.services import (
     enrich_project_guides,
     enrich_project_members,
     enrich_publications,
+    get_innovation_project,
     get_patent,
     get_project_for_scope,
     get_project_milestone,
+    get_prototype_record,
     get_publication,
     list_funding_transactions_queryset,
     list_patents_queryset,
@@ -127,12 +139,15 @@ from apps.researchops.services import (
     list_project_guides_queryset,
     list_project_members_queryset,
     list_project_milestones_queryset,
+    list_prototype_records_queryset,
     list_publications_queryset,
     record_funding_transaction,
     resubmit_patent,
     resubmit_publication,
+    update_innovation_project,
     update_patent,
     update_project_milestone,
+    update_prototype_record,
     update_publication,
     verify_patent,
     verify_publication,
@@ -2051,3 +2066,232 @@ class PatentResubmitView(TenantBoundAPIView):
             request_payload=payload,
             handler=_do_resubmit,
         )
+
+
+class ProjectInnovationView(TenantBoundAPIView):
+    """Retrieve or update the 1:1 InnovationProject TRL/incubation extension."""
+
+    serializer_class = InnovationProjectSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=INNOVATION_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=INNOVATION_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: InnovationProjectSerializer})
+    def get(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        ext = get_innovation_project(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+        )
+        return Response(InnovationProjectSerializer(ext).data, status=200)
+
+    @extend_schema(
+        request=InnovationProjectUpdateSerializer,
+        responses={200: InnovationProjectSerializer},
+    )
+    def patch(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = InnovationProjectUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        ext = update_innovation_project(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            trl_level=data.get("trl_level", INNOVATION_UNSET),
+            incubation_stage=data.get("incubation_stage", INNOVATION_UNSET),
+            problem_statement=data.get("problem_statement", INNOVATION_UNSET),
+            target_sector=data.get("target_sector", INNOVATION_UNSET),
+            expected_updated_at=data.get("expected_updated_at"),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(InnovationProjectSerializer(ext).data, status=200)
+
+
+class ProjectPrototypeListCreateView(TenantBoundAPIView):
+    """List or record prototypes strictly under an INNOVATION project."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = PrototypeRecordSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=INNOVATION_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=INNOVATION_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter prototypes by PrototypeStatus.",
+                enum=list(PrototypeStatus.values),
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Case-insensitive match against prototype name.",
+            ),
+        ],
+        responses={200: PrototypeRecordSerializer(many=True)},
+    )
+    def get(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request, allowed={"status", "search", "page", "page_size"}
+        )
+        qs = list_prototype_records_queryset(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            status=request.query_params.get("status") or None,
+            search=request.query_params.get("search") or None,
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        serialized = PrototypeRecordSerializer(items, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=PrototypeRecordCreateSerializer,
+        responses={
+            201: PrototypeRecordSerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = PrototypeRecordCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        payload = {
+            "project_id": str(project_id),
+            "name": str(data["name"]),
+            "version_label": str(data.get("version_label", "v1.0")),
+            "description": str(data.get("description", "")),
+            "demonstration_date": (
+                data["demonstration_date"].isoformat()
+                if data.get("demonstration_date") is not None
+                else None
+            ),
+            "status": str(data.get("status", PrototypeStatus.IN_BUILD)),
+            "photo_file_id": (
+                str(data["photo_file_id"]) if data.get("photo_file_id") else None
+            ),
+        }
+
+        def _do_create() -> tuple[int, dict[str, Any]]:
+            proto = create_prototype_record(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                name=str(data["name"]),
+                version_label=str(data.get("version_label", "v1.0")),
+                description=str(data.get("description", "")),
+                demonstration_date=data.get("demonstration_date"),
+                status=str(data.get("status", PrototypeStatus.IN_BUILD)),
+                photo_file_id=data.get("photo_file_id"),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            return 201, cast(dict[str, Any], PrototypeRecordSerializer(proto).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/researchops/projects/{project_id}/prototypes/",
+            request_payload=payload,
+            handler=_do_create,
+        )
+
+
+class ProjectPrototypeDetailView(TenantBoundAPIView):
+    """Retrieve or update a PrototypeRecord under an INNOVATION project."""
+
+    serializer_class = PrototypeRecordSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=INNOVATION_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=INNOVATION_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: PrototypeRecordSerializer})
+    def get(
+        self, request: Request, project_id: uuid.UUID, prototype_id: uuid.UUID
+    ) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        proto = get_prototype_record(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            prototype_id=prototype_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+        )
+        return Response(PrototypeRecordSerializer(proto).data, status=200)
+
+    @extend_schema(
+        request=PrototypeRecordUpdateSerializer,
+        responses={200: PrototypeRecordSerializer},
+    )
+    def patch(
+        self, request: Request, project_id: uuid.UUID, prototype_id: uuid.UUID
+    ) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = PrototypeRecordUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        proto = update_prototype_record(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            prototype_id=prototype_id,
+            name=data.get("name", INNOVATION_UNSET),
+            version_label=data.get("version_label", INNOVATION_UNSET),
+            description=data.get("description", INNOVATION_UNSET),
+            demonstration_date=data.get("demonstration_date", INNOVATION_UNSET),
+            status=data.get("status", INNOVATION_UNSET),
+            photo_file_id=data.get("photo_file_id", INNOVATION_UNSET),
+            expected_updated_at=data.get("expected_updated_at"),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(PrototypeRecordSerializer(proto).data, status=200)
