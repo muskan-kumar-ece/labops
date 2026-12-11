@@ -351,18 +351,6 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                 actor_user_id=u_owner.id,
                 actor_membership_id=m_owner.id,
             ).project
-            p_cse = create_research_project(
-                tenant_id=tenant_a.id,
-                department_id=d2.id,
-                project_code=f"RP-CSE-{tag}",
-                title="South Campus Student Project",
-                project_type=ResearchProjectType.STUDENT_PROJECT,
-                status=ResearchProjectStatus.IN_PROGRESS,
-                scope=owner_scope,
-                caller_permissions=owner_perms,
-                actor_user_id=u_owner.id,
-                actor_membership_id=m_owner.id,
-            ).project
             p_canc = create_research_project(
                 tenant_id=tenant_a.id,
                 department_id=d1.id,
@@ -370,18 +358,6 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                 title="Cancelled Grant Test",
                 project_type=ResearchProjectType.FACULTY_RESEARCH,
                 principal_investigator_id=m_coord.id,
-                status=ResearchProjectStatus.IN_PROGRESS,
-                scope=owner_scope,
-                caller_permissions=owner_perms,
-                actor_user_id=u_owner.id,
-                actor_membership_id=m_owner.id,
-            ).project
-            p_cse = create_research_project(
-                tenant_id=tenant_a.id,
-                department_id=d2.id,
-                project_code=f"RP-CSE-{tag}",
-                title="South Campus Student Project",
-                project_type=ResearchProjectType.STUDENT_PROJECT,
                 status=ResearchProjectStatus.IN_PROGRESS,
                 scope=owner_scope,
                 caller_permissions=owner_perms,
