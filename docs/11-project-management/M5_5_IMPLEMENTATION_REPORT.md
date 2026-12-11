@@ -45,25 +45,29 @@ Before implementing M5.5 endpoints, the baseline at `e204dca3ab632882bfd4dcbf4f5
 
 ## 3. Verification Results & Limitations
 
-### Executed & Passed Locally (Offline Environment)
+### Executed & Passed Locally (Offline Environment on Code Head `f4458e5fc2e7cb0f0012f0f0943aa73071c5cc35`)
 - `ruff format --check .` & `ruff check .`: Passed (`280` files formatted, `0` lint errors).
-- `mypy apps config tests/test_phase5_m51_unit.py tests/test_phase5_m55_unit.py tests/test_phase5_m55_postgres.py`: Passed (`0` issues across `227` source files).
-- `lint-imports --config .importlinter`: Passed (`5 kept, 0 broken`).
-- `bandit -r config apps -c pyproject.toml -q`: Passed (`0` findings).
-- `pip-audit --local --progress-spinner off --timeout 30`: Passed (`No known vulnerabilities found`).
+- `mypy config apps`: Passed (`0` issues across `224` source files).
+- `lint-imports`: Passed (`5 kept, 0 broken`).
+- `bandit -r config apps -c pyproject.toml`: Passed (`0` issues across `64,219` lines of code).
 - `manage.py check --settings=config.settings.test`: Passed (`0` issues, `5` silenced).
 - `manage.py makemigrations --check --dry-run --settings=config.settings.test`: Passed (`No changes detected`).
-- `manage.py spectacular --settings=config.settings.test --file schema/openapi-v1.yaml --validate --fail-on-warn`: Passed (`0` warnings/errors).
-- `pytest tests/test_phase5_m51_unit.py tests/test_phase5_m52_unit.py tests/test_phase5_m53_unit.py tests/test_phase5_m54_unit.py tests/test_phase5_m55_unit.py tests/test_phase4_m41_unit.py --cov=apps/researchops --cov-branch --cov-fail-under=85 --cov-report=term-missing -q`: Passed (`94.67%` ResearchOps branch coverage; `funding.py` `99%`, `serializers.py` `96%`, `views.py` `94%`, `urls.py` `100%`).
-- `pytest -m "not postgres_rls and not cloud_live" -ra --tb=short`: Passed (`308 passed, 43 deselected, 11 warnings`).
-- `pytest --collect-only tests/test_phase5_m55_postgres.py -q`: Collected `2` PG16 integration suites (`TestPhase5M55PostgresIntegration`, including Tests A–E for cancellation-first, funding-first, 6-worker concurrent stress, post-lock rollback, and mixed idempotency-key PG16 concurrency); awaiting remote CI PG16 run for the new lock-serialization commit.
-- Frontend checks (`npx prettier --check --end-of-line lf lib/api/generated/v1.ts`, `npm run lint`, `npm run typecheck`, `npm test` — `11` files / `75` tests, `npm run build` — Next.js `16.4.6` Turbopack): Passed (`0` errors).
+- `manage.py spectacular --settings=config.settings.test --file schema/openapi-v1.yaml --validate --fail-on-warn` & `git diff --exit-code schema/openapi-v1.yaml`: Passed (`0` diff).
+- `pytest tests/test_phase5_m51_unit.py tests/test_phase5_m52_unit.py tests/test_phase5_m53_unit.py tests/test_phase5_m54_unit.py tests/test_phase5_m55_unit.py --cov=apps/researchops --cov-branch --cov-report=term-missing:skip-covered`: Passed (`58 passed in 21.84s`, `93%` ResearchOps unit branch coverage; `funding.py` `99%`).
+- `pytest -m "not postgres_rls and not cloud_live" -q` & `pytest tests/test_phase5_m55_postgres.py --collect-only -q`: Passed (`0` failures across offline suite; `2` PG16 integration suites collected).
 
-### Prior Remote GitHub Actions CI Baseline (Run `#146 / 48753840161` & `#148 / 48756323374`, `4/4` Green) & Pending Post-Fix Re-Verification
-- Prior commits `d8cfb69` (`#146`) and `8d4a902` (`#148`) passed all `4/4` required CI jobs (`344 passed, 6 deselected`, `88.77%` total / `95.06%` ResearchOps branch coverage, Playwright `50 + 150`, Gitleaks).
-- **Updated Concurrency Fix Run:** Pending remote GitHub Actions execution for Tests A–E (`TestPhase5M55PostgresIntegration.test_m55_pg16_project_funding_lock_serialization_and_deadlock_safety`) on live PostgreSQL 16 + Redis 7.
-- **Limitations:** Local Windows environment runs offline SQLite/unit verification only; PostgreSQL 16 `FOR UPDATE` row-lock serialization and Redis idempotency/Playwright gates execute in GitHub Actions CI.
-- **Pull Request Status:** [PR #11](https://github.com/muskan-kumar-ece/labops/pull/11) targeting `main` remains **OPEN and UNMERGED** with zero production deployment pending CI pass and owner merge approval.
+### Verified Remote GitHub Actions CI (`pull_request` Run `#152 / 48774999067` on `f4458e5fc2e7cb0f0012f0f0943aa73071c5cc35` — `4/4` Green)
+- **Backend Lint, Typecheck, DAG, OpenAPI & Real PG 16 Tests** (`149948491311`, `4m22s`): **SUCCESS**
+  - Full suite (`-m "not cloud_live"`): `345 passed, 6 deselected, 11 warnings in 59.56s`; total branch coverage `88.80%` (minimum `85%`).
+  - Phase 3 (`test_phase3_*.py`): `52 passed in 6.90s`; coverage `87.24%`.
+  - Phase 4 (`test_phase4_*.py`): `105 passed in 23.30s`; branch coverage `86.12%`.
+  - Phase 5 (`test_phase5_*.py`, real PG16 `labops_app` + RLS + Tests A–E in `TestPhase5M55PostgresIntegration.test_m55_pg16_project_funding_lock_serialization_and_deadlock_safety`): `69 passed in 21.10s`; ResearchOps branch coverage **`95.19%`**; `apps/researchops/services/funding.py` **`100%`** (`288` statements / `0` missed, `98` branches / `0` partial).
+- **Frontend Format, Lint, Typecheck, Vitest & Next Build** (`149948490931`, `1m5s`): **SUCCESS** — Prettier, ESLint, TypeScript, Vitest (`11` files / `75 passed`), audit, Next.js build (`8/8` static pages).
+- **Secret Detection (Gitleaks)** (`149948491499`, `12s`): **SUCCESS** — PR diff scan and full repository history scan clean.
+- **Phase 0-3 Full-Stack Playwright Smoke & Accessibility (PG 16 + Redis)** (`149950823018`, `6m14s`): **SUCCESS** — `50 passed (1.1m)` + `--repeat-each=3 --retries=0`: `150 passed (3.3m)`.
+- *(Prior push Run `#151 / 48774992051` on `f4458e5` and prior baseline PR Runs `#146 / 48753840161` and `#148 / 48756323374` also completed `4/4` green.)*
+- **Environment Note:** Local Windows environment executes offline SQLite/unit verification only; PostgreSQL 16 `FOR UPDATE` row-lock serialization, Redis idempotency/Playwright, and Gitleaks gates execute in GitHub Actions CI.
+- **Pull Request Status:** [PR #11](https://github.com/muskan-kumar-ece/labops/pull/11) targeting `main` remains **OPEN and UNMERGED** with zero production deployment awaiting owner merge approval.
 
 ---
 
