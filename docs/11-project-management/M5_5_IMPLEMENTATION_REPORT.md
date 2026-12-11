@@ -54,8 +54,17 @@ Before implementing M5.5 endpoints, the baseline at `e204dca3ab632882bfd4dcbf4f5
 - `pytest --collect-only tests/test_phase5_m55_postgres.py -q`: Collected `1` PG16 integration suite (`TestPhase5M55PostgresIntegration`); awaiting live PG16/Redis execution in GitHub Actions CI.
 - Frontend checks (`npx prettier --check --end-of-line lf lib/api/generated/v1.ts`, `npm run lint`, `npm run typecheck`, `npm test` — `11` files / `75` tests, `npm run build` — Next.js `16.4.6` Turbopack): Passed (`0` errors).
 
-### Pending Remote CI Verification (PostgreSQL 16 + Redis 7 + Playwright + Gitleaks)
-- Live PG16 (`labops_app` `FORCE RLS`, migration rollback/re-apply, `tests/test_phase5_m55_postgres.py` ledger immutability, `Barrier` concurrency races, crash rollback retry, and O(1) query-count checks), Gitleaks history scan, and full Playwright E2E checks execute on GitHub Actions upon pushing `feat/researchops-m5.5-funding-ledger`.
+### Executed & Passed on Remote GitHub Actions CI (Run `#146 / 48753840161` & Push Run `#145 / 48753831293`, Commit `d8cfb693bb7763ec3f0149e3543c0c6f9d0c6618`, `4/4` Green)
+- **PR #11 Run `#146` (`https://github.com/muskan-kumar-ece/labops/actions/runs/48753840161`):** All `4/4` required CI jobs passed (`conclusion: "success"`):
+  - **Backend Lint, Typecheck, DAG, OpenAPI & Real PG 16 Tests** (`Job 149876074433`): Passed Stages 1–8 against live PostgreSQL 16 (`labops_app` role, `FORCE RLS`, migration upgrade & populated rollback/re-apply, OpenAPI schema validation, Redis 7 connectivity):
+    - Full repository Stage 8 suite (`pytest --reuse-db -m "not cloud_live" --cov=apps --cov-branch --cov-fail-under=85`): **344 passed, 6 deselected, 11 warnings in 56.68s**, total branch coverage **88.77%** (including live `TestPhase5M55PostgresIntegration`).
+    - Phase-3 suite: **52 passed**, **>=85%** reached.
+    - Phase-4 suite: **105 passed**, **86.13%** LabOps branch coverage.
+    - Phase-5 ResearchOps suite (`tests/test_phase5_*.py -m "not cloud_live"`): **68 passed in 17.32s**, **95.06%** ResearchOps branch coverage (`apps/researchops/services/funding.py`: **98%**, `apps/researchops/views.py`: **97%**, `apps/researchops/serializers.py`: **96%**, `apps/researchops/urls.py`: **100%**).
+  - **Frontend Format, Lint, Typecheck, Vitest & Next Build** (`Job 149876074516`): Passed Prettier, ESLint, strict TypeScript check, Vitest (**11 files / 75 tests passed**), npm audit, and Next.js production build.
+  - **Secret Detection (Gitleaks)** (`Job 149876073988`): Passed full-repository secret scan.
+  - **Phase 0-3 Full-Stack Playwright Smoke & Accessibility (PG 16 + Redis)** (`Job 149878273819`): Passed live Django + Next.js full-stack E2E and accessibility runs (**50 passed in 1.3m** + **150 passed in 4.1m**).
+- **Pull Request Status:** [PR #11](https://github.com/muskan-kumar-ece/labops/pull/11) targeting `main` remains **OPEN and UNMERGED** with zero production deployment pending owner review.
 
 ---
 
