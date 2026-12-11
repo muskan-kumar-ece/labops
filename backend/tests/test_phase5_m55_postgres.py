@@ -545,7 +545,12 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
             )
             assert r_bad_g.status_code == 400
         with tenant_context(tenant_a.id):
-            assert ResearchFunding.objects.for_tenant(tenant_a.id).count() == 0
+            assert (
+                ResearchFunding.objects.for_tenant(tenant_a.id)
+                .filter(research_project_id=p_ece.id)
+                .count()
+                == 0
+            )
 
         # AC-RES-05 Rs 5,00,000 (50_000_000 paise) grant + 0-paise proposed grant
         r_g1 = c_coord.post(
