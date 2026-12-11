@@ -862,11 +862,11 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
     ro_patterns = [str(p.pattern) for p in researchops_urls.urlpatterns]
     assert any("milestones" in pat for pat in ro_patterns)
     assert any("funding" in pat for pat in ro_patterns)
+    assert any("publications" in pat for pat in ro_patterns)
     assert not any(
         kw in pat
         for pat in ro_patterns
         for kw in (
-            "publications",
             "patents",
             "prototypes",
             "faculty-profiles",

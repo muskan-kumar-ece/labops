@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from typing import Any, cast
 
 import pytest
 from django.db import IntegrityError, connection, connections, transaction
 from django.test import TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from apps.accounts.models import User, UserSession
+from apps.audit.models import AuditLog
 from apps.core.models import generate_uuid7
 from apps.core.tenancy import tenant_context
+from apps.organizations.auth import ACCESS_COOKIE_NAME
 from apps.organizations.models import (
     Campus,
     Department,
@@ -24,12 +29,15 @@ from apps.organizations.models import (
     Tenant,
     TenantStatus,
 )
+from apps.permissions.auth_services import _create_session_for_user
 from apps.permissions.evaluator import ScopeResolver
 from apps.permissions.models import MembershipRole
 from apps.permissions.role_services import seed_tenant_default_roles
 from apps.researchops.enums import (
     PatentStatus,
     PublicationType,
+    ResearchProjectStatus,
+    ResearchProjectType,
     StudentProfileStatus,
     VerificationStatus,
 )
@@ -40,6 +48,7 @@ from apps.researchops.models import (
 )
 from apps.researchops.services import (
     create_faculty_profile,
+    create_research_project,
     create_student_profile,
     get_faculty_profile,
 )
@@ -50,6 +59,27 @@ from tests.db_safety import (
     assert_disposable_postgres_test_environment,
     assert_live_connections_are_disposable_test_db,
 )
+
+
+def _auth_client_for_member(
+    *,
+    user: User,
+    tenant_id: uuid.UUID,
+    membership: Membership,
+    mfa_verified: bool = True,
+) -> APIClient:
+    with tenant_context(tenant_id):
+        tokens = _create_session_for_user(
+            user=user,
+            tenant_id=tenant_id,
+            membership=membership,
+            mfa_verified_at=timezone.now() if mfa_verified else None,
+            ip_address="127.0.0.1",
+            user_agent="pytest-m56",
+        )
+    client = APIClient()
+    client.cookies[ACCESS_COOKIE_NAME] = tokens.access_jwt
+    return client
 
 
 @pytest.mark.postgres_rls
@@ -517,3 +547,433 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 filing_date=date(2025, 1, 10),
                 created_by_membership_id=m_b.id,
             )
+
+    def test_m56_pg16_publications_authors_lifecycle_concurrency_and_rls(
+        self,
+    ) -> None:
+        """Exercise M5.6-A Publication APIs, author swap & PG16 concurrency."""
+        tag = generate_uuid7().hex[-10:]
+        with platform_admin_db_context():
+            tenant_a = Tenant.objects.create(
+                name=f"M56 Pub Univ {tag}",
+                slug=f"m56-pub-{tag}",
+                institution_type=InstitutionType.MULTI_CAMPUS_UNIVERSITY,
+                legal_name="Pub Univ M56",
+                billing_email=f"m56-pub-a-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            tenant_b = Tenant.objects.create(
+                name=f"M56 Pub Beta {tag}",
+                slug=f"m56-pub-b-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="Pub Beta M56",
+                billing_email=f"m56-pub-b-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+        self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
+        provision_subscription_for_tenant(
+            tenant_id=tenant_a.id, initial_status=SubscriptionStatus.ACTIVE
+        )
+        provision_subscription_for_tenant(
+            tenant_id=tenant_b.id, initial_status=SubscriptionStatus.ACTIVE
+        )
+
+        def _mk_user(prefix: str, full_name: str, *, mfa: bool = False) -> User:
+            u = User.objects.create_user(
+                email=f"m56pub-{prefix}-{tag}@labops.internal",
+                password="UserM56Pub!2026",
+                full_name=full_name,
+                mfa_enabled=mfa,
+            )
+            self._cleanup_users.append(u.id)
+            return u
+
+        u_fac = _mk_user("fac", "Dr. Author One")
+        u_coauthor = _mk_user("coauth", "Dr. Coauthor Coordinator")
+        u_coord = _mk_user("coord", "Dr. Independent Coordinator")
+        u_cse = _mk_user("cse", "Dr. CSE Head")
+        u_b = _mk_user("b", "Tenant B Admin", mfa=True)
+
+        with tenant_context(tenant_a.id):
+            roles_a = seed_tenant_default_roles(tenant_id=tenant_a.id).roles_by_slug
+            c1 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="North", code="NORTH", is_default=True
+            )
+            d_ece = Department.objects.create(
+                tenant_id=tenant_a.id, campus=c1, name="ECE", code="ECE"
+            )
+            d_cse = Department.objects.create(
+                tenant_id=tenant_a.id, campus=c1, name="CSE", code="CSE"
+            )
+
+            m_fac = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_fac,
+                primary_campus=c1,
+                primary_department=d_ece,
+                scope_level=ScopeLevel.DEPARTMENT,
+                scoped_campus_ids=[str(c1.id)],
+                scoped_department_ids=[str(d_ece.id)],
+                employee_code="PUB-FAC-1",
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id, membership=m_fac, role=roles_a["faculty_member"]
+            )
+            m_coauthor = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_coauthor,
+                primary_campus=c1,
+                primary_department=d_ece,
+                scope_level=ScopeLevel.DEPARTMENT,
+                scoped_campus_ids=[str(c1.id)],
+                scoped_department_ids=[str(d_ece.id)],
+                employee_code="PUB-CO-1",
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership=m_coauthor,
+                role=roles_a["research_coordinator"],
+            )
+            m_coord = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_coord,
+                primary_campus=c1,
+                primary_department=d_ece,
+                scope_level=ScopeLevel.DEPARTMENT,
+                scoped_campus_ids=[str(c1.id)],
+                scoped_department_ids=[str(d_ece.id)],
+                employee_code="PUB-COORD-1",
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership=m_coord,
+                role=roles_a["research_coordinator"],
+            )
+            m_cse = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_cse,
+                primary_campus=c1,
+                primary_department=d_cse,
+                scope_level=ScopeLevel.DEPARTMENT,
+                scoped_campus_ids=[str(c1.id)],
+                scoped_department_ids=[str(d_cse.id)],
+                employee_code="PUB-CSE-1",
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_a.id,
+                membership=m_cse,
+                role=roles_a["research_coordinator"],
+            )
+
+            create_faculty_profile(
+                tenant_id=tenant_a.id,
+                membership_id=m_fac.id,
+                campus_id=c1.id,
+                department_id=d_ece.id,
+                designation="Professor",
+                trusted_internal=True,
+            )
+            stu_grad = create_student_profile(
+                tenant_id=tenant_a.id,
+                campus_id=c1.id,
+                department_id=d_ece.id,
+                roll_number="GRAD2401",
+                full_name="Graduated Author",
+                program="M.Tech ECE",
+                status=StudentProfileStatus.GRADUATED,
+                trusted_internal=True,
+            )
+            stu_withdrawn = create_student_profile(
+                tenant_id=tenant_a.id,
+                campus_id=c1.id,
+                department_id=d_ece.id,
+                roll_number="WDR2401",
+                full_name="Withdrawn Student",
+                program="B.Tech ECE",
+                status=StudentProfileStatus.WITHDRAWN,
+                trusted_internal=True,
+            )
+            proj_res = create_research_project(
+                tenant_id=tenant_a.id,
+                campus_id=c1.id,
+                department_id=d_ece.id,
+                project_code="RP-M56-001",
+                title="Edge Photonics",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                principal_investigator_id=m_fac.id,
+                initial_status=ResearchProjectStatus.DRAFT,
+                scope=ScopeResolver(m_coord),
+                caller_permissions=frozenset({"researchops.projects.create"}),
+                actor_user_id=u_coord.id,
+                actor_membership_id=m_coord.id,
+                trusted_internal=True,
+            )
+            project_ece = proj_res.project
+
+        with tenant_context(tenant_b.id):
+            roles_b = seed_tenant_default_roles(tenant_id=tenant_b.id).roles_by_slug
+            cb = Campus.objects.create(
+                tenant_id=tenant_b.id, name="Beta", code="BETA", is_default=True
+            )
+            db_ = Department.objects.create(
+                tenant_id=tenant_b.id, campus=cb, name="MECH", code="MECH"
+            )
+            m_b = Membership.objects.create(
+                tenant_id=tenant_b.id,
+                user=u_b,
+                primary_campus=cb,
+                primary_department=db_,
+                scope_level=ScopeLevel.TENANT,
+                employee_code="PUB-B-1",
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_b.id,
+                membership=m_b,
+                role=roles_b["tenant_owner"],
+            )
+
+        client_fac = _auth_client_for_member(
+            user=u_fac, tenant_id=tenant_a.id, membership=m_fac
+        )
+        client_coauthor = _auth_client_for_member(
+            user=u_coauthor, tenant_id=tenant_a.id, membership=m_coauthor
+        )
+        client_coord = _auth_client_for_member(
+            user=u_coord, tenant_id=tenant_a.id, membership=m_coord
+        )
+        client_cse = _auth_client_for_member(
+            user=u_cse, tenant_id=tenant_a.id, membership=m_cse
+        )
+        client_b = _auth_client_for_member(
+            user=u_b, tenant_id=tenant_b.id, membership=m_b, mfa_verified=True
+        )
+
+        create_payload = {
+            "campus_id": str(c1.id),
+            "department_id": str(d_ece.id),
+            "research_project_id": str(project_ece.id),
+            "title": "Neuromorphic Optical Switching",
+            "publication_type": PublicationType.JOURNAL,
+            "venue_name": "IEEE Photonics Journal",
+            "indexing": "SCOPUS",
+            "doi": "10.1109/M56.OPT.01",
+            "publication_year": 2026,
+            "authors": [
+                {
+                    "membership_id": str(m_fac.id),
+                    "author_order": 1,
+                    "is_corresponding": True,
+                },
+                {
+                    "membership_id": str(m_coauthor.id),
+                    "author_order": 2,
+                    "is_corresponding": False,
+                },
+                {
+                    "student_profile_id": str(stu_grad.id),
+                    "author_order": 3,
+                    "is_corresponding": False,
+                },
+                {
+                    "external_author_name": "Dr. External Collaborator",
+                    "author_order": 4,
+                    "is_corresponding": False,
+                },
+            ],
+        }
+
+        # Idempotent create (201) + replay (201) + payload mismatch (422)
+        res_create = client_fac.post(
+            "/api/v1/researchops/publications/",
+            create_payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"pub-create-{tag}",
+        )
+        assert res_create.status_code == 201, res_create.content
+        pub_id = uuid.UUID(res_create.data["id"])
+        assert res_create.data["verification_status"] == VerificationStatus.SUBMITTED
+        assert len(res_create.data["authors"]) == 4
+        assert res_create.data["authors"][2]["roll_number"] == "GRAD2401"
+        assert "email" not in res_create.data["authors"][2]
+
+        res_replay = client_fac.post(
+            "/api/v1/researchops/publications/",
+            create_payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"pub-create-{tag}",
+        )
+        assert res_replay.status_code == 201
+        assert res_replay.data["id"] == str(pub_id)
+
+        res_mismatch = client_fac.post(
+            "/api/v1/researchops/publications/",
+            {**create_payload, "title": "Different Title"},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"pub-create-{tag}",
+        )
+        assert res_mismatch.status_code == 422
+
+        # WITHDRAWN student blocked (400) & duplicate DOI blocked (409)
+        res_withdrawn = client_fac.post(
+            "/api/v1/researchops/publications/",
+            {
+                **create_payload,
+                "doi": "10.1109/M56.OPT.02",
+                "authors": [
+                    {"student_profile_id": str(stu_withdrawn.id), "author_order": 1}
+                ],
+            },
+            format="json",
+        )
+        assert res_withdrawn.status_code == 400
+
+        res_dup_doi = client_fac.post(
+            "/api/v1/researchops/publications/",
+            {**create_payload, "doi": " 10.1109/m56.opt.01 "},
+            format="json",
+        )
+        assert res_dup_doi.status_code == 409
+
+        # Cross-tenant -> 404 vs same-tenant out-of-scope CSE -> 403
+        assert (
+            client_b.get(f"/api/v1/researchops/publications/{pub_id}/").status_code
+            == 404
+        )
+        assert (
+            client_cse.get(f"/api/v1/researchops/publications/{pub_id}/").status_code
+            == 403
+        )
+        assert client_cse.get("/api/v1/researchops/publications/").data["count"] == 0
+
+        # Query count check on list endpoint (no N+1)
+        with CaptureQueriesContext(connection) as qctx:
+            res_list = client_coord.get("/api/v1/researchops/publications/")
+            assert res_list.status_code == 200
+            assert res_list.data["count"] == 1
+        assert len(qctx) <= 15
+
+        # Creator & internal coauthor self-verification denied (403)
+        for bad_verifier in (client_fac, client_coauthor):
+            r_self = bad_verifier.post(
+                f"/api/v1/researchops/publications/{pub_id}/verify/",
+                {"decision": VerificationStatus.VERIFIED},
+                format="json",
+            )
+            assert r_self.status_code == 403
+
+        # Atomic author swap + stale expected_updated_at -> 409 CONFLICT
+        res_swap = client_fac.patch(
+            f"/api/v1/researchops/publications/{pub_id}/",
+            {
+                "expected_updated_at": res_create.data["updated_at"],
+                "authors": [
+                    {
+                        "membership_id": str(m_coauthor.id),
+                        "author_order": 1,
+                        "is_corresponding": False,
+                    },
+                    {
+                        "membership_id": str(m_fac.id),
+                        "author_order": 2,
+                        "is_corresponding": True,
+                    },
+                ],
+            },
+            format="json",
+        )
+        assert res_swap.status_code == 200, res_swap.content
+        assert [a["author_order"] for a in res_swap.data["authors"]] == [1, 2]
+
+        res_stale = client_fac.patch(
+            f"/api/v1/researchops/publications/{pub_id}/",
+            {
+                "expected_updated_at": res_create.data["updated_at"],
+                "title": "Stale Update",
+            },
+            format="json",
+        )
+        assert res_stale.status_code == 409
+
+        # Coordinator rejects -> REJECTED -> PATCH -> RESUBMIT -> VERIFY -> locked
+        res_rej = client_coord.post(
+            f"/api/v1/researchops/publications/{pub_id}/verify/",
+            {
+                "decision": VerificationStatus.REJECTED,
+                "remarks": "Please confirm venue indexing.",
+            },
+            format="json",
+        )
+        assert res_rej.status_code == 200
+        assert res_rej.data["verification_status"] == VerificationStatus.REJECTED
+
+        res_edit_rej = client_fac.patch(
+            f"/api/v1/researchops/publications/{pub_id}/",
+            {"indexing": "SCOPUS,SCI"},
+            format="json",
+        )
+        assert res_edit_rej.status_code == 200
+        assert res_edit_rej.data["verification_status"] == VerificationStatus.REJECTED
+
+        res_resub = client_fac.post(
+            f"/api/v1/researchops/publications/{pub_id}/resubmit/",
+            {"remarks": "Updated indexing field"},
+            format="json",
+        )
+        assert res_resub.status_code == 200
+        assert res_resub.data["verification_status"] == VerificationStatus.SUBMITTED
+        assert res_resub.data["verified_by_membership_id"] is None
+        assert res_resub.data["verified_at"] is None
+
+        # Concurrent verify serialization on PG16: 1 wins 200 VERIFIED, 1 loses 409
+        def _concurrent_verify(_: int) -> int:
+            try:
+                c = _auth_client_for_member(
+                    user=u_coord, tenant_id=tenant_a.id, membership=m_coord
+                )
+                resp = c.post(
+                    f"/api/v1/researchops/publications/{pub_id}/verify/",
+                    {"decision": VerificationStatus.VERIFIED},
+                    format="json",
+                )
+                return resp.status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            statuses = list(pool.map(_concurrent_verify, [1, 2]))
+        assert sorted(statuses) == [200, 409]
+
+        # VERIFIED locks PATCH & /resubmit/
+        assert (
+            client_fac.patch(
+                f"/api/v1/researchops/publications/{pub_id}/",
+                {"title": "Blocked After Verify"},
+                format="json",
+            ).status_code
+            == 409
+        )
+        assert (
+            client_fac.post(
+                f"/api/v1/researchops/publications/{pub_id}/resubmit/",
+                {"remarks": "Blocked"},
+                format="json",
+            ).status_code
+            == 409
+        )
+
+        # Verify dot-delimited AuditLog trail preserved rejection & resubmission history
+        with tenant_context(tenant_a.id):
+            actions = list(
+                AuditLog.objects.for_tenant(tenant_a.id)
+                .filter(resource_type="publication", resource_id=pub_id)
+                .order_by("created_at", "id")
+                .values_list("action", flat=True)
+            )
+            assert actions == [
+                "researchops.publication.created",
+                "researchops.publication.updated",
+                "researchops.publication.rejected",
+                "researchops.publication.updated",
+                "researchops.publication.resubmitted",
+                "researchops.publication.verified",
+            ]

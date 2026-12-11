@@ -17,6 +17,10 @@ from apps.researchops.views import (
     ProjectMemberListCreateView,
     ProjectMilestoneDetailView,
     ProjectMilestoneListCreateView,
+    PublicationDetailView,
+    PublicationListCreateView,
+    PublicationResubmitView,
+    PublicationVerifyView,
 )
 
 urlpatterns = [
@@ -79,5 +83,25 @@ urlpatterns = [
         "funding/<uuid:funding_id>/transactions/",
         FundingTransactionListCreateView.as_view(),
         name="researchops-funding-transactions",
+    ),
+    path(
+        "publications/",
+        PublicationListCreateView.as_view(),
+        name="researchops-publications",
+    ),
+    path(
+        "publications/<uuid:publication_id>/",
+        PublicationDetailView.as_view(),
+        name="researchops-publication-detail",
+    ),
+    path(
+        "publications/<uuid:publication_id>/verify/",
+        PublicationVerifyView.as_view(),
+        name="researchops-publication-verify",
+    ),
+    path(
+        "publications/<uuid:publication_id>/resubmit/",
+        PublicationResubmitView.as_view(),
+        name="researchops-publication-resubmit",
     ),
 ]

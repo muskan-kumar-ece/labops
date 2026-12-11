@@ -2,27 +2,37 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Iterable, Mapping
+from typing import Any, cast
 
 from rest_framework import serializers
 
 from apps.researchops.enums import (
+    VERIFICATION_DECISION_TARGET_STATUSES,
     FundingSourceType,
     FundingTransactionType,
     GuideRole,
     ProjectDocumentType,
     ProjectMemberRole,
+    PublicationType,
     ResearchFundingStatus,
     ResearchMilestoneStatus,
+    VerificationStatus,
 )
 from apps.researchops.services import (
     MAX_BIGINT_PAISE,
+    MAX_EXTERNAL_AUTHOR_NAME_LENGTH,
     MAX_FUNDING_AGENCY_LENGTH,
     MAX_FUNDING_BUDGET_HEAD_LENGTH,
     MAX_FUNDING_REFERENCE_LENGTH,
     MAX_MILESTONE_TITLE_LENGTH,
     MAX_PROJECT_DOCUMENT_TITLE_LENGTH,
+    MAX_PUBLICATION_DOI_LENGTH,
+    MAX_PUBLICATION_INDEXING_LENGTH,
+    MAX_PUBLICATION_TITLE_LENGTH,
+    MAX_PUBLICATION_VENUE_LENGTH,
+    PUBLICATION_YEAR_MAX,
+    PUBLICATION_YEAR_MIN,
 )
 
 
@@ -189,16 +199,20 @@ def _validate_milestone_title_value(value: str) -> str:
     return clean
 
 
-def _reject_unexpected_fields(serializer: serializers.Serializer[Any]) -> None:
-    if isinstance(serializer.initial_data, Mapping):
-        unexpected = sorted(
-            str(k)
-            for k in set(serializer.initial_data.keys()) - set(serializer.fields.keys())
-        )
+def _reject_unexpected_mapping_keys(raw_data: Any, allowed_keys: Iterable[str]) -> None:
+    if isinstance(raw_data, Mapping):
+        unexpected = sorted(str(k) for k in set(raw_data.keys()) - set(allowed_keys))
         if unexpected:
             raise serializers.ValidationError(
                 f"Unsupported field(s): {', '.join(unexpected)}."
             )
+
+
+def _reject_unexpected_fields(serializer: serializers.Serializer[Any]) -> None:
+    _reject_unexpected_mapping_keys(
+        getattr(serializer, "initial_data", None),
+        serializer.fields.keys(),
+    )
 
 
 class ResearchMilestoneCreateSerializer(serializers.Serializer[dict[str, Any]]):
@@ -405,3 +419,321 @@ class FundingTransactionCreateResponseSerializer(FundingTransactionSerializer):
     warnings = serializers.ListField(
         child=serializers.CharField(), read_only=True, default=list
     )
+
+
+class StrictIntField(serializers.IntegerField):
+    """Reject booleans, floats, Decimals, and numeric strings for integer inputs."""
+
+    def to_internal_value(self, data: Any) -> int:
+        if isinstance(data, bool) or not isinstance(data, int):
+            self.fail("invalid")
+        return super().to_internal_value(data)
+
+
+class _BaseOutputVerifySerializer(serializers.Serializer[dict[str, Any]]):
+    """Shared SUBMITTED -> VERIFIED | REJECTED request payload."""
+
+    decision = serializers.ChoiceField(
+        choices=[
+            (VerificationStatus.VERIFIED, "Verified"),
+            (VerificationStatus.REJECTED, "Rejected"),
+        ]
+    )
+    remarks = serializers.CharField(
+        max_length=1000, required=False, allow_blank=True, default=""
+    )
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        clean_decision = str(attrs.get("decision") or "").strip().upper()
+        if clean_decision not in VERIFICATION_DECISION_TARGET_STATUSES:
+            raise serializers.ValidationError(
+                {"decision": "Decision must be VERIFIED or REJECTED."}
+            )
+        attrs["decision"] = clean_decision
+        clean_remarks = str(attrs.get("remarks") or "").strip()
+        attrs["remarks"] = clean_remarks
+        if clean_decision == VerificationStatus.REJECTED and not clean_remarks:
+            raise serializers.ValidationError(
+                {"remarks": "Rejection remarks are required when decision is REJECTED."}
+            )
+        return attrs
+
+
+class _BaseOutputResubmitSerializer(serializers.Serializer[dict[str, Any]]):
+    """Shared REJECTED -> SUBMITTED request payload."""
+
+    remarks = serializers.CharField(
+        max_length=1000, required=False, allow_blank=True, default=""
+    )
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        attrs["remarks"] = str(attrs.get("remarks") or "").strip()
+        return attrs
+
+
+class PublicationAuthorSerializer(serializers.Serializer[Any]):
+    """Enriched ordered author row adhering to GOV-024 student PII minimization."""
+
+    id = serializers.UUIDField(read_only=True)
+    publication_id = serializers.UUIDField(read_only=True)
+    author_type = serializers.ChoiceField(
+        choices=[("STAFF", "Staff"), ("STUDENT", "Student"), ("EXTERNAL", "External")],
+        read_only=True,
+    )
+    membership_id = serializers.UUIDField(allow_null=True, read_only=True)
+    student_profile_id = serializers.UUIDField(allow_null=True, read_only=True)
+    external_author_name = serializers.CharField(read_only=True)
+    author_order = serializers.IntegerField(read_only=True)
+    is_corresponding = serializers.BooleanField(read_only=True)
+    display_name = serializers.CharField(read_only=True)
+    designation = serializers.CharField(allow_null=True, read_only=True)
+    roll_number = serializers.CharField(allow_null=True, read_only=True)
+    program = serializers.CharField(allow_null=True, read_only=True)
+
+
+class PublicationAuthorInputSerializer(serializers.Serializer[dict[str, Any]]):
+    """Strict 3-way XOR ordered author input entry."""
+
+    membership_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    student_profile_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    external_author_name = serializers.CharField(
+        max_length=MAX_EXTERNAL_AUTHOR_NAME_LENGTH,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+    author_order = StrictIntField(min_value=1)
+    is_corresponding = serializers.BooleanField(required=False, default=False)
+
+    def to_internal_value(self, data: Any) -> dict[str, Any]:
+        _reject_unexpected_mapping_keys(data, self.fields.keys())
+        return cast(dict[str, Any], super().to_internal_value(data))
+
+    def validate_external_author_name(self, value: str) -> str:
+        return value.strip()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        has_member = attrs.get("membership_id") is not None
+        has_student = attrs.get("student_profile_id") is not None
+        has_external = bool(str(attrs.get("external_author_name") or "").strip())
+        if int(has_member) + int(has_student) + int(has_external) != 1:
+            raise serializers.ValidationError(
+                "Provide exactly one of membership_id, student_profile_id, "
+                "or non-blank external_author_name."
+            )
+        return attrs
+
+
+def _validate_author_list_invariants(authors: list[dict[str, Any]]) -> None:
+    if not authors:
+        raise serializers.ValidationError(
+            {"authors": "At least one author is required."}
+        )
+    orders: set[int] = set()
+    members: set[Any] = set()
+    students: set[Any] = set()
+    corresponding = 0
+    for item in authors:
+        order = int(item["author_order"])
+        if order in orders:
+            raise serializers.ValidationError(
+                {"authors": f"Duplicate author_order {order}."}
+            )
+        orders.add(order)
+        if item.get("is_corresponding"):
+            corresponding += 1
+            if corresponding > 1:
+                raise serializers.ValidationError(
+                    {"authors": "At most one corresponding author is permitted."}
+                )
+        if item.get("membership_id") is not None:
+            if item["membership_id"] in members:
+                raise serializers.ValidationError(
+                    {"authors": "Duplicate membership_id in authors."}
+                )
+            members.add(item["membership_id"])
+        if item.get("student_profile_id") is not None:
+            if item["student_profile_id"] in students:
+                raise serializers.ValidationError(
+                    {"authors": "Duplicate student_profile_id in authors."}
+                )
+            students.add(item["student_profile_id"])
+
+
+class PublicationSerializer(serializers.Serializer[Any]):
+    """Read representation of an institutional Publication with ordered authors."""
+
+    id = serializers.UUIDField(read_only=True)
+    campus_id = serializers.UUIDField(read_only=True)
+    department_id = serializers.UUIDField(read_only=True)
+    research_project_id = serializers.UUIDField(allow_null=True, read_only=True)
+    title = serializers.CharField(read_only=True)
+    publication_type = serializers.ChoiceField(
+        choices=PublicationType.choices, read_only=True
+    )
+    venue_name = serializers.CharField(read_only=True)
+    indexing = serializers.CharField(read_only=True)
+    doi = serializers.CharField(read_only=True)
+    publication_year = serializers.IntegerField(read_only=True)
+    published_date = serializers.DateField(allow_null=True, read_only=True)
+    verification_status = serializers.ChoiceField(
+        choices=VerificationStatus.choices, read_only=True
+    )
+    verified_by_membership_id = serializers.UUIDField(allow_null=True, read_only=True)
+    verified_by_name = serializers.CharField(read_only=True)
+    verified_at = serializers.DateTimeField(allow_null=True, read_only=True)
+    created_by_membership_id = serializers.UUIDField(read_only=True)
+    created_by_name = serializers.CharField(read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+    authors = PublicationAuthorSerializer(many=True, read_only=True)
+
+
+class PublicationCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create payload for recording an institutional publication & ordered authors."""
+
+    campus_id = serializers.UUIDField()
+    department_id = serializers.UUIDField()
+    research_project_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    title = serializers.CharField(max_length=MAX_PUBLICATION_TITLE_LENGTH)
+    publication_type = serializers.ChoiceField(choices=PublicationType.choices)
+    venue_name = serializers.CharField(max_length=MAX_PUBLICATION_VENUE_LENGTH)
+    indexing = serializers.CharField(
+        max_length=MAX_PUBLICATION_INDEXING_LENGTH,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+    doi = serializers.CharField(
+        max_length=MAX_PUBLICATION_DOI_LENGTH,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+    publication_year = StrictIntField(
+        min_value=PUBLICATION_YEAR_MIN, max_value=PUBLICATION_YEAR_MAX
+    )
+    published_date = serializers.DateField(
+        required=False, allow_null=True, default=None
+    )
+    authors = PublicationAuthorInputSerializer(many=True, allow_empty=False)
+
+    def validate_title(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Title cannot be blank.")
+        return clean
+
+    def validate_venue_name(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Venue name cannot be blank.")
+        return clean
+
+    def validate_indexing(self, value: str) -> str:
+        return value.strip()
+
+    def validate_doi(self, value: str) -> str:
+        return value.strip()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        _validate_author_list_invariants(attrs["authors"])
+        return attrs
+
+
+class PublicationUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Partial update payload for SUBMITTED or REJECTED publications."""
+
+    campus_id = serializers.UUIDField(required=False)
+    department_id = serializers.UUIDField(required=False)
+    research_project_id = serializers.UUIDField(required=False, allow_null=True)
+    title = serializers.CharField(
+        max_length=MAX_PUBLICATION_TITLE_LENGTH, required=False
+    )
+    publication_type = serializers.ChoiceField(
+        choices=PublicationType.choices, required=False
+    )
+    venue_name = serializers.CharField(
+        max_length=MAX_PUBLICATION_VENUE_LENGTH, required=False
+    )
+    indexing = serializers.CharField(
+        max_length=MAX_PUBLICATION_INDEXING_LENGTH,
+        required=False,
+        allow_blank=True,
+    )
+    doi = serializers.CharField(
+        max_length=MAX_PUBLICATION_DOI_LENGTH, required=False, allow_blank=True
+    )
+    publication_year = StrictIntField(
+        min_value=PUBLICATION_YEAR_MIN, max_value=PUBLICATION_YEAR_MAX, required=False
+    )
+    published_date = serializers.DateField(required=False, allow_null=True)
+    authors = PublicationAuthorInputSerializer(
+        many=True, allow_empty=False, required=False
+    )
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_title(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Title cannot be blank.")
+        return clean
+
+    def validate_venue_name(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Venue name cannot be blank.")
+        return clean
+
+    def validate_indexing(self, value: str) -> str:
+        return value.strip()
+
+    def validate_doi(self, value: str) -> str:
+        return value.strip()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        mutable_keys = (
+            "campus_id",
+            "department_id",
+            "research_project_id",
+            "title",
+            "publication_type",
+            "venue_name",
+            "indexing",
+            "doi",
+            "publication_year",
+            "published_date",
+            "authors",
+        )
+        if not any(k in attrs for k in mutable_keys):
+            raise serializers.ValidationError(
+                "Provide at least one publication field or authors list to update."
+            )
+        if "authors" in attrs:
+            _validate_author_list_invariants(attrs["authors"])
+        return attrs
+
+
+class PublicationVerifySerializer(_BaseOutputVerifySerializer):
+    """Verify or reject a SUBMITTED publication."""
+
+
+class PublicationResubmitSerializer(_BaseOutputResubmitSerializer):
+    """Controlled REJECTED -> SUBMITTED resubmission payload for publications."""

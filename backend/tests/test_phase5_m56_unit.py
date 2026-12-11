@@ -5,34 +5,48 @@ from __future__ import annotations
 import importlib
 import uuid
 from contextlib import ExitStack
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.db import migrations
+from django.urls import resolve
+from django.utils import timezone
+from rest_framework.test import APIRequestFactory
 
+from apps.accounts.models import UserStatus
 from apps.core.exceptions import (
+    IdempotencyKeyMismatchError,
     LabOpsAPIError,
     PermissionDeniedDomainError,
     ResourceNotFoundDomainError,
+    SubscriptionExpiredError,
     UnsupportedFileTypeError,
     ValidationDomainError,
 )
+from apps.core.middleware import bind_verified_request_context
 from apps.core.models import TenantScopedModel, generate_uuid7
+from apps.core.quotas import SubscriptionAccessState
 from apps.documents.models import DocumentModule, FileScanStatus, FileUploadStatus
 from apps.documents.services import (
     MODULE_UPLOAD_PERMISSIONS,
     MODULE_VIEW_PERMISSIONS,
     DocumentAuthorizationContext,
 )
-from apps.organizations.models import ScopeLevel
-from apps.permissions.evaluator import ScopeResolver
+from apps.organizations.models import MembershipStatus, ScopeLevel
+from apps.permissions.catalog import PROPOSED_PERMISSIONS_GOV_015
+from apps.permissions.evaluator import EvaluatedRBAC, ScopeResolver
 from apps.researchops.enums import (
     ELIGIBLE_PUBLICATION_STUDENT_STATUSES,
     VERIFICATION_DECISION_TARGET_STATUSES,
+    PublicationType,
     StudentProfileStatus,
     VerificationStatus,
+)
+from apps.researchops.exceptions import (
+    InvalidStateTransitionError,
 )
 from apps.researchops.models import (
     InnovationProject,
@@ -41,22 +55,49 @@ from apps.researchops.models import (
     Publication,
     PublicationAuthor,
 )
+from apps.researchops.serializers import (
+    PublicationAuthorInputSerializer,
+    PublicationAuthorSerializer,
+    PublicationCreateSerializer,
+    PublicationResubmitSerializer,
+    PublicationUpdateSerializer,
+    PublicationVerifySerializer,
+)
 from apps.researchops.services import (
     PATENT_DOCUMENT_ALLOWED_EXTENSIONS,
     PATENT_DOCUMENT_RESOURCE_TYPES,
     PROTOTYPE_PHOTO_ALLOWED_EXTENSIONS,
     PROTOTYPE_PHOTO_RESOURCE_TYPES,
+    PUBLICATION_AUDIT_ACTION_CREATED,
+    PUBLICATION_AUDIT_ACTION_REJECTED,
+    PUBLICATION_AUDIT_ACTION_RESUBMITTED,
+    PUBLICATION_AUDIT_ACTION_UPDATED,
+    PUBLICATION_AUDIT_ACTION_VERIFIED,
+    PublicationAuthorInput,
     authorize_researchops_document_access,
+    create_publication,
+    enrich_publications,
     filter_patents_by_scope,
     filter_publications_by_scope,
     get_faculty_profile,
     get_patent_for_scope,
     get_publication_for_scope,
+    list_publications_queryset,
     patent_allowed_in_scope,
     publication_allowed_in_scope,
     require_student_profile,
+    resubmit_publication,
+    update_publication,
     validate_researchops_file_for_linking,
+    verify_publication,
 )
+from apps.researchops.views import (
+    PublicationDetailView,
+    PublicationListCreateView,
+    PublicationResubmitView,
+    PublicationVerifyView,
+)
+from apps.subscriptions.models import SubscriptionStatus
 
 pytestmark = pytest.mark.unit
 
@@ -64,20 +105,25 @@ pytestmark = pytest.mark.unit
 def _make_scope(
     *,
     scope_level: str,
+    tenant_id: uuid.UUID | None = None,
     membership_id: uuid.UUID | None = None,
     campus_ids: list[str] | None = None,
     department_ids: list[str] | None = None,
 ) -> ScopeResolver:
     mid = membership_id or generate_uuid7()
+    tid = tenant_id or generate_uuid7()
     cids = campus_ids if campus_ids is not None else [str(generate_uuid7())]
     dids = department_ids if department_ids is not None else [str(generate_uuid7())]
     membership = SimpleNamespace(
         id=mid,
+        tenant_id=tid,
+        status=MembershipStatus.ACTIVE,
         scope_level=scope_level,
         scoped_campus_ids=cids,
         scoped_department_ids=dids,
         primary_campus_id=uuid.UUID(cids[0]) if cids else None,
         primary_department_id=uuid.UUID(dids[0]) if dids else None,
+        user=SimpleNamespace(id=generate_uuid7(), status=UserStatus.ACTIVE),
     )
     return ScopeResolver(membership)  # type: ignore[arg-type]
 
@@ -1137,3 +1183,725 @@ def test_documents_authorization_and_linking_validation_fixes() -> None:
         )
     assert exc_info.value.status_code == 403
     assert exc_info.value.get_codes() == "DOCUMENT_QUARANTINED"
+
+
+# ---------------------------------------------------------------------------
+# M5.6.2 — Publication serializers, views, lifecycle, verify & resubmit
+# ---------------------------------------------------------------------------
+
+
+def test_publication_serializers_urls_and_strict_validation() -> None:
+    """Verify publication URL routing, strict serializers & GOV-024 PII rules."""
+    assert "labops.bookings.view" in {p.code for p in PROPOSED_PERMISSIONS_GOV_015}
+    m1, s1 = generate_uuid7(), generate_uuid7()
+    c1, d1 = generate_uuid7(), generate_uuid7()
+
+    assert (
+        resolve("/api/v1/researchops/publications/").func.view_class
+        is PublicationListCreateView
+    )
+    pub_id = generate_uuid7()
+    assert (
+        resolve(f"/api/v1/researchops/publications/{pub_id}/").func.view_class
+        is PublicationDetailView
+    )
+    assert (
+        resolve(f"/api/v1/researchops/publications/{pub_id}/verify/").func.view_class
+        is PublicationVerifyView
+    )
+    assert (
+        resolve(f"/api/v1/researchops/publications/{pub_id}/resubmit/").func.view_class
+        is PublicationResubmitView
+    )
+
+    # 3-way XOR & strict integer checks on author input
+    for bad_author in (
+        {"author_order": 1},
+        {"membership_id": str(m1), "student_profile_id": str(s1), "author_order": 1},
+        {"membership_id": str(m1), "external_author_name": "Ext", "author_order": 1},
+        {"membership_id": str(m1), "author_order": True},
+        {"membership_id": str(m1), "author_order": 1.0},
+        {"membership_id": str(m1), "author_order": 0},
+        {"membership_id": str(m1), "author_order": 1, "extra_field": "x"},
+    ):
+        ser = PublicationAuthorInputSerializer(data=bad_author)
+        assert not ser.is_valid(), f"Expected failure for {bad_author}"
+
+    # Unexpected provenance / tenant fields rejected on create & update
+    base_payload: dict[str, Any] = {
+        "campus_id": str(c1),
+        "department_id": str(d1),
+        "title": "Photonic Biosensor",
+        "publication_type": PublicationType.JOURNAL,
+        "venue_name": "IEEE Sensors",
+        "publication_year": 2026,
+        "authors": [
+            {"membership_id": str(m1), "author_order": 1, "is_corresponding": True}
+        ],
+    }
+    assert PublicationCreateSerializer(data=base_payload).is_valid()
+    for bad_key, bad_val in (
+        ("verification_status", VerificationStatus.VERIFIED),
+        ("verified_by_membership_id", str(m1)),
+        ("verified_at", datetime.now(UTC).isoformat()),
+        ("created_by_membership_id", str(m1)),
+        ("tenant_id", str(c1)),
+    ):
+        bad_payload = {**base_payload, bad_key: bad_val}
+        assert not PublicationCreateSerializer(data=bad_payload).is_valid()
+        assert not PublicationUpdateSerializer(
+            data={"title": "Edited", bad_key: bad_val}
+        ).is_valid()
+
+    # Boolean / float / out-of-range publication_year rejected cleanly
+    for bad_year in (True, False, 2026.0, "2026", 1899, 2101):
+        assert not PublicationCreateSerializer(
+            data={**base_payload, "publication_year": bad_year}
+        ).is_valid()
+
+    # Corresponding author limit <= 1, duplicate internal authors, duplicate orders
+    assert not PublicationCreateSerializer(
+        data={
+            **base_payload,
+            "authors": [
+                {
+                    "membership_id": str(m1),
+                    "author_order": 1,
+                    "is_corresponding": True,
+                },
+                {
+                    "student_profile_id": str(s1),
+                    "author_order": 2,
+                    "is_corresponding": True,
+                },
+            ],
+        }
+    ).is_valid()
+    assert not PublicationCreateSerializer(
+        data={
+            **base_payload,
+            "authors": [
+                {"membership_id": str(m1), "author_order": 1},
+                {"membership_id": str(m1), "author_order": 2},
+            ],
+        }
+    ).is_valid()
+    assert not PublicationCreateSerializer(
+        data={
+            **base_payload,
+            "authors": [
+                {"membership_id": str(m1), "author_order": 1},
+                {"external_author_name": "Ext", "author_order": 1},
+            ],
+        }
+    ).is_valid()
+    assert not PublicationUpdateSerializer(data={}).is_valid()
+
+    # Verify requires non-blank remarks on REJECTED
+    assert not PublicationVerifySerializer(
+        data={"decision": VerificationStatus.REJECTED, "remarks": "   "}
+    ).is_valid()
+    assert PublicationVerifySerializer(
+        data={"decision": VerificationStatus.REJECTED, "remarks": "Fix DOI"}
+    ).is_valid()
+    assert PublicationVerifySerializer(
+        data={"decision": VerificationStatus.VERIFIED}
+    ).is_valid()
+    assert PublicationResubmitSerializer(data={"remarks": "Updated DOI"}).is_valid()
+
+    # Minimized student fields in PublicationAuthorSerializer (GOV-024)
+    author_fields = set(PublicationAuthorSerializer().fields.keys())
+    assert {"display_name", "roll_number", "program"}.issubset(author_fields)
+    assert author_fields.isdisjoint({"email", "phone", "user_id", "date_of_birth"})
+
+
+def test_publication_verify_resubmit_and_service_guards() -> None:
+    """Verify creator/author self-verify block, VERIFIED lock & REJECTED resubmit."""
+    tenant_id = generate_uuid7()
+    c1, d1 = generate_uuid7(), generate_uuid7()
+    creator_id = generate_uuid7()
+    coauthor_id = generate_uuid7()
+    verifier_id = generate_uuid7()
+    user_id = generate_uuid7()
+    now_ts = datetime.now(UTC)
+
+    def _mock_pub(
+        *,
+        status_val: str = VerificationStatus.SUBMITTED,
+        created_by: uuid.UUID = creator_id,
+        verified_by: uuid.UUID | None = None,
+        verified_at: datetime | None = None,
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=generate_uuid7(),
+            tenant_id=tenant_id,
+            campus_id=c1,
+            department_id=d1,
+            research_project_id=None,
+            title="AI Hardware Accelerator",
+            publication_type=PublicationType.JOURNAL,
+            venue_name="IEEE TCAS",
+            indexing="SCOPUS",
+            doi="10.1000/test-1",
+            publication_year=2026,
+            published_date=None,
+            verification_status=status_val,
+            verified_by_membership_id=verified_by,
+            verified_at=verified_at,
+            created_by_membership_id=created_by,
+            updated_at=now_ts,
+            save=MagicMock(),
+            clean_fields=MagicMock(),
+            clean=MagicMock(),
+        )
+
+    dept_scope = _make_scope(
+        scope_level=ScopeLevel.DEPARTMENT,
+        membership_id=verifier_id,
+        campus_ids=[str(c1)],
+        department_ids=[str(d1)],
+    )
+
+    # 1. Self-verification blocked for BOTH creator AND internal staff coauthor
+    pub_sub = _mock_pub()
+    for self_id, author_match in ((creator_id, False), (coauthor_id, True)):
+        author_mgr = MagicMock()
+        author_mgr.filter.return_value.exists.return_value = author_match
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch("apps.researchops.services._outputs_common.transaction.atomic")
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services._outputs_common.require_matching_tenant",
+                    return_value=tenant_id,
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services._outputs_common.require_writable_subscription"
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services._outputs_common.require_active_membership",
+                    return_value=SimpleNamespace(id=self_id),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.publications._peek_publication_project_id",
+                    return_value=None,
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.publications._fetch_locked_publication",
+                    return_value=pub_sub,
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.publications.PublicationAuthor.objects.for_tenant",
+                    return_value=author_mgr,
+                )
+            )
+            with pytest.raises(PermissionDeniedDomainError, match="self-verify"):
+                verify_publication(
+                    tenant_id=tenant_id,
+                    publication_id=pub_sub.id,
+                    decision=VerificationStatus.VERIFIED,
+                    scope=dept_scope,
+                    caller_permissions=frozenset({"researchops.publications.verify"}),
+                    actor_user_id=user_id,
+                    actor_membership_id=self_id,
+                )
+
+    # 2. Non-author coordinator rejects with remarks -> audit logged
+    author_mgr_clean = MagicMock()
+    author_mgr_clean.filter.return_value.exists.return_value = False
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch("apps.researchops.services._outputs_common.transaction.atomic")
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.require_matching_tenant",
+                return_value=tenant_id,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.require_writable_subscription"
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.require_active_membership",
+                return_value=SimpleNamespace(id=verifier_id),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications._peek_publication_project_id",
+                return_value=None,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications._fetch_locked_publication",
+                return_value=pub_sub,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications.PublicationAuthor.objects.for_tenant",
+                return_value=author_mgr_clean,
+            )
+        )
+        mock_audit = stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.AuditService.log_tenant_event"
+            )
+        )
+        res_rej = verify_publication(
+            tenant_id=tenant_id,
+            publication_id=pub_sub.id,
+            decision=VerificationStatus.REJECTED,
+            remarks="Incorrect indexing metadata",
+            scope=dept_scope,
+            caller_permissions=frozenset({"researchops.publications.verify"}),
+            actor_user_id=user_id,
+            actor_membership_id=verifier_id,
+        )
+        assert res_rej.verification_status == VerificationStatus.REJECTED
+        assert res_rej.verified_by_membership_id == verifier_id
+        assert (
+            mock_audit.call_args.kwargs["action"] == PUBLICATION_AUDIT_ACTION_REJECTED
+        )
+
+    # 3. Controlled resubmit REJECTED -> SUBMITTED preserves provenance
+    rej_time = datetime.now(UTC)
+    pub_rej = _mock_pub(
+        status_val=VerificationStatus.REJECTED,
+        verified_by=verifier_id,
+        verified_at=rej_time,
+    )
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch("apps.researchops.services._outputs_common.transaction.atomic")
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.require_matching_tenant",
+                return_value=tenant_id,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.require_writable_subscription"
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.require_active_membership",
+                return_value=SimpleNamespace(id=creator_id),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications._peek_publication_project_id",
+                return_value=None,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications._fetch_locked_publication",
+                return_value=pub_rej,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications._revalidate_publication_for_resubmit"
+            )
+        )
+        mock_audit = stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.AuditService.log_tenant_event"
+            )
+        )
+        res_resub = resubmit_publication(
+            tenant_id=tenant_id,
+            publication_id=pub_rej.id,
+            remarks="Corrected indexing to SCI",
+            scope=dept_scope,
+            caller_permissions=frozenset({"researchops.publications.manage"}),
+            actor_user_id=user_id,
+            actor_membership_id=creator_id,
+        )
+        assert res_resub.verification_status == VerificationStatus.SUBMITTED
+        assert res_resub.verified_by_membership_id is None
+        assert res_resub.verified_at is None
+        assert (
+            mock_audit.call_args.kwargs["action"]
+            == PUBLICATION_AUDIT_ACTION_RESUBMITTED
+        )
+        assert mock_audit.call_args.kwargs["changes"][
+            "previous_verified_by_membership_id"
+        ] == str(verifier_id)
+
+    # 4. VERIFIED publication locks PATCH edits & /resubmit/ (409)
+    pub_ver = _mock_pub(status_val=VerificationStatus.VERIFIED, verified_by=verifier_id)
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch("apps.researchops.services.publications.transaction.atomic")
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications.require_matching_tenant",
+                return_value=tenant_id,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications.require_writable_subscription"
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications.require_active_membership",
+                return_value=SimpleNamespace(id=creator_id),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications._peek_publication_project_id",
+                return_value=None,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications._fetch_locked_publication",
+                return_value=pub_ver,
+            )
+        )
+        with pytest.raises(InvalidStateTransitionError, match="locked"):
+            update_publication(
+                tenant_id=tenant_id,
+                publication_id=pub_ver.id,
+                title="Forbidden Edit",
+                scope=dept_scope,
+                caller_permissions=frozenset({"researchops.publications.manage"}),
+                actor_user_id=user_id,
+                actor_membership_id=creator_id,
+            )
+
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch("apps.researchops.services._outputs_common.transaction.atomic")
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.require_matching_tenant",
+                return_value=tenant_id,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.require_writable_subscription"
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.require_active_membership",
+                return_value=SimpleNamespace(id=creator_id),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications._peek_publication_project_id",
+                return_value=None,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.publications._fetch_locked_publication",
+                return_value=pub_ver,
+            )
+        )
+        with pytest.raises(InvalidStateTransitionError, match="Only REJECTED"):
+            resubmit_publication(
+                tenant_id=tenant_id,
+                publication_id=pub_ver.id,
+                scope=dept_scope,
+                caller_permissions=frozenset({"researchops.publications.manage"}),
+                actor_user_id=user_id,
+                actor_membership_id=creator_id,
+            )
+
+    # 5. Subscription expiry blocks create_publication
+    with (
+        patch(
+            "apps.researchops.services.publications.require_matching_tenant",
+            return_value=tenant_id,
+        ),
+        patch(
+            "apps.researchops.services.publications.require_writable_subscription",
+            side_effect=SubscriptionExpiredError("Subscription inactive."),
+        ),
+        pytest.raises(SubscriptionExpiredError),
+    ):
+        create_publication(
+            tenant_id=tenant_id,
+            campus_id=c1,
+            department_id=d1,
+            title="Blocked",
+            publication_type=PublicationType.JOURNAL,
+            venue_name="IEEE",
+            publication_year=2026,
+            authors=[PublicationAuthorInput(membership_id=creator_id, author_order=1)],
+            scope=dept_scope,
+            caller_permissions=frozenset({"researchops.publications.manage"}),
+            actor_user_id=user_id,
+            actor_membership_id=creator_id,
+        )
+
+    assert PUBLICATION_AUDIT_ACTION_CREATED == "researchops.publication.created"
+    assert PUBLICATION_AUDIT_ACTION_UPDATED == "researchops.publication.updated"
+    assert PUBLICATION_AUDIT_ACTION_VERIFIED == "researchops.publication.verified"
+
+
+def test_publication_views_query_validation_pagination_idempotency_and_405() -> None:
+    """Verify GET query allowlist, pagination, Idempotency-Key & HTTP 405."""
+    tenant_id = generate_uuid7()
+    user_id = generate_uuid7()
+    member_id = generate_uuid7()
+    c1, d1 = generate_uuid7(), generate_uuid7()
+    scope = _make_scope(
+        scope_level=ScopeLevel.TENANT,
+        tenant_id=tenant_id,
+        membership_id=member_id,
+        campus_ids=[str(c1)],
+        department_ids=[str(d1)],
+    )
+
+    factory = APIRequestFactory()
+
+    def _bind(req: Any) -> Any:
+        bind_verified_request_context(
+            req,
+            tenant_id=tenant_id,
+            user=SimpleNamespace(
+                id=user_id,
+                is_authenticated=True,
+                is_platform_admin=False,
+                mfa_enabled=False,
+                status=UserStatus.ACTIVE,
+            ),
+            session=SimpleNamespace(
+                id=generate_uuid7(), mfa_verified_at=timezone.now()
+            ),
+            membership=scope.membership,
+            mfa_verified=True,
+        )
+        return req
+
+    def _rbac(perms: frozenset[str]) -> EvaluatedRBAC:
+        return EvaluatedRBAC(
+            roles=("research_coordinator",), permissions=perms, requires_mfa=False
+        )
+
+    sub_ok = SubscriptionAccessState(
+        status=SubscriptionStatus.ACTIVE, is_write_restricted=False
+    )
+    sub_exp = SubscriptionAccessState(
+        status=SubscriptionStatus.EXPIRED_RESTRICTED, is_write_restricted=True
+    )
+
+    def _offline_dispatch(
+        *, perms: frozenset[str], sub_state: SubscriptionAccessState
+    ) -> ExitStack:
+        mock_conn = MagicMock()
+        mock_conn.in_atomic_block = False
+        mock_conn.needs_rollback = False
+        mock_conn.cursor.return_value.__enter__.return_value = MagicMock()
+        stack = ExitStack()
+        stack.enter_context(patch("apps.core.tenancy.connection", mock_conn))
+        stack.enter_context(patch("apps.core.tenancy.transaction.atomic"))
+        stack.enter_context(
+            patch(
+                "apps.permissions.evaluator.evaluate_membership_rbac",
+                return_value=_rbac(perms),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.subscriptions.guards.resolve_subscription_state",
+                return_value=sub_state,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.permissions.org_views.resolve_subscription_state",
+                return_value=sub_state,
+            )
+        )
+        return stack
+
+    with _offline_dispatch(
+        perms=frozenset({"researchops.projects.view"}), sub_state=sub_ok
+    ):
+        # Unsupported query parameter -> 400
+        resp = PublicationListCreateView.as_view()(
+            _bind(factory.get("/api/v1/researchops/publications/?unknown_param=1"))
+        )
+        assert resp.status_code == 400
+
+        # Invalid publication_year filter -> 400
+        resp_yr = PublicationListCreateView.as_view()(
+            _bind(
+                factory.get(
+                    "/api/v1/researchops/publications/?publication_year=notanint"
+                )
+            )
+        )
+        assert resp_yr.status_code == 400
+
+        # Paginated list response with valid filters
+        fake_pub = SimpleNamespace(
+            id=generate_uuid7(),
+            campus_id=c1,
+            department_id=d1,
+            research_project_id=None,
+            title="Paginated Paper",
+            publication_type=PublicationType.CONFERENCE,
+            venue_name="ICML",
+            indexing="SCOPUS",
+            doi="",
+            publication_year=2026,
+            published_date=None,
+            verification_status=VerificationStatus.SUBMITTED,
+            verified_by_membership_id=None,
+            verified_at=None,
+            created_by_membership_id=member_id,
+            created_at=datetime.now(UTC),
+            updated_at=datetime.now(UTC),
+        )
+        list_req = _bind(
+            factory.get(
+                f"/api/v1/researchops/publications/?campus_id={c1}&publication_year=2026"
+            )
+        )
+        with (
+            patch(
+                "apps.researchops.views.list_publications_queryset",
+                return_value=[fake_pub],
+            ),
+            patch(
+                "apps.researchops.views.enrich_publications",
+                return_value=[
+                    SimpleNamespace(
+                        **{
+                            k: getattr(fake_pub, k)
+                            for k in (
+                                "id",
+                                "campus_id",
+                                "department_id",
+                                "research_project_id",
+                                "title",
+                                "publication_type",
+                                "venue_name",
+                                "indexing",
+                                "doi",
+                                "publication_year",
+                                "published_date",
+                                "verification_status",
+                                "verified_by_membership_id",
+                                "verified_at",
+                                "created_by_membership_id",
+                                "created_at",
+                                "updated_at",
+                            )
+                        },
+                        verified_by_name="",
+                        created_by_name="Dr Faculty",
+                        authors=(),
+                    )
+                ],
+            ),
+        ):
+            resp_list = PublicationListCreateView.as_view()(list_req)
+        assert resp_list.status_code == 200
+        assert resp_list.data["count"] == 1
+        assert len(resp_list.data["results"]) == 1
+
+    # PUT and DELETE rejected with 405 Method Not Allowed on PublicationDetailView
+    with _offline_dispatch(
+        perms=frozenset({"researchops.publications.manage"}), sub_state=sub_ok
+    ):
+        for method in ("put", "delete"):
+            m_req = _bind(
+                getattr(factory, method)(
+                    f"/api/v1/researchops/publications/{fake_pub.id}/"
+                )
+            )
+            m_resp = PublicationDetailView.as_view()(m_req, publication_id=fake_pub.id)
+            assert m_resp.status_code == 405
+
+        # Optional Idempotency-Key forwards cleanly & surfaces 422 mismatch
+        resub_req = _bind(
+            factory.post(
+                f"/api/v1/researchops/publications/{fake_pub.id}/resubmit/",
+                {"remarks": "Retry"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="resub-key-1",
+            )
+        )
+        with patch(
+            "apps.researchops.views._run_optional_idempotent_post",
+            side_effect=IdempotencyKeyMismatchError("Payload mismatch."),
+        ):
+            resub_resp = PublicationResubmitView.as_view()(
+                resub_req, publication_id=fake_pub.id
+            )
+        assert resub_resp.status_code == 422
+
+    # POST write blocked under EXPIRED_RESTRICTED (403)
+    with _offline_dispatch(
+        perms=frozenset({"researchops.publications.manage"}), sub_state=sub_exp
+    ):
+        exp_resp = PublicationListCreateView.as_view()(
+            _bind(factory.post("/api/v1/researchops/publications/", {}, format="json"))
+        )
+        assert exp_resp.status_code in {402, 403}
+
+    # Ensure list_publications_queryset rejects invalid filter strings & int
+    with (
+        patch(
+            "apps.researchops.services.publications.require_matching_tenant",
+            return_value=tenant_id,
+        ),
+        patch(
+            "apps.researchops.services.publications.Publication.objects.for_tenant",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "apps.researchops.services.publications.filter_publications_by_scope",
+            return_value=MagicMock(),
+        ),
+        pytest.raises(ValidationDomainError),
+    ):
+        list_publications_queryset(
+            tenant_id=tenant_id,
+            scope=scope,
+            caller_permissions=frozenset({"researchops.projects.view"}),
+            publication_type="INVALID_TYPE",
+        )
+
+    with patch(
+        "apps.researchops.services.publications.require_matching_tenant",
+        return_value=tenant_id,
+    ):
+        assert enrich_publications(tenant_id=tenant_id, rows=[]) == []
+    assert enrich_publications.__name__ == "enrich_publications"
+    assert fake_pub.title == "Paginated Paper"

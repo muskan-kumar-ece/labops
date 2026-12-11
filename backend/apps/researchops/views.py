@@ -39,8 +39,10 @@ from apps.researchops.enums import (
     FundingSourceType,
     FundingTransactionType,
     ProjectDocumentType,
+    PublicationType,
     ResearchFundingStatus,
     ResearchMilestoneStatus,
+    VerificationStatus,
 )
 from apps.researchops.serializers import (
     FundingTransactionCreateResponseSerializer,
@@ -55,6 +57,11 @@ from apps.researchops.serializers import (
     ProjectGuideSerializer,
     ProjectMemberCreateSerializer,
     ProjectMemberSerializer,
+    PublicationCreateSerializer,
+    PublicationResubmitSerializer,
+    PublicationSerializer,
+    PublicationUpdateSerializer,
+    PublicationVerifySerializer,
     ResearchFundingCreateSerializer,
     ResearchFundingSerializer,
     ResearchMilestoneCreateSerializer,
@@ -72,8 +79,13 @@ from apps.researchops.services import (
     PROJECT_DOCUMENT_UPLOAD_PERMISSIONS,
     PROJECT_DOCUMENT_VIEW_PERMISSIONS,
     PROJECT_DOCUMENT_WRITE_PERMISSIONS,
+    PUBLICATION_MANAGE_PERMISSIONS,
+    PUBLICATION_UNSET,
+    PUBLICATION_VERIFY_PERMISSIONS,
+    PUBLICATION_VIEW_PERMISSIONS,
     TEAM_MANAGE_PERMISSIONS,
     TEAM_VIEW_PERMISSIONS,
+    PublicationAuthorInput,
     add_project_member,
     assert_funding_in_scope,
     assign_project_guide,
@@ -81,6 +93,7 @@ from apps.researchops.services import (
     create_project_document_download_url,
     create_project_document_upload_url,
     create_project_milestone,
+    create_publication,
     create_research_funding,
     deactivate_project_guide,
     deactivate_project_member,
@@ -90,16 +103,22 @@ from apps.researchops.services import (
     enrich_project_fundings,
     enrich_project_guides,
     enrich_project_members,
+    enrich_publications,
     get_project_for_scope,
     get_project_milestone,
+    get_publication,
     list_funding_transactions_queryset,
     list_project_documents_queryset,
     list_project_fundings_queryset,
     list_project_guides_queryset,
     list_project_members_queryset,
     list_project_milestones_queryset,
+    list_publications_queryset,
     record_funding_transaction,
+    resubmit_publication,
     update_project_milestone,
+    update_publication,
+    verify_publication,
 )
 from apps.subscriptions.guards import SubscriptionActiveWriteRequired
 
@@ -1255,4 +1274,401 @@ class FundingTransactionListCreateView(TenantBoundAPIView):
             endpoint=f"POST /api/v1/researchops/funding/{funding_id}/transactions/",
             request_payload=payload,
             handler=_do_record,
+        )
+
+
+def _coerce_optional_int(raw_value: str | None, *, param_name: str) -> int | None:
+    if raw_value is None or raw_value == "":
+        return None
+    try:
+        return int(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationDomainError(f"{param_name} must be an integer.") from exc
+
+
+def _to_author_inputs(items: list[dict[str, Any]]) -> list[PublicationAuthorInput]:
+    return [
+        PublicationAuthorInput(
+            membership_id=item.get("membership_id"),
+            student_profile_id=item.get("student_profile_id"),
+            external_author_name=str(item.get("external_author_name") or ""),
+            author_order=int(item["author_order"]),
+            is_corresponding=bool(item.get("is_corresponding", False)),
+        )
+        for item in items
+    ]
+
+
+class PublicationListCreateView(TenantBoundAPIView):
+    """List scoped publications or create a publication with ordered authors."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = PublicationSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=PUBLICATION_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=PUBLICATION_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "campus_id", OpenApiTypes.UUID, "Filter publications by campus UUID."
+            ),
+            _query_param(
+                "department_id",
+                OpenApiTypes.UUID,
+                "Filter publications by department UUID.",
+            ),
+            _query_param(
+                "research_project_id",
+                OpenApiTypes.UUID,
+                "Filter publications by linked research project UUID.",
+            ),
+            _query_param(
+                "publication_type",
+                OpenApiTypes.STR,
+                "Filter by PublicationType.",
+                enum=list(PublicationType.values),
+            ),
+            _query_param(
+                "verification_status",
+                OpenApiTypes.STR,
+                "Filter by VerificationStatus.",
+                enum=list(VerificationStatus.values),
+            ),
+            _query_param(
+                "publication_year",
+                OpenApiTypes.INT,
+                "Filter by four-digit publication year (1900-2100).",
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Case-insensitive match against title, venue_name, or DOI.",
+            ),
+        ],
+        responses={200: PublicationSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "campus_id",
+                "department_id",
+                "research_project_id",
+                "publication_type",
+                "verification_status",
+                "publication_year",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        qs = list_publications_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            research_project_id=_coerce_optional_uuid(
+                request.query_params.get("research_project_id"),
+                param_name="research_project_id",
+            ),
+            publication_type=request.query_params.get("publication_type") or None,
+            verification_status=request.query_params.get("verification_status") or None,
+            publication_year=_coerce_optional_int(
+                request.query_params.get("publication_year"),
+                param_name="publication_year",
+            ),
+            search=request.query_params.get("search") or None,
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        enriched = enrich_publications(tenant_id=tenant_id, rows=items)
+        serialized = PublicationSerializer(enriched, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=PublicationCreateSerializer,
+        responses={
+            201: PublicationSerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = PublicationCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        author_inputs = _to_author_inputs(data["authors"])
+        payload = {
+            "campus_id": str(data["campus_id"]),
+            "department_id": str(data["department_id"]),
+            "research_project_id": (
+                str(data["research_project_id"])
+                if data.get("research_project_id")
+                else None
+            ),
+            "title": str(data["title"]),
+            "publication_type": str(data["publication_type"]),
+            "venue_name": str(data["venue_name"]),
+            "indexing": str(data.get("indexing", "")),
+            "doi": str(data.get("doi", "")),
+            "publication_year": int(data["publication_year"]),
+            "published_date": (
+                data["published_date"].isoformat()
+                if data.get("published_date") is not None
+                else None
+            ),
+            "authors": [
+                {
+                    "membership_id": (
+                        str(a.membership_id) if a.membership_id else None
+                    ),
+                    "student_profile_id": (
+                        str(a.student_profile_id) if a.student_profile_id else None
+                    ),
+                    "external_author_name": a.external_author_name,
+                    "author_order": a.author_order,
+                    "is_corresponding": a.is_corresponding,
+                }
+                for a in author_inputs
+            ],
+        }
+
+        def _do_create() -> tuple[int, dict[str, Any]]:
+            pub = create_publication(
+                tenant_id=tenant_id,
+                campus_id=data["campus_id"],
+                department_id=data["department_id"],
+                research_project_id=data.get("research_project_id"),
+                title=str(data["title"]),
+                publication_type=str(data["publication_type"]),
+                venue_name=str(data["venue_name"]),
+                indexing=str(data.get("indexing", "")),
+                doi=str(data.get("doi", "")),
+                publication_year=int(data["publication_year"]),
+                published_date=data.get("published_date"),
+                authors=author_inputs,
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_publications(tenant_id=tenant_id, rows=[pub])
+            return 201, cast(dict[str, Any], PublicationSerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/researchops/publications/",
+            request_payload=payload,
+            handler=_do_create,
+        )
+
+
+class PublicationDetailView(TenantBoundAPIView):
+    """Retrieve or update a scoped institutional Publication."""
+
+    serializer_class = PublicationSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=PUBLICATION_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=PUBLICATION_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: PublicationSerializer})
+    def get(self, request: Request, publication_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        pub = get_publication(
+            tenant_id=tenant_id,
+            publication_id=publication_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+        )
+        enriched = enrich_publications(tenant_id=tenant_id, rows=[pub])
+        return Response(PublicationSerializer(enriched[0]).data, status=200)
+
+    @extend_schema(
+        request=PublicationUpdateSerializer,
+        responses={200: PublicationSerializer},
+    )
+    def patch(self, request: Request, publication_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = PublicationUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        authors_arg = (
+            _to_author_inputs(data["authors"])
+            if "authors" in data
+            else PUBLICATION_UNSET
+        )
+        pub = update_publication(
+            tenant_id=tenant_id,
+            publication_id=publication_id,
+            campus_id=data.get("campus_id", PUBLICATION_UNSET),
+            department_id=data.get("department_id", PUBLICATION_UNSET),
+            research_project_id=data.get("research_project_id", PUBLICATION_UNSET),
+            title=data.get("title", PUBLICATION_UNSET),
+            publication_type=data.get("publication_type", PUBLICATION_UNSET),
+            venue_name=data.get("venue_name", PUBLICATION_UNSET),
+            indexing=data.get("indexing", PUBLICATION_UNSET),
+            doi=data.get("doi", PUBLICATION_UNSET),
+            publication_year=data.get("publication_year", PUBLICATION_UNSET),
+            published_date=data.get("published_date", PUBLICATION_UNSET),
+            authors=authors_arg,
+            expected_updated_at=data.get("expected_updated_at"),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        enriched = enrich_publications(tenant_id=tenant_id, rows=[pub])
+        return Response(PublicationSerializer(enriched[0]).data, status=200)
+
+
+class PublicationVerifyView(TenantBoundAPIView):
+    """Verify or reject a SUBMITTED publication (blocks creator & internal authors)."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=PUBLICATION_VERIFY_PERMISSIONS),
+    ]
+    serializer_class = PublicationSerializer
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=PublicationVerifySerializer,
+        responses={
+            200: PublicationSerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request, publication_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = PublicationVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        payload = {
+            "publication_id": str(publication_id),
+            "decision": str(data["decision"]),
+            "remarks": str(data.get("remarks", "")),
+            "expected_updated_at": (
+                data["expected_updated_at"].isoformat()
+                if data.get("expected_updated_at") is not None
+                else None
+            ),
+        }
+
+        def _do_verify() -> tuple[int, dict[str, Any]]:
+            pub = verify_publication(
+                tenant_id=tenant_id,
+                publication_id=publication_id,
+                decision=str(data["decision"]),
+                remarks=str(data.get("remarks", "")),
+                expected_updated_at=data.get("expected_updated_at"),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_publications(tenant_id=tenant_id, rows=[pub])
+            return 200, cast(dict[str, Any], PublicationSerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/researchops/publications/{publication_id}/verify/",
+            request_payload=payload,
+            handler=_do_verify,
+        )
+
+
+class PublicationResubmitView(TenantBoundAPIView):
+    """Controlled REJECTED -> SUBMITTED transition for institutional publications."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=PUBLICATION_MANAGE_PERMISSIONS),
+    ]
+    serializer_class = PublicationSerializer
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=PublicationResubmitSerializer,
+        responses={
+            200: PublicationSerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request, publication_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = PublicationResubmitSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        payload = {
+            "publication_id": str(publication_id),
+            "remarks": str(data.get("remarks", "")),
+            "expected_updated_at": (
+                data["expected_updated_at"].isoformat()
+                if data.get("expected_updated_at") is not None
+                else None
+            ),
+        }
+
+        def _do_resubmit() -> tuple[int, dict[str, Any]]:
+            pub = resubmit_publication(
+                tenant_id=tenant_id,
+                publication_id=publication_id,
+                remarks=str(data.get("remarks", "")),
+                expected_updated_at=data.get("expected_updated_at"),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_publications(tenant_id=tenant_id, rows=[pub])
+            return 200, cast(dict[str, Any], PublicationSerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=(
+                f"POST /api/v1/researchops/publications/{publication_id}/resubmit/"
+            ),
+            request_payload=payload,
+            handler=_do_resubmit,
         )
