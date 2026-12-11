@@ -1069,10 +1069,10 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 5.10 `publications`
 - **Domain / Module:** ResearchOps (`researchops.publications`)
-- **Purpose:** Institutional recordkeeping of journal/conference papers and book chapters (verified workflow).
+- **Purpose:** Institutional recordkeeping of journal/conference papers and book chapters (verified workflow + controlled resubmission).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
-- **PK:** `id` | **Unique:** `(tenant_id, id)`
-- **Check:** `publication_type IN ('JOURNAL', 'CONFERENCE', 'BOOK_CHAPTER', 'BOOK', 'PREPRINT')`; `verification_status IN ('SUBMITTED', 'VERIFIED', 'REJECTED')`
+- **PK:** `id` | **Unique:** `(tenant_id, id)`; partial unique `(tenant_id, LOWER(BTRIM(doi))) WHERE BTRIM(doi) <> ''` (`uq_publications_tenant_doi_lower`)
+- **Check:** `publication_type IN ('JOURNAL', 'CONFERENCE', 'BOOK_CHAPTER', 'BOOK', 'PREPRINT')`; `verification_status IN ('SUBMITTED', 'VERIFIED', 'REJECTED')`; `publication_year BETWEEN 1900 AND 2100`
 - **Index:** `(tenant_id, department_id, publication_year, verification_status)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1086,20 +1086,22 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `publication_type` | `VARCHAR(24)` | NOT NULL | — | Check | Venue category |
 | `venue_name` | `VARCHAR(220)` | NOT NULL | — | — | Journal or conference name |
 | `indexing` | `VARCHAR(80)` | NOT NULL | `''` | — | e.g., `Scopus`, `SCI`, `UGC-CARE`, `IEEE` |
-| `doi` | `VARCHAR(120)` | NOT NULL | `''` | — | Digital Object Identifier |
-| `publication_year` | `INTEGER` | NOT NULL | — | — | Year published |
+| `doi` | `VARCHAR(120)` | NOT NULL | `''` | Unique non-empty CI | Digital Object Identifier |
+| `publication_year` | `INTEGER` | NOT NULL | — | Check (`1900..2100`) | Year published |
 | `published_date` | `DATE` | NULL | `NULL` | — | Exact date if known |
 | `verification_status` | `VARCHAR(20)` | NOT NULL | `'SUBMITTED'` | Check | Institutional verification state |
 | `verified_by_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` | Verifying coordinator |
+| `verified_at` | `TIMESTAMPTZ` | NULL | `NULL` | — | Decision timestamp |
 | `created_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Submitter |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Last update timestamp |
 
 ### 5.11 `publication_authors` *(Architectural Retention — Relational Authorship)*
 - **Domain / Module:** ResearchOps (`researchops.publications`)
-- **Purpose:** Ordered author list linking internal faculty (`membership_id`), students (`student_profile_id`), or external co-authors without unstructured JSON.
+- **Purpose:** Ordered author list linking internal faculty (`membership_id`), eligible students (`student_profile_id`: `ACTIVE`/`GRADUATED`/`ALUMNI`), or external co-authors without unstructured JSON.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Personal Data (PII)`
-- **PK:** `id` | **Unique:** `(tenant_id, publication_id, author_order)`
-- **Check:** `num_nonnulls(membership_id, student_profile_id) <= 1`; `author_order >= 1`
+- **PK:** `id` | **Unique:** `(tenant_id, publication_id, author_order)`; partial unique `(tenant_id, publication_id, membership_id) WHERE membership_id IS NOT NULL`; `(tenant_id, publication_id, student_profile_id) WHERE student_profile_id IS NOT NULL`; `(tenant_id, publication_id) WHERE is_corresponding = true`
+- **Check:** Strict 3-way XOR identity (`membership_id` XOR `student_profile_id` XOR `BTRIM(external_author_name) <> ''`); `author_order >= 1`
 - **Index:** `(tenant_id, publication_id)`; `(tenant_id, membership_id)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1109,16 +1111,16 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `publication_id` | `UUID` | NOT NULL | — | Composite FK → `publications(tenant_id, id)` (`CASCADE`) | Parent publication |
 | `membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` | Internal faculty/staff author |
 | `student_profile_id` | `UUID` | NULL | `NULL` | Composite FK → `student_profiles(tenant_id, id)` | Internal student author |
-| `external_author_name` | `VARCHAR(150)` | NOT NULL | `''` | — | External co-author display name (when both internal FKs are NULL) |
+| `external_author_name` | `VARCHAR(150)` | NOT NULL | `''` | — | External co-author display name (only when both internal FKs are NULL) |
 | `author_order` | `INTEGER` | NOT NULL | — | Unique w/ pub | Author position (`1`, `2`, ...) |
-| `is_corresponding` | `BOOLEAN` | NOT NULL | `false` | — | Corresponding author indicator |
+| `is_corresponding` | `BOOLEAN` | NOT NULL | `false` | Unique true w/ pub | Corresponding author indicator (at most 1 per publication) |
 
 ### 5.12 `patents`
 - **Domain / Module:** ResearchOps (`researchops.patents`)
-- **Purpose:** Institutional IP / patent filing and grant recordkeeping.
+- **Purpose:** Institutional IP / patent filing and grant recordkeeping (verified workflow + audited prosecution updates + controlled resubmission).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
-- **PK:** `id` | **Unique:** `(tenant_id, id)`
-- **Check:** `status IN ('FILED', 'PUBLISHED', 'EXAMINATION', 'GRANTED', 'ABANDONED', 'REJECTED')`; `verification_status IN ('SUBMITTED', 'VERIFIED', 'REJECTED')`
+- **PK:** `id` | **Unique:** `(tenant_id, id)`; normalized functional `(tenant_id, UPPER(BTRIM(jurisdiction)), UPPER(BTRIM(application_number)))` (`uq_patents_tenant_jur_app_num`)
+- **Check:** `status IN ('FILED', 'PUBLISHED', 'EXAMINATION', 'GRANTED', 'ABANDONED', 'REJECTED')`; `verification_status IN ('SUBMITTED', 'VERIFIED', 'REJECTED')`; `grant_date IS NULL OR grant_date >= filing_date`
 - **Index:** `(tenant_id, department_id, status)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1129,16 +1131,20 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `department_id` | `UUID` | NOT NULL | — | Composite FK → `departments(tenant_id, campus_id, id)` | Department |
 | `research_project_id` | `UUID` | NULL | `NULL` | Composite FK → `research_projects(tenant_id, id)` | Optional originating project |
 | `title` | `VARCHAR(255)` | NOT NULL | — | — | Invention / patent title |
-| `application_number` | `VARCHAR(80)` | NOT NULL | — | — | Patent office application ID |
+| `application_number` | `VARCHAR(80)` | NOT NULL | — | Unique w/ jurisdiction | Patent office application ID |
 | `patent_number` | `VARCHAR(80)` | NOT NULL | `''` | — | Granted patent number |
-| `jurisdiction` | `VARCHAR(40)` | NOT NULL | `'IN'` | — | Country / PCT (`IN`, `PCT`, `US`, etc.) |
+| `jurisdiction` | `VARCHAR(40)` | NOT NULL | `'IN'` | Unique w/ app number | Country / PCT (`IN`, `PCT`, `US`, etc.) |
 | `filing_date` | `DATE` | NOT NULL | — | — | Filing date |
-| `grant_date` | `DATE` | NULL | `NULL` | — | Grant date |
-| `status` | `VARCHAR(24)` | NOT NULL | `'FILED'` | Check | Patent office stage |
+| `grant_date` | `DATE` | NULL | `NULL` | Check (`>= filing_date`) | Grant date |
+| `status` | `VARCHAR(24)` | NOT NULL | `'FILED'` | Check | Patent office prosecution stage |
 | `verification_status` | `VARCHAR(20)` | NOT NULL | `'SUBMITTED'` | Check | Institutional verification |
 | `lead_inventor_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` | Lead inventor |
-| `document_file_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` | Filing/certificate PDF |
+| `verified_by_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` | Verifying coordinator |
+| `verified_at` | `TIMESTAMPTZ` | NULL | `NULL` | — | Decision timestamp |
+| `created_by_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` (`RESTRICT`) | Submitter (nullable for legacy compatibility; required on M5.6 writes) |
+| `document_file_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` | Filing/certificate document (`.pdf`/`.docx`) |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Last update timestamp |
 
 ### 5.13 `innovation_projects`
 - **Domain / Module:** ResearchOps (`researchops.innovation`)
@@ -1157,10 +1163,11 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `incubation_stage` | `VARCHAR(32)` | NOT NULL | `'IDEATION'` | — | `IDEATION`, `PROTOTYPING`, `INCUBATED`, `COMMERCIALIZED` |
 | `target_sector` | `VARCHAR(100)` | NOT NULL | `''` | — | Industry vertical |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Last update timestamp |
 
 ### 5.14 `prototype_records`
 - **Domain / Module:** ResearchOps (`researchops.innovation`)
-- **Purpose:** Hardware/software prototype iterations built under research or innovation projects.
+- **Purpose:** Hardware/software prototype iterations built strictly under `INNOVATION` projects (`project_type = 'INNOVATION'`, per `PO-M56-01`, preserving `GOV-004` quota restrictions).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
 - **PK:** `id` | **Index:** `(tenant_id, research_project_id)`
 
@@ -1168,14 +1175,15 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 |---|---|---|---|---|---|
 | `id` | `UUID` | NOT NULL | `uuid7()` | PK | Prototype ID |
 | `tenant_id` | `UUID` | NOT NULL | — | FK → `tenants(id)` | Owning tenant |
-| `research_project_id` | `UUID` | NOT NULL | — | Composite FK → `research_projects(tenant_id, id)` (`CASCADE`) | Parent project |
+| `research_project_id` | `UUID` | NOT NULL | — | Composite FK → `research_projects(tenant_id, id)` (`CASCADE`) | Parent `INNOVATION` project |
 | `name` | `VARCHAR(160)` | NOT NULL | — | — | Prototype title |
 | `version_label` | `VARCHAR(32)` | NOT NULL | `'v1.0'` | — | Revision tag |
 | `description` | `TEXT` | NOT NULL | `''` | — | Technical notes |
 | `demonstration_date` | `DATE` | NULL | `NULL` | — | Demo date |
 | `status` | `VARCHAR(24)` | NOT NULL | `'IN_BUILD'` | Check (`IN_BUILD`, `TESTED`, `DEMONSTRATED`) | Build status |
-| `photo_file_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` | Prototype photo/doc |
+| `photo_file_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` | Prototype photo (image file) |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Last update timestamp |
 
 ### 5.15 `project_documents`
 - **Domain / Module:** ResearchOps (`researchops.projects`)

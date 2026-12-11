@@ -85,6 +85,8 @@ Every Tier 3 foreign key referencing another Tier 2/3 table follows this exact `
 | `consumables` | `uq_consumables_tenant_sku` | `(tenant_id, sku)` | Tenant-unique item SKU |
 | `inventory_balances` | `uq_inv_balance_item_loc` | `(tenant_id, consumable_id, location_id)` | Single atomic balance row per item + store |
 | `research_projects` | `uq_projects_tenant_code` | `(tenant_id, project_code)` | Unique project code within tenant |
+| `publications` | `uq_publications_tenant_doi_lower` | `(tenant_id, LOWER(BTRIM(doi))) WHERE BTRIM(doi) <> ''` | Case-insensitive tenant-unique non-empty DOI (`PO-M56-04`) |
+| `patents` | `uq_patents_tenant_jur_app_num` | `(tenant_id, UPPER(BTRIM(jurisdiction)), UPPER(BTRIM(application_number)))` | Normalized tenant-unique patent `(jurisdiction, application_number)` (`PO-M56-04`) |
 | `student_profiles` | `uq_students_tenant_roll` | `(tenant_id, roll_number)` | Unique student enrollment number within tenant |
 | `mou_agreements` | `uq_mou_tenant_ref` | `(tenant_id, reference_number)` | Unique MoU reference per institution |
 | `outbox_events` | `uq_outbox_idempotency` | `(event_type, idempotency_key)` | Producer event deduplication |
@@ -145,6 +147,9 @@ ALTER TABLE subscription_plans
 | `outbox_events` | `INDEX idx_outbox_claimable ON outbox_events (next_retry_at, created_at) WHERE processing_status IN ('PENDING', 'FAILED')` | Keeps worker `SKIP LOCKED` polls sub-millisecond |
 | `notifications` | `INDEX idx_notif_unread ON notifications (tenant_id, recipient_membership_id, created_at DESC) WHERE is_read = false` | Fast unread badge & inbox rendering |
 | `student_profiles` | `UNIQUE INDEX uq_student_portal_member ON student_profiles (tenant_id, membership_id) WHERE membership_id IS NOT NULL` | Future Student Portal 1:1 link readiness |
+| `publication_authors` | `UNIQUE INDEX uq_pub_authors_member ON publication_authors (tenant_id, publication_id, membership_id) WHERE membership_id IS NOT NULL` | Prevents duplicate internal staff author per publication |
+| `publication_authors` | `UNIQUE INDEX uq_pub_authors_student ON publication_authors (tenant_id, publication_id, student_profile_id) WHERE student_profile_id IS NOT NULL` | Prevents duplicate student co-author per publication |
+| `publication_authors` | `UNIQUE INDEX uq_pub_authors_corresponding ON publication_authors (tenant_id, publication_id) WHERE is_corresponding = true` | At most one corresponding author per publication (`PO-M56-04`) |
 
 ---
 
@@ -261,8 +266,10 @@ To enforce non-repudiation (`stock_transactions`, `booking_approvals`, `asset_tr
 ## 12. Research Project Integrity
 
 - Unified `research_projects` checked by `project_type IN ('FACULTY_RESEARCH', 'STUDENT_PROJECT', 'INNOVATION')`.
-- `innovation_projects` shares `1:1` unique `(tenant_id, research_project_id)`.
+- `innovation_projects` shares `1:1` unique `(tenant_id, research_project_id)`; `prototype_records` are permitted only under `project_type = 'INNOVATION'` (`PO-M56-01`).
 - `research_project_members` prevents orphan or dual-assigned participants via `CHECK (num_nonnulls(membership_id, student_profile_id) = 1)`.
+- `publication_authors` enforces strict 3-way XOR author identity (`chk_pub_authors_exact_one_identity`), unique positive `author_order`, non-duplicate internal staff/student references, and at most one `is_corresponding = true` (`uq_pub_authors_corresponding`); `publications` bounds `publication_year BETWEEN 1900 AND 2100` and enforces `uq_publications_tenant_doi_lower`.
+- `patents` carries creator/verifier composite FKs (`fk_patents_created_by` `RESTRICT`, `fk_patents_verified_by` `SET NULL`), `grant_date >= filing_date`, and `uq_patents_tenant_jur_app_num`.
 - `research_funding` and `funding_transactions` use `BIGINT` paise (`>= 0` / `> 0`) and `RESTRICT` FKs to protect financial audit records.
 
 ---
