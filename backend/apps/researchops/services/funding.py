@@ -28,7 +28,11 @@ from apps.researchops.enums import (
     ResearchProjectStatus,
 )
 from apps.researchops.exceptions import InvalidStateTransitionError
-from apps.researchops.models import FundingTransaction, ResearchFunding
+from apps.researchops.models import (
+    FundingTransaction,
+    ResearchFunding,
+    ResearchProject,
+)
 from apps.researchops.services.access import (
     assert_has_any_permission,
     get_project_for_scope,
@@ -460,31 +464,79 @@ def list_project_fundings(
     return enrich_project_fundings(tenant_id=tenant_id, fundings=rows)
 
 
+def _resolve_funding_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    funding_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    action_label: str,
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> tuple[ResearchProject, ResearchFunding]:
+    """Resolve grant and parent project using global parent-first lock order.
+
+    Global ResearchOps lock order across lifecycle and funding transactions:
+        1. ``pg_advisory_xact_lock`` on HTTP idempotency key (when applicable)
+        2. ``ResearchProject`` row lock via ``get_project_for_scope(FOR UPDATE)``
+        3. ``ResearchFunding`` row lock scoped to ``(tenant_id, id, project_id)``
+
+    This matches ``transition_research_project_status()`` and
+    ``create_research_funding()``, preventing concurrent cancellation races and
+    eliminating AB-BA deadlocks between project and grant locks.
+    """
+    validated_tenant = require_matching_tenant(tenant_id)
+    funding_ref = (
+        ResearchFunding.objects.for_tenant(validated_tenant)
+        .filter(id=funding_id)
+        .first()
+    )
+    if funding_ref is None:
+        raise ResourceNotFoundDomainError("Referenced research funding was not found.")
+
+    project = get_project_for_scope(
+        tenant_id=validated_tenant,
+        project_id=funding_ref.research_project_id,
+        scope=scope,
+        action_label=action_label,
+        lock_for_update=lock_for_update,
+        trusted_internal=trusted_internal,
+    )
+
+    if lock_for_update:
+        funding = (
+            ResearchFunding.objects.for_tenant(validated_tenant)
+            .select_for_update()
+            .filter(id=funding_id, research_project_id=project.id)
+            .first()
+        )
+        if funding is None:
+            raise ResourceNotFoundDomainError(
+                "Referenced research funding was not found."
+            )
+        return project, cast(ResearchFunding, funding)
+
+    return project, cast(ResearchFunding, funding_ref)
+
+
 def assert_funding_in_scope(
     *,
     tenant_id: uuid.UUID,
     funding_id: uuid.UUID,
     scope: ScopeResolver | None,
     action_label: str = "Accessing this research funding allocation",
+    lock_for_update: bool = False,
     trusted_internal: bool = False,
 ) -> ResearchFunding:
     """Resolve a tenant-owned grant and enforce ScopeResolver on its parent project."""
-    validated_tenant = require_matching_tenant(tenant_id)
-    funding = (
-        ResearchFunding.objects.for_tenant(validated_tenant)
-        .filter(id=funding_id)
-        .first()
-    )
-    if funding is None:
-        raise ResourceNotFoundDomainError("Referenced research funding was not found.")
-    get_project_for_scope(
-        tenant_id=validated_tenant,
-        project_id=funding.research_project_id,
+    _, funding = _resolve_funding_for_scope(
+        tenant_id=tenant_id,
+        funding_id=funding_id,
         scope=scope,
         action_label=action_label,
+        lock_for_update=lock_for_update,
         trusted_internal=trusted_internal,
     )
-    return cast(ResearchFunding, funding)
+    return funding
 
 
 def get_research_funding(
@@ -742,22 +794,17 @@ def get_funding_balance_summary(
         ),
         trusted_internal=trusted_internal,
     )
-    qs = ResearchFunding.objects.for_tenant(validated_tenant)
-    if lock_for_update:
-        qs = qs.select_for_update()
-    funding = qs.filter(id=funding_id).first()
-    if funding is None:
-        raise ResourceNotFoundDomainError("Referenced research funding was not found.")
-    get_project_for_scope(
+    _, funding = _resolve_funding_for_scope(
         tenant_id=validated_tenant,
-        project_id=funding.research_project_id,
+        funding_id=funding_id,
         scope=scope,
         action_label="Viewing grant funding balance",
+        lock_for_update=lock_for_update,
         trusted_internal=trusted_internal,
     )
     return compute_funding_balance_summary(
         tenant_id=validated_tenant,
-        funding=cast(ResearchFunding, funding),
+        funding=funding,
     )
 
 
@@ -834,21 +881,15 @@ def record_funding_transaction(
     )
 
     with transaction.atomic():
-        funding = (
-            ResearchFunding.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=funding_id)
-            .first()
-        )
-        if funding is None:
-            raise ResourceNotFoundDomainError(
-                "Referenced research funding was not found."
-            )
-        project = get_project_for_scope(
+        # Acquire ResearchProject FOR UPDATE before ResearchFunding FOR UPDATE
+        # so ledger writes serialize strictly with lifecycle transitions and
+        # maintain parent-first lock order without deadlocks.
+        project, funding = _resolve_funding_for_scope(
             tenant_id=validated_tenant,
-            project_id=funding.research_project_id,
+            funding_id=funding_id,
             scope=scope,
             action_label="Recording ledger transactions for this research grant",
+            lock_for_update=True,
             trusted_internal=trusted_internal,
         )
         if project.status in _TERMINAL_PROJECT_LOCK_STATUSES:
@@ -866,7 +907,7 @@ def record_funding_transaction(
 
         current = compute_funding_balance_summary(
             tenant_id=validated_tenant,
-            funding=cast(ResearchFunding, funding),
+            funding=funding,
         )
         tx_amount = validated_amount_paise
 
@@ -909,7 +950,7 @@ def record_funding_transaction(
 
         updated_balance = compute_funding_balance_summary(
             tenant_id=validated_tenant,
-            funding=cast(ResearchFunding, funding),
+            funding=funding,
         )
 
         warnings: list[str] = []
@@ -965,7 +1006,7 @@ def record_funding_transaction(
         )
 
         return FundingTransactionResult(
-            funding=cast(ResearchFunding, funding),
+            funding=funding,
             transaction=tx_row,
             balance=updated_balance,
             warnings=tuple(warnings),

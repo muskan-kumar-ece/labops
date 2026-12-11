@@ -2150,6 +2150,7 @@ def test_funding_edge_cases_and_ci_m51_sync() -> None:
         patch("apps.researchops.services.funding.FundingTransaction") as mock_ft,
     ):
         rf_flt = mock_rf.objects.for_tenant.return_value
+        rf_flt.filter.return_value.first.return_value = None
         rf_lock = rf_flt.select_for_update.return_value.filter.return_value
         rf_lock.first.return_value = None
         with pytest.raises(ResourceNotFoundDomainError):
@@ -2174,6 +2175,20 @@ def test_funding_edge_cases_and_ci_m51_sync() -> None:
             allocated_amount_paise=10_000,
             status=ResearchFundingStatus.CLOSED,
         )
+        rf_flt.filter.return_value.first.return_value = closed_grant
+        rf_lock.first.return_value = None
+        with pytest.raises(ResourceNotFoundDomainError):
+            record_funding_transaction(
+                tenant_id=tid,
+                funding_id=closed_grant.id,
+                transaction_type=FundingTransactionType.DISBURSEMENT,
+                amount_paise=100,
+                transaction_date=date(2026, 12, 7),
+                scope=scope,
+                caller_permissions={"researchops.funding.manage"},
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
         rf_lock.first.return_value = closed_grant
         with pytest.raises(InvalidStateTransitionError):
             record_funding_transaction(
@@ -2197,6 +2212,7 @@ def test_funding_edge_cases_and_ci_m51_sync() -> None:
             allocated_amount_paise=10_000,
             status=ResearchFundingStatus.EXHAUSTED,
         )
+        rf_flt.filter.return_value.first.return_value = exhausted
         rf_lock.first.return_value = exhausted
         ft_agg = mock_ft.objects.for_tenant.return_value.filter.return_value
         ft_agg.aggregate.return_value = {
@@ -2226,6 +2242,7 @@ def test_funding_edge_cases_and_ci_m51_sync() -> None:
             allocated_amount_paise=10_000,
             status=ResearchFundingStatus.ACTIVE,
         )
+        rf_flt.filter.return_value.first.return_value = active_grant
         rf_lock.first.return_value = active_grant
         ft_agg.aggregate.return_value = {
             "disbursements": 5_000,
@@ -2452,6 +2469,7 @@ def test_record_funding_transaction_accepts_positive_integer_paise() -> None:
         patch("apps.researchops.services.funding.AuditService") as mock_audit,
     ):
         rf_q = mock_rf.objects.for_tenant.return_value
+        rf_q.filter.return_value.first.return_value = grant
         rf_lock = rf_q.select_for_update.return_value.filter.return_value
         rf_lock.first.return_value = grant
         ft_agg = mock_ft.objects.for_tenant.return_value.filter.return_value

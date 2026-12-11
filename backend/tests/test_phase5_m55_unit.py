@@ -702,6 +702,7 @@ def test_m55_transaction_policies_settings_and_warnings_unit() -> None:
                 patch("apps.researchops.services.funding.FundingTransaction") as m_ft,
                 patch("apps.researchops.services.funding.AuditService") as m_aud,
             ):
+                m_rf.objects.for_tenant.return_value.filter.return_value.first.return_value = grant  # noqa: E501
                 m_rf.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = grant  # noqa: E501
                 ft_agg = m_ft.objects.for_tenant.return_value.filter.return_value
                 ft_agg.aggregate.side_effect = [
@@ -744,6 +745,124 @@ def test_m55_transaction_policies_settings_and_warnings_unit() -> None:
                     is True
                 )
 
+            # Parent-first lock order: ResearchProject before ResearchFunding
+            call_order: list[str] = []
+
+            def _track_project_lock(**kwargs: Any) -> ResearchProject:
+                assert kwargs.get("lock_for_update") is True
+                call_order.append("lock_project")
+                return proj
+
+            def _track_funding_lock() -> Any:
+                call_order.append("lock_funding")
+                flt = MagicMock()
+                flt.first.return_value = grant
+                return MagicMock(filter=MagicMock(return_value=flt))
+
+            with (
+                patch("apps.researchops.services.funding.transaction.atomic"),
+                patch(
+                    "apps.researchops.services.funding.require_active_membership",
+                    return_value=_active_member_stub(tenant_id=tid, membership_id=mid),
+                ),
+                patch(
+                    "apps.researchops.services.funding.get_project_for_scope",
+                    side_effect=_track_project_lock,
+                ),
+                patch("apps.researchops.services.funding.ResearchFunding") as m_rf,
+                patch("apps.researchops.services.funding.FundingTransaction") as m_ft,
+                patch("apps.researchops.services.funding.AuditService"),
+            ):
+                m_rf.objects.for_tenant.return_value.filter.return_value.first.return_value = grant  # noqa: E501
+                m_rf.objects.for_tenant.return_value.select_for_update.side_effect = (
+                    _track_funding_lock
+                )
+                m_ft.objects.for_tenant.return_value.filter.return_value.aggregate.return_value = {  # noqa: E501
+                    "disbursements": 10_000,
+                    "refunds": 0,
+                    "expenditures": 0,
+                }
+                m_ft.objects.create.return_value = FundingTransaction(
+                    id=generate_uuid7(),
+                    tenant_id=tid,
+                    research_funding_id=grant.id,
+                    transaction_type=FundingTransactionType.DISBURSEMENT,
+                    budget_head="GENERAL",
+                    amount_paise=1_000,
+                    transaction_date=date(2026, 12, 11),
+                    recorded_by_membership_id=mid,
+                )
+                record_funding_transaction(
+                    tenant_id=tid,
+                    funding_id=grant.id,
+                    transaction_type=FundingTransactionType.DISBURSEMENT,
+                    budget_head="GENERAL",
+                    amount_paise=1_000,
+                    transaction_date=date(2026, 12, 11),
+                    scope=scope,
+                    caller_permissions=frozenset(FUNDING_MANAGE_PERMISSIONS),
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+                get_funding_balance_summary(
+                    tenant_id=tid,
+                    funding_id=grant.id,
+                    scope=scope,
+                    caller_permissions=frozenset(FUNDING_VIEW_PERMISSIONS),
+                    lock_for_update=True,
+                )
+                assert call_order == [
+                    "lock_project",
+                    "lock_funding",
+                    "lock_project",
+                    "lock_funding",
+                ]
+
+            # Cancelled parent project (after project lock) rejects tx before insert
+            cancelled_proj = ResearchProject(
+                id=proj.id,
+                tenant_id=tid,
+                campus_id=proj.campus_id,
+                department_id=proj.department_id,
+                project_code=proj.project_code,
+                title=proj.title,
+                project_type=proj.project_type,
+                principal_investigator_id=mid,
+                created_by_membership_id=mid,
+                status=ResearchProjectStatus.CANCELLED,
+            )
+            with (
+                patch("apps.researchops.services.funding.transaction.atomic"),
+                patch(
+                    "apps.researchops.services.funding.require_active_membership",
+                    return_value=_active_member_stub(tenant_id=tid, membership_id=mid),
+                ),
+                patch(
+                    "apps.researchops.services.funding.get_project_for_scope",
+                    return_value=cancelled_proj,
+                ),
+                patch("apps.researchops.services.funding.ResearchFunding") as m_rf,
+                patch("apps.researchops.services.funding.FundingTransaction") as m_ft,
+                patch("apps.researchops.services.funding.AuditService") as m_aud,
+            ):
+                m_rf.objects.for_tenant.return_value.filter.return_value.first.return_value = grant  # noqa: E501
+                m_rf.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = grant  # noqa: E501
+                with pytest.raises(InvalidStateTransitionError, match="CANCELLED"):
+                    record_funding_transaction(
+                        tenant_id=tid,
+                        funding_id=grant.id,
+                        transaction_type=FundingTransactionType.DISBURSEMENT,
+                        budget_head="GENERAL",
+                        amount_paise=1_000,
+                        transaction_date=date(2026, 12, 11),
+                        scope=scope,
+                        caller_permissions=frozenset(FUNDING_MANAGE_PERMISSIONS),
+                        actor_user_id=uid,
+                        actor_membership_id=mid,
+                    )
+                m_ft.objects.create.assert_not_called()
+                m_aud.log_tenant_event.assert_not_called()
+
             # Enforce cash in hand via settings blocks expenditure > cash_in_hand
             grant_cash = ResearchFunding(
                 id=generate_uuid7(),
@@ -771,8 +890,10 @@ def test_m55_transaction_policies_settings_and_warnings_unit() -> None:
                 patch("apps.researchops.services.funding.ResearchFunding") as m_rf,
                 patch("apps.researchops.services.funding.FundingTransaction") as m_ft,
             ):
+                m_rf.objects.for_tenant.return_value.filter.return_value.first.return_value = grant_cash  # noqa: E501
                 m_rf.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = grant_cash  # noqa: E501
-                m_ft.objects.for_tenant.return_value.filter.return_value.aggregate.return_value = {  # noqa: E501
+                ft_agg_cash = m_ft.objects.for_tenant.return_value.filter.return_value
+                ft_agg_cash.aggregate.return_value = {  # noqa: E501
                     "disbursements": 10_000,
                     "refunds": 0,
                     "expenditures": 5_000,
