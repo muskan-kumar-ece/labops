@@ -19,6 +19,12 @@ from apps.accounts.models import User, UserSession
 from apps.audit.models import AuditLog
 from apps.core.models import generate_uuid7
 from apps.core.tenancy import tenant_context
+from apps.documents.models import (
+    DocumentModule,
+    FileRecord,
+    FileScanStatus,
+    FileUploadStatus,
+)
 from apps.organizations.auth import ACCESS_COOKIE_NAME
 from apps.organizations.models import (
     Campus,
@@ -976,4 +982,388 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 "researchops.publication.updated",
                 "researchops.publication.resubmitted",
                 "researchops.publication.verified",
+            ]
+
+    def test_m56_pg16_patents_lifecycle_prosecution_concurrency_and_rls(
+        self,
+    ) -> None:
+        """Exercise full M5.6-B Patent APIs, PO-M56-03/03b, files & PG16 locks."""
+        tag = generate_uuid7().hex[-10:]
+        with platform_admin_db_context():
+            tenant_a = Tenant.objects.create(
+                name=f"M56 Pat Univ {tag}",
+                slug=f"m56-pat-{tag}",
+                institution_type=InstitutionType.MULTI_CAMPUS_UNIVERSITY,
+                legal_name="Pat Univ M56",
+                billing_email=f"m56-pat-a-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            tenant_b = Tenant.objects.create(
+                name=f"M56 Pat Beta {tag}",
+                slug=f"m56-pat-b-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="Pat Beta M56",
+                billing_email=f"m56-pat-b-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+        self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
+        provision_subscription_for_tenant(
+            tenant_id=tenant_a.id, initial_status=SubscriptionStatus.ACTIVE
+        )
+        provision_subscription_for_tenant(
+            tenant_id=tenant_b.id, initial_status=SubscriptionStatus.ACTIVE
+        )
+
+        def _mk_user(prefix: str, full_name: str, *, mfa: bool = False) -> User:
+            u = User.objects.create_user(
+                email=f"m56pat-{prefix}-{tag}@labops.internal",
+                password="UserM56Pat!2026",
+                full_name=full_name,
+                mfa_enabled=mfa,
+            )
+            self._cleanup_users.append(u.id)
+            return u
+
+        u_creator = _mk_user("creator", "Dr. Patent Submitter")
+        u_inventor = _mk_user("inv", "Dr. Lead Inventor Coord")
+        u_verifier = _mk_user("ver", "Dr. Independent Patent Coord")
+        u_cse = _mk_user("cse", "Dr. CSE Head")
+        u_b = _mk_user("b", "Tenant B Owner", mfa=True)
+
+        with tenant_context(tenant_a.id):
+            roles_a = seed_tenant_default_roles(tenant_id=tenant_a.id).roles_by_slug
+            c1 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="North", code="NORTH", is_default=True
+            )
+            d_ece = Department.objects.create(
+                tenant_id=tenant_a.id, campus=c1, name="ECE", code="ECE"
+            )
+            d_cse = Department.objects.create(
+                tenant_id=tenant_a.id, campus=c1, name="CSE", code="CSE"
+            )
+
+            def _mk_member(
+                user: User, role_slug: str, dept: Department, code: str
+            ) -> Membership:
+                m = Membership.objects.create(
+                    tenant_id=tenant_a.id,
+                    user=user,
+                    primary_campus=c1,
+                    primary_department=dept,
+                    scope_level=ScopeLevel.DEPARTMENT,
+                    scoped_campus_ids=[str(c1.id)],
+                    scoped_department_ids=[str(dept.id)],
+                    employee_code=code,
+                )
+                MembershipRole.objects.create(
+                    tenant_id=tenant_a.id, membership=m, role=roles_a[role_slug]
+                )
+                return m
+
+            m_creator = _mk_member(u_creator, "faculty_member", d_ece, "PAT-CRE-1")
+            m_inventor = _mk_member(
+                u_inventor, "research_coordinator", d_ece, "PAT-INV-1"
+            )
+            m_verifier = _mk_member(
+                u_verifier, "research_coordinator", d_ece, "PAT-VER-1"
+            )
+            m_cse = _mk_member(u_cse, "research_coordinator", d_cse, "PAT-CSE-1")
+
+            pdf_valid = FileRecord.objects.create(
+                tenant_id=tenant_a.id,
+                module=DocumentModule.RESEARCHOPS,
+                original_filename="complete_spec.pdf",
+                s3_key=f"tenants/{tenant_a.id}/researchops/patent/{tag}/spec.pdf",
+                mime_type="application/pdf",
+                size_bytes=4096,
+                upload_status=FileUploadStatus.AVAILABLE,
+                scan_status=FileScanStatus.SKIPPED,
+                uploaded_by_membership_id=m_creator.id,
+            )
+            img_wrong_ext = FileRecord.objects.create(
+                tenant_id=tenant_a.id,
+                module=DocumentModule.RESEARCHOPS,
+                original_filename="figure.png",
+                s3_key=f"tenants/{tenant_a.id}/researchops/patent/{tag}/fig.png",
+                mime_type="image/png",
+                size_bytes=2048,
+                upload_status=FileUploadStatus.AVAILABLE,
+                scan_status=FileScanStatus.CLEAN,
+                uploaded_by_membership_id=m_creator.id,
+            )
+            pdf_wrong_path = FileRecord.objects.create(
+                tenant_id=tenant_a.id,
+                module=DocumentModule.RESEARCHOPS,
+                original_filename="wrong_path.pdf",
+                s3_key=f"tenants/{tenant_a.id}/researchops/project/{tag}/w.pdf",
+                mime_type="application/pdf",
+                size_bytes=2048,
+                upload_status=FileUploadStatus.AVAILABLE,
+                scan_status=FileScanStatus.CLEAN,
+                uploaded_by_membership_id=m_creator.id,
+            )
+            pdf_quarantined = FileRecord.objects.create(
+                tenant_id=tenant_a.id,
+                module=DocumentModule.RESEARCHOPS,
+                original_filename="malware.pdf",
+                s3_key=f"tenants/{tenant_a.id}/researchops/patent/{tag}/bad.pdf",
+                mime_type="application/pdf",
+                size_bytes=1024,
+                upload_status=FileUploadStatus.QUARANTINED,
+                scan_status=FileScanStatus.INFECTED,
+                uploaded_by_membership_id=m_creator.id,
+            )
+
+        with tenant_context(tenant_b.id):
+            roles_b = seed_tenant_default_roles(tenant_id=tenant_b.id).roles_by_slug
+            cb = Campus.objects.create(
+                tenant_id=tenant_b.id, name="Beta", code="BETA", is_default=True
+            )
+            db_ = Department.objects.create(
+                tenant_id=tenant_b.id, campus=cb, name="MECH", code="MECH"
+            )
+            m_b = Membership.objects.create(
+                tenant_id=tenant_b.id,
+                user=u_b,
+                primary_campus=cb,
+                primary_department=db_,
+                scope_level=ScopeLevel.TENANT,
+                employee_code="PAT-B-1",
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_b.id, membership=m_b, role=roles_b["tenant_owner"]
+            )
+
+        c_creator = _auth_client_for_member(
+            user=u_creator, tenant_id=tenant_a.id, membership=m_creator
+        )
+        c_inventor = _auth_client_for_member(
+            user=u_inventor, tenant_id=tenant_a.id, membership=m_inventor
+        )
+        c_verifier = _auth_client_for_member(
+            user=u_verifier, tenant_id=tenant_a.id, membership=m_verifier
+        )
+        c_cse = _auth_client_for_member(
+            user=u_cse, tenant_id=tenant_a.id, membership=m_cse
+        )
+        c_b = _auth_client_for_member(
+            user=u_b, tenant_id=tenant_b.id, membership=m_b, mfa_verified=True
+        )
+
+        # File validation blocks bad ext (415), bad path (400), quarantined (403)
+        base_pat_body = {
+            "campus_id": str(c1.id),
+            "department_id": str(d_ece.id),
+            "title": "CMOS Terahertz Transceiver",
+            "application_number": "202641099001",
+            "jurisdiction": "in",
+            "filing_date": "2026-02-01",
+            "status": PatentStatus.FILED,
+            "lead_inventor_membership_id": str(m_inventor.id),
+        }
+        assert (
+            c_creator.post(
+                "/api/v1/researchops/patents/",
+                {**base_pat_body, "document_file_id": str(img_wrong_ext.id)},
+                format="json",
+            ).status_code
+            == 415
+        )
+        assert (
+            c_creator.post(
+                "/api/v1/researchops/patents/",
+                {**base_pat_body, "document_file_id": str(pdf_wrong_path.id)},
+                format="json",
+            ).status_code
+            == 400
+        )
+        assert (
+            c_creator.post(
+                "/api/v1/researchops/patents/",
+                {**base_pat_body, "document_file_id": str(pdf_quarantined.id)},
+                format="json",
+            ).status_code
+            == 403
+        )
+
+        # Create + Idempotent replay (201) + 422 mismatch + duplicate natural key (409)
+        r_pat = c_creator.post(
+            "/api/v1/researchops/patents/",
+            {**base_pat_body, "document_file_id": str(pdf_valid.id)},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"pat-create-{tag}",
+        )
+        assert r_pat.status_code == 201, r_pat.content
+        pat_id = uuid.UUID(r_pat.data["id"])
+        assert r_pat.data["created_by_membership_id"] == str(m_creator.id)
+        assert r_pat.data["verification_status"] == VerificationStatus.SUBMITTED
+
+        r_pat_replay = c_creator.post(
+            "/api/v1/researchops/patents/",
+            {**base_pat_body, "document_file_id": str(pdf_valid.id)},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=f"pat-create-{tag}",
+        )
+        assert r_pat_replay.status_code == 201
+        assert r_pat_replay.data["id"] == str(pat_id)
+
+        assert (
+            c_creator.post(
+                "/api/v1/researchops/patents/",
+                {
+                    **base_pat_body,
+                    "title": "Changed",
+                    "document_file_id": str(pdf_valid.id),
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=f"pat-create-{tag}",
+            ).status_code
+            == 422
+        )
+
+        assert (
+            c_creator.post(
+                "/api/v1/researchops/patents/",
+                {
+                    **base_pat_body,
+                    "jurisdiction": "IN",
+                    "application_number": " 202641099001 ",
+                },
+                format="json",
+            ).status_code
+            == 409
+        )
+
+        # Cross-tenant 404 vs CSE out-of-scope 403 & query budget
+        assert c_b.get(f"/api/v1/researchops/patents/{pat_id}/").status_code == 404
+        assert c_cse.get(f"/api/v1/researchops/patents/{pat_id}/").status_code == 403
+        with CaptureQueriesContext(connection) as qctx:
+            r_list = c_verifier.get("/api/v1/researchops/patents/")
+            assert r_list.status_code == 200
+            assert r_list.data["count"] == 1
+        assert len(qctx) <= 12
+
+        # Self-verification blocked for BOTH creator AND non-creator lead inventor (403)
+        for bad_c in (c_creator, c_inventor):
+            assert (
+                bad_c.post(
+                    f"/api/v1/researchops/patents/{pat_id}/verify/",
+                    {"decision": VerificationStatus.VERIFIED},
+                    format="json",
+                ).status_code
+                == 403
+            )
+
+        # Reject -> PATCH keeping PDF -> Resubmit -> Concurrent verify [200, 409]
+        assert (
+            c_verifier.post(
+                f"/api/v1/researchops/patents/{pat_id}/verify/",
+                {"decision": VerificationStatus.REJECTED, "remarks": "Normalize title"},
+                format="json",
+            ).status_code
+            == 200
+        )
+        r_edit_rej = c_creator.patch(
+            f"/api/v1/researchops/patents/{pat_id}/",
+            {
+                "title": "CMOS Terahertz Transceiver v2",
+                "document_file_id": str(pdf_valid.id),
+            },
+            format="json",
+        )
+        assert r_edit_rej.status_code == 200
+        assert r_edit_rej.data["verification_status"] == VerificationStatus.REJECTED
+
+        r_resub = c_creator.post(
+            f"/api/v1/researchops/patents/{pat_id}/resubmit/",
+            {"remarks": "Title cleaned"},
+            format="json",
+        )
+        assert r_resub.status_code == 200
+        assert r_resub.data["verification_status"] == VerificationStatus.SUBMITTED
+        assert r_resub.data["verified_by_membership_id"] is None
+
+        def _concurrent_verify(_: int) -> int:
+            try:
+                c = _auth_client_for_member(
+                    user=u_verifier, tenant_id=tenant_a.id, membership=m_verifier
+                )
+                return c.post(
+                    f"/api/v1/researchops/patents/{pat_id}/verify/",
+                    {"decision": VerificationStatus.VERIFIED},
+                    format="json",
+                ).status_code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            v_codes = list(pool.map(_concurrent_verify, [1, 2]))
+        assert sorted(v_codes) == [200, 409]
+
+        # PO-M56-03: VERIFIED bibliographic/doc locked; prosecution updates ok
+        assert (
+            c_creator.patch(
+                f"/api/v1/researchops/patents/{pat_id}/",
+                {"title": "Locked Biblio Change"},
+                format="json",
+            ).status_code
+            == 409
+        )
+        assert (
+            c_creator.patch(
+                f"/api/v1/researchops/patents/{pat_id}/",
+                {"document_file_id": None},
+                format="json",
+            ).status_code
+            == 409
+        )
+
+        verified_snapshot = c_verifier.get(
+            f"/api/v1/researchops/patents/{pat_id}/"
+        ).data
+        r_pros = c_creator.patch(
+            f"/api/v1/researchops/patents/{pat_id}/",
+            {
+                "expected_updated_at": verified_snapshot["updated_at"],
+                "status": PatentStatus.GRANTED,
+                "patent_number": "IN590001",
+                "grant_date": "2026-08-10",
+            },
+            format="json",
+        )
+        assert r_pros.status_code == 200, r_pros.content
+        assert r_pros.data["verification_status"] == VerificationStatus.VERIFIED
+        assert r_pros.data["verified_by_membership_id"] == str(m_verifier.id)
+        assert r_pros.data["verified_at"] is not None
+        assert r_pros.data["status"] == PatentStatus.GRANTED
+        assert r_pros.data["patent_number"] == "IN590001"
+
+        # Stale expected_updated_at after prosecution update -> 409
+        assert (
+            c_creator.patch(
+                f"/api/v1/researchops/patents/{pat_id}/",
+                {
+                    "expected_updated_at": verified_snapshot["updated_at"],
+                    "patent_number": "STALE-UPDATE",
+                },
+                format="json",
+            ).status_code
+            == 409
+        )
+
+        # Verify complete ordered AuditLog history
+        with tenant_context(tenant_a.id):
+            actions = list(
+                AuditLog.objects.for_tenant(tenant_a.id)
+                .filter(resource_type="patent", resource_id=pat_id)
+                .order_by("created_at", "id")
+                .values_list("action", flat=True)
+            )
+            assert actions == [
+                "researchops.patent.created",
+                "researchops.patent.rejected",
+                "researchops.patent.updated",
+                "researchops.patent.resubmitted",
+                "researchops.patent.verified",
+                "researchops.patent.prosecution_updated",
             ]

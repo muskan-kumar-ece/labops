@@ -12,6 +12,7 @@ from apps.researchops.enums import (
     FundingSourceType,
     FundingTransactionType,
     GuideRole,
+    PatentStatus,
     ProjectDocumentType,
     ProjectMemberRole,
     PublicationType,
@@ -26,6 +27,9 @@ from apps.researchops.services import (
     MAX_FUNDING_BUDGET_HEAD_LENGTH,
     MAX_FUNDING_REFERENCE_LENGTH,
     MAX_MILESTONE_TITLE_LENGTH,
+    MAX_PATENT_JURISDICTION_LENGTH,
+    MAX_PATENT_NUMBER_LENGTH,
+    MAX_PATENT_TITLE_LENGTH,
     MAX_PROJECT_DOCUMENT_TITLE_LENGTH,
     MAX_PUBLICATION_DOI_LENGTH,
     MAX_PUBLICATION_INDEXING_LENGTH,
@@ -737,3 +741,172 @@ class PublicationVerifySerializer(_BaseOutputVerifySerializer):
 
 class PublicationResubmitSerializer(_BaseOutputResubmitSerializer):
     """Controlled REJECTED -> SUBMITTED resubmission payload for publications."""
+
+
+class PatentSerializer(serializers.Serializer[Any]):
+    """Read representation of an institutional Patent record."""
+
+    id = serializers.UUIDField(read_only=True)
+    campus_id = serializers.UUIDField(read_only=True)
+    department_id = serializers.UUIDField(read_only=True)
+    research_project_id = serializers.UUIDField(allow_null=True, read_only=True)
+    title = serializers.CharField(read_only=True)
+    application_number = serializers.CharField(read_only=True)
+    patent_number = serializers.CharField(read_only=True)
+    jurisdiction = serializers.CharField(read_only=True)
+    filing_date = serializers.DateField(read_only=True)
+    grant_date = serializers.DateField(allow_null=True, read_only=True)
+    status = serializers.ChoiceField(choices=PatentStatus.choices, read_only=True)
+    verification_status = serializers.ChoiceField(
+        choices=VerificationStatus.choices, read_only=True
+    )
+    lead_inventor_membership_id = serializers.UUIDField(allow_null=True, read_only=True)
+    lead_inventor_name = serializers.CharField(read_only=True)
+    verified_by_membership_id = serializers.UUIDField(allow_null=True, read_only=True)
+    verified_by_name = serializers.CharField(read_only=True)
+    verified_at = serializers.DateTimeField(allow_null=True, read_only=True)
+    created_by_membership_id = serializers.UUIDField(allow_null=True, read_only=True)
+    created_by_name = serializers.CharField(read_only=True)
+    document_file_id = serializers.UUIDField(allow_null=True, read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+
+
+class PatentCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create payload for recording an institutional IP / patent filing."""
+
+    campus_id = serializers.UUIDField()
+    department_id = serializers.UUIDField()
+    research_project_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    title = serializers.CharField(max_length=MAX_PATENT_TITLE_LENGTH)
+    application_number = serializers.CharField(max_length=MAX_PATENT_NUMBER_LENGTH)
+    patent_number = serializers.CharField(
+        max_length=MAX_PATENT_NUMBER_LENGTH,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+    jurisdiction = serializers.CharField(
+        max_length=MAX_PATENT_JURISDICTION_LENGTH, required=False, default="IN"
+    )
+    filing_date = serializers.DateField()
+    grant_date = serializers.DateField(required=False, allow_null=True, default=None)
+    status = serializers.ChoiceField(
+        choices=PatentStatus.choices, required=False, default=PatentStatus.FILED
+    )
+    lead_inventor_membership_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    document_file_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_title(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Title cannot be blank.")
+        return clean
+
+    def validate_application_number(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Application number cannot be blank.")
+        return clean
+
+    def validate_patent_number(self, value: str) -> str:
+        return value.strip()
+
+    def validate_jurisdiction(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Jurisdiction cannot be blank.")
+        return clean
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        grant_dt = attrs.get("grant_date")
+        filing_dt = attrs.get("filing_date")
+        if grant_dt is not None and filing_dt is not None and grant_dt < filing_dt:
+            raise serializers.ValidationError(
+                {"grant_date": "Grant date cannot precede filing date."}
+            )
+        return attrs
+
+
+class PatentUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Partial update payload for patents (prosecution-only once VERIFIED)."""
+
+    campus_id = serializers.UUIDField(required=False)
+    department_id = serializers.UUIDField(required=False)
+    research_project_id = serializers.UUIDField(required=False, allow_null=True)
+    title = serializers.CharField(max_length=MAX_PATENT_TITLE_LENGTH, required=False)
+    application_number = serializers.CharField(
+        max_length=MAX_PATENT_NUMBER_LENGTH, required=False
+    )
+    patent_number = serializers.CharField(
+        max_length=MAX_PATENT_NUMBER_LENGTH, required=False, allow_blank=True
+    )
+    jurisdiction = serializers.CharField(
+        max_length=MAX_PATENT_JURISDICTION_LENGTH, required=False
+    )
+    filing_date = serializers.DateField(required=False)
+    grant_date = serializers.DateField(required=False, allow_null=True)
+    status = serializers.ChoiceField(choices=PatentStatus.choices, required=False)
+    lead_inventor_membership_id = serializers.UUIDField(required=False, allow_null=True)
+    document_file_id = serializers.UUIDField(required=False, allow_null=True)
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_title(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Title cannot be blank.")
+        return clean
+
+    def validate_application_number(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Application number cannot be blank.")
+        return clean
+
+    def validate_patent_number(self, value: str) -> str:
+        return value.strip()
+
+    def validate_jurisdiction(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Jurisdiction cannot be blank.")
+        return clean
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        mutable_keys = (
+            "campus_id",
+            "department_id",
+            "research_project_id",
+            "title",
+            "application_number",
+            "patent_number",
+            "jurisdiction",
+            "filing_date",
+            "grant_date",
+            "status",
+            "lead_inventor_membership_id",
+            "document_file_id",
+        )
+        if not any(k in attrs for k in mutable_keys):
+            raise serializers.ValidationError(
+                "Provide at least one patent field to update."
+            )
+        return attrs
+
+
+class PatentVerifySerializer(_BaseOutputVerifySerializer):
+    """Verify or reject a SUBMITTED patent record."""
+
+
+class PatentResubmitSerializer(_BaseOutputResubmitSerializer):
+    """Controlled REJECTED -> SUBMITTED resubmission payload for patents."""

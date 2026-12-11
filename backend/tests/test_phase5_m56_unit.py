@@ -41,6 +41,7 @@ from apps.permissions.evaluator import EvaluatedRBAC, ScopeResolver
 from apps.researchops.enums import (
     ELIGIBLE_PUBLICATION_STUDENT_STATUSES,
     VERIFICATION_DECISION_TARGET_STATUSES,
+    PatentStatus,
     PublicationType,
     StudentProfileStatus,
     VerificationStatus,
@@ -56,6 +57,10 @@ from apps.researchops.models import (
     PublicationAuthor,
 )
 from apps.researchops.serializers import (
+    PatentCreateSerializer,
+    PatentResubmitSerializer,
+    PatentUpdateSerializer,
+    PatentVerifySerializer,
     PublicationAuthorInputSerializer,
     PublicationAuthorSerializer,
     PublicationCreateSerializer,
@@ -64,6 +69,12 @@ from apps.researchops.serializers import (
     PublicationVerifySerializer,
 )
 from apps.researchops.services import (
+    PATENT_AUDIT_ACTION_CREATED,
+    PATENT_AUDIT_ACTION_PROSECUTION_UPDATED,
+    PATENT_AUDIT_ACTION_REJECTED,
+    PATENT_AUDIT_ACTION_RESUBMITTED,
+    PATENT_AUDIT_ACTION_UPDATED,
+    PATENT_AUDIT_ACTION_VERIFIED,
     PATENT_DOCUMENT_ALLOWED_EXTENSIONS,
     PATENT_DOCUMENT_RESOURCE_TYPES,
     PROTOTYPE_PHOTO_ALLOWED_EXTENSIONS,
@@ -75,23 +86,33 @@ from apps.researchops.services import (
     PUBLICATION_AUDIT_ACTION_VERIFIED,
     PublicationAuthorInput,
     authorize_researchops_document_access,
+    create_patent,
     create_publication,
+    enrich_patents,
     enrich_publications,
     filter_patents_by_scope,
     filter_publications_by_scope,
     get_faculty_profile,
     get_patent_for_scope,
     get_publication_for_scope,
+    list_patents_queryset,
     list_publications_queryset,
     patent_allowed_in_scope,
     publication_allowed_in_scope,
     require_student_profile,
+    resubmit_patent,
     resubmit_publication,
+    update_patent,
     update_publication,
     validate_researchops_file_for_linking,
+    verify_patent,
     verify_publication,
 )
 from apps.researchops.views import (
+    PatentDetailView,
+    PatentListCreateView,
+    PatentResubmitView,
+    PatentVerifyView,
     PublicationDetailView,
     PublicationListCreateView,
     PublicationResubmitView,
@@ -1905,3 +1926,452 @@ def test_publication_views_query_validation_pagination_idempotency_and_405() -> 
         assert enrich_publications(tenant_id=tenant_id, rows=[]) == []
     assert enrich_publications.__name__ == "enrich_publications"
     assert fake_pub.title == "Paginated Paper"
+
+
+# ---------------------------------------------------------------------------
+# M5.6.3 — Patent serializers, prosecution updates, self-verify & views
+# ---------------------------------------------------------------------------
+
+
+def test_patent_serializers_urls_and_prosecution_lifecycle_guards() -> None:
+    """Verify patent URL routing, serializers, self-verify block & PO-M56-03 rules."""
+    tenant_id = generate_uuid7()
+    user_id = generate_uuid7()
+    c1, d1 = generate_uuid7(), generate_uuid7()
+    creator_id = generate_uuid7()
+    lead_id = generate_uuid7()
+    verifier_id = generate_uuid7()
+    pat_id = generate_uuid7()
+
+    assert (
+        resolve("/api/v1/researchops/patents/").func.view_class is PatentListCreateView
+    )
+    assert (
+        resolve(f"/api/v1/researchops/patents/{pat_id}/").func.view_class
+        is PatentDetailView
+    )
+    assert (
+        resolve(f"/api/v1/researchops/patents/{pat_id}/verify/").func.view_class
+        is PatentVerifyView
+    )
+    assert (
+        resolve(f"/api/v1/researchops/patents/{pat_id}/resubmit/").func.view_class
+        is PatentResubmitView
+    )
+
+    base_patent: dict[str, Any] = {
+        "campus_id": str(c1),
+        "department_id": str(d1),
+        "title": "Solid-State Electrolyte Architecture",
+        "application_number": "202641008888",
+        "jurisdiction": "IN",
+        "filing_date": "2026-01-15",
+        "status": PatentStatus.FILED,
+        "lead_inventor_membership_id": str(lead_id),
+    }
+    assert PatentCreateSerializer(data=base_patent).is_valid()
+    assert not PatentCreateSerializer(
+        data={**base_patent, "grant_date": "2026-01-01"}
+    ).is_valid()
+    for bad_key in (
+        "verification_status",
+        "verified_by_membership_id",
+        "verified_at",
+        "created_by_membership_id",
+        "tenant_id",
+    ):
+        assert not PatentCreateSerializer(
+            data={**base_patent, bad_key: str(creator_id)}
+        ).is_valid()
+        assert not PatentUpdateSerializer(
+            data={"patent_number": "IN555", bad_key: str(creator_id)}
+        ).is_valid()
+    assert not PatentUpdateSerializer(data={}).is_valid()
+    assert not PatentVerifySerializer(
+        data={"decision": VerificationStatus.REJECTED, "remarks": " "}
+    ).is_valid()
+    assert PatentResubmitSerializer(data={"remarks": "Attached clean PDF"}).is_valid()
+
+    dept_scope = _make_scope(
+        scope_level=ScopeLevel.DEPARTMENT,
+        tenant_id=tenant_id,
+        membership_id=verifier_id,
+        campus_ids=[str(c1)],
+        department_ids=[str(d1)],
+    )
+    now_ts = datetime.now(UTC)
+
+    def _mock_patent(
+        *,
+        ver_status: str = VerificationStatus.SUBMITTED,
+        verified_by: uuid.UUID | None = None,
+        verified_at: datetime | None = None,
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            id=pat_id,
+            tenant_id=tenant_id,
+            campus_id=c1,
+            department_id=d1,
+            research_project_id=None,
+            title="Solid-State Electrolyte Architecture",
+            application_number="202641008888",
+            patent_number="",
+            jurisdiction="IN",
+            filing_date=datetime(2026, 1, 15, tzinfo=UTC).date(),
+            grant_date=None,
+            status=PatentStatus.FILED,
+            verification_status=ver_status,
+            lead_inventor_membership_id=lead_id,
+            verified_by_membership_id=verified_by,
+            verified_at=verified_at,
+            created_by_membership_id=creator_id,
+            document_file_id=None,
+            created_at=now_ts,
+            updated_at=now_ts,
+            save=MagicMock(),
+            clean_fields=MagicMock(),
+            clean=MagicMock(),
+        )
+
+    # 1. Self-verification blocked for BOTH creator AND lead inventor (403)
+    pat_sub = _mock_patent()
+    for self_member_id in (creator_id, lead_id):
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch("apps.researchops.services._outputs_common.transaction.atomic")
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services._outputs_common.require_matching_tenant",
+                    return_value=tenant_id,
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services._outputs_common.require_writable_subscription"
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services._outputs_common.require_active_membership",
+                    return_value=SimpleNamespace(id=self_member_id),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.patents._peek_patent_project_id",
+                    return_value=None,
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.patents._fetch_locked_patent",
+                    return_value=pat_sub,
+                )
+            )
+            with pytest.raises(PermissionDeniedDomainError, match="self-verify"):
+                verify_patent(
+                    tenant_id=tenant_id,
+                    patent_id=pat_id,
+                    decision=VerificationStatus.VERIFIED,
+                    scope=dept_scope,
+                    caller_permissions=frozenset({"researchops.patents.verify"}),
+                    actor_user_id=user_id,
+                    actor_membership_id=self_member_id,
+                )
+
+    # 2. PO-M56-03: VERIFIED patent locks bibliographic + doc fields (409),
+    # allows audited prosecution updates keeping VERIFIED intact
+    ver_time = datetime.now(UTC)
+    pat_ver = _mock_patent(
+        ver_status=VerificationStatus.VERIFIED,
+        verified_by=verifier_id,
+        verified_at=ver_time,
+    )
+    for locked_kwargs in (
+        {"title": "Mutated Title"},
+        {"application_number": "202699999999"},
+        {"jurisdiction": "US"},
+        {"document_file_id": generate_uuid7()},
+        {"lead_inventor_membership_id": creator_id},
+    ):
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch("apps.researchops.services.patents.transaction.atomic")
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.patents.require_matching_tenant",
+                    return_value=tenant_id,
+                )
+            )
+            stack.enter_context(
+                patch("apps.researchops.services.patents.require_writable_subscription")
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.patents.require_active_membership",
+                    return_value=SimpleNamespace(id=creator_id),
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.patents._peek_patent_project_id",
+                    return_value=None,
+                )
+            )
+            stack.enter_context(
+                patch(
+                    "apps.researchops.services.patents._fetch_locked_patent",
+                    return_value=pat_ver,
+                )
+            )
+            with pytest.raises(InvalidStateTransitionError, match="prosecution fields"):
+                update_patent(
+                    tenant_id=tenant_id,
+                    patent_id=pat_id,
+                    scope=dept_scope,
+                    caller_permissions=frozenset({"researchops.patents.manage"}),
+                    actor_user_id=user_id,
+                    actor_membership_id=creator_id,
+                    **locked_kwargs,
+                )
+
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch("apps.researchops.services.patents.transaction.atomic")
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.patents.require_matching_tenant",
+                return_value=tenant_id,
+            )
+        )
+        stack.enter_context(
+            patch("apps.researchops.services.patents.require_writable_subscription")
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.patents.require_active_membership",
+                return_value=SimpleNamespace(id=creator_id),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.patents._peek_patent_project_id",
+                return_value=None,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.patents._fetch_locked_patent",
+                return_value=pat_ver,
+            )
+        )
+        mock_audit = stack.enter_context(
+            patch("apps.researchops.services.patents.AuditService.log_tenant_event")
+        )
+        updated_ver = update_patent(
+            tenant_id=tenant_id,
+            patent_id=pat_id,
+            status=PatentStatus.GRANTED,
+            patent_number="IN550999",
+            grant_date=datetime(2026, 6, 1, tzinfo=UTC).date(),
+            scope=dept_scope,
+            caller_permissions=frozenset({"researchops.patents.manage"}),
+            actor_user_id=user_id,
+            actor_membership_id=creator_id,
+        )
+        assert updated_ver.verification_status == VerificationStatus.VERIFIED
+        assert updated_ver.verified_by_membership_id == verifier_id
+        assert updated_ver.verified_at == ver_time
+        assert updated_ver.status == PatentStatus.GRANTED
+        assert (
+            mock_audit.call_args.kwargs["action"]
+            == PATENT_AUDIT_ACTION_PROSECUTION_UPDATED
+        )
+
+    # 3. PO-M56-03b: REJECTED patent resubmits cleanly & audit preserves provenance
+    pat_rej = _mock_patent(
+        ver_status=VerificationStatus.REJECTED,
+        verified_by=verifier_id,
+        verified_at=ver_time,
+    )
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch("apps.researchops.services._outputs_common.transaction.atomic")
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.require_matching_tenant",
+                return_value=tenant_id,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.require_writable_subscription"
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.require_active_membership",
+                return_value=SimpleNamespace(id=creator_id),
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.patents._peek_patent_project_id",
+                return_value=None,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "apps.researchops.services.patents._fetch_locked_patent",
+                return_value=pat_rej,
+            )
+        )
+        stack.enter_context(
+            patch("apps.researchops.services.patents._revalidate_patent_for_resubmit")
+        )
+        mock_audit = stack.enter_context(
+            patch(
+                "apps.researchops.services._outputs_common.AuditService.log_tenant_event"
+            )
+        )
+        resub = resubmit_patent(
+            tenant_id=tenant_id,
+            patent_id=pat_id,
+            remarks="Corrected filing number",
+            scope=dept_scope,
+            caller_permissions=frozenset({"researchops.patents.manage"}),
+            actor_user_id=user_id,
+            actor_membership_id=creator_id,
+        )
+        assert resub.verification_status == VerificationStatus.SUBMITTED
+        assert resub.verified_by_membership_id is None
+        assert resub.verified_at is None
+        assert mock_audit.call_args.kwargs["action"] == PATENT_AUDIT_ACTION_RESUBMITTED
+
+    # 4. Views query allowlist, HTTP 405 & Idempotency-Key 422 check
+    factory = APIRequestFactory()
+    mock_conn = MagicMock()
+    mock_conn.in_atomic_block = False
+    mock_conn.needs_rollback = False
+    mock_conn.cursor.return_value.__enter__.return_value = MagicMock()
+    rbac_pat = EvaluatedRBAC(
+        roles=("research_coordinator",),
+        permissions=frozenset(
+            {
+                "researchops.projects.view",
+                "researchops.patents.manage",
+                "researchops.patents.verify",
+            }
+        ),
+        requires_mfa=False,
+    )
+    sub_ok = SubscriptionAccessState(
+        status=SubscriptionStatus.ACTIVE, is_write_restricted=False
+    )
+
+    def _bind_req(req: Any) -> Any:
+        bind_verified_request_context(
+            req,
+            tenant_id=tenant_id,
+            user=SimpleNamespace(
+                id=user_id,
+                is_authenticated=True,
+                is_platform_admin=False,
+                mfa_enabled=False,
+                status=UserStatus.ACTIVE,
+            ),
+            session=SimpleNamespace(
+                id=generate_uuid7(), mfa_verified_at=timezone.now()
+            ),
+            membership=dept_scope.membership,
+            mfa_verified=True,
+        )
+        return req
+
+    with (
+        patch("apps.core.tenancy.connection", mock_conn),
+        patch("apps.core.tenancy.transaction.atomic"),
+        patch(
+            "apps.permissions.evaluator.evaluate_membership_rbac",
+            return_value=rbac_pat,
+        ),
+        patch(
+            "apps.subscriptions.guards.resolve_subscription_state",
+            return_value=sub_ok,
+        ),
+        patch(
+            "apps.permissions.org_views.resolve_subscription_state",
+            return_value=sub_ok,
+        ),
+    ):
+        assert (
+            PatentListCreateView.as_view()(
+                _bind_req(factory.get("/api/v1/researchops/patents/?bad=1"))
+            ).status_code
+            == 400
+        )
+        for method in ("put", "delete"):
+            assert (
+                PatentDetailView.as_view()(
+                    _bind_req(
+                        getattr(factory, method)(
+                            f"/api/v1/researchops/patents/{pat_id}/"
+                        )
+                    ),
+                    patent_id=pat_id,
+                ).status_code
+                == 405
+            )
+        with patch(
+            "apps.researchops.views._run_optional_idempotent_post",
+            side_effect=IdempotencyKeyMismatchError("Mismatch"),
+        ):
+            r_v422 = PatentVerifyView.as_view()(
+                _bind_req(
+                    factory.post(
+                        f"/api/v1/researchops/patents/{pat_id}/verify/",
+                        {"decision": VerificationStatus.VERIFIED},
+                        format="json",
+                        HTTP_IDEMPOTENCY_KEY="pat-v-1",
+                    )
+                ),
+                patent_id=pat_id,
+            )
+            assert r_v422.status_code == 422
+
+    with (
+        patch(
+            "apps.researchops.services.patents.require_matching_tenant",
+            return_value=tenant_id,
+        ),
+        patch(
+            "apps.researchops.services.patents.Patent.objects.for_tenant",
+            return_value=MagicMock(),
+        ),
+        patch(
+            "apps.researchops.services.patents.filter_patents_by_scope",
+            return_value=MagicMock(),
+        ),
+        pytest.raises(ValidationDomainError),
+    ):
+        list_patents_queryset(
+            tenant_id=tenant_id,
+            scope=dept_scope,
+            caller_permissions=frozenset({"researchops.projects.view"}),
+            status="BAD_STATUS",
+        )
+
+    with patch(
+        "apps.researchops.services.patents.require_matching_tenant",
+        return_value=tenant_id,
+    ):
+        assert enrich_patents(tenant_id=tenant_id, rows=[]) == []
+    assert create_patent.__name__ == "create_patent"
+    assert PATENT_AUDIT_ACTION_CREATED == "researchops.patent.created"
+    assert PATENT_AUDIT_ACTION_UPDATED == "researchops.patent.updated"
+    assert PATENT_AUDIT_ACTION_VERIFIED == "researchops.patent.verified"
+    assert PATENT_AUDIT_ACTION_REJECTED == "researchops.patent.rejected"

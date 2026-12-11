@@ -38,6 +38,7 @@ from apps.permissions.org_views import (
 from apps.researchops.enums import (
     FundingSourceType,
     FundingTransactionType,
+    PatentStatus,
     ProjectDocumentType,
     PublicationType,
     ResearchFundingStatus,
@@ -48,6 +49,11 @@ from apps.researchops.serializers import (
     FundingTransactionCreateResponseSerializer,
     FundingTransactionCreateSerializer,
     FundingTransactionSerializer,
+    PatentCreateSerializer,
+    PatentResubmitSerializer,
+    PatentSerializer,
+    PatentUpdateSerializer,
+    PatentVerifySerializer,
     ProjectDocumentAttachSerializer,
     ProjectDocumentDownloadUrlResponseSerializer,
     ProjectDocumentSerializer,
@@ -76,6 +82,10 @@ from apps.researchops.services import (
     MILESTONE_UNSET,
     MILESTONE_UPDATE_PERMISSIONS,
     MILESTONE_VIEW_PERMISSIONS,
+    PATENT_MANAGE_PERMISSIONS,
+    PATENT_UNSET,
+    PATENT_VERIFY_PERMISSIONS,
+    PATENT_VIEW_PERMISSIONS,
     PROJECT_DOCUMENT_UPLOAD_PERMISSIONS,
     PROJECT_DOCUMENT_VIEW_PERMISSIONS,
     PROJECT_DOCUMENT_WRITE_PERMISSIONS,
@@ -90,6 +100,7 @@ from apps.researchops.services import (
     assert_funding_in_scope,
     assign_project_guide,
     attach_project_document,
+    create_patent,
     create_project_document_download_url,
     create_project_document_upload_url,
     create_project_milestone,
@@ -99,15 +110,18 @@ from apps.researchops.services import (
     deactivate_project_member,
     detach_project_document,
     enrich_funding_transactions,
+    enrich_patents,
     enrich_project_documents,
     enrich_project_fundings,
     enrich_project_guides,
     enrich_project_members,
     enrich_publications,
+    get_patent,
     get_project_for_scope,
     get_project_milestone,
     get_publication,
     list_funding_transactions_queryset,
+    list_patents_queryset,
     list_project_documents_queryset,
     list_project_fundings_queryset,
     list_project_guides_queryset,
@@ -115,9 +129,12 @@ from apps.researchops.services import (
     list_project_milestones_queryset,
     list_publications_queryset,
     record_funding_transaction,
+    resubmit_patent,
     resubmit_publication,
+    update_patent,
     update_project_milestone,
     update_publication,
+    verify_patent,
     verify_publication,
 )
 from apps.subscriptions.guards import SubscriptionActiveWriteRequired
@@ -1669,6 +1686,368 @@ class PublicationResubmitView(TenantBoundAPIView):
             endpoint=(
                 f"POST /api/v1/researchops/publications/{publication_id}/resubmit/"
             ),
+            request_payload=payload,
+            handler=_do_resubmit,
+        )
+
+
+class PatentListCreateView(TenantBoundAPIView):
+    """List scoped patents or record a new institutional IP / patent filing."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = PatentSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=PATENT_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=PATENT_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "campus_id", OpenApiTypes.UUID, "Filter patents by campus UUID."
+            ),
+            _query_param(
+                "department_id",
+                OpenApiTypes.UUID,
+                "Filter patents by department UUID.",
+            ),
+            _query_param(
+                "research_project_id",
+                OpenApiTypes.UUID,
+                "Filter patents by linked research project UUID.",
+            ),
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter by PatentStatus.",
+                enum=list(PatentStatus.values),
+            ),
+            _query_param(
+                "verification_status",
+                OpenApiTypes.STR,
+                "Filter by VerificationStatus.",
+                enum=list(VerificationStatus.values),
+            ),
+            _query_param(
+                "jurisdiction",
+                OpenApiTypes.STR,
+                "Filter by patent jurisdiction code (case-insensitive).",
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Match against title, application_number, or patent_number.",
+            ),
+        ],
+        responses={200: PatentSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "campus_id",
+                "department_id",
+                "research_project_id",
+                "status",
+                "verification_status",
+                "jurisdiction",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        qs = list_patents_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            research_project_id=_coerce_optional_uuid(
+                request.query_params.get("research_project_id"),
+                param_name="research_project_id",
+            ),
+            status=request.query_params.get("status") or None,
+            verification_status=request.query_params.get("verification_status") or None,
+            jurisdiction=request.query_params.get("jurisdiction") or None,
+            search=request.query_params.get("search") or None,
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        enriched = enrich_patents(tenant_id=tenant_id, rows=items)
+        serialized = PatentSerializer(enriched, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=PatentCreateSerializer,
+        responses={
+            201: PatentSerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = PatentCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        payload = {
+            "campus_id": str(data["campus_id"]),
+            "department_id": str(data["department_id"]),
+            "research_project_id": (
+                str(data["research_project_id"])
+                if data.get("research_project_id")
+                else None
+            ),
+            "title": str(data["title"]),
+            "application_number": str(data["application_number"]),
+            "patent_number": str(data.get("patent_number", "")),
+            "jurisdiction": str(data.get("jurisdiction", "IN")),
+            "filing_date": data["filing_date"].isoformat(),
+            "grant_date": (
+                data["grant_date"].isoformat()
+                if data.get("grant_date") is not None
+                else None
+            ),
+            "status": str(data.get("status", PatentStatus.FILED)),
+            "lead_inventor_membership_id": (
+                str(data["lead_inventor_membership_id"])
+                if data.get("lead_inventor_membership_id")
+                else None
+            ),
+            "document_file_id": (
+                str(data["document_file_id"]) if data.get("document_file_id") else None
+            ),
+        }
+
+        def _do_create() -> tuple[int, dict[str, Any]]:
+            patent = create_patent(
+                tenant_id=tenant_id,
+                campus_id=data["campus_id"],
+                department_id=data["department_id"],
+                research_project_id=data.get("research_project_id"),
+                title=str(data["title"]),
+                application_number=str(data["application_number"]),
+                patent_number=str(data.get("patent_number", "")),
+                jurisdiction=str(data.get("jurisdiction", "IN")),
+                filing_date=data["filing_date"],
+                grant_date=data.get("grant_date"),
+                status=str(data.get("status", PatentStatus.FILED)),
+                lead_inventor_membership_id=data.get("lead_inventor_membership_id"),
+                document_file_id=data.get("document_file_id"),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_patents(tenant_id=tenant_id, rows=[patent])
+            return 201, cast(dict[str, Any], PatentSerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/researchops/patents/",
+            request_payload=payload,
+            handler=_do_create,
+        )
+
+
+class PatentDetailView(TenantBoundAPIView):
+    """Retrieve or update a scoped Patent (prosecution-only once VERIFIED)."""
+
+    serializer_class = PatentSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=PATENT_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=PATENT_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: PatentSerializer})
+    def get(self, request: Request, patent_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        patent = get_patent(
+            tenant_id=tenant_id,
+            patent_id=patent_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+        )
+        enriched = enrich_patents(tenant_id=tenant_id, rows=[patent])
+        return Response(PatentSerializer(enriched[0]).data, status=200)
+
+    @extend_schema(
+        request=PatentUpdateSerializer,
+        responses={200: PatentSerializer},
+    )
+    def patch(self, request: Request, patent_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = PatentUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        patent = update_patent(
+            tenant_id=tenant_id,
+            patent_id=patent_id,
+            campus_id=data.get("campus_id", PATENT_UNSET),
+            department_id=data.get("department_id", PATENT_UNSET),
+            research_project_id=data.get("research_project_id", PATENT_UNSET),
+            title=data.get("title", PATENT_UNSET),
+            application_number=data.get("application_number", PATENT_UNSET),
+            patent_number=data.get("patent_number", PATENT_UNSET),
+            jurisdiction=data.get("jurisdiction", PATENT_UNSET),
+            filing_date=data.get("filing_date", PATENT_UNSET),
+            grant_date=data.get("grant_date", PATENT_UNSET),
+            status=data.get("status", PATENT_UNSET),
+            lead_inventor_membership_id=data.get(
+                "lead_inventor_membership_id", PATENT_UNSET
+            ),
+            document_file_id=data.get("document_file_id", PATENT_UNSET),
+            expected_updated_at=data.get("expected_updated_at"),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        enriched = enrich_patents(tenant_id=tenant_id, rows=[patent])
+        return Response(PatentSerializer(enriched[0]).data, status=200)
+
+
+class PatentVerifyView(TenantBoundAPIView):
+    """Verify or reject a SUBMITTED patent (blocks creator & lead inventor)."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=PATENT_VERIFY_PERMISSIONS),
+    ]
+    serializer_class = PatentSerializer
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=PatentVerifySerializer,
+        responses={
+            200: PatentSerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request, patent_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = PatentVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        payload = {
+            "patent_id": str(patent_id),
+            "decision": str(data["decision"]),
+            "remarks": str(data.get("remarks", "")),
+            "expected_updated_at": (
+                data["expected_updated_at"].isoformat()
+                if data.get("expected_updated_at") is not None
+                else None
+            ),
+        }
+
+        def _do_verify() -> tuple[int, dict[str, Any]]:
+            patent = verify_patent(
+                tenant_id=tenant_id,
+                patent_id=patent_id,
+                decision=str(data["decision"]),
+                remarks=str(data.get("remarks", "")),
+                expected_updated_at=data.get("expected_updated_at"),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_patents(tenant_id=tenant_id, rows=[patent])
+            return 200, cast(dict[str, Any], PatentSerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/researchops/patents/{patent_id}/verify/",
+            request_payload=payload,
+            handler=_do_verify,
+        )
+
+
+class PatentResubmitView(TenantBoundAPIView):
+    """Controlled REJECTED -> SUBMITTED transition for institutional patents."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(write=PATENT_MANAGE_PERMISSIONS),
+    ]
+    serializer_class = PatentSerializer
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=PatentResubmitSerializer,
+        responses={
+            200: PatentSerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request, patent_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = PatentResubmitSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        payload = {
+            "patent_id": str(patent_id),
+            "remarks": str(data.get("remarks", "")),
+            "expected_updated_at": (
+                data["expected_updated_at"].isoformat()
+                if data.get("expected_updated_at") is not None
+                else None
+            ),
+        }
+
+        def _do_resubmit() -> tuple[int, dict[str, Any]]:
+            patent = resubmit_patent(
+                tenant_id=tenant_id,
+                patent_id=patent_id,
+                remarks=str(data.get("remarks", "")),
+                expected_updated_at=data.get("expected_updated_at"),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_patents(tenant_id=tenant_id, rows=[patent])
+            return 200, cast(dict[str, Any], PatentSerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/researchops/patents/{patent_id}/resubmit/",
             request_payload=payload,
             handler=_do_resubmit,
         )

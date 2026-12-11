@@ -6,6 +6,10 @@ from django.urls import path
 
 from apps.researchops.views import (
     FundingTransactionListCreateView,
+    PatentDetailView,
+    PatentListCreateView,
+    PatentResubmitView,
+    PatentVerifyView,
     ProjectDocumentDetailView,
     ProjectDocumentDownloadUrlView,
     ProjectDocumentListAttachView,
@@ -103,5 +107,25 @@ urlpatterns = [
         "publications/<uuid:publication_id>/resubmit/",
         PublicationResubmitView.as_view(),
         name="researchops-publication-resubmit",
+    ),
+    path(
+        "patents/",
+        PatentListCreateView.as_view(),
+        name="researchops-patents",
+    ),
+    path(
+        "patents/<uuid:patent_id>/",
+        PatentDetailView.as_view(),
+        name="researchops-patent-detail",
+    ),
+    path(
+        "patents/<uuid:patent_id>/verify/",
+        PatentVerifyView.as_view(),
+        name="researchops-patent-verify",
+    ),
+    path(
+        "patents/<uuid:patent_id>/resubmit/",
+        PatentResubmitView.as_view(),
+        name="researchops-patent-resubmit",
     ),
 ]

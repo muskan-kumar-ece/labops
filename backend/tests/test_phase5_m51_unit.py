@@ -863,11 +863,11 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
     assert any("milestones" in pat for pat in ro_patterns)
     assert any("funding" in pat for pat in ro_patterns)
     assert any("publications" in pat for pat in ro_patterns)
+    assert any("patents" in pat for pat in ro_patterns)
     assert not any(
         kw in pat
         for pat in ro_patterns
         for kw in (
-            "patents",
             "prototypes",
             "faculty-profiles",
             "student-profiles",
