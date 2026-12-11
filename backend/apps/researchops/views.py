@@ -128,10 +128,12 @@ from apps.researchops.services import (
     enrich_publications,
     get_innovation_project,
     get_patent,
+    get_patent_for_scope,
     get_project_for_scope,
     get_project_milestone,
     get_prototype_record,
     get_publication,
+    get_publication_for_scope,
     list_funding_transactions_queryset,
     list_patents_queryset,
     list_project_documents_queryset,
@@ -1338,7 +1340,7 @@ class PublicationListCreateView(TenantBoundAPIView):
     serializer_class = PublicationSerializer
 
     def get_permissions(self) -> list[Any]:
-        if self.request.method == "GET":
+        if self.request.method in SAFE_METHODS:
             return [
                 SubscriptionActiveWriteRequired(),
                 require_tenant_permissions(read=PUBLICATION_VIEW_PERMISSIONS)(),
@@ -1523,7 +1525,7 @@ class PublicationDetailView(TenantBoundAPIView):
     serializer_class = PublicationSerializer
 
     def get_permissions(self) -> list[Any]:
-        if self.request.method == "GET":
+        if self.request.method in SAFE_METHODS:
             return [
                 SubscriptionActiveWriteRequired(),
                 require_tenant_permissions(read=PUBLICATION_VIEW_PERMISSIONS)(),
@@ -1606,6 +1608,12 @@ class PublicationVerifyView(TenantBoundAPIView):
     def post(self, request: Request, publication_id: uuid.UUID) -> Response:
         tenant_id, user_id, member_id = _ctx_ids(request)
         actor_member_id = _require_member_id(member_id)
+        get_publication_for_scope(
+            tenant_id=tenant_id,
+            publication_id=publication_id,
+            scope=_scope_obj(request),
+            action_label="Verifying this publication",
+        )
         serializer = PublicationVerifySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -1666,6 +1674,12 @@ class PublicationResubmitView(TenantBoundAPIView):
     def post(self, request: Request, publication_id: uuid.UUID) -> Response:
         tenant_id, user_id, member_id = _ctx_ids(request)
         actor_member_id = _require_member_id(member_id)
+        get_publication_for_scope(
+            tenant_id=tenant_id,
+            publication_id=publication_id,
+            scope=_scope_obj(request),
+            action_label="Resubmitting this publication",
+        )
         serializer = PublicationResubmitSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -1713,7 +1727,7 @@ class PatentListCreateView(TenantBoundAPIView):
     serializer_class = PatentSerializer
 
     def get_permissions(self) -> list[Any]:
-        if self.request.method == "GET":
+        if self.request.method in SAFE_METHODS:
             return [
                 SubscriptionActiveWriteRequired(),
                 require_tenant_permissions(read=PATENT_VIEW_PERMISSIONS)(),
@@ -1889,7 +1903,7 @@ class PatentDetailView(TenantBoundAPIView):
     serializer_class = PatentSerializer
 
     def get_permissions(self) -> list[Any]:
-        if self.request.method == "GET":
+        if self.request.method in SAFE_METHODS:
             return [
                 SubscriptionActiveWriteRequired(),
                 require_tenant_permissions(read=PATENT_VIEW_PERMISSIONS)(),
@@ -1970,6 +1984,12 @@ class PatentVerifyView(TenantBoundAPIView):
     def post(self, request: Request, patent_id: uuid.UUID) -> Response:
         tenant_id, user_id, member_id = _ctx_ids(request)
         actor_member_id = _require_member_id(member_id)
+        get_patent_for_scope(
+            tenant_id=tenant_id,
+            patent_id=patent_id,
+            scope=_scope_obj(request),
+            action_label="Verifying this patent",
+        )
         serializer = PatentVerifySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -2030,6 +2050,12 @@ class PatentResubmitView(TenantBoundAPIView):
     def post(self, request: Request, patent_id: uuid.UUID) -> Response:
         tenant_id, user_id, member_id = _ctx_ids(request)
         actor_member_id = _require_member_id(member_id)
+        get_patent_for_scope(
+            tenant_id=tenant_id,
+            patent_id=patent_id,
+            scope=_scope_obj(request),
+            action_label="Resubmitting this patent",
+        )
         serializer = PatentResubmitSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -2074,7 +2100,7 @@ class ProjectInnovationView(TenantBoundAPIView):
     serializer_class = InnovationProjectSerializer
 
     def get_permissions(self) -> list[Any]:
-        if self.request.method == "GET":
+        if self.request.method in SAFE_METHODS:
             return [
                 SubscriptionActiveWriteRequired(),
                 require_tenant_permissions(read=INNOVATION_VIEW_PERMISSIONS)(),
@@ -2130,7 +2156,7 @@ class ProjectPrototypeListCreateView(TenantBoundAPIView):
     serializer_class = PrototypeRecordSerializer
 
     def get_permissions(self) -> list[Any]:
-        if self.request.method == "GET":
+        if self.request.method in SAFE_METHODS:
             return [
                 SubscriptionActiveWriteRequired(),
                 require_tenant_permissions(read=INNOVATION_VIEW_PERMISSIONS)(),
@@ -2187,6 +2213,12 @@ class ProjectPrototypeListCreateView(TenantBoundAPIView):
     def post(self, request: Request, project_id: uuid.UUID) -> Response:
         tenant_id, user_id, member_id = _ctx_ids(request)
         actor_member_id = _require_member_id(member_id)
+        get_project_for_scope(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            scope=_scope_obj(request),
+            action_label="Recording prototype on this research project",
+        )
         serializer = PrototypeRecordCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -2240,7 +2272,7 @@ class ProjectPrototypeDetailView(TenantBoundAPIView):
     serializer_class = PrototypeRecordSerializer
 
     def get_permissions(self) -> list[Any]:
-        if self.request.method == "GET":
+        if self.request.method in SAFE_METHODS:
             return [
                 SubscriptionActiveWriteRequired(),
                 require_tenant_permissions(read=INNOVATION_VIEW_PERMISSIONS)(),

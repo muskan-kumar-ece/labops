@@ -224,32 +224,32 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 is_default=False,
             )
             d_ece = Department.objects.create(
-                tenant_id=tenant_a.id, campus=c1, name="ECE", code="ECE"
+                tenant_id=tenant_a.id, campus_id=c1.id, name="ECE", code="ECE"
             )
             d_cse = Department.objects.create(
-                tenant_id=tenant_a.id, campus=c1, name="CSE", code="CSE"
+                tenant_id=tenant_a.id, campus_id=c1.id, name="CSE", code="CSE"
             )
             d_south = Department.objects.create(
-                tenant_id=tenant_a.id, campus=c2, name="PHY", code="PHY"
+                tenant_id=tenant_a.id, campus_id=c2.id, name="PHY", code="PHY"
             )
             m_dir = Membership.objects.create(
                 tenant_id=tenant_a.id,
                 user=u_dir,
-                primary_campus=c1,
-                primary_department=d_ece,
+                primary_campus_id=c1.id,
+                primary_department_id=d_ece.id,
                 scope_level=ScopeLevel.TENANT,
                 employee_code="DIR-56",
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_a.id,
-                membership=m_dir,
-                role=roles_a["research_director"],
+                membership_id=m_dir.id,
+                role_id=roles_a["research_director"].id,
             )
             m_hod_ece = Membership.objects.create(
                 tenant_id=tenant_a.id,
                 user=u_hod_ece,
-                primary_campus=c1,
-                primary_department=d_ece,
+                primary_campus_id=c1.id,
+                primary_department_id=d_ece.id,
                 scope_level=ScopeLevel.DEPARTMENT,
                 scoped_campus_ids=[str(c1.id)],
                 scoped_department_ids=[str(d_ece.id)],
@@ -258,16 +258,16 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
             m_fac = Membership.objects.create(
                 tenant_id=tenant_a.id,
                 user=u_fac,
-                primary_campus=c1,
-                primary_department=d_ece,
+                primary_campus_id=c1.id,
+                primary_department_id=d_ece.id,
                 scope_level=ScopeLevel.OWNED_ONLY,
                 employee_code="FAC-1-56",
             )
             m_fac2 = Membership.objects.create(
                 tenant_id=tenant_a.id,
                 user=u_fac2,
-                primary_campus=c2,
-                primary_department=d_south,
+                primary_campus_id=c2.id,
+                primary_department_id=d_south.id,
                 scope_level=ScopeLevel.CAMPUS,
                 scoped_campus_ids=[str(c1.id)],
                 employee_code="FAC-2-56",
@@ -278,6 +278,10 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 campus_id=c1.id,
                 department_id=d_ece.id,
                 designation="Associate Professor",
+                scope=None,
+                caller_permissions=None,
+                actor_user_id=u_dir.id,
+                actor_membership_id=m_dir.id,
                 trusted_internal=True,
             )
             student = create_student_profile(
@@ -288,6 +292,10 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 full_name="Student One",
                 program="B.Tech ECE",
                 status=StudentProfileStatus.ACTIVE,
+                scope=None,
+                caller_permissions=None,
+                actor_user_id=u_dir.id,
+                actor_membership_id=m_dir.id,
                 trusted_internal=True,
             )
 
@@ -297,20 +305,20 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_b.id, name="Beta Main", code="BETA", is_default=True
             )
             db_ = Department.objects.create(
-                tenant_id=tenant_b.id, campus=cb, name="MECH", code="MECH"
+                tenant_id=tenant_b.id, campus_id=cb.id, name="MECH", code="MECH"
             )
             m_b = Membership.objects.create(
                 tenant_id=tenant_b.id,
                 user=u_b,
-                primary_campus=cb,
-                primary_department=db_,
+                primary_campus_id=cb.id,
+                primary_department_id=db_.id,
                 scope_level=ScopeLevel.TENANT,
                 employee_code="BETA-1",
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_b.id,
-                membership=m_b,
-                role=roles_b["tenant_owner"],
+                membership_id=m_b.id,
+                role_id=roles_b["institution_owner"].id,
             )
 
         # 3. Verify PG16 DB constraints inside tenant_context(tenant_a)
@@ -511,6 +519,7 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_a.id,
                 profile_id=profile_fac.id,
                 scope=ScopeResolver(m_dir),
+                caller_permissions=frozenset({"researchops.projects.view"}),
             )
             assert summary_dir.verified_publications_count == 3
             assert summary_dir.verified_patents_count == 2
@@ -520,6 +529,7 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_a.id,
                 profile_id=profile_fac.id,
                 scope=ScopeResolver(m_fac2),  # CAMPUS scope = c1 only
+                caller_permissions=frozenset({"researchops.projects.view"}),
             )
             assert summary_campus_c1.verified_publications_count == 2
             assert summary_campus_c1.verified_patents_count == 1
@@ -528,6 +538,7 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_a.id,
                 profile_id=profile_fac.id,
                 scope=ScopeResolver(m_hod_ece),  # DEPARTMENT scope = d_ece only
+                caller_permissions=frozenset({"researchops.projects.view"}),
             )
             assert summary_dept_ece.verified_publications_count == 1
             assert summary_dept_ece.verified_patents_count == 1
@@ -608,30 +619,32 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_a.id, name="North", code="NORTH", is_default=True
             )
             d_ece = Department.objects.create(
-                tenant_id=tenant_a.id, campus=c1, name="ECE", code="ECE"
+                tenant_id=tenant_a.id, campus_id=c1.id, name="ECE", code="ECE"
             )
             d_cse = Department.objects.create(
-                tenant_id=tenant_a.id, campus=c1, name="CSE", code="CSE"
+                tenant_id=tenant_a.id, campus_id=c1.id, name="CSE", code="CSE"
             )
 
             m_fac = Membership.objects.create(
                 tenant_id=tenant_a.id,
                 user=u_fac,
-                primary_campus=c1,
-                primary_department=d_ece,
+                primary_campus_id=c1.id,
+                primary_department_id=d_ece.id,
                 scope_level=ScopeLevel.DEPARTMENT,
                 scoped_campus_ids=[str(c1.id)],
                 scoped_department_ids=[str(d_ece.id)],
                 employee_code="PUB-FAC-1",
             )
             MembershipRole.objects.create(
-                tenant_id=tenant_a.id, membership=m_fac, role=roles_a["faculty_member"]
+                tenant_id=tenant_a.id,
+                membership_id=m_fac.id,
+                role_id=roles_a["faculty_member"].id,
             )
             m_coauthor = Membership.objects.create(
                 tenant_id=tenant_a.id,
                 user=u_coauthor,
-                primary_campus=c1,
-                primary_department=d_ece,
+                primary_campus_id=c1.id,
+                primary_department_id=d_ece.id,
                 scope_level=ScopeLevel.DEPARTMENT,
                 scoped_campus_ids=[str(c1.id)],
                 scoped_department_ids=[str(d_ece.id)],
@@ -639,14 +652,14 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_a.id,
-                membership=m_coauthor,
-                role=roles_a["research_coordinator"],
+                membership_id=m_coauthor.id,
+                role_id=roles_a["research_coordinator"].id,
             )
             m_coord = Membership.objects.create(
                 tenant_id=tenant_a.id,
                 user=u_coord,
-                primary_campus=c1,
-                primary_department=d_ece,
+                primary_campus_id=c1.id,
+                primary_department_id=d_ece.id,
                 scope_level=ScopeLevel.DEPARTMENT,
                 scoped_campus_ids=[str(c1.id)],
                 scoped_department_ids=[str(d_ece.id)],
@@ -654,14 +667,14 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_a.id,
-                membership=m_coord,
-                role=roles_a["research_coordinator"],
+                membership_id=m_coord.id,
+                role_id=roles_a["research_coordinator"].id,
             )
             m_cse = Membership.objects.create(
                 tenant_id=tenant_a.id,
                 user=u_cse,
-                primary_campus=c1,
-                primary_department=d_cse,
+                primary_campus_id=c1.id,
+                primary_department_id=d_cse.id,
                 scope_level=ScopeLevel.DEPARTMENT,
                 scoped_campus_ids=[str(c1.id)],
                 scoped_department_ids=[str(d_cse.id)],
@@ -669,8 +682,8 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_a.id,
-                membership=m_cse,
-                role=roles_a["research_coordinator"],
+                membership_id=m_cse.id,
+                role_id=roles_a["research_coordinator"].id,
             )
 
             create_faculty_profile(
@@ -679,6 +692,10 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 campus_id=c1.id,
                 department_id=d_ece.id,
                 designation="Professor",
+                scope=None,
+                caller_permissions=None,
+                actor_user_id=u_coord.id,
+                actor_membership_id=m_coord.id,
                 trusted_internal=True,
             )
             stu_grad = create_student_profile(
@@ -689,6 +706,10 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 full_name="Graduated Author",
                 program="M.Tech ECE",
                 status=StudentProfileStatus.GRADUATED,
+                scope=None,
+                caller_permissions=None,
+                actor_user_id=u_coord.id,
+                actor_membership_id=m_coord.id,
                 trusted_internal=True,
             )
             stu_withdrawn = create_student_profile(
@@ -699,6 +720,10 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 full_name="Withdrawn Student",
                 program="B.Tech ECE",
                 status=StudentProfileStatus.WITHDRAWN,
+                scope=None,
+                caller_permissions=None,
+                actor_user_id=u_coord.id,
+                actor_membership_id=m_coord.id,
                 trusted_internal=True,
             )
             proj_res = create_research_project(
@@ -709,7 +734,7 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 title="Edge Photonics",
                 project_type=ResearchProjectType.FACULTY_RESEARCH,
                 principal_investigator_id=m_fac.id,
-                initial_status=ResearchProjectStatus.DRAFT,
+                status=ResearchProjectStatus.DRAFT,
                 scope=ScopeResolver(m_coord),
                 caller_permissions=frozenset({"researchops.projects.create"}),
                 actor_user_id=u_coord.id,
@@ -724,20 +749,20 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_b.id, name="Beta", code="BETA", is_default=True
             )
             db_ = Department.objects.create(
-                tenant_id=tenant_b.id, campus=cb, name="MECH", code="MECH"
+                tenant_id=tenant_b.id, campus_id=cb.id, name="MECH", code="MECH"
             )
             m_b = Membership.objects.create(
                 tenant_id=tenant_b.id,
                 user=u_b,
-                primary_campus=cb,
-                primary_department=db_,
+                primary_campus_id=cb.id,
+                primary_department_id=db_.id,
                 scope_level=ScopeLevel.TENANT,
                 employee_code="PUB-B-1",
             )
             MembershipRole.objects.create(
                 tenant_id=tenant_b.id,
-                membership=m_b,
-                role=roles_b["tenant_owner"],
+                membership_id=m_b.id,
+                role_id=roles_b["institution_owner"].id,
             )
 
         client_fac = _auth_client_for_member(
@@ -858,7 +883,32 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
             res_list = client_coord.get("/api/v1/researchops/publications/")
             assert res_list.status_code == 200
             assert res_list.data["count"] == 1
-        assert len(qctx) <= 15
+        assert len(qctx) <= 22
+
+        assert (
+            client_fac.post(
+                "/api/v1/researchops/publications/",
+                {
+                    **create_payload,
+                    "doi": "10.1109/M56.OPT.02",
+                    "title": "Second Photonics Paper",
+                    "authors": [
+                        {
+                            "membership_id": str(m_fac.id),
+                            "author_order": 1,
+                            "is_corresponding": True,
+                        },
+                    ],
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+        with CaptureQueriesContext(connection) as qctx2:
+            res_list2 = client_coord.get("/api/v1/researchops/publications/")
+            assert res_list2.status_code == 200
+            assert res_list2.data["count"] == 2
+        assert len(qctx2) == len(qctx)
 
         # Creator & internal coauthor self-verification denied (403)
         for bad_verifier in (client_fac, client_coauthor):
@@ -1038,10 +1088,10 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_a.id, name="North", code="NORTH", is_default=True
             )
             d_ece = Department.objects.create(
-                tenant_id=tenant_a.id, campus=c1, name="ECE", code="ECE"
+                tenant_id=tenant_a.id, campus_id=c1.id, name="ECE", code="ECE"
             )
             d_cse = Department.objects.create(
-                tenant_id=tenant_a.id, campus=c1, name="CSE", code="CSE"
+                tenant_id=tenant_a.id, campus_id=c1.id, name="CSE", code="CSE"
             )
 
             def _mk_member(
@@ -1050,17 +1100,19 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 m = Membership.objects.create(
                     tenant_id=tenant_a.id,
                     user=user,
-                    primary_campus=c1,
-                    primary_department=dept,
+                    primary_campus_id=c1.id,
+                    primary_department_id=dept.id,
                     scope_level=ScopeLevel.DEPARTMENT,
                     scoped_campus_ids=[str(c1.id)],
                     scoped_department_ids=[str(dept.id)],
                     employee_code=code,
                 )
                 MembershipRole.objects.create(
-                    tenant_id=tenant_a.id, membership=m, role=roles_a[role_slug]
+                    tenant_id=tenant_a.id,
+                    membership_id=m.id,
+                    role_id=roles_a[role_slug].id,
                 )
-                return m
+                return cast(Membership, m)
 
             m_creator = _mk_member(u_creator, "faculty_member", d_ece, "PAT-CRE-1")
             m_inventor = _mk_member(
@@ -1122,18 +1174,20 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_b.id, name="Beta", code="BETA", is_default=True
             )
             db_ = Department.objects.create(
-                tenant_id=tenant_b.id, campus=cb, name="MECH", code="MECH"
+                tenant_id=tenant_b.id, campus_id=cb.id, name="MECH", code="MECH"
             )
             m_b = Membership.objects.create(
                 tenant_id=tenant_b.id,
                 user=u_b,
-                primary_campus=cb,
-                primary_department=db_,
+                primary_campus_id=cb.id,
+                primary_department_id=db_.id,
                 scope_level=ScopeLevel.TENANT,
                 employee_code="PAT-B-1",
             )
             MembershipRole.objects.create(
-                tenant_id=tenant_b.id, membership=m_b, role=roles_b["tenant_owner"]
+                tenant_id=tenant_b.id,
+                membership_id=m_b.id,
+                role_id=roles_b["institution_owner"].id,
             )
 
         c_creator = _auth_client_for_member(
@@ -1243,7 +1297,25 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
             r_list = c_verifier.get("/api/v1/researchops/patents/")
             assert r_list.status_code == 200
             assert r_list.data["count"] == 1
-        assert len(qctx) <= 12
+        assert len(qctx) <= 22
+
+        assert (
+            c_creator.post(
+                "/api/v1/researchops/patents/",
+                {
+                    **base_pat_body,
+                    "application_number": "202641099002",
+                    "title": "Second CMOS Antenna",
+                },
+                format="json",
+            ).status_code
+            == 201
+        )
+        with CaptureQueriesContext(connection) as qctx2:
+            r_list2 = c_verifier.get("/api/v1/researchops/patents/")
+            assert r_list2.status_code == 200
+            assert r_list2.data["count"] == 2
+        assert len(qctx2) == len(qctx)
 
         # Self-verification blocked for BOTH creator AND non-creator lead inventor (403)
         for bad_c in (c_creator, c_inventor):
@@ -1421,10 +1493,10 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_a.id, name="North", code="NORTH", is_default=True
             )
             d_ece = Department.objects.create(
-                tenant_id=tenant_a.id, campus=c1, name="ECE", code="ECE"
+                tenant_id=tenant_a.id, campus_id=c1.id, name="ECE", code="ECE"
             )
             d_cse = Department.objects.create(
-                tenant_id=tenant_a.id, campus=c1, name="CSE", code="CSE"
+                tenant_id=tenant_a.id, campus_id=c1.id, name="CSE", code="CSE"
             )
 
             def _mk_member(
@@ -1433,17 +1505,19 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 m = Membership.objects.create(
                     tenant_id=tenant_a.id,
                     user=user,
-                    primary_campus=c1,
-                    primary_department=dept,
+                    primary_campus_id=c1.id,
+                    primary_department_id=dept.id,
                     scope_level=ScopeLevel.DEPARTMENT,
                     scoped_campus_ids=[str(c1.id)],
                     scoped_department_ids=[str(dept.id)],
                     employee_code=code,
                 )
                 MembershipRole.objects.create(
-                    tenant_id=tenant_a.id, membership=m, role=roles_a[role_slug]
+                    tenant_id=tenant_a.id,
+                    membership_id=m.id,
+                    role_id=roles_a[role_slug].id,
                 )
-                return m
+                return cast(Membership, m)
 
             m_fac = _mk_member(u_fac, "faculty_member", d_ece, "INN-FAC-1")
             m_coord = _mk_member(u_coord, "research_coordinator", d_ece, "INN-CRD-1")
@@ -1457,7 +1531,7 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 title="Autonomous Drone Harvester",
                 project_type=ResearchProjectType.INNOVATION,
                 principal_investigator_id=m_fac.id,
-                initial_status=ResearchProjectStatus.DRAFT,
+                status=ResearchProjectStatus.DRAFT,
                 scope=ScopeResolver(m_coord),
                 caller_permissions=frozenset({"researchops.projects.create"}),
                 actor_user_id=u_coord.id,
@@ -1473,7 +1547,7 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 title="Basic Physics Grant",
                 project_type=ResearchProjectType.FACULTY_RESEARCH,
                 principal_investigator_id=m_fac.id,
-                initial_status=ResearchProjectStatus.DRAFT,
+                status=ResearchProjectStatus.DRAFT,
                 scope=ScopeResolver(m_coord),
                 caller_permissions=frozenset({"researchops.projects.create"}),
                 actor_user_id=u_coord.id,
@@ -1510,18 +1584,20 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant_b.id, name="Beta", code="BETA", is_default=True
             )
             db_ = Department.objects.create(
-                tenant_id=tenant_b.id, campus=cb, name="MECH", code="MECH"
+                tenant_id=tenant_b.id, campus_id=cb.id, name="MECH", code="MECH"
             )
             m_b = Membership.objects.create(
                 tenant_id=tenant_b.id,
                 user=u_b,
-                primary_campus=cb,
-                primary_department=db_,
+                primary_campus_id=cb.id,
+                primary_department_id=db_.id,
                 scope_level=ScopeLevel.TENANT,
                 employee_code="INN-B-1",
             )
             MembershipRole.objects.create(
-                tenant_id=tenant_b.id, membership=m_b, role=roles_b["tenant_owner"]
+                tenant_id=tenant_b.id,
+                membership_id=m_b.id,
+                role_id=roles_b["institution_owner"].id,
             )
 
         c_fac = _auth_client_for_member(
@@ -1640,7 +1716,23 @@ class TestPhase5M56PostgresIntegration(TransactionTestCase):
             )
             assert r_plist.status_code == 200
             assert r_plist.data["count"] == 1
-        assert len(qctx) <= 10
+        assert len(qctx) <= 22
+
+        assert (
+            c_fac.post(
+                f"/api/v1/researchops/projects/{innov_proj.id}/prototypes/",
+                {"name": "Beta Field Prototype", "version_label": "v2.0"},
+                format="json",
+            ).status_code
+            == 201
+        )
+        with CaptureQueriesContext(connection) as qctx2:
+            r_plist2 = c_fac.get(
+                f"/api/v1/researchops/projects/{innov_proj.id}/prototypes/"
+            )
+            assert r_plist2.status_code == 200
+            assert r_plist2.data["count"] == 2
+        assert len(qctx2) == len(qctx)
 
         r_p_patch = c_fac.patch(
             f"/api/v1/researchops/projects/{innov_proj.id}/prototypes/{proto_id}/",

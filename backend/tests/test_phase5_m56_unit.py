@@ -1900,14 +1900,39 @@ def test_publication_views_query_validation_pagination_idempotency_and_405() -> 
                 HTTP_IDEMPOTENCY_KEY="resub-key-1",
             )
         )
-        with patch(
-            "apps.researchops.views._run_optional_idempotent_post",
-            side_effect=IdempotencyKeyMismatchError("Payload mismatch."),
+        with (
+            patch("apps.researchops.views.get_publication_for_scope"),
+            patch(
+                "apps.researchops.views._run_optional_idempotent_post",
+                side_effect=IdempotencyKeyMismatchError("Payload mismatch."),
+            ),
         ):
             resub_resp = PublicationResubmitView.as_view()(
                 resub_req, publication_id=fake_pub.id
             )
         assert resub_resp.status_code == 422
+
+        # Cross-tenant (404) & out-of-scope (403) pre-checks reject before 400/422
+        with (
+            patch(
+                "apps.researchops.views.get_publication_for_scope",
+                side_effect=ResourceNotFoundDomainError("Not found"),
+            ),
+            patch("apps.researchops.views._run_optional_idempotent_post") as m_idem,
+        ):
+            r_pre404 = PublicationResubmitView.as_view()(
+                _bind(
+                    factory.post(
+                        f"/api/v1/researchops/publications/{fake_pub.id}/resubmit/",
+                        {"unexpected_key": 1},
+                        format="json",
+                        HTTP_IDEMPOTENCY_KEY="resub-key-1",
+                    )
+                ),
+                publication_id=fake_pub.id,
+            )
+            assert r_pre404.status_code == 404
+            m_idem.assert_not_called()
 
     # POST write blocked under EXPIRED_RESTRICTED (403)
     with _offline_dispatch(
@@ -2348,9 +2373,12 @@ def test_patent_serializers_urls_and_prosecution_lifecycle_guards() -> None:
                 ).status_code
                 == 405
             )
-        with patch(
-            "apps.researchops.views._run_optional_idempotent_post",
-            side_effect=IdempotencyKeyMismatchError("Mismatch"),
+        with (
+            patch("apps.researchops.views.get_patent_for_scope"),
+            patch(
+                "apps.researchops.views._run_optional_idempotent_post",
+                side_effect=IdempotencyKeyMismatchError("Mismatch"),
+            ),
         ):
             r_v422 = PatentVerifyView.as_view()(
                 _bind_req(
@@ -2364,6 +2392,27 @@ def test_patent_serializers_urls_and_prosecution_lifecycle_guards() -> None:
                 patent_id=pat_id,
             )
             assert r_v422.status_code == 422
+
+        with (
+            patch(
+                "apps.researchops.views.get_patent_for_scope",
+                side_effect=PermissionDeniedDomainError("Out of scope"),
+            ),
+            patch("apps.researchops.views._run_optional_idempotent_post") as m_pat_idem,
+        ):
+            r_v403 = PatentVerifyView.as_view()(
+                _bind_req(
+                    factory.post(
+                        f"/api/v1/researchops/patents/{pat_id}/verify/",
+                        {"decision": "INVALID"},
+                        format="json",
+                        HTTP_IDEMPOTENCY_KEY="pat-v-1",
+                    )
+                ),
+                patent_id=pat_id,
+            )
+            assert r_v403.status_code == 403
+            m_pat_idem.assert_not_called()
 
     with (
         patch(
@@ -2715,9 +2764,12 @@ def test_innovation_and_prototype_serializers_routes_and_domain_guards() -> None
                 ).status_code
                 == 405
             )
-        with patch(
-            "apps.researchops.views._run_optional_idempotent_post",
-            side_effect=IdempotencyKeyMismatchError("Mismatch"),
+        with (
+            patch("apps.researchops.views.get_project_for_scope"),
+            patch(
+                "apps.researchops.views._run_optional_idempotent_post",
+                side_effect=IdempotencyKeyMismatchError("Mismatch"),
+            ),
         ):
             r_p422 = ProjectPrototypeListCreateView.as_view()(
                 _bind_req(
@@ -2731,6 +2783,29 @@ def test_innovation_and_prototype_serializers_routes_and_domain_guards() -> None
                 project_id=proj_id,
             )
             assert r_p422.status_code == 422
+
+        with (
+            patch(
+                "apps.researchops.views.get_project_for_scope",
+                side_effect=ResourceNotFoundDomainError("Not found"),
+            ),
+            patch(
+                "apps.researchops.views._run_optional_idempotent_post"
+            ) as m_proto_idem,
+        ):
+            r_p404 = ProjectPrototypeListCreateView.as_view()(
+                _bind_req(
+                    factory.post(
+                        f"/api/v1/researchops/projects/{proj_id}/prototypes/",
+                        {},
+                        format="json",
+                        HTTP_IDEMPOTENCY_KEY="proto-1",
+                    )
+                ),
+                project_id=proj_id,
+            )
+            assert r_p404.status_code == 404
+            m_proto_idem.assert_not_called()
 
     assert get_prototype_record.__name__ == "get_prototype_record"
     assert update_prototype_record.__name__ == "update_prototype_record"
