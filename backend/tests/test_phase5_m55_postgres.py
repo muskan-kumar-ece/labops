@@ -1516,6 +1516,9 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
             proj_d, grant_d = _mk_proj_grant("D", amount_paise=50_000)
             proj_e, grant_e = _mk_proj_grant("E", amount_paise=50_000)
 
+        def _idem(suffix: str) -> dict[str, str]:
+            return {"HTTP_IDEMPOTENCY_KEY": f"m55-{tag}-{suffix}"}
+
         # ------------------------------------------------------------------
         # Test A — Cancellation holds ResearchProject FOR UPDATE first;
         # ledger transaction waits for lock, then observes CANCELLED -> 409.
@@ -1527,6 +1530,8 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
         b_lock_flags: list[bool] = []
         a_commit_ts: list[float] = []
         b_finish_ts: list[float] = []
+        a_worker_exc: list[BaseException] = []
+        b_worker_exc: list[BaseException] = []
 
         from apps.researchops.services.access import (
             get_project_for_scope as orig_get_project_for_scope,
@@ -1534,10 +1539,10 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
 
         orig_audit_log = AuditService.log_tenant_event
 
-        def _spy_cancel_audit(**kwargs: Any) -> Any:
-            res = orig_audit_log(**kwargs)
+        def _spy_cancel_audit(*args: Any, **kwargs: Any) -> Any:
+            res = orig_audit_log(*args, **kwargs)
             if (
-                kwargs.get("action") == "researchops.project_status_transitioned"
+                kwargs.get("action") == "researchops.project_status_changed"
                 and kwargs.get("resource_id") == proj_a.id
             ):
                 a_locked.set()
@@ -1546,14 +1551,14 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                 a_commit_ts.append(time.monotonic())
             return res
 
-        def _spy_funding_lock(**kwargs: Any) -> Any:
+        def _spy_funding_lock(*args: Any, **kwargs: Any) -> Any:
             if (
                 kwargs.get("project_id") == proj_a.id
                 and kwargs.get("lock_for_update") is True
             ):
                 b_lock_flags.append(True)
                 b_about_to_lock.set()
-            return orig_get_project_for_scope(**kwargs)
+            return orig_get_project_for_scope(*args, **kwargs)
 
         def _worker_a_cancel() -> str:
             try:
@@ -1569,6 +1574,10 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                         actor_membership_id=m_owner.id,
                     )
                     return res.project.status
+            except BaseException as exc:
+                a_worker_exc.append(exc)
+                a_locked.set()
+                raise
             finally:
                 connections.close_all()
 
@@ -1589,9 +1598,13 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                         "transaction_date": "2026-12-11",
                     },
                     format="json",
-                    HTTP_IDEMPOTENCY_KEY="m55-testa-cancel-race",
+                    **_idem("a1"),
                 )
                 return r.status_code
+            except BaseException as exc:
+                b_worker_exc.append(exc)
+                b_about_to_lock.set()
+                raise
             finally:
                 b_finish_ts.append(time.monotonic())
                 b_finished.set()
@@ -1611,8 +1624,10 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
             try:
                 fut_a_cancel = pool.submit(_worker_a_cancel)
                 assert a_locked.wait(timeout=15)
+                assert not a_worker_exc, a_worker_exc
                 fut_a_tx = pool.submit(_worker_a_funding_http)
                 assert b_about_to_lock.wait(timeout=15)
+                assert not b_worker_exc, b_worker_exc
                 assert b_lock_flags == [True]
                 # Must stay blocked in PG while cancellation holds project FOR UPDATE
                 assert not b_finished.wait(timeout=0.5)
@@ -1650,7 +1665,7 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
             )
             assert (
                 IdempotencyRecord.objects.for_tenant(tenant_a.id)
-                .filter(idempotency_key="m55-testa-cancel-race")
+                .filter(idempotency_key=f"m55-{tag}-a1")
                 .count()
                 == 0
             )
@@ -1665,9 +1680,11 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
         b2_finished = threading.Event()
         b1_commit_ts: list[float] = []
         b2_finish_ts: list[float] = []
+        b1_worker_exc: list[BaseException] = []
+        b2_worker_exc: list[BaseException] = []
 
-        def _spy_funding_audit(**kwargs: Any) -> Any:
-            res = orig_audit_log(**kwargs)
+        def _spy_funding_audit(*args: Any, **kwargs: Any) -> Any:
+            res = orig_audit_log(*args, **kwargs)
             if (
                 kwargs.get("action") == FUNDING_AUDIT_ACTION_TRANSACTION_RECORDED
                 and kwargs.get("resource_id") == grant_b.id
@@ -1678,13 +1695,13 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                 b1_commit_ts.append(time.monotonic())
             return res
 
-        def _spy_proj_lock(**kwargs: Any) -> Any:
+        def _spy_proj_lock(*args: Any, **kwargs: Any) -> Any:
             if (
                 kwargs.get("project_id") == proj_b.id
                 and kwargs.get("lock_for_update") is True
             ):
                 b2_about_to_lock.set()
-            return orig_get_project_for_scope(**kwargs)
+            return orig_get_project_for_scope(*args, **kwargs)
 
         def _worker_b_funding_http() -> tuple[int, dict[str, Any]]:
             try:
@@ -1703,9 +1720,13 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                         "transaction_date": "2026-12-11",
                     },
                     format="json",
-                    HTTP_IDEMPOTENCY_KEY="m55-testb-funding-first",
+                    **_idem("b1"),
                 )
                 return r.status_code, r.json()
+            except BaseException as exc:
+                b1_worker_exc.append(exc)
+                b1_locked.set()
+                raise
             finally:
                 connections.close_all()
 
@@ -1723,6 +1744,10 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                         actor_membership_id=m_owner.id,
                     )
                     return res.project.status
+            except BaseException as exc:
+                b2_worker_exc.append(exc)
+                b2_about_to_lock.set()
+                raise
             finally:
                 b2_finish_ts.append(time.monotonic())
                 b2_finished.set()
@@ -1742,8 +1767,10 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
             try:
                 fut_b_tx = pool.submit(_worker_b_funding_http)
                 assert b1_locked.wait(timeout=15)
+                assert not b1_worker_exc, b1_worker_exc
                 fut_b_cancel = pool.submit(_worker_b_cancel)
                 assert b2_about_to_lock.wait(timeout=15)
+                assert not b2_worker_exc, b2_worker_exc
                 # Cancellation must block on ResearchProject lock held by funding tx
                 assert not b2_finished.wait(timeout=0.5)
             finally:
@@ -1795,7 +1822,7 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                     "transaction_date": "2026-12-11",
                 },
                 format="json",
-                HTTP_IDEMPOTENCY_KEY="m55-testb-after-cancel",
+                **_idem("b2"),
             ).status_code
             == 409
         )
@@ -1814,7 +1841,7 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                     "transaction_date": "2026-12-11",
                 },
                 format="json",
-                HTTP_IDEMPOTENCY_KEY="m55-testc-seed",
+                **_idem("c0"),
             ).status_code
             == 201
         )
@@ -1831,9 +1858,9 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                         mfa_verified=False,
                     )
                     tx_map = {
-                        0: (FundingTransactionType.DISBURSEMENT, 20_000, "m55-c-d"),
-                        1: (FundingTransactionType.EXPENDITURE, 30_000, "m55-c-e"),
-                        2: (FundingTransactionType.REFUND, 10_000, "m55-c-r"),
+                        0: (FundingTransactionType.DISBURSEMENT, 20_000, "cd"),
+                        1: (FundingTransactionType.EXPENDITURE, 30_000, "ce"),
+                        2: (FundingTransactionType.REFUND, 10_000, "cr"),
                     }
                     ttype, amt, key = tx_map[role_idx]
                     r = cli.post(
@@ -1845,7 +1872,7 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                             "transaction_date": "2026-12-11",
                         },
                         format="json",
-                        HTTP_IDEMPOTENCY_KEY=key,
+                        **_idem(key),
                     )
                     assert r.status_code in {201, 400, 409}
                     return f"tx-{role_idx}:{r.status_code}"
@@ -1945,7 +1972,7 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                     "transaction_date": "2026-12-11",
                 },
                 format="json",
-                HTTP_IDEMPOTENCY_KEY="m55-testd-rollback",
+                **_idem("d1"),
             )
             assert r_fail.status_code == 500
             with tenant_context(tenant_a.id), pytest.raises(RuntimeError):
@@ -1986,7 +2013,7 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
             )
             assert (
                 IdempotencyRecord.objects.for_tenant(tenant_a.id)
-                .filter(idempotency_key="m55-testd-rollback")
+                .filter(idempotency_key=f"m55-{tag}-d1")
                 .count()
                 == 0
             )
@@ -2000,7 +2027,7 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                 "transaction_date": "2026-12-11",
             },
             format="json",
-            HTTP_IDEMPOTENCY_KEY="m55-testd-rollback",
+            **_idem("d1"),
         )
         assert r_retry_ok.status_code == 201
         assert r_retry_ok.get("X-Idempotent-Replay") is None
@@ -2030,7 +2057,7 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
                         "transaction_date": "2026-12-11",
                     },
                     format="json",
-                    HTTP_IDEMPOTENCY_KEY="m55-teste-mixed-idem",
+                    **_idem("e1"),
                 )
                 return r.status_code, r.get("X-Idempotent-Replay")
             finally:
@@ -2055,7 +2082,7 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
             )
             assert (
                 IdempotencyRecord.objects.for_tenant(tenant_a.id)
-                .filter(idempotency_key="m55-teste-mixed-idem")
+                .filter(idempotency_key=f"m55-{tag}-e1")
                 .count()
                 == 1
             )
