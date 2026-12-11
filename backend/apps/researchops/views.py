@@ -35,8 +35,17 @@ from apps.permissions.org_views import (
     _scope,
     _ua,
 )
-from apps.researchops.enums import ProjectDocumentType, ResearchMilestoneStatus
+from apps.researchops.enums import (
+    FundingSourceType,
+    FundingTransactionType,
+    ProjectDocumentType,
+    ResearchFundingStatus,
+    ResearchMilestoneStatus,
+)
 from apps.researchops.serializers import (
+    FundingTransactionCreateResponseSerializer,
+    FundingTransactionCreateSerializer,
+    FundingTransactionSerializer,
     ProjectDocumentAttachSerializer,
     ProjectDocumentDownloadUrlResponseSerializer,
     ProjectDocumentSerializer,
@@ -46,11 +55,15 @@ from apps.researchops.serializers import (
     ProjectGuideSerializer,
     ProjectMemberCreateSerializer,
     ProjectMemberSerializer,
+    ResearchFundingCreateSerializer,
+    ResearchFundingSerializer,
     ResearchMilestoneCreateSerializer,
     ResearchMilestoneSerializer,
     ResearchMilestoneUpdateSerializer,
 )
 from apps.researchops.services import (
+    FUNDING_MANAGE_PERMISSIONS,
+    FUNDING_VIEW_PERMISSIONS,
     GUIDE_ASSIGN_PERMISSIONS,
     MILESTONE_CREATE_PERMISSIONS,
     MILESTONE_UNSET,
@@ -62,22 +75,30 @@ from apps.researchops.services import (
     TEAM_MANAGE_PERMISSIONS,
     TEAM_VIEW_PERMISSIONS,
     add_project_member,
+    assert_funding_in_scope,
     assign_project_guide,
     attach_project_document,
     create_project_document_download_url,
     create_project_document_upload_url,
     create_project_milestone,
+    create_research_funding,
     deactivate_project_guide,
     deactivate_project_member,
     detach_project_document,
+    enrich_funding_transactions,
     enrich_project_documents,
+    enrich_project_fundings,
     enrich_project_guides,
     enrich_project_members,
+    get_project_for_scope,
     get_project_milestone,
+    list_funding_transactions_queryset,
     list_project_documents_queryset,
+    list_project_fundings_queryset,
     list_project_guides_queryset,
     list_project_members_queryset,
     list_project_milestones_queryset,
+    record_funding_transaction,
     update_project_milestone,
 )
 from apps.subscriptions.guards import SubscriptionActiveWriteRequired
@@ -171,16 +192,43 @@ def _query_param(
     )
 
 
-def _idempotency_header_param() -> OpenApiParameter:
+def _idempotency_header_param(*, required: bool = False) -> OpenApiParameter:
     return OpenApiParameter(
         name="Idempotency-Key",
         type=OpenApiTypes.STR,
         location=OpenApiParameter.HEADER,
-        required=False,
+        required=required,
         description=(
-            "Optional 1-160 char non-whitespace idempotency key (24h replay window)."
+            "Mandatory 1-160 char non-whitespace idempotency key (24h replay window)."
+            if required
+            else (
+                "Optional 1-160 char non-whitespace idempotency key "
+                "(24h replay window)."
+            )
         ),
     )
+
+
+def _run_required_idempotent_post(
+    *,
+    request: Request,
+    tenant_id: uuid.UUID,
+    endpoint: str,
+    request_payload: dict[str, Any],
+    handler: Callable[[], tuple[int, dict[str, Any]]],
+) -> Response:
+    raw_key = str(request.headers.get("Idempotency-Key", "") or "").strip()
+    status_code, body, replayed = execute_idempotent_operation(
+        tenant_id=tenant_id,
+        endpoint=endpoint,
+        idempotency_key=raw_key,
+        request_payload=request_payload,
+        handler=handler,
+    )
+    resp = Response(body, status=status_code)
+    if replayed:
+        resp["X-Idempotent-Replay"] = "true"
+    return resp
 
 
 def _run_optional_idempotent_post(
@@ -909,4 +957,302 @@ class ProjectDocumentDownloadUrlView(TenantBoundAPIView):
                 "expires_in": res.download.expires_in,
             },
             status=200,
+        )
+
+
+class ProjectFundingListCreateView(TenantBoundAPIView):
+    """List scoped research funding grants or allocate a new grant on a project."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = ResearchFundingSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method in SAFE_METHODS:
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=FUNDING_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=FUNDING_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "status",
+                str,
+                "Filter grants by status.",
+                enum=list(ResearchFundingStatus.values),
+            ),
+            _query_param(
+                "source_type",
+                str,
+                "Filter grants by funding source classification.",
+                enum=list(FundingSourceType.values),
+            ),
+        ],
+        responses={200: ResearchFundingSerializer(many=True)},
+    )
+    def get(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request, allowed={"page", "page_size", "status", "source_type"}
+        )
+        qs = list_project_fundings_queryset(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            status=request.query_params.get("status") or None,
+            source_type=request.query_params.get("source_type") or None,
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        enriched = enrich_project_fundings(tenant_id=tenant_id, fundings=items)
+        serialized = ResearchFundingSerializer(enriched, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=ResearchFundingCreateSerializer,
+        responses={
+            201: ResearchFundingSerializer,
+            400: OpenApiResponse(description="Invalid grant allocation payload."),
+            409: OpenApiResponse(
+                description="Cannot allocate funding to a cancelled/rejected project."
+            ),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch."),
+        },
+    )
+    def post(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        get_project_for_scope(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            scope=_scope_obj(request),
+            action_label="Creating funding on this research project",
+        )
+        serializer = ResearchFundingCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        sanctioned_dt = data.get("sanctioned_date")
+        payload = {
+            "project_id": str(project_id),
+            "funding_agency": str(data["funding_agency"]),
+            "source_type": str(data["source_type"]),
+            "sanction_reference": str(data.get("sanction_reference", "")),
+            "sanctioned_date": (
+                sanctioned_dt.isoformat() if sanctioned_dt is not None else None
+            ),
+            "allocated_amount_paise": int(data["allocated_amount_paise"]),
+            "currency": str(data.get("currency", "INR")),
+            "status": str(data.get("status", ResearchFundingStatus.SANCTIONED)),
+        }
+
+        def _do_create() -> tuple[int, dict[str, Any]]:
+            grant = create_research_funding(
+                tenant_id=tenant_id,
+                project_id=project_id,
+                funding_agency=str(data["funding_agency"]),
+                source_type=str(data["source_type"]),
+                sanction_reference=str(data.get("sanction_reference", "")),
+                sanctioned_date=sanctioned_dt,
+                allocated_amount_paise=int(data["allocated_amount_paise"]),
+                currency=str(data.get("currency", "INR")),
+                status=str(data.get("status", ResearchFundingStatus.SANCTIONED)),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            detail = enrich_project_fundings(tenant_id=tenant_id, fundings=[grant])[0]
+            return 201, cast(dict[str, Any], ResearchFundingSerializer(detail).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/researchops/projects/{project_id}/funding/",
+            request_payload=payload,
+            handler=_do_create,
+        )
+
+
+class FundingTransactionListCreateView(TenantBoundAPIView):
+    """List or append immutable ledger entries on a scoped research grant."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = FundingTransactionSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method in SAFE_METHODS:
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=FUNDING_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=FUNDING_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "transaction_type",
+                str,
+                "Filter ledger entries by movement type.",
+                enum=list(FundingTransactionType.values),
+            ),
+            _query_param(
+                "budget_head",
+                str,
+                "Filter ledger entries by exact budget head (case-insensitive).",
+            ),
+            _query_param(
+                "date_from",
+                OpenApiTypes.DATE,
+                "Filter entries with transaction_date >= date_from (YYYY-MM-DD).",
+            ),
+            _query_param(
+                "date_to",
+                OpenApiTypes.DATE,
+                "Filter entries with transaction_date <= date_to (YYYY-MM-DD).",
+            ),
+        ],
+        responses={200: FundingTransactionSerializer(many=True)},
+    )
+    def get(self, request: Request, funding_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "page",
+                "page_size",
+                "transaction_type",
+                "budget_head",
+                "date_from",
+                "date_to",
+            },
+        )
+        date_from = _coerce_optional_date(
+            request.query_params.get("date_from"), param_name="date_from"
+        )
+        date_to = _coerce_optional_date(
+            request.query_params.get("date_to"), param_name="date_to"
+        )
+        qs = list_funding_transactions_queryset(
+            tenant_id=tenant_id,
+            funding_id=funding_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            transaction_type=request.query_params.get("transaction_type") or None,
+            budget_head=request.query_params.get("budget_head"),
+            date_from=date_from,
+            date_to=date_to,
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        enriched = enrich_funding_transactions(tenant_id=tenant_id, transactions=items)
+        serialized = FundingTransactionSerializer(enriched, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param(required=True)],
+        request=FundingTransactionCreateSerializer,
+        responses={
+            201: FundingTransactionCreateResponseSerializer,
+            400: OpenApiResponse(
+                description=(
+                    "Missing/invalid Idempotency-Key, non-integer/non-positive amount, "
+                    "over-allocation, or insufficient unspent cash."
+                )
+            ),
+            409: OpenApiResponse(
+                description=(
+                    "Grant status is PROPOSED/CLOSED or EXHAUSTED on expenditure."
+                )
+            ),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch."),
+        },
+    )
+    def post(self, request: Request, funding_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        assert_funding_in_scope(
+            tenant_id=tenant_id,
+            funding_id=funding_id,
+            scope=_scope_obj(request),
+            action_label="Recording ledger transactions for this research grant",
+        )
+        serializer = FundingTransactionCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        payload = {
+            "funding_id": str(funding_id),
+            "transaction_type": str(data["transaction_type"]),
+            "budget_head": str(data["budget_head"]),
+            "amount_paise": int(data["amount_paise"]),
+            "transaction_date": data["transaction_date"].isoformat(),
+            "voucher_reference": str(data.get("voucher_reference", "")),
+            "description": str(data.get("description", "")),
+        }
+
+        def _do_record() -> tuple[int, dict[str, Any]]:
+            res = record_funding_transaction(
+                tenant_id=tenant_id,
+                funding_id=funding_id,
+                transaction_type=str(data["transaction_type"]),
+                budget_head=str(data["budget_head"]),
+                amount_paise=int(data["amount_paise"]),
+                transaction_date=data["transaction_date"],
+                voucher_reference=str(data.get("voucher_reference", "")),
+                description=str(data.get("description", "")),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            tx_detail = enrich_funding_transactions(
+                tenant_id=tenant_id, transactions=[res.transaction]
+            )[0]
+            body = cast(
+                dict[str, Any],
+                FundingTransactionCreateResponseSerializer(
+                    {
+                        "id": tx_detail.id,
+                        "research_funding_id": tx_detail.research_funding_id,
+                        "transaction_type": tx_detail.transaction_type,
+                        "budget_head": tx_detail.budget_head,
+                        "amount_paise": tx_detail.amount_paise,
+                        "transaction_date": tx_detail.transaction_date,
+                        "voucher_reference": tx_detail.voucher_reference,
+                        "description": tx_detail.description,
+                        "recorded_by_membership_id": (
+                            tx_detail.recorded_by_membership_id
+                        ),
+                        "recorded_by_name": tx_detail.recorded_by_name,
+                        "created_at": tx_detail.created_at,
+                        "grant_status": res.funding.status,
+                        "balance": res.balance,
+                        "warnings": list(res.warnings),
+                    }
+                ).data,
+            )
+            return 201, body
+
+        return _run_required_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/researchops/funding/{funding_id}/transactions/",
+            request_payload=payload,
+            handler=_do_record,
         )

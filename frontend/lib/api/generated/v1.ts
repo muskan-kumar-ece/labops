@@ -2360,6 +2360,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/researchops/funding/{funding_id}/transactions/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or append immutable ledger entries on a scoped research grant. */
+        get: operations["api_v1_researchops_funding_transactions_list"];
+        put?: never;
+        /** @description List or append immutable ledger entries on a scoped research grant. */
+        post: operations["api_v1_researchops_funding_transactions_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/researchops/projects/{project_id}/documents/": {
         parameters: {
             query?: never;
@@ -2423,6 +2441,24 @@ export interface paths {
         put?: never;
         /** @description Issue a scoped presigned upload URL for a research project or milestone. */
         post: operations["api_v1_researchops_projects_documents_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/{project_id}/funding/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped research funding grants or allocate a new grant on a project. */
+        get: operations["api_v1_researchops_projects_funding_list"];
+        put?: never;
+        /** @description List scoped research funding grants or allocate a new grant on a project. */
+        post: operations["api_v1_researchops_projects_funding_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3550,6 +3586,87 @@ export interface components {
          * @enum {string}
          */
         FileUploadStatusEnum: "PENDING_UPLOAD" | "AVAILABLE" | "QUARANTINED" | "DELETED";
+        /** @description Computed integer-paise balance breakdown for a research funding grant. */
+        FundingBalanceSummary: {
+            /** Format: uuid */
+            readonly funding_id: string;
+            /** Format: uuid */
+            readonly research_project_id: string;
+            readonly allocated_amount_paise: number;
+            readonly disbursed_paise: number;
+            readonly spent_paise: number;
+            readonly remaining_allocated_paise: number;
+            readonly cash_in_hand_paise: number;
+        };
+        /**
+         * @description * `INTERNAL_INSTITUTION` - Internal Institution
+         *     * `GOVERNMENT_GRANT` - Government Grant
+         *     * `INDUSTRY_SPONSORSHIP` - Industry Sponsorship
+         *     * `OTHER_EXTERNAL` - Other External
+         * @enum {string}
+         */
+        FundingSourceTypeEnum: "INTERNAL_INSTITUTION" | "GOVERNMENT_GRANT" | "INDUSTRY_SPONSORSHIP" | "OTHER_EXTERNAL";
+        /** @description Read-only representation of an immutable FundingTransaction ledger entry. */
+        FundingTransaction: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly research_funding_id: string;
+            readonly transaction_type: components["schemas"]["FundingTransactionTypeEnum"];
+            readonly budget_head: string;
+            readonly amount_paise: number;
+            /** Format: date */
+            readonly transaction_date: string;
+            readonly voucher_reference: string;
+            readonly description: string;
+            /** Format: uuid */
+            readonly recorded_by_membership_id: string;
+            readonly recorded_by_name: string;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /** @description Append-only payload for posting a disbursement, expenditure, or refund. */
+        FundingTransactionCreateRequest: {
+            transaction_type: components["schemas"]["FundingTransactionTypeEnum"];
+            budget_head: string;
+            /** Format: int64 */
+            amount_paise: number;
+            /** Format: date */
+            transaction_date: string;
+            /** @default  */
+            voucher_reference: string;
+            /** @default  */
+            description: string;
+        };
+        /** @description Created ledger entry paired with updated grant status and live balances. */
+        FundingTransactionCreateResponse: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly research_funding_id: string;
+            readonly transaction_type: components["schemas"]["FundingTransactionTypeEnum"];
+            readonly budget_head: string;
+            readonly amount_paise: number;
+            /** Format: date */
+            readonly transaction_date: string;
+            readonly voucher_reference: string;
+            readonly description: string;
+            /** Format: uuid */
+            readonly recorded_by_membership_id: string;
+            readonly recorded_by_name: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly grant_status: components["schemas"]["ResearchFundingStatusEnum"];
+            readonly balance: components["schemas"]["FundingBalanceSummary"];
+            readonly warnings: string[];
+        };
+        /**
+         * @description * `DISBURSEMENT` - Disbursement
+         *     * `EXPENDITURE` - Expenditure
+         *     * `REFUND` - Refund
+         * @enum {string}
+         */
+        FundingTransactionTypeEnum: "DISBURSEMENT" | "EXPENDITURE" | "REFUND";
         /**
          * @description * `PRIMARY_GUIDE` - Primary Guide
          *     * `CO_GUIDE` - Co-Guide
@@ -4580,6 +4697,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["Department"][];
         };
+        PaginatedFundingTransactionList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["FundingTransaction"][];
+        };
         PaginatedImportJobList: {
             /** @example 123 */
             count: number;
@@ -4904,6 +5036,21 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["PurchaseRecord"][];
+        };
+        PaginatedResearchFundingList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ResearchFunding"][];
         };
         PaginatedResearchMilestoneList: {
             /** @example 123 */
@@ -5778,6 +5925,57 @@ export interface components {
          * @enum {string}
          */
         RenewalStatusEnum: "UPCOMING" | "INVOICE_ISSUED" | "RENEWED" | "NOT_RENEWING";
+        /** @description Read representation of a ResearchFunding allocation with computed balances. */
+        ResearchFunding: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly research_project_id: string;
+            readonly funding_agency: string;
+            readonly source_type: components["schemas"]["FundingSourceTypeEnum"];
+            readonly sanction_reference: string;
+            /** Format: date */
+            readonly sanctioned_date: string | null;
+            readonly allocated_amount_paise: number;
+            readonly currency: string;
+            readonly status: components["schemas"]["ResearchFundingStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+            readonly disbursed_paise: number;
+            readonly spent_paise: number;
+            readonly remaining_allocated_paise: number;
+            readonly cash_in_hand_paise: number;
+        };
+        /** @description Create payload for adding a research funding grant to a scoped project. */
+        ResearchFundingCreateRequest: {
+            funding_agency: string;
+            source_type: components["schemas"]["FundingSourceTypeEnum"];
+            /** @default  */
+            sanction_reference: string;
+            /** Format: date */
+            sanctioned_date?: string | null;
+            /** Format: int64 */
+            allocated_amount_paise: number;
+            /** @default INR */
+            currency: string;
+            /** @default SANCTIONED */
+            status: components["schemas"]["ResearchFundingCreateStatusEnum"];
+        };
+        /**
+         * @description * `SANCTIONED` - Sanctioned
+         *     * `PROPOSED` - Proposed
+         * @enum {string}
+         */
+        ResearchFundingCreateStatusEnum: "SANCTIONED" | "PROPOSED";
+        /**
+         * @description * `PROPOSED` - Proposed
+         *     * `SANCTIONED` - Sanctioned
+         *     * `ACTIVE` - Active
+         *     * `EXHAUSTED` - Exhausted
+         *     * `CLOSED` - Closed
+         * @enum {string}
+         */
+        ResearchFundingStatusEnum: "PROPOSED" | "SANCTIONED" | "ACTIVE" | "EXHAUSTED" | "CLOSED";
         /** @description Read representation of a scoped ResearchMilestone (DD §5.6). */
         ResearchMilestone: {
             /** Format: uuid */
@@ -11484,6 +11682,91 @@ export interface operations {
             };
         };
     };
+    api_v1_researchops_funding_transactions_list: {
+        parameters: {
+            query?: {
+                /** @description Filter ledger entries by exact budget head (case-insensitive). */
+                budget_head?: string;
+                /** @description Filter entries with transaction_date >= date_from (YYYY-MM-DD). */
+                date_from?: string;
+                /** @description Filter entries with transaction_date <= date_to (YYYY-MM-DD). */
+                date_to?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter ledger entries by movement type. */
+                transaction_type?: "DISBURSEMENT" | "EXPENDITURE" | "REFUND";
+            };
+            header?: never;
+            path: {
+                funding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedFundingTransactionList"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_funding_transactions_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Mandatory 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key": string;
+            };
+            path: {
+                funding_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FundingTransactionCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["FundingTransactionCreateRequest"];
+                "multipart/form-data": components["schemas"]["FundingTransactionCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FundingTransactionCreateResponse"];
+                };
+            };
+            /** @description Missing/invalid Idempotency-Key, non-integer/non-positive amount, over-allocation, or insufficient unspent cash. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Grant status is PROPOSED/CLOSED or EXHAUSTED on expenditure. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     api_v1_researchops_projects_documents_list: {
         parameters: {
             query?: {
@@ -11621,6 +11904,87 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectDocumentUploadUrlResponse"];
                 };
+            };
+        };
+    };
+    api_v1_researchops_projects_funding_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter grants by funding source classification. */
+                source_type?: "GOVERNMENT_GRANT" | "INDUSTRY_SPONSORSHIP" | "INTERNAL_INSTITUTION" | "OTHER_EXTERNAL";
+                /** @description Filter grants by status. */
+                status?: "ACTIVE" | "CLOSED" | "EXHAUSTED" | "PROPOSED" | "SANCTIONED";
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResearchFundingList"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_funding_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResearchFundingCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ResearchFundingCreateRequest"];
+                "multipart/form-data": components["schemas"]["ResearchFundingCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchFunding"];
+                };
+            };
+            /** @description Invalid grant allocation payload. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Cannot allocate funding to a cancelled/rejected project. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

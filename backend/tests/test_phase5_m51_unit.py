@@ -852,7 +852,7 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
         is authorize_researchops_document_access
     )
 
-    # GOV-015 & ResearchOps M5.4 URL boundary (M5.5+ routes stay deferred)
+    # GOV-015 & ResearchOps M5.5 URL boundary (M5.6+ routes stay deferred)
     assert settings.LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS is False
     url_patterns = [str(getattr(p, "pattern", p)) for p in root_urls.urlpatterns]
     assert "api/v1/researchops/" in url_patterns
@@ -860,11 +860,11 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
 
     ro_patterns = [str(p.pattern) for p in researchops_urls.urlpatterns]
     assert any("milestones" in pat for pat in ro_patterns)
+    assert any("funding" in pat for pat in ro_patterns)
     assert not any(
         kw in pat
         for pat in ro_patterns
         for kw in (
-            "funding",
             "publications",
             "patents",
             "prototypes",
@@ -1628,6 +1628,7 @@ def test_funding_ledger_and_balance_summary_unit() -> None:
     cid = uuid.uuid4()
     did = uuid.uuid4()
     scope = _fake_scope(membership_id=mid)
+    register_commercial_quota_provider(_FakeQuotaProvider(limit=5))
 
     c1, c2, ctx = _offline_tenant(tid)
     with c1, c2, ctx:
@@ -2119,6 +2120,7 @@ def test_funding_edge_cases_and_ci_m51_sync() -> None:
     cid = uuid.uuid4()
     did = uuid.uuid4()
     scope = _fake_scope(membership_id=mid)
+    register_commercial_quota_provider(_FakeQuotaProvider(limit=5))
     proj = ResearchProject(
         id=uuid.uuid4(),
         tenant_id=tid,
@@ -2292,6 +2294,7 @@ def test_create_research_funding_accepts_valid_integer_paise(
     cid = uuid.uuid4()
     did = uuid.uuid4()
     scope = _fake_scope(membership_id=mid)
+    register_commercial_quota_provider(_FakeQuotaProvider(limit=5))
     proj = ResearchProject(
         id=uuid.uuid4(),
         tenant_id=tid,
@@ -2408,6 +2411,7 @@ def test_record_funding_transaction_accepts_positive_integer_paise() -> None:
     cid = uuid.uuid4()
     did = uuid.uuid4()
     scope = _fake_scope(membership_id=mid)
+    register_commercial_quota_provider(_FakeQuotaProvider(limit=5))
     proj = ResearchProject(
         id=uuid.uuid4(),
         tenant_id=tid,

@@ -5714,6 +5714,113 @@ paths:
       responses:
         '200':
           description: User MFA reset & sessions revoked.
+  /api/v1/researchops/funding/{funding_id}/transactions/:
+    get:
+      operationId: api_v1_researchops_funding_transactions_list
+      description: List or append immutable ledger entries on a scoped research grant.
+      parameters:
+      - in: query
+        name: budget_head
+        schema:
+          type: string
+        description: Filter ledger entries by exact budget head (case-insensitive).
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+        description: Filter entries with transaction_date >= date_from (YYYY-MM-DD).
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+        description: Filter entries with transaction_date <= date_to (YYYY-MM-DD).
+      - in: path
+        name: funding_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: transaction_type
+        schema:
+          type: string
+          enum:
+          - DISBURSEMENT
+          - EXPENDITURE
+          - REFUND
+        description: Filter ledger entries by movement type.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedFundingTransactionList'
+          description: ''
+    post:
+      operationId: api_v1_researchops_funding_transactions_create
+      description: List or append immutable ledger entries on a scoped research grant.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Mandatory 1-160 char non-whitespace idempotency key (24h replay
+          window).
+        required: true
+      - in: path
+        name: funding_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FundingTransactionCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/FundingTransactionCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/FundingTransactionCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FundingTransactionCreateResponse'
+          description: ''
+        '400':
+          description: Missing/invalid Idempotency-Key, non-integer/non-positive amount,
+            over-allocation, or insufficient unspent cash.
+        '409':
+          description: Grant status is PROPOSED/CLOSED or EXHAUSTED on expenditure.
+        '422':
+          description: Idempotency-Key payload mismatch.
   /api/v1/researchops/projects/{project_id}/documents/:
     get:
       operationId: api_v1_researchops_projects_documents_list
@@ -5897,6 +6004,108 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProjectDocumentUploadUrlResponse'
           description: ''
+  /api/v1/researchops/projects/{project_id}/funding/:
+    get:
+      operationId: api_v1_researchops_projects_funding_list
+      description: List scoped research funding grants or allocate a new grant on
+        a project.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: source_type
+        schema:
+          type: string
+          enum:
+          - GOVERNMENT_GRANT
+          - INDUSTRY_SPONSORSHIP
+          - INTERNAL_INSTITUTION
+          - OTHER_EXTERNAL
+        description: Filter grants by funding source classification.
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - CLOSED
+          - EXHAUSTED
+          - PROPOSED
+          - SANCTIONED
+        description: Filter grants by status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResearchFundingList'
+          description: ''
+    post:
+      operationId: api_v1_researchops_projects_funding_create
+      description: List scoped research funding grants or allocate a new grant on
+        a project.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResearchFundingCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ResearchFundingCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ResearchFundingCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchFunding'
+          description: ''
+        '400':
+          description: Invalid grant allocation payload.
+        '409':
+          description: Cannot allocate funding to a cancelled/rejected project.
+        '422':
+          description: Idempotency-Key payload mismatch.
   /api/v1/researchops/projects/{project_id}/guides/:
     get:
       operationId: api_v1_researchops_projects_guides_list
@@ -8724,6 +8933,223 @@ components:
         * `AVAILABLE` - Available
         * `QUARANTINED` - Quarantined
         * `DELETED` - Deleted
+    FundingBalanceSummary:
+      type: object
+      description: Computed integer-paise balance breakdown for a research funding
+        grant.
+      properties:
+        funding_id:
+          type: string
+          format: uuid
+          readOnly: true
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+        allocated_amount_paise:
+          type: integer
+          readOnly: true
+        disbursed_paise:
+          type: integer
+          readOnly: true
+        spent_paise:
+          type: integer
+          readOnly: true
+        remaining_allocated_paise:
+          type: integer
+          readOnly: true
+        cash_in_hand_paise:
+          type: integer
+          readOnly: true
+      required:
+      - allocated_amount_paise
+      - cash_in_hand_paise
+      - disbursed_paise
+      - funding_id
+      - remaining_allocated_paise
+      - research_project_id
+      - spent_paise
+    FundingSourceTypeEnum:
+      enum:
+      - INTERNAL_INSTITUTION
+      - GOVERNMENT_GRANT
+      - INDUSTRY_SPONSORSHIP
+      - OTHER_EXTERNAL
+      type: string
+      description: |-
+        * `INTERNAL_INSTITUTION` - Internal Institution
+        * `GOVERNMENT_GRANT` - Government Grant
+        * `INDUSTRY_SPONSORSHIP` - Industry Sponsorship
+        * `OTHER_EXTERNAL` - Other External
+    FundingTransaction:
+      type: object
+      description: Read-only representation of an immutable FundingTransaction ledger
+        entry.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        research_funding_id:
+          type: string
+          format: uuid
+          readOnly: true
+        transaction_type:
+          allOf:
+          - $ref: '#/components/schemas/FundingTransactionTypeEnum'
+          readOnly: true
+        budget_head:
+          type: string
+          readOnly: true
+        amount_paise:
+          type: integer
+          readOnly: true
+        transaction_date:
+          type: string
+          format: date
+          readOnly: true
+        voucher_reference:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        recorded_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        recorded_by_name:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - amount_paise
+      - budget_head
+      - created_at
+      - description
+      - id
+      - recorded_by_membership_id
+      - recorded_by_name
+      - research_funding_id
+      - transaction_date
+      - transaction_type
+      - voucher_reference
+    FundingTransactionCreateRequest:
+      type: object
+      description: Append-only payload for posting a disbursement, expenditure, or
+        refund.
+      properties:
+        transaction_type:
+          $ref: '#/components/schemas/FundingTransactionTypeEnum'
+        budget_head:
+          type: string
+          minLength: 1
+          maxLength: 64
+        amount_paise:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        transaction_date:
+          type: string
+          format: date
+        voucher_reference:
+          type: string
+          default: ''
+          maxLength: 100
+        description:
+          type: string
+          default: ''
+      required:
+      - amount_paise
+      - budget_head
+      - transaction_date
+      - transaction_type
+    FundingTransactionCreateResponse:
+      type: object
+      description: Created ledger entry paired with updated grant status and live
+        balances.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        research_funding_id:
+          type: string
+          format: uuid
+          readOnly: true
+        transaction_type:
+          allOf:
+          - $ref: '#/components/schemas/FundingTransactionTypeEnum'
+          readOnly: true
+        budget_head:
+          type: string
+          readOnly: true
+        amount_paise:
+          type: integer
+          readOnly: true
+        transaction_date:
+          type: string
+          format: date
+          readOnly: true
+        voucher_reference:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        recorded_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        recorded_by_name:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        grant_status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchFundingStatusEnum'
+          readOnly: true
+        balance:
+          allOf:
+          - $ref: '#/components/schemas/FundingBalanceSummary'
+          readOnly: true
+        warnings:
+          type: array
+          items:
+            type: string
+          readOnly: true
+      required:
+      - amount_paise
+      - balance
+      - budget_head
+      - created_at
+      - description
+      - grant_status
+      - id
+      - recorded_by_membership_id
+      - recorded_by_name
+      - research_funding_id
+      - transaction_date
+      - transaction_type
+      - voucher_reference
+      - warnings
+    FundingTransactionTypeEnum:
+      enum:
+      - DISBURSEMENT
+      - EXPENDITURE
+      - REFUND
+      type: string
+      description: |-
+        * `DISBURSEMENT` - Disbursement
+        * `EXPENDITURE` - Expenditure
+        * `REFUND` - Refund
     GuideRoleEnum:
       enum:
       - PRIMARY_GUIDE
@@ -11111,6 +11537,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Department'
+    PaginatedFundingTransactionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/FundingTransaction'
     PaginatedImportJobList:
       type: object
       required:
@@ -11618,6 +12067,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PurchaseRecord'
+    PaginatedResearchFundingList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResearchFunding'
     PaginatedResearchMilestoneList:
       type: object
       required:
@@ -13586,6 +14058,134 @@ components:
         * `INVOICE_ISSUED` - Invoice Issued
         * `RENEWED` - Renewed
         * `NOT_RENEWING` - Not Renewing
+    ResearchFunding:
+      type: object
+      description: Read representation of a ResearchFunding allocation with computed
+        balances.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+        funding_agency:
+          type: string
+          readOnly: true
+        source_type:
+          allOf:
+          - $ref: '#/components/schemas/FundingSourceTypeEnum'
+          readOnly: true
+        sanction_reference:
+          type: string
+          readOnly: true
+        sanctioned_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        allocated_amount_paise:
+          type: integer
+          readOnly: true
+        currency:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchFundingStatusEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        disbursed_paise:
+          type: integer
+          readOnly: true
+        spent_paise:
+          type: integer
+          readOnly: true
+        remaining_allocated_paise:
+          type: integer
+          readOnly: true
+        cash_in_hand_paise:
+          type: integer
+          readOnly: true
+      required:
+      - allocated_amount_paise
+      - cash_in_hand_paise
+      - created_at
+      - currency
+      - disbursed_paise
+      - funding_agency
+      - id
+      - remaining_allocated_paise
+      - research_project_id
+      - sanction_reference
+      - sanctioned_date
+      - source_type
+      - spent_paise
+      - status
+    ResearchFundingCreateRequest:
+      type: object
+      description: Create payload for adding a research funding grant to a scoped
+        project.
+      properties:
+        funding_agency:
+          type: string
+          minLength: 1
+          maxLength: 180
+        source_type:
+          $ref: '#/components/schemas/FundingSourceTypeEnum'
+        sanction_reference:
+          type: string
+          default: ''
+          maxLength: 100
+        sanctioned_date:
+          type: string
+          format: date
+          nullable: true
+        allocated_amount_paise:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 0
+          format: int64
+        currency:
+          type: string
+          minLength: 1
+          default: INR
+          maxLength: 3
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchFundingCreateStatusEnum'
+          default: SANCTIONED
+      required:
+      - allocated_amount_paise
+      - funding_agency
+      - source_type
+    ResearchFundingCreateStatusEnum:
+      enum:
+      - SANCTIONED
+      - PROPOSED
+      type: string
+      description: |-
+        * `SANCTIONED` - Sanctioned
+        * `PROPOSED` - Proposed
+    ResearchFundingStatusEnum:
+      enum:
+      - PROPOSED
+      - SANCTIONED
+      - ACTIVE
+      - EXHAUSTED
+      - CLOSED
+      type: string
+      description: |-
+        * `PROPOSED` - Proposed
+        * `SANCTIONED` - Sanctioned
+        * `ACTIVE` - Active
+        * `EXHAUSTED` - Exhausted
+        * `CLOSED` - Closed
     ResearchMilestone:
       type: object
       description: Read representation of a scoped ResearchMilestone (DD §5.6).
