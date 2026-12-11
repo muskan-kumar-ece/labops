@@ -4,8 +4,8 @@
 **Milestone:** M5.6 — Publications, Patents & Innovation (`AC-RES-06`, `US-RES-05`, `US-RES-06`)  
 **Branch:** `feat/researchops-m5.6-publications-patents-innovation`  
 **Finalized Plan Baseline:** `10b5f2706ca5e53b94b92b0bd7296a3502ec723d` *(PR #12 `docs/researchops-m5.6-implementation-plan` squash-merged into `main` on 2026-12-11)*  
-**Code & PG16 Verified Head:** `0fd5e0cd4beb47dff23004d2b94398a185282736` *(pre-rebase implementation head; PR CI Run `#162 / 48846459336` — `4/4` Green; rebased-head CI must pass before merge)*  
-**Date:** 2026-12-11
+**Code & PG16 Verified Head:** `2fe9ac8d9bab94a1722c3d213495cfbf632b4cef` *(rebased implementation head; PR CI Run `#167 / 48848807239` — `4/4` Green)*  
+**Date:** 2026-12-12
 
 ---
 
@@ -50,7 +50,7 @@ All seven M5.6 Product Owner decisions (`PO-M56-01` through `PO-M56-06`) were re
 - Offline full backend suite (`pytest -m "not postgres_rls and not cloud_live" --no-cov`): **`322 passed, 47 deselected, 11 warnings in 26.58s`**.
 - Local frontend checks (prior to backend/test-only `32deda9`): Prettier (`--check lib/api/generated/v1.ts` & `--end-of-line auto`), ESLint, `next typegen && tsc --noEmit`, Vitest (**`11` files, `75` tests passed**), and `next build` (**`8/8` static pages**) all passed.
 
-### Verified Remote GitHub Actions CI ([Run `#160 / 48840696632`](https://github.com/muskan-kumar-ece/labops/actions/runs/48840696632) on `32deda9fa77c1c29b6508255af010b34d7d45968` — `4/4` Green)
+### Verified Remote GitHub Actions CI — Baseline Implementation Verification ([Run `#160 / 48840696632`](https://github.com/muskan-kumar-ece/labops/actions/runs/48840696632) on `32deda9fa77c1c29b6508255af010b34d7d45968` — `4/4` Green)
 - **Backend Lint, Typecheck, DAG, OpenAPI & Real PG 16 Tests** (`150179537969`): **SUCCESS**
   - Stage 1–7a/7b: Ruff, Mypy, Import-Linter, Bandit/pip-audit, PG16 roles/extensions, Phase-1 -> Phase-5 migration upgrade (`0006` preflight + constraints) & populated-DB `researchops zero` rollback/re-apply, and OpenAPI/Redis connectivity as `labops_app` all passed.
   - Stage 8 Full Suite (`-m "not cloud_live"`): **`363 passed, 6 deselected, 11 warnings in 82.59s`**; total branch coverage **`88.00%`** (`>= 85%` gate).
@@ -66,7 +66,8 @@ All seven M5.6 Product Owner decisions (`PO-M56-01` through `PO-M56-06`) were re
 ## 4. Merge & Deployment Status
 
 - PR #12 (`docs/researchops-m5.6-implementation-plan`) was **squash-merged** into `main` as `10b5f2706ca5e53b94b92b0bd7296a3502ec723d` on 2026-12-11.
-- PR #13 is the implementation PR. Its pre-rebase head `0fd5e0cd4beb47dff23004d2b94398a185282736` passed PR CI Run `#162 / 48846459336` (**4/4 jobs successful**).
-- The implementation branch was replayed as eight M5.6 commits onto the merged PR #12 baseline (`10b5f2706ca5e53b94b92b0bd7296a3502ec723d`). The rebased head is `892b6e9b3f90183fc6ea7d5302a47e02494d1e1f`, based directly on current `main` with zero commits behind. Fresh push and pull-request CI Runs `#165` and `#166` were triggered for this head; both must complete successfully before implementation merge.
-- No production deployment has been performed.
+- PR #13 implementation head `2fe9ac8d9bab94a1722c3d213495cfbf632b4cef` is based directly on the merged PR #12 baseline (`10b5f2706ca5e53b94b92b0bd7296a3502ec723d`), with `9` commits ahead and `0` behind `main` at final pre-merge review.
+- Exact-head PR CI Run [`#167 / 48848807239`](https://github.com/muskan-kumar-ece/labops/actions/runs/48848807239) completed successfully: **all 4/4 jobs green**, including frontend format/lint/typecheck/Vitest/Next build, backend lint/mypy/import boundary/security audit/OpenAPI + PostgreSQL 16 migration rollback/re-apply and full tests, Gitleaks, and full-stack Playwright smoke/accessibility.
+- Earlier pre-rebase Run `#162` and intermediate rebase Runs `#165`/`#166` are historical evidence only; Run `#167` is the authoritative exact-head check.
+- PR #13 was open and unmerged at the time of this report update. No production deployment has been performed.
 - Protected WIP worktree `c:/workflow/procamp` (`e4a701065c7e144d56c8763bedabe79284521c3f`) remains completely untouched.
