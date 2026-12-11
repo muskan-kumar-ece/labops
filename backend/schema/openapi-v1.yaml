@@ -6105,6 +6105,175 @@ paths:
       responses:
         '204':
           description: Member deactivated.
+  /api/v1/researchops/projects/{project_id}/milestones/:
+    get:
+      operationId: api_v1_researchops_projects_milestones_list
+      description: List scoped ResearchMilestone rows or create a new project deliverable.
+      parameters:
+      - in: query
+        name: due_after
+        schema:
+          type: string
+          format: date
+        description: Include milestones with due_date on or after YYYY-MM-DD.
+      - in: query
+        name: due_before
+        schema:
+          type: string
+          format: date
+        description: Include milestones with due_date on or before YYYY-MM-DD.
+      - in: query
+        name: overdue_only
+        schema:
+          type: boolean
+        description: Return OVERDUE or past-due open milestones when true.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - CANCELLED
+          - COMPLETED
+          - IN_PROGRESS
+          - OVERDUE
+          - PENDING
+        description: Filter milestones by ResearchMilestoneStatus.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResearchMilestoneList'
+          description: ''
+    post:
+      operationId: api_v1_researchops_projects_milestones_create
+      description: List scoped ResearchMilestone rows or create a new project deliverable.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResearchMilestoneCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ResearchMilestoneCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ResearchMilestoneCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchMilestone'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/researchops/projects/{project_id}/milestones/{milestone_id}/:
+    get:
+      operationId: api_v1_researchops_projects_milestones_retrieve
+      description: Retrieve or update/transition a single scoped ResearchMilestone.
+      parameters:
+      - in: path
+        name: milestone_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchMilestone'
+          description: ''
+    patch:
+      operationId: api_v1_researchops_projects_milestones_partial_update
+      description: Retrieve or update/transition a single scoped ResearchMilestone.
+      parameters:
+      - in: path
+        name: milestone_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedResearchMilestoneUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedResearchMilestoneUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedResearchMilestoneUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchMilestone'
+          description: ''
   /health/live/:
     get:
       operationId: health_live_retrieve
@@ -11449,6 +11618,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PurchaseRecord'
+    PaginatedResearchMilestoneList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResearchMilestone'
     PaginatedRoleDetailList:
       type: object
       required:
@@ -12050,6 +12242,28 @@ components:
           type: string
           minLength: 3
           maxLength: 500
+    PatchedResearchMilestoneUpdateRequest:
+      type: object
+      description: Partial update / lifecycle transition payload for ResearchMilestone.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 180
+        description:
+          type: string
+        due_date:
+          type: string
+          format: date
+        sort_order:
+          type: integer
+          minimum: 0
+        status:
+          $ref: '#/components/schemas/ResearchMilestoneStatusEnum'
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedRoleUpdateRequest:
       type: object
       description: Update role details and permissions.
@@ -13372,6 +13586,106 @@ components:
         * `INVOICE_ISSUED` - Invoice Issued
         * `RENEWED` - Renewed
         * `NOT_RENEWING` - Not Renewing
+    ResearchMilestone:
+      type: object
+      description: Read representation of a scoped ResearchMilestone (DD §5.6).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        due_date:
+          type: string
+          format: date
+          readOnly: true
+        completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchMilestoneStatusEnum'
+          readOnly: true
+        sort_order:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - completed_at
+      - created_at
+      - description
+      - due_date
+      - id
+      - research_project_id
+      - sort_order
+      - status
+      - title
+      - updated_at
+    ResearchMilestoneCreateRequest:
+      type: object
+      description: Create payload for adding a milestone to a scoped ResearchProject.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 180
+        description:
+          type: string
+          default: ''
+        due_date:
+          type: string
+          format: date
+        sort_order:
+          type: integer
+          minimum: 0
+          default: 0
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchMilestoneCreateStatusEnum'
+          default: PENDING
+      required:
+      - due_date
+      - title
+    ResearchMilestoneCreateStatusEnum:
+      enum:
+      - PENDING
+      - IN_PROGRESS
+      type: string
+      description: |-
+        * `PENDING` - Pending
+        * `IN_PROGRESS` - In Progress
+    ResearchMilestoneStatusEnum:
+      enum:
+      - PENDING
+      - IN_PROGRESS
+      - COMPLETED
+      - OVERDUE
+      - CANCELLED
+      type: string
+      description: |-
+        * `PENDING` - Pending
+        * `IN_PROGRESS` - In Progress
+        * `COMPLETED` - Completed
+        * `OVERDUE` - Overdue
+        * `CANCELLED` - Cancelled
     RoleCreateRequest:
       type: object
       description: Create custom role request.

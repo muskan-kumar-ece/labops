@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from rest_framework import serializers
@@ -10,8 +11,12 @@ from apps.researchops.enums import (
     GuideRole,
     ProjectDocumentType,
     ProjectMemberRole,
+    ResearchMilestoneStatus,
 )
-from apps.researchops.services import MAX_PROJECT_DOCUMENT_TITLE_LENGTH
+from apps.researchops.services import (
+    MAX_MILESTONE_TITLE_LENGTH,
+    MAX_PROJECT_DOCUMENT_TITLE_LENGTH,
+)
 
 
 class ProjectMemberSerializer(serializers.Serializer[Any]):
@@ -150,3 +155,91 @@ class ProjectDocumentDownloadUrlResponseSerializer(
     size_bytes = serializers.IntegerField()
     download_url = serializers.URLField()
     expires_in = serializers.IntegerField()
+
+
+class ResearchMilestoneSerializer(serializers.Serializer[Any]):
+    """Read representation of a scoped ResearchMilestone (DD §5.6)."""
+
+    id = serializers.UUIDField(read_only=True)
+    research_project_id = serializers.UUIDField(read_only=True)
+    title = serializers.CharField(read_only=True)
+    description = serializers.CharField(read_only=True)
+    due_date = serializers.DateField(read_only=True)
+    completed_at = serializers.DateTimeField(allow_null=True, read_only=True)
+    status = serializers.ChoiceField(
+        choices=ResearchMilestoneStatus.choices,
+        read_only=True,
+    )
+    sort_order = serializers.IntegerField(read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+
+
+def _validate_milestone_title_value(value: str) -> str:
+    clean = value.strip()
+    if not clean:
+        raise serializers.ValidationError("Milestone title cannot be blank.")
+    return clean
+
+
+def _reject_unexpected_fields(serializer: serializers.Serializer[Any]) -> None:
+    if isinstance(serializer.initial_data, Mapping):
+        unexpected = sorted(
+            str(k)
+            for k in set(serializer.initial_data.keys()) - set(serializer.fields.keys())
+        )
+        if unexpected:
+            raise serializers.ValidationError(
+                f"Unsupported field(s): {', '.join(unexpected)}."
+            )
+
+
+class ResearchMilestoneCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create payload for adding a milestone to a scoped ResearchProject."""
+
+    title = serializers.CharField(max_length=MAX_MILESTONE_TITLE_LENGTH)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    due_date = serializers.DateField()
+    sort_order = serializers.IntegerField(required=False, default=0, min_value=0)
+    status = serializers.ChoiceField(
+        choices=[
+            (ResearchMilestoneStatus.PENDING, "Pending"),
+            (ResearchMilestoneStatus.IN_PROGRESS, "In Progress"),
+        ],
+        required=False,
+        default=ResearchMilestoneStatus.PENDING,
+    )
+
+    def validate_title(self, value: str) -> str:
+        return _validate_milestone_title_value(value)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        return attrs
+
+
+class ResearchMilestoneUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Partial update / lifecycle transition payload for ResearchMilestone."""
+
+    title = serializers.CharField(max_length=MAX_MILESTONE_TITLE_LENGTH, required=False)
+    description = serializers.CharField(required=False, allow_blank=True)
+    due_date = serializers.DateField(required=False)
+    sort_order = serializers.IntegerField(required=False, min_value=0)
+    status = serializers.ChoiceField(
+        choices=ResearchMilestoneStatus.choices, required=False
+    )
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_title(self, value: str) -> str:
+        return _validate_milestone_title_value(value)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_unexpected_fields(self)
+        mutable_keys = ("title", "description", "due_date", "sort_order", "status")
+        if not any(k in attrs for k in mutable_keys):
+            raise serializers.ValidationError(
+                "Provide at least one milestone field to update."
+            )
+        return attrs

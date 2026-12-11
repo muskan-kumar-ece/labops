@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
 from datetime import datetime
-from typing import cast
+from typing import Final, cast
 
 from django.db.models import Q, QuerySet, Subquery
 
@@ -29,6 +29,13 @@ from apps.organizations.models import (
     ScopeLevel,
 )
 from apps.permissions.evaluator import ScopeResolver
+from apps.permissions.models import (
+    MembershipPermission,
+    MembershipRole,
+    PermissionOverrideEffect,
+    Role,
+    RolePermission,
+)
 from apps.researchops.enums import StudentProfileStatus
 from apps.researchops.models import (
     ProjectGuide,
@@ -37,7 +44,10 @@ from apps.researchops.models import (
     StudentProfile,
 )
 
+CANONICAL_RESEARCH_COORDINATOR_ROLE_SLUG: Final[str] = "research_coordinator"
+
 __all__ = [
+    "CANONICAL_RESEARCH_COORDINATOR_ROLE_SLUG",
     "assert_campus_department_scope",
     "assert_expected_updated_at",
     "assert_has_any_permission",
@@ -53,6 +63,8 @@ __all__ = [
     "require_student_profile",
     "require_writable_subscription",
     "resolve_project_notification_recipients",
+    "resolve_research_members_with_any_permission",
+    "resolve_scoped_project_coordinators",
 ]
 
 
@@ -455,3 +467,127 @@ def resolve_project_notification_recipients(
         user__status=UserStatus.ACTIVE,
     ).values_list("id", flat=True)
     return sorted((mid for mid in active_ids), key=str)
+
+
+def resolve_research_members_with_any_permission(
+    *,
+    tenant_id: uuid.UUID,
+    membership_ids: AbstractSet[uuid.UUID],
+    permission_codes: tuple[str, ...],
+) -> set[uuid.UUID]:
+    """Evaluate `(Union(Active Roles) U GRANT) - DENY` per `(member, code)` pair."""
+    if not membership_ids or not permission_codes:
+        return set()
+
+    active_role_ids = list(
+        Role.objects.filter(tenant_id=tenant_id, is_active=True).values_list(
+            "id", flat=True
+        )
+    )
+    role_perms_by_role: dict[uuid.UUID, set[str]] = {}
+    if active_role_ids:
+        for role_id, code in RolePermission.objects.filter(
+            tenant_id=tenant_id,
+            role_id__in=active_role_ids,
+            permission__code__in=permission_codes,
+            permission__is_platform_only=False,
+        ).values_list("role_id", "permission__code"):
+            role_perms_by_role.setdefault(role_id, set()).add(str(code))
+
+    perms_by_member: dict[uuid.UUID, set[str]] = {}
+    if role_perms_by_role:
+        for member_id, role_id in MembershipRole.objects.filter(
+            tenant_id=tenant_id,
+            membership_id__in=membership_ids,
+            role_id__in=list(role_perms_by_role.keys()),
+        ).values_list("membership_id", "role_id"):
+            perms_by_member.setdefault(member_id, set()).update(
+                role_perms_by_role[role_id]
+            )
+
+    for member_id, code in MembershipPermission.objects.filter(
+        tenant_id=tenant_id,
+        membership_id__in=membership_ids,
+        permission__code__in=permission_codes,
+        permission__is_platform_only=False,
+        effect=PermissionOverrideEffect.GRANT,
+    ).values_list("membership_id", "permission__code"):
+        perms_by_member.setdefault(member_id, set()).add(str(code))
+
+    for member_id, code in MembershipPermission.objects.filter(
+        tenant_id=tenant_id,
+        membership_id__in=membership_ids,
+        permission__code__in=permission_codes,
+        permission__is_platform_only=False,
+        effect=PermissionOverrideEffect.DENY,
+    ).values_list("membership_id", "permission__code"):
+        if member_id in perms_by_member:
+            perms_by_member[member_id].discard(str(code))
+
+    return {member_id for member_id, codes in perms_by_member.items() if codes}
+
+
+def resolve_scoped_project_coordinators(
+    *,
+    tenant_id: uuid.UUID,
+    campus_id: uuid.UUID,
+    department_id: uuid.UUID,
+    permission_codes: tuple[str, ...] = ("researchops.projects.view",),
+    role_slugs: tuple[str, ...] = (CANONICAL_RESEARCH_COORDINATOR_ROLE_SLUG,),
+) -> list[uuid.UUID]:
+    """Return active scoped Research Coordinators eligible for project alerts."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if not role_slugs:
+        return []
+    coordinator_role_ids = list(
+        Role.objects.filter(
+            tenant_id=validated_tenant,
+            slug__in=role_slugs,
+            is_active=True,
+            is_portal_role=False,
+        ).values_list("id", flat=True)
+    )
+    if not coordinator_role_ids:
+        return []
+    assigned_coordinator_ids = set(
+        MembershipRole.objects.filter(
+            tenant_id=validated_tenant,
+            role_id__in=coordinator_role_ids,
+        ).values_list("membership_id", flat=True)
+    )
+    if not assigned_coordinator_ids:
+        return []
+    active_members = list(
+        Membership.objects.filter(
+            tenant_id=validated_tenant,
+            id__in=assigned_coordinator_ids,
+            status=MembershipStatus.ACTIVE,
+            user__status=UserStatus.ACTIVE,
+        )
+        .exclude(scope_level=ScopeLevel.OWNED_ONLY)
+        .only(
+            "id",
+            "scope_level",
+            "primary_campus_id",
+            "primary_department_id",
+            "scoped_campus_ids",
+            "scoped_department_ids",
+        )
+    )
+    if not active_members:
+        return []
+    members_by_id = {m.id: m for m in active_members}
+    rbac_matched = resolve_research_members_with_any_permission(
+        tenant_id=validated_tenant,
+        membership_ids=set(members_by_id.keys()),
+        permission_codes=permission_codes,
+    )
+    scoped_ids: list[uuid.UUID] = []
+    for mid in rbac_matched:
+        member = members_by_id[mid]
+        if ScopeResolver(member).allows_location(
+            campus_id=campus_id,
+            department_id=department_id,
+        ):
+            scoped_ids.append(mid)
+    return sorted(scoped_ids, key=str)

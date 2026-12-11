@@ -13,6 +13,8 @@ from apps.researchops.views import (
     ProjectGuideListAssignView,
     ProjectMemberDetailView,
     ProjectMemberListCreateView,
+    ProjectMilestoneDetailView,
+    ProjectMilestoneListCreateView,
 )
 
 urlpatterns = [
@@ -35,6 +37,16 @@ urlpatterns = [
         "projects/<uuid:project_id>/guides/<uuid:guide_id>/",
         ProjectGuideDetailView.as_view(),
         name="researchops-project-guide-detail",
+    ),
+    path(
+        "projects/<uuid:project_id>/milestones/",
+        ProjectMilestoneListCreateView.as_view(),
+        name="researchops-project-milestones",
+    ),
+    path(
+        "projects/<uuid:project_id>/milestones/<uuid:milestone_id>/",
+        ProjectMilestoneDetailView.as_view(),
+        name="researchops-project-milestone-detail",
     ),
     path(
         "projects/<uuid:project_id>/documents/",

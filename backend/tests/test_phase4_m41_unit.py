@@ -393,8 +393,8 @@ def test_minimal_research_project_model_selectors_and_gov036_scope() -> None:
         assert rows[0].is_active_linkable is True
         assert tuple(ACTIVE_RESEARCH_PROJECT_STATUSES)  # non-empty invariant
 
-    # M5.3 exposes teams/guides/documents HTTP APIs while Celery Beat tasks stay
-    # deferred until M5.4+.
+    # M5.4 exposes teams/guides/documents & milestones APIs + daily Beat tasks
+    # while funding, publications, patents, innovation & dashboard stay M5.5+.
     researchops_dir = Path(__file__).resolve().parents[1] / "apps" / "researchops"
     py_names = {p.stem for p in researchops_dir.glob("*.py") if p.name != "__init__.py"}
     assert py_names == {
@@ -405,13 +405,14 @@ def test_minimal_research_project_model_selectors_and_gov036_scope() -> None:
         "quota_guards",
         "selectors",
         "serializers",
+        "tasks",
         "urls",
         "views",
     }
     assert (researchops_dir / "urls.py").exists()
     assert (researchops_dir / "views.py").exists()
     assert (researchops_dir / "serializers.py").exists()
-    assert not (researchops_dir / "tasks.py").exists()
+    assert (researchops_dir / "tasks.py").exists()
 
 
 def test_researchops_migrations_reversible_and_rls_fks_complete() -> None:

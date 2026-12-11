@@ -2499,6 +2499,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/researchops/projects/{project_id}/milestones/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped ResearchMilestone rows or create a new project deliverable. */
+        get: operations["api_v1_researchops_projects_milestones_list"];
+        put?: never;
+        /** @description List scoped ResearchMilestone rows or create a new project deliverable. */
+        post: operations["api_v1_researchops_projects_milestones_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/{project_id}/milestones/{milestone_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update/transition a single scoped ResearchMilestone. */
+        get: operations["api_v1_researchops_projects_milestones_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update/transition a single scoped ResearchMilestone. */
+        patch: operations["api_v1_researchops_projects_milestones_partial_update"];
+        trace?: never;
+    };
     "/health/live/": {
         parameters: {
             query?: never;
@@ -4869,6 +4905,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["PurchaseRecord"][];
         };
+        PaginatedResearchMilestoneList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ResearchMilestone"][];
+        };
         PaginatedRoleDetailList: {
             /** @example 123 */
             count: number;
@@ -5171,6 +5222,17 @@ export interface components {
             billing_email?: string;
             timezone?: string;
             reason?: string;
+        };
+        /** @description Partial update / lifecycle transition payload for ResearchMilestone. */
+        PatchedResearchMilestoneUpdateRequest: {
+            title?: string;
+            description?: string;
+            /** Format: date */
+            due_date?: string;
+            sort_order?: number;
+            status?: components["schemas"]["ResearchMilestoneStatusEnum"];
+            /** Format: date-time */
+            expected_updated_at?: string | null;
         };
         /** @description Update role details and permissions. */
         PatchedRoleUpdateRequest: {
@@ -5716,6 +5778,52 @@ export interface components {
          * @enum {string}
          */
         RenewalStatusEnum: "UPCOMING" | "INVOICE_ISSUED" | "RENEWED" | "NOT_RENEWING";
+        /** @description Read representation of a scoped ResearchMilestone (DD §5.6). */
+        ResearchMilestone: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly research_project_id: string;
+            readonly title: string;
+            readonly description: string;
+            /** Format: date */
+            readonly due_date: string;
+            /** Format: date-time */
+            readonly completed_at: string | null;
+            readonly status: components["schemas"]["ResearchMilestoneStatusEnum"];
+            readonly sort_order: number;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create payload for adding a milestone to a scoped ResearchProject. */
+        ResearchMilestoneCreateRequest: {
+            title: string;
+            /** @default  */
+            description: string;
+            /** Format: date */
+            due_date: string;
+            /** @default 0 */
+            sort_order: number;
+            /** @default PENDING */
+            status: components["schemas"]["ResearchMilestoneCreateStatusEnum"];
+        };
+        /**
+         * @description * `PENDING` - Pending
+         *     * `IN_PROGRESS` - In Progress
+         * @enum {string}
+         */
+        ResearchMilestoneCreateStatusEnum: "PENDING" | "IN_PROGRESS";
+        /**
+         * @description * `PENDING` - Pending
+         *     * `IN_PROGRESS` - In Progress
+         *     * `COMPLETED` - Completed
+         *     * `OVERDUE` - Overdue
+         *     * `CANCELLED` - Cancelled
+         * @enum {string}
+         */
+        ResearchMilestoneStatusEnum: "PENDING" | "IN_PROGRESS" | "COMPLETED" | "OVERDUE" | "CANCELLED";
         /** @description Create custom role request. */
         RoleCreateRequest: {
             name: string;
@@ -11685,6 +11793,127 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    api_v1_researchops_projects_milestones_list: {
+        parameters: {
+            query?: {
+                /** @description Include milestones with due_date on or after YYYY-MM-DD. */
+                due_after?: string;
+                /** @description Include milestones with due_date on or before YYYY-MM-DD. */
+                due_before?: string;
+                /** @description Return OVERDUE or past-due open milestones when true. */
+                overdue_only?: boolean;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter milestones by ResearchMilestoneStatus. */
+                status?: "CANCELLED" | "COMPLETED" | "IN_PROGRESS" | "OVERDUE" | "PENDING";
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResearchMilestoneList"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_milestones_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResearchMilestoneCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ResearchMilestoneCreateRequest"];
+                "multipart/form-data": components["schemas"]["ResearchMilestoneCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchMilestone"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_projects_milestones_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                milestone_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchMilestone"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_milestones_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                milestone_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedResearchMilestoneUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedResearchMilestoneUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedResearchMilestoneUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchMilestone"];
+                };
             };
         };
     };
