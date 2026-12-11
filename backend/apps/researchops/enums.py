@@ -226,11 +226,15 @@ class VerificationStatus(models.TextChoices):
     REJECTED = "REJECTED", "Rejected"
 
 
+class VerificationDecision(models.TextChoices):
+    """Coordinator verification decisions allowed on SUBMITTED records."""
+
+    VERIFIED = "VERIFIED", "Verified"
+    REJECTED = "REJECTED", "Rejected"
+
+
 VERIFICATION_DECISION_TARGET_STATUSES: frozenset[str] = frozenset(
-    {
-        VerificationStatus.VERIFIED,
-        VerificationStatus.REJECTED,
-    }
+    VerificationDecision.values
 )
 
 

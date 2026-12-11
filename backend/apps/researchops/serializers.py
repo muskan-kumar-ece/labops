@@ -20,6 +20,7 @@ from apps.researchops.enums import (
     PublicationType,
     ResearchFundingStatus,
     ResearchMilestoneStatus,
+    VerificationDecision,
     VerificationStatus,
 )
 from apps.researchops.services import (
@@ -444,12 +445,7 @@ class StrictIntField(serializers.IntegerField):
 class _BaseOutputVerifySerializer(serializers.Serializer[dict[str, Any]]):
     """Shared SUBMITTED -> VERIFIED | REJECTED request payload."""
 
-    decision = serializers.ChoiceField(
-        choices=[
-            (VerificationStatus.VERIFIED, "Verified"),
-            (VerificationStatus.REJECTED, "Rejected"),
-        ]
-    )
+    decision = serializers.ChoiceField(choices=VerificationDecision.choices)
     remarks = serializers.CharField(
         max_length=1000, required=False, allow_blank=True, default=""
     )

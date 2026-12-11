@@ -6,11 +6,14 @@ import importlib
 import uuid
 from contextlib import ExitStack
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+import yaml
+from django.conf import settings
 from django.db import migrations
 from django.urls import resolve
 from django.utils import timezone
@@ -2735,3 +2738,83 @@ def test_innovation_and_prototype_serializers_routes_and_domain_guards() -> None
     assert INNOVATION_AUDIT_ACTION_UPDATED == "researchops.innovation.updated"
     assert PROTOTYPE_AUDIT_ACTION_CREATED == "researchops.prototype.created"
     assert PROTOTYPE_AUDIT_ACTION_UPDATED == "researchops.prototype.updated"
+
+
+# ---------------------------------------------------------------------------
+# M5.6.5 — OpenAPI schema, registered enums & TypeScript synchronization
+# ---------------------------------------------------------------------------
+
+
+def test_m56_openapi_contract_enums_routes_and_gov015_isolation() -> None:
+    """Verify M5.6 enums, OpenAPI routes, zero PUT/DELETE & zero GOV-015 leaks."""
+    enum_overrides = settings.SPECTACULAR_SETTINGS["ENUM_NAME_OVERRIDES"]
+    for enum_name in (
+        "PublicationTypeEnum",
+        "VerificationStatusEnum",
+        "VerificationDecisionEnum",
+        "PatentStatusEnum",
+        "IncubationStageEnum",
+        "PrototypeStatusEnum",
+    ):
+        assert enum_name in enum_overrides
+
+    schema_path = Path(__file__).resolve().parents[1] / "schema" / "openapi-v1.yaml"
+    raw_yaml = schema_path.read_text(encoding="utf-8")
+    for prop in PROPOSED_PERMISSIONS_GOV_015:
+        assert prop.code not in raw_yaml
+
+    spec = yaml.safe_load(raw_yaml)
+    schemas = spec["components"]["schemas"]
+    for enum_name in (
+        "PublicationTypeEnum",
+        "VerificationStatusEnum",
+        "VerificationDecisionEnum",
+        "PatentStatusEnum",
+        "IncubationStageEnum",
+        "PrototypeStatusEnum",
+    ):
+        assert enum_name in schemas
+
+    paths = spec["paths"]
+    expected_methods: dict[str, set[str]] = {
+        "/api/v1/researchops/publications/": {"get", "post"},
+        "/api/v1/researchops/publications/{publication_id}/": {"get", "patch"},
+        "/api/v1/researchops/publications/{publication_id}/verify/": {"post"},
+        "/api/v1/researchops/publications/{publication_id}/resubmit/": {"post"},
+        "/api/v1/researchops/patents/": {"get", "post"},
+        "/api/v1/researchops/patents/{patent_id}/": {"get", "patch"},
+        "/api/v1/researchops/patents/{patent_id}/verify/": {"post"},
+        "/api/v1/researchops/patents/{patent_id}/resubmit/": {"post"},
+        "/api/v1/researchops/projects/{project_id}/innovation/": {"get", "patch"},
+        "/api/v1/researchops/projects/{project_id}/prototypes/": {"get", "post"},
+        "/api/v1/researchops/projects/{project_id}/prototypes/{prototype_id}/": {
+            "get",
+            "patch",
+        },
+    }
+    for route, methods in expected_methods.items():
+        assert route in paths, f"Missing M5.6 route from OpenAPI: {route}"
+        assert set(paths[route].keys()) == methods
+
+    # M5.7 deferred endpoints must not be exposed prematurely
+    for deferred in (
+        "/api/v1/researchops/projects/",
+        "/api/v1/researchops/faculty-profiles/",
+        "/api/v1/researchops/student-profiles/",
+        "/api/v1/researchops/dashboard/",
+    ):
+        assert deferred not in paths
+
+    ts_path = (
+        Path(__file__).resolve().parents[2]
+        / "frontend"
+        / "lib"
+        / "api"
+        / "generated"
+        / "v1.ts"
+    )
+    ts_text = ts_path.read_text(encoding="utf-8")
+    assert '"/api/v1/researchops/publications/"' in ts_text
+    assert '"/api/v1/researchops/patents/"' in ts_text
+    assert '"/api/v1/researchops/projects/{project_id}/innovation/"' in ts_text
+    assert '"/api/v1/researchops/projects/{project_id}/prototypes/"' in ts_text
