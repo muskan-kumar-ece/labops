@@ -284,6 +284,7 @@ class TestPhase5M55PostgresIntegration(TransactionTestCase):
             owner_perms = frozenset(
                 {
                     "researchops.profiles.manage",
+                    "researchops.projects.approve",
                     "researchops.projects.create",
                     "researchops.projects.update",
                     "researchops.projects.view",
