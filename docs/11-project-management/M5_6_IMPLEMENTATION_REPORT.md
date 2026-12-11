@@ -3,8 +3,8 @@
 **Project:** LabOps (Unified Multi-Tenant SaaS Monorepo)  
 **Milestone:** M5.6 — Publications, Patents & Innovation (`AC-RES-06`, `US-RES-05`, `US-RES-06`)  
 **Branch:** `feat/researchops-m5.6-publications-patents-innovation`  
-**Finalized Plan Baseline:** `8ec43e7ef5f8dc5ec3f7d8cd574297d81d4818c1` *(PR #12 `docs/researchops-m5.6-implementation-plan` off `origin/main` `47e0afdfe0bec495881756d618801a9ca34b06a6` — Open/Unmerged)*  
-**Code & PG16 Verified Head:** `32deda9fa77c1c29b6508255af010b34d7d45968` *(CI Run `#160 / 48840696632` — `4/4` Green)*  
+**Finalized Plan Baseline:** `10b5f2706ca5e53b94b92b0bd7296a3502ec723d` *(PR #12 `docs/researchops-m5.6-implementation-plan` squash-merged into `main` on 2026-12-11)*  
+**Code & PG16 Verified Head:** `0fd5e0cd4beb47dff23004d2b94398a185282736` *(pre-rebase implementation head; PR CI Run `#162 / 48846459336` — `4/4` Green; rebased-head CI must pass before merge)*  
 **Date:** 2026-12-11
 
 ---
@@ -65,6 +65,8 @@ All seven M5.6 Product Owner decisions (`PO-M56-01` through `PO-M56-06`) were re
 
 ## 4. Merge & Deployment Status
 
-- PR #12 (`docs/researchops-m5.6-implementation-plan`, `8ec43e7`) remains **OPEN and UNMERGED**.
-- `feat/researchops-m5.6-publications-patents-innovation` remains **UNMERGED** into `main` with **zero production deployment**, pending owner review and merge authorization.
+- PR #12 (`docs/researchops-m5.6-implementation-plan`) was **squash-merged** into `main` as `10b5f2706ca5e53b94b92b0bd7296a3502ec723d` on 2026-12-11.
+- PR #13 is the implementation PR. Its pre-rebase head `0fd5e0cd4beb47dff23004d2b94398a185282736` passed PR CI Run `#162 / 48846459336` (**4/4 jobs successful**).
+- The implementation branch is being replayed onto the merged PR #12 baseline so the final PR diff is based on current `main`; a fresh full CI run on that rebased head is required before implementation merge.
+- No production deployment has been performed.
 - Protected WIP worktree `c:/workflow/procamp` (`e4a701065c7e144d56c8763bedabe79284521c3f`) remains completely untouched.
