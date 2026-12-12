@@ -38,15 +38,23 @@ from apps.permissions.org_views import (
 from apps.researchops.enums import (
     FundingSourceType,
     FundingTransactionType,
+    IncubationStage,
     PatentStatus,
     ProjectDocumentType,
     PrototypeStatus,
     PublicationType,
     ResearchFundingStatus,
     ResearchMilestoneStatus,
+    ResearchProjectStatus,
+    ResearchProjectType,
+    StudentProfileStatus,
     VerificationStatus,
 )
 from apps.researchops.serializers import (
+    FacultyProfileAggregatedSerializer,
+    FacultyProfileCreateSerializer,
+    FacultyProfileSummarySerializer,
+    FacultyProfileUpdateSerializer,
     FundingTransactionCreateResponseSerializer,
     FundingTransactionCreateSerializer,
     FundingTransactionSerializer,
@@ -79,8 +87,20 @@ from apps.researchops.serializers import (
     ResearchMilestoneCreateSerializer,
     ResearchMilestoneSerializer,
     ResearchMilestoneUpdateSerializer,
+    ResearchOpsDashboardResponseSerializer,
+    ResearchOpsMemberCandidateSerializer,
+    ResearchProjectCreateSerializer,
+    ResearchProjectDetailSerializer,
+    ResearchProjectSummarySerializer,
+    ResearchProjectUpdateSerializer,
+    StudentProfileCreateSerializer,
+    StudentProfileDetailSerializer,
+    StudentProfileSerializer,
+    StudentProfileUpdateSerializer,
 )
 from apps.researchops.services import (
+    FACULTY_PROFILE_MANAGE_PERMISSIONS,
+    FACULTY_PROFILE_VIEW_PERMISSIONS,
     FUNDING_MANAGE_PERMISSIONS,
     FUNDING_VIEW_PERMISSIONS,
     GUIDE_ASSIGN_PERMISSIONS,
@@ -95,20 +115,30 @@ from apps.researchops.services import (
     PATENT_UNSET,
     PATENT_VERIFY_PERMISSIONS,
     PATENT_VIEW_PERMISSIONS,
+    PROFILE_UNSET,
+    PROJECT_CREATE_PERMISSIONS,
     PROJECT_DOCUMENT_UPLOAD_PERMISSIONS,
     PROJECT_DOCUMENT_VIEW_PERMISSIONS,
     PROJECT_DOCUMENT_WRITE_PERMISSIONS,
+    PROJECT_UNSET,
+    PROJECT_VIEW_PERMISSIONS,
+    PROJECT_WRITE_PERMISSIONS,
     PUBLICATION_MANAGE_PERMISSIONS,
     PUBLICATION_UNSET,
     PUBLICATION_VERIFY_PERMISSIONS,
     PUBLICATION_VIEW_PERMISSIONS,
+    RESEARCHOPS_MEMBER_VIEW_PERMISSIONS,
+    STUDENT_PROFILE_MANAGE_PERMISSIONS,
+    STUDENT_PROFILE_VIEW_PERMISSIONS,
     TEAM_MANAGE_PERMISSIONS,
     TEAM_VIEW_PERMISSIONS,
+    InnovationProjectInput,
     PublicationAuthorInput,
     add_project_member,
     assert_funding_in_scope,
     assign_project_guide,
     attach_project_document,
+    create_faculty_profile,
     create_patent,
     create_project_document_download_url,
     create_project_document_upload_url,
@@ -116,9 +146,12 @@ from apps.researchops.services import (
     create_prototype_record,
     create_publication,
     create_research_funding,
+    create_research_project,
+    create_student_profile,
     deactivate_project_guide,
     deactivate_project_member,
     detach_project_document,
+    enrich_faculty_profiles,
     enrich_funding_transactions,
     enrich_patents,
     enrich_project_documents,
@@ -126,6 +159,9 @@ from apps.researchops.services import (
     enrich_project_guides,
     enrich_project_members,
     enrich_publications,
+    enrich_research_projects,
+    enrich_researchops_candidate_members,
+    get_faculty_profile,
     get_innovation_project,
     get_patent,
     get_patent_for_scope,
@@ -134,6 +170,10 @@ from apps.researchops.services import (
     get_prototype_record,
     get_publication,
     get_publication_for_scope,
+    get_research_project_detail,
+    get_researchops_dashboard_summary,
+    get_student_profile_detail,
+    list_faculty_profiles_queryset,
     list_funding_transactions_queryset,
     list_patents_queryset,
     list_project_documents_queryset,
@@ -143,14 +183,23 @@ from apps.researchops.services import (
     list_project_milestones_queryset,
     list_prototype_records_queryset,
     list_publications_queryset,
+    list_research_projects_queryset,
+    list_researchops_candidate_members_queryset,
+    list_student_profiles_queryset,
+    patch_research_project_with_transition,
+    preflight_faculty_profile_create,
+    preflight_research_project_create,
+    preflight_student_profile_create,
     record_funding_transaction,
     resubmit_patent,
     resubmit_publication,
+    update_faculty_profile,
     update_innovation_project,
     update_patent,
     update_project_milestone,
     update_prototype_record,
     update_publication,
+    update_student_profile,
     verify_patent,
     verify_publication,
 )
@@ -2327,3 +2376,840 @@ class ProjectPrototypeDetailView(TenantBoundAPIView):
             user_agent=_ua(request),
         )
         return Response(PrototypeRecordSerializer(proto).data, status=200)
+
+
+# ---------------------------------------------------------------------------
+# M5.7: Faculty Profiles, Student Profiles, Scoped Members, Projects, Dashboard
+# ---------------------------------------------------------------------------
+
+
+class FacultyProfileListCreateView(TenantBoundAPIView):
+    """List scoped FacultyProfiles or create a 1:1 profile for an active member."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = FacultyProfileSummarySerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method in SAFE_METHODS:
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=FACULTY_PROFILE_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=FACULTY_PROFILE_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param("campus_id", OpenApiTypes.UUID, "Filter by campus UUID"),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Filter by department UUID"
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Search name, employee code, designation, ORCID, or Scopus",
+            ),
+        ],
+        responses={200: FacultyProfileSummarySerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request,
+            allowed={"campus_id", "department_id", "search", "page", "page_size"},
+        )
+        qs = list_faculty_profiles_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            search=request.query_params.get("search") or None,
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        enriched = enrich_faculty_profiles(tenant_id=tenant_id, rows=items)
+        serialized = FacultyProfileSummarySerializer(enriched, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=FacultyProfileCreateSerializer,
+        responses={
+            201: FacultyProfileSummarySerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = FacultyProfileCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        scope = _scope_obj(request)
+        perms = _caller_permissions(request)
+
+        # Pre-idempotency auth, membership, self-only & OWNED_ONLY scope checks.
+        preflight_faculty_profile_create(
+            tenant_id=tenant_id,
+            membership_id=data["membership_id"],
+            department_id=data["department_id"],
+            campus_id=data.get("campus_id"),
+            scope=scope,
+            caller_permissions=perms,
+            actor_membership_id=actor_member_id,
+        )
+
+        payload = {
+            "membership_id": str(data["membership_id"]),
+            "department_id": str(data["department_id"]),
+            "campus_id": str(data["campus_id"]) if data.get("campus_id") else None,
+            "designation": str(data.get("designation", "")),
+            "highest_qualification": str(data.get("highest_qualification", "")),
+            "research_areas": [str(a) for a in data.get("research_areas", [])],
+            "orcid_id": str(data.get("orcid_id", "")),
+            "scopus_id": str(data.get("scopus_id", "")),
+            "google_scholar_url": str(data.get("google_scholar_url", "")),
+            "bio": str(data.get("bio", "")),
+        }
+
+        def _do_create() -> tuple[int, dict[str, Any]]:
+            profile = create_faculty_profile(
+                tenant_id=tenant_id,
+                membership_id=data["membership_id"],
+                department_id=data["department_id"],
+                campus_id=data.get("campus_id"),
+                designation=str(data.get("designation", "")),
+                highest_qualification=str(data.get("highest_qualification", "")),
+                research_areas=data.get("research_areas"),
+                orcid_id=str(data.get("orcid_id", "")),
+                scopus_id=str(data.get("scopus_id", "")),
+                google_scholar_url=str(data.get("google_scholar_url", "")),
+                bio=str(data.get("bio", "")),
+                scope=scope,
+                caller_permissions=perms,
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_faculty_profiles(tenant_id=tenant_id, rows=[profile])
+            return 201, cast(
+                dict[str, Any], FacultyProfileSummarySerializer(enriched[0]).data
+            )
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/researchops/faculty-profiles/",
+            request_payload=payload,
+            handler=_do_create,
+        )
+
+
+class FacultyProfileDetailView(TenantBoundAPIView):
+    """Retrieve aggregated scoped summary or update a FacultyProfile."""
+
+    serializer_class = FacultyProfileAggregatedSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method in SAFE_METHODS:
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=FACULTY_PROFILE_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=FACULTY_PROFILE_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: FacultyProfileAggregatedSerializer})
+    def get(self, request: Request, profile_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        summary = get_faculty_profile(
+            tenant_id=tenant_id,
+            profile_id=profile_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+        )
+        return Response(FacultyProfileAggregatedSerializer(summary).data, status=200)
+
+    @extend_schema(
+        request=FacultyProfileUpdateSerializer,
+        responses={200: FacultyProfileSummarySerializer},
+    )
+    def patch(self, request: Request, profile_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = FacultyProfileUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        profile = update_faculty_profile(
+            tenant_id=tenant_id,
+            profile_id=profile_id,
+            department_id=data.get("department_id", PROFILE_UNSET),
+            campus_id=data.get("campus_id", PROFILE_UNSET),
+            designation=data.get("designation", PROFILE_UNSET),
+            highest_qualification=data.get("highest_qualification", PROFILE_UNSET),
+            research_areas=data.get("research_areas", PROFILE_UNSET),
+            orcid_id=data.get("orcid_id", PROFILE_UNSET),
+            scopus_id=data.get("scopus_id", PROFILE_UNSET),
+            google_scholar_url=data.get("google_scholar_url", PROFILE_UNSET),
+            bio=data.get("bio", PROFILE_UNSET),
+            expected_updated_at=data.get("expected_updated_at"),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        enriched = enrich_faculty_profiles(tenant_id=tenant_id, rows=[profile])
+        return Response(FacultyProfileSummarySerializer(enriched[0]).data, status=200)
+
+
+class StudentProfileListCreateView(TenantBoundAPIView):
+    """List or create non-login institutional StudentProfiles (0 contact PII)."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = StudentProfileSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method in SAFE_METHODS:
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=STUDENT_PROFILE_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=STUDENT_PROFILE_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param("campus_id", OpenApiTypes.UUID, "Filter by campus UUID"),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Filter by department UUID"
+            ),
+            _query_param(
+                "graduation_year",
+                OpenApiTypes.INT,
+                "Filter by graduation year (1950-2100)",
+            ),
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter by StudentProfileStatus",
+                enum=list(StudentProfileStatus.values),
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Search roll_number, full_name, or program only",
+            ),
+        ],
+        responses={200: StudentProfileSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "campus_id",
+                "department_id",
+                "graduation_year",
+                "status",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        qs = list_student_profiles_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            graduation_year=_coerce_optional_int(
+                request.query_params.get("graduation_year"),
+                param_name="graduation_year",
+            ),
+            status=request.query_params.get("status") or None,
+            search=request.query_params.get("search") or None,
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        serialized = StudentProfileSerializer(items, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=StudentProfileCreateSerializer,
+        responses={
+            201: StudentProfileSerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = StudentProfileCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        scope = _scope_obj(request)
+        perms = _caller_permissions(request)
+
+        preflight_student_profile_create(
+            tenant_id=tenant_id,
+            department_id=data["department_id"],
+            campus_id=data.get("campus_id"),
+            scope=scope,
+            caller_permissions=perms,
+            actor_membership_id=actor_member_id,
+        )
+
+        payload = {
+            "department_id": str(data["department_id"]),
+            "campus_id": str(data["campus_id"]) if data.get("campus_id") else None,
+            "roll_number": str(data["roll_number"]),
+            "full_name": str(data["full_name"]),
+            "program": str(data.get("program", "")),
+            "current_semester": data.get("current_semester"),
+            "graduation_year": data.get("graduation_year"),
+            "status": str(data.get("status", StudentProfileStatus.ACTIVE)),
+        }
+
+        def _do_create() -> tuple[int, dict[str, Any]]:
+            # Gate #1: HTTP views never forward email or phone until GOV-024 completes.
+            student = create_student_profile(
+                tenant_id=tenant_id,
+                department_id=data["department_id"],
+                campus_id=data.get("campus_id"),
+                roll_number=str(data["roll_number"]),
+                full_name=str(data["full_name"]),
+                program=str(data.get("program", "")),
+                current_semester=data.get("current_semester"),
+                graduation_year=data.get("graduation_year"),
+                status=str(data.get("status", StudentProfileStatus.ACTIVE)),
+                scope=scope,
+                caller_permissions=perms,
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            return 201, cast(dict[str, Any], StudentProfileSerializer(student).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/researchops/student-profiles/",
+            request_payload=payload,
+            handler=_do_create,
+        )
+
+
+class StudentProfileDetailView(TenantBoundAPIView):
+    """Retrieve detail & scoped participations or PATCH a StudentProfile."""
+
+    serializer_class = StudentProfileDetailSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method in SAFE_METHODS:
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=STUDENT_PROFILE_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=STUDENT_PROFILE_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: StudentProfileDetailSerializer})
+    def get(self, request: Request, student_profile_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        detail = get_student_profile_detail(
+            tenant_id=tenant_id,
+            student_profile_id=student_profile_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+        )
+        return Response(StudentProfileDetailSerializer(detail).data, status=200)
+
+    @extend_schema(
+        request=StudentProfileUpdateSerializer,
+        responses={200: StudentProfileSerializer},
+    )
+    def patch(self, request: Request, student_profile_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = StudentProfileUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        student = update_student_profile(
+            tenant_id=tenant_id,
+            student_profile_id=student_profile_id,
+            department_id=data.get("department_id", PROFILE_UNSET),
+            campus_id=data.get("campus_id", PROFILE_UNSET),
+            roll_number=data.get("roll_number", PROFILE_UNSET),
+            full_name=data.get("full_name", PROFILE_UNSET),
+            program=data.get("program", PROFILE_UNSET),
+            current_semester=data.get("current_semester", PROFILE_UNSET),
+            graduation_year=data.get("graduation_year", PROFILE_UNSET),
+            status=data.get("status", PROFILE_UNSET),
+            expected_updated_at=data.get("expected_updated_at"),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(StudentProfileSerializer(student).data, status=200)
+
+
+class ResearchOpsMemberCandidateListView(TenantBoundAPIView):
+    """Scoped active staff selector endpoint for ResearchOps UI dropdowns (Gate #2)."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=RESEARCHOPS_MEMBER_VIEW_PERMISSIONS),
+    ]
+    pagination_class = LabOpsPagination
+    serializer_class = ResearchOpsMemberCandidateSerializer
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "campus_id", OpenApiTypes.UUID, "Intersect campus UUID filter"
+            ),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Intersect department UUID filter"
+            ),
+            _query_param(
+                "search", OpenApiTypes.STR, "Search full_name or employee_code"
+            ),
+            _query_param(
+                "without_faculty_profile",
+                OpenApiTypes.BOOL,
+                "Filter members lacking (true) or holding (false) a FacultyProfile",
+            ),
+            _query_param(
+                "eligible_guide_only",
+                OpenApiTypes.BOOL,
+                "Require faculty_member role + tenant FacultyProfile eligibility",
+            ),
+        ],
+        responses={200: ResearchOpsMemberCandidateSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "campus_id",
+                "department_id",
+                "search",
+                "without_faculty_profile",
+                "eligible_guide_only",
+                "page",
+                "page_size",
+            },
+        )
+        raw_wo_fp = request.query_params.get("without_faculty_profile")
+        wo_fp: bool | None = (
+            _coerce_optional_bool(raw_wo_fp, param_name="without_faculty_profile")
+            if raw_wo_fp not in {None, ""}
+            else None
+        )
+        qs = list_researchops_candidate_members_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            search=request.query_params.get("search") or None,
+            without_faculty_profile=wo_fp,
+            eligible_guide_only=_coerce_optional_bool(
+                request.query_params.get("eligible_guide_only"),
+                param_name="eligible_guide_only",
+                default=False,
+            ),
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        enriched = enrich_researchops_candidate_members(tenant_id=tenant_id, rows=items)
+        serialized = ResearchOpsMemberCandidateSerializer(enriched, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+
+class ResearchProjectListCreateView(TenantBoundAPIView):
+    """List or create unified ResearchProjects across FACULTY/STUDENT/INNOVATION."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = ResearchProjectSummarySerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method in SAFE_METHODS:
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=PROJECT_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=PROJECT_CREATE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "project_type",
+                OpenApiTypes.STR,
+                "Filter by ResearchProjectType",
+                enum=list(ResearchProjectType.values),
+            ),
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter by ResearchProjectStatus",
+                enum=list(ResearchProjectStatus.values),
+            ),
+            _query_param("campus_id", OpenApiTypes.UUID, "Filter by campus UUID"),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Filter by department UUID"
+            ),
+            _query_param(
+                "guide_id",
+                OpenApiTypes.UUID,
+                "Filter by active primary/co-guide membership UUID",
+            ),
+            _query_param(
+                "principal_investigator_id",
+                OpenApiTypes.UUID,
+                "Filter by principal_investigator membership UUID",
+            ),
+            _query_param("search", OpenApiTypes.STR, "Search project_code or title"),
+        ],
+        responses={200: ResearchProjectSummarySerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "project_type",
+                "status",
+                "campus_id",
+                "department_id",
+                "guide_id",
+                "principal_investigator_id",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        qs = list_research_projects_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            project_type=request.query_params.get("project_type") or None,
+            status=request.query_params.get("status") or None,
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            guide_id=_coerce_optional_uuid(
+                request.query_params.get("guide_id"), param_name="guide_id"
+            ),
+            principal_investigator_id=_coerce_optional_uuid(
+                request.query_params.get("principal_investigator_id"),
+                param_name="principal_investigator_id",
+            ),
+            search=request.query_params.get("search") or None,
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        enriched = enrich_research_projects(tenant_id=tenant_id, rows=items)
+        serialized = ResearchProjectSummarySerializer(enriched, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=ResearchProjectCreateSerializer,
+        responses={
+            201: ResearchProjectSummarySerializer,
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = ResearchProjectCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        scope = _scope_obj(request)
+        perms = _caller_permissions(request)
+
+        preflight_research_project_create(
+            tenant_id=tenant_id,
+            department_id=data["department_id"],
+            campus_id=data.get("campus_id"),
+            project_type=str(data["project_type"]),
+            principal_investigator_id=data.get("principal_investigator_id"),
+            status=str(data.get("status", ResearchProjectStatus.DRAFT)),
+            scope=scope,
+            caller_permissions=perms,
+            actor_membership_id=actor_member_id,
+        )
+
+        raw_inn = data.get("innovation")
+        innovation_input = (
+            InnovationProjectInput(
+                problem_statement=str(raw_inn.get("problem_statement", "")),
+                trl_level=int(raw_inn.get("trl_level", 1)),
+                incubation_stage=str(
+                    raw_inn.get("incubation_stage", IncubationStage.IDEATION)
+                ),
+                target_sector=str(raw_inn.get("target_sector", "")),
+            )
+            if isinstance(raw_inn, dict)
+            else None
+        )
+        payload = {
+            "project_type": str(data["project_type"]),
+            "department_id": str(data["department_id"]),
+            "campus_id": str(data["campus_id"]) if data.get("campus_id") else None,
+            "project_code": str(data["project_code"]),
+            "title": str(data["title"]),
+            "description": str(data.get("description", "")),
+            "principal_investigator_id": (
+                str(data["principal_investigator_id"])
+                if data.get("principal_investigator_id")
+                else None
+            ),
+            "start_date": (
+                data["start_date"].isoformat()
+                if data.get("start_date") is not None
+                else None
+            ),
+            "expected_end_date": (
+                data["expected_end_date"].isoformat()
+                if data.get("expected_end_date") is not None
+                else None
+            ),
+            "status": str(data.get("status", ResearchProjectStatus.DRAFT)),
+            "remarks": str(data.get("remarks", "")),
+            "innovation": (
+                {
+                    "problem_statement": innovation_input.problem_statement,
+                    "trl_level": innovation_input.trl_level,
+                    "incubation_stage": innovation_input.incubation_stage,
+                    "target_sector": innovation_input.target_sector,
+                }
+                if innovation_input is not None
+                else None
+            ),
+        }
+
+        def _do_create() -> tuple[int, dict[str, Any]]:
+            result = create_research_project(
+                tenant_id=tenant_id,
+                department_id=data["department_id"],
+                project_code=str(data["project_code"]),
+                title=str(data["title"]),
+                project_type=str(data["project_type"]),
+                campus_id=data.get("campus_id"),
+                description=str(data.get("description", "")),
+                principal_investigator_id=data.get("principal_investigator_id"),
+                start_date=data.get("start_date"),
+                expected_end_date=data.get("expected_end_date"),
+                status=str(data.get("status", ResearchProjectStatus.DRAFT)),
+                innovation=innovation_input,
+                remarks=str(data.get("remarks", "")),
+                scope=scope,
+                caller_permissions=perms,
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_research_projects(
+                tenant_id=tenant_id, rows=[result.project]
+            )
+            return 201, cast(
+                dict[str, Any], ResearchProjectSummarySerializer(enriched[0]).data
+            )
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/researchops/projects/",
+            request_payload=payload,
+            handler=_do_create,
+        )
+
+
+class ResearchProjectDetailView(TenantBoundAPIView):
+    """Retrieve unified detail + history or atomically PATCH metadata/status."""
+
+    serializer_class = ResearchProjectDetailSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method in SAFE_METHODS:
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=PROJECT_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=PROJECT_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: ResearchProjectDetailSerializer})
+    def get(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        detail = get_research_project_detail(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+        )
+        return Response(ResearchProjectDetailSerializer(detail).data, status=200)
+
+    @extend_schema(
+        request=ResearchProjectUpdateSerializer,
+        responses={200: ResearchProjectSummarySerializer},
+    )
+    def patch(self, request: Request, project_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = ResearchProjectUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        project = patch_research_project_with_transition(
+            tenant_id=tenant_id,
+            project_id=project_id,
+            title=data.get("title", PROJECT_UNSET),
+            description=data.get("description", PROJECT_UNSET),
+            principal_investigator_id=data.get(
+                "principal_investigator_id", PROJECT_UNSET
+            ),
+            start_date=data.get("start_date", PROJECT_UNSET),
+            expected_end_date=data.get("expected_end_date", PROJECT_UNSET),
+            outcome_summary=data.get("outcome_summary", PROJECT_UNSET),
+            to_status=data.get("status", PROJECT_UNSET),
+            remarks=str(data.get("remarks", "") or ""),
+            actual_end_date=data.get("actual_end_date"),
+            expected_updated_at=data.get("expected_updated_at"),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        enriched = enrich_research_projects(tenant_id=tenant_id, rows=[project])
+        return Response(ResearchProjectSummarySerializer(enriched[0]).data, status=200)
+
+
+class ResearchOpsDashboardView(TenantBoundAPIView):
+    """Scoped 11-metric ResearchOps KPI dashboard requiring composite RBAC."""
+
+    permission_classes = [
+        SubscriptionActiveWriteRequired,
+        require_tenant_permissions(read=("analytics.dashboard.view",)),
+        require_tenant_permissions(read=("researchops.projects.view",)),
+    ]
+    serializer_class = ResearchOpsDashboardResponseSerializer
+
+    @extend_schema(
+        parameters=[
+            _query_param("campus_id", OpenApiTypes.UUID, "Optional campus UUID"),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Optional department UUID"
+            ),
+            _query_param(
+                "project_type",
+                OpenApiTypes.STR,
+                "Optional ResearchProjectType filter",
+                enum=list(ResearchProjectType.values),
+            ),
+            _query_param(
+                "date_from", OpenApiTypes.DATE, "Optional period start (YYYY-MM-DD)"
+            ),
+            _query_param(
+                "date_to", OpenApiTypes.DATE, "Optional period end (YYYY-MM-DD)"
+            ),
+            _query_param(
+                "currency",
+                OpenApiTypes.STR,
+                "Optional 3-letter ASCII currency code (default INR)",
+            ),
+        ],
+        responses={200: ResearchOpsDashboardResponseSerializer},
+    )
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "campus_id",
+                "department_id",
+                "project_type",
+                "date_from",
+                "date_to",
+                "currency",
+            },
+        )
+        raw_currency = (
+            request.query_params.get("currency")
+            if "currency" in request.query_params
+            else None
+        )
+        summary = get_researchops_dashboard_summary(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            project_type=request.query_params.get("project_type") or None,
+            date_from=_coerce_optional_date(
+                request.query_params.get("date_from"), param_name="date_from"
+            ),
+            date_to=_coerce_optional_date(
+                request.query_params.get("date_to"), param_name="date_to"
+            ),
+            currency=raw_currency,
+        )
+        return Response(
+            ResearchOpsDashboardResponseSerializer(summary).data,
+            status=200,
+        )

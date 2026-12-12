@@ -5714,6 +5714,197 @@ paths:
       responses:
         '200':
           description: User MFA reset & sessions revoked.
+  /api/v1/researchops/dashboard/:
+    get:
+      operationId: api_v1_researchops_dashboard_retrieve
+      description: Scoped 11-metric ResearchOps KPI dashboard requiring composite
+        RBAC.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Optional campus UUID
+      - in: query
+        name: currency
+        schema:
+          type: string
+        description: Optional 3-letter ASCII currency code (default INR)
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+        description: Optional period start (YYYY-MM-DD)
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+        description: Optional period end (YYYY-MM-DD)
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Optional department UUID
+      - in: query
+        name: project_type
+        schema:
+          type: string
+          enum:
+          - FACULTY_RESEARCH
+          - INNOVATION
+          - STUDENT_PROJECT
+        description: Optional ResearchProjectType filter
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchOpsDashboardResponse'
+          description: ''
+  /api/v1/researchops/faculty-profiles/:
+    get:
+      operationId: api_v1_researchops_faculty_profiles_list
+      description: List scoped FacultyProfiles or create a 1:1 profile for an active
+        member.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by campus UUID
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by department UUID
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search name, employee code, designation, ORCID, or Scopus
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedFacultyProfileSummaryList'
+          description: ''
+    post:
+      operationId: api_v1_researchops_faculty_profiles_create
+      description: List scoped FacultyProfiles or create a 1:1 profile for an active
+        member.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FacultyProfileCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/FacultyProfileCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/FacultyProfileCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FacultyProfileSummary'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/researchops/faculty-profiles/{profile_id}/:
+    get:
+      operationId: api_v1_researchops_faculty_profiles_retrieve
+      description: Retrieve aggregated scoped summary or update a FacultyProfile.
+      parameters:
+      - in: path
+        name: profile_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FacultyProfileAggregated'
+          description: ''
+    patch:
+      operationId: api_v1_researchops_faculty_profiles_partial_update
+      description: Retrieve aggregated scoped summary or update a FacultyProfile.
+      parameters:
+      - in: path
+        name: profile_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedFacultyProfileUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedFacultyProfileUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedFacultyProfileUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FacultyProfileSummary'
+          description: ''
   /api/v1/researchops/funding/{funding_id}/transactions/:
     get:
       operationId: api_v1_researchops_funding_transactions_list
@@ -5821,6 +6012,62 @@ paths:
           description: Grant status is PROPOSED/CLOSED or EXHAUSTED on expenditure.
         '422':
           description: Idempotency-Key payload mismatch.
+  /api/v1/researchops/members/:
+    get:
+      operationId: api_v1_researchops_members_list
+      description: 'Scoped active staff selector endpoint for ResearchOps UI dropdowns
+        (Gate #2).'
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Intersect campus UUID filter
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Intersect department UUID filter
+      - in: query
+        name: eligible_guide_only
+        schema:
+          type: boolean
+        description: Require faculty_member role + tenant FacultyProfile eligibility
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search full_name or employee_code
+      - in: query
+        name: without_faculty_profile
+        schema:
+          type: boolean
+        description: Filter members lacking (true) or holding (false) a FacultyProfile
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResearchOpsMemberCandidateList'
+          description: ''
   /api/v1/researchops/patents/:
     get:
       operationId: api_v1_researchops_patents_list
@@ -6070,6 +6317,176 @@ paths:
           description: ''
         '422':
           description: Idempotency-Key payload mismatch
+  /api/v1/researchops/projects/:
+    get:
+      operationId: api_v1_researchops_projects_list
+      description: List or create unified ResearchProjects across FACULTY/STUDENT/INNOVATION.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by campus UUID
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by department UUID
+      - in: query
+        name: guide_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by active primary/co-guide membership UUID
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: principal_investigator_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by principal_investigator membership UUID
+      - in: query
+        name: project_type
+        schema:
+          type: string
+          enum:
+          - FACULTY_RESEARCH
+          - INNOVATION
+          - STUDENT_PROJECT
+        description: Filter by ResearchProjectType
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search project_code or title
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - APPROVED
+          - CANCELLED
+          - COMPLETED
+          - DRAFT
+          - IN_PROGRESS
+          - ON_HOLD
+          - PROPOSED
+          - REJECTED
+          - UNDER_REVIEW
+        description: Filter by ResearchProjectStatus
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedResearchProjectSummaryList'
+          description: ''
+    post:
+      operationId: api_v1_researchops_projects_create
+      description: List or create unified ResearchProjects across FACULTY/STUDENT/INNOVATION.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResearchProjectCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ResearchProjectCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ResearchProjectCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchProjectSummary'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/researchops/projects/{project_id}/:
+    get:
+      operationId: api_v1_researchops_projects_retrieve
+      description: Retrieve unified detail + history or atomically PATCH metadata/status.
+      parameters:
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchProjectDetail'
+          description: ''
+    patch:
+      operationId: api_v1_researchops_projects_partial_update
+      description: Retrieve unified detail + history or atomically PATCH metadata/status.
+      parameters:
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedResearchProjectUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedResearchProjectUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedResearchProjectUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchProjectSummary'
+          description: ''
   /api/v1/researchops/projects/{project_id}/documents/:
     get:
       operationId: api_v1_researchops_projects_documents_list
@@ -7190,6 +7607,157 @@ paths:
           description: ''
         '422':
           description: Idempotency-Key payload mismatch
+  /api/v1/researchops/student-profiles/:
+    get:
+      operationId: api_v1_researchops_student_profiles_list
+      description: List or create non-login institutional StudentProfiles (0 contact
+        PII).
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by campus UUID
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by department UUID
+      - in: query
+        name: graduation_year
+        schema:
+          type: integer
+        description: Filter by graduation year (1950-2100)
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search roll_number, full_name, or program only
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - ALUMNI
+          - GRADUATED
+          - WITHDRAWN
+        description: Filter by StudentProfileStatus
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStudentProfileList'
+          description: ''
+    post:
+      operationId: api_v1_researchops_student_profiles_create
+      description: List or create non-login institutional StudentProfiles (0 contact
+        PII).
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudentProfileCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/StudentProfileCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/StudentProfileCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentProfile'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/researchops/student-profiles/{student_profile_id}/:
+    get:
+      operationId: api_v1_researchops_student_profiles_retrieve
+      description: Retrieve detail & scoped participations or PATCH a StudentProfile.
+      parameters:
+      - in: path
+        name: student_profile_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentProfileDetail'
+          description: ''
+    patch:
+      operationId: api_v1_researchops_student_profiles_partial_update
+      description: Retrieve detail & scoped participations or PATCH a StudentProfile.
+      parameters:
+      - in: path
+        name: student_profile_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedStudentProfileUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedStudentProfileUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedStudentProfileUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentProfile'
+          description: ''
   /health/live/:
     get:
       operationId: health_live_retrieve
@@ -9565,6 +10133,263 @@ components:
         * `AUDIT_LOGS_CSV` - Audit Trail (CSV)
         * `BILLING_SUMMARY_PDF` - Billing & Subscription Summary (PDF)
         * `FULL_TENANT_ARCHIVE` - Full Institutional Archive (DPDP)
+    FacultyProfileAggregated:
+      type: object
+      description: Detailed FacultyProfile joined with scoped projects and output
+        counts.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        employee_code:
+          type: string
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        designation:
+          type: string
+          readOnly: true
+        highest_qualification:
+          type: string
+          readOnly: true
+        research_areas:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        orcid_id:
+          type: string
+          readOnly: true
+        scopus_id:
+          type: string
+          readOnly: true
+        google_scholar_url:
+          type: string
+          readOnly: true
+        bio:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        projects:
+          type: array
+          items:
+            $ref: '#/components/schemas/FacultyProjectBrief'
+          readOnly: true
+        active_projects_count:
+          type: integer
+          readOnly: true
+        completed_projects_count:
+          type: integer
+          readOnly: true
+        verified_publications_count:
+          type: integer
+          readOnly: true
+        submitted_publications_count:
+          type: integer
+          readOnly: true
+        verified_patents_count:
+          type: integer
+          readOnly: true
+        granted_patents_count:
+          type: integer
+          readOnly: true
+      required:
+      - active_projects_count
+      - bio
+      - campus_id
+      - completed_projects_count
+      - created_at
+      - department_id
+      - designation
+      - employee_code
+      - full_name
+      - google_scholar_url
+      - granted_patents_count
+      - highest_qualification
+      - id
+      - membership_id
+      - orcid_id
+      - projects
+      - research_areas
+      - scopus_id
+      - submitted_publications_count
+      - updated_at
+      - verified_patents_count
+      - verified_publications_count
+    FacultyProfileCreateRequest:
+      type: object
+      description: Create payload for linking a 1:1 FacultyProfile to an active membership.
+      properties:
+        membership_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+          format: uuid
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        designation:
+          type: string
+          default: ''
+          maxLength: 100
+        highest_qualification:
+          type: string
+          default: ''
+          maxLength: 120
+        research_areas:
+          type: array
+          items:
+            type: string
+            maxLength: 80
+        orcid_id:
+          type: string
+          default: ''
+          maxLength: 64
+        scopus_id:
+          type: string
+          default: ''
+          maxLength: 32
+        google_scholar_url:
+          type: string
+          default: ''
+          maxLength: 255
+        bio:
+          type: string
+          default: ''
+          maxLength: 4000
+      required:
+      - department_id
+      - membership_id
+    FacultyProfileSummary:
+      type: object
+      description: Enriched read representation of a FacultyProfile without PII.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        employee_code:
+          type: string
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        designation:
+          type: string
+          readOnly: true
+        highest_qualification:
+          type: string
+          readOnly: true
+        research_areas:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        orcid_id:
+          type: string
+          readOnly: true
+        scopus_id:
+          type: string
+          readOnly: true
+        google_scholar_url:
+          type: string
+          readOnly: true
+        bio:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - bio
+      - campus_id
+      - created_at
+      - department_id
+      - designation
+      - employee_code
+      - full_name
+      - google_scholar_url
+      - highest_qualification
+      - id
+      - membership_id
+      - orcid_id
+      - research_areas
+      - scopus_id
+      - updated_at
+    FacultyProjectBrief:
+      type: object
+      description: Scoped ResearchProject summary nested inside FacultyProfile detail.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        project_code:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        project_type:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectTypeEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectStatusEnum'
+          readOnly: true
+        roles:
+          type: array
+          items:
+            type: string
+          readOnly: true
+      required:
+      - id
+      - project_code
+      - project_type
+      - roles
+      - status
+      - title
     FileRecord:
       type: object
       description: Read-only representation of a persisted FileRecord metadata row.
@@ -10241,6 +11066,27 @@ components:
       - target_sector
       - trl_level
       - updated_at
+    InnovationProjectNestedInputRequest:
+      type: object
+      description: Nested 1:1 Innovation metadata accepted on INNOVATION project creation.
+      properties:
+        problem_statement:
+          type: string
+          default: ''
+          maxLength: 5000
+        trl_level:
+          type: integer
+          maximum: 9
+          minimum: 1
+          default: 1
+        incubation_stage:
+          allOf:
+          - $ref: '#/components/schemas/IncubationStageEnum'
+          default: IDEATION
+        target_sector:
+          type: string
+          default: ''
+          maxLength: 100
     InstitutionRelationship:
       type: object
       description: Metadata-only university/college relationship view.
@@ -12308,6 +13154,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Department'
+    PaginatedFacultyProfileSummaryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/FacultyProfileSummary'
     PaginatedFundingTransactionList:
       type: object
       required:
@@ -12953,6 +13822,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ResearchMilestone'
+    PaginatedResearchOpsMemberCandidateList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResearchOpsMemberCandidate'
+    PaginatedResearchProjectSummaryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResearchProjectSummary'
     PaginatedRoleDetailList:
       type: object
       required:
@@ -13022,6 +13937,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StockTransaction'
+    PaginatedStudentProfileList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudentProfile'
     PaginatedSubscriptionPlanList:
       type: object
       required:
@@ -13332,6 +14270,44 @@ components:
           nullable: true
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    PatchedFacultyProfileUpdateRequest:
+      type: object
+      description: Partial update payload for an existing FacultyProfile.
+      properties:
+        department_id:
+          type: string
+          format: uuid
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        designation:
+          type: string
+          maxLength: 100
+        highest_qualification:
+          type: string
+          maxLength: 120
+        research_areas:
+          type: array
+          items:
+            type: string
+            maxLength: 80
+        orcid_id:
+          type: string
+          maxLength: 64
+        scopus_id:
+          type: string
+          maxLength: 32
+        google_scholar_url:
+          type: string
+          maxLength: 255
+        bio:
+          type: string
+          maxLength: 4000
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedInnovationProjectUpdateRequest:
       type: object
       description: Partial update payload for INNOVATION project TRL & incubation
@@ -13722,6 +14698,45 @@ components:
           type: string
           format: date-time
           nullable: true
+    PatchedResearchProjectUpdateRequest:
+      type: object
+      description: Atomic partial update and/or lifecycle transition payload for ResearchProject.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+          maxLength: 10000
+        principal_investigator_id:
+          type: string
+          format: uuid
+          nullable: true
+        start_date:
+          type: string
+          format: date
+          nullable: true
+        expected_end_date:
+          type: string
+          format: date
+          nullable: true
+        outcome_summary:
+          type: string
+          maxLength: 10000
+        status:
+          $ref: '#/components/schemas/ResearchProjectStatusEnum'
+        remarks:
+          type: string
+          maxLength: 1000
+        actual_end_date:
+          type: string
+          format: date
+          nullable: true
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedRoleUpdateRequest:
       type: object
       description: Update role details and permissions.
@@ -13741,6 +14756,44 @@ components:
           items:
             type: string
             minLength: 1
+    PatchedStudentProfileUpdateRequest:
+      type: object
+      description: 'Partial update payload for StudentProfile rejecting email/phone
+        (Gate #1).'
+      properties:
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+        roll_number:
+          type: string
+          minLength: 1
+          maxLength: 64
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        program:
+          type: string
+          maxLength: 100
+        current_semester:
+          type: integer
+          minimum: 1
+          nullable: true
+        graduation_year:
+          type: integer
+          maximum: 2100
+          minimum: 1950
+          nullable: true
+        status:
+          $ref: '#/components/schemas/StudentProfileStatusEnum'
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedSubscriptionPlanUpdateRequest:
       type: object
       description: Update subscription tier metadata or default limits with mandatory
@@ -14930,6 +15983,47 @@ components:
         * `STUDENT_LEAD` - Student Lead
         * `TEAM_MEMBER` - Team Member
         * `MENTOR` - Mentor
+    ProjectStatusHistoryEntry:
+      type: object
+      description: Append-only ResearchProject status transition entry with actor
+        name.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        from_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/ResearchProjectStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        to_status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectStatusEnum'
+          readOnly: true
+        changed_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        changed_by_name:
+          type: string
+          readOnly: true
+        remarks:
+          type: string
+          readOnly: true
+        changed_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - changed_at
+      - changed_by_membership_id
+      - changed_by_name
+      - from_status
+      - id
+      - remarks
+      - to_status
     PrototypeRecord:
       type: object
       description: Read representation of a PrototypeRecord under an INNOVATION project.
@@ -15861,6 +16955,591 @@ components:
         * `COMPLETED` - Completed
         * `OVERDUE` - Overdue
         * `CANCELLED` - Cancelled
+    ResearchOpsDashboardFilters:
+      type: object
+      description: Resolved ResearchOps dashboard query filter metadata.
+      properties:
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        project_type:
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/ResearchProjectTypeEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        date_from:
+          type: string
+          format: date
+          nullable: true
+        date_to:
+          type: string
+          format: date
+          nullable: true
+        currency:
+          type: string
+        scope_level:
+          $ref: '#/components/schemas/ScopeLevelEnum'
+      required:
+      - campus_id
+      - currency
+      - date_from
+      - date_to
+      - department_id
+      - project_type
+      - scope_level
+    ResearchOpsDashboardFunding:
+      type: object
+      description: Integer-paise ResearchOps grant and ledger totals for selected
+        currency.
+      properties:
+        currency:
+          type: string
+        allocated_amount_paise:
+          type: integer
+        disbursed_paise:
+          type: integer
+        spent_paise:
+          type: integer
+        remaining_allocated_paise:
+          type: integer
+        cash_in_hand_paise:
+          type: integer
+        utilization_percent:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+      required:
+      - allocated_amount_paise
+      - cash_in_hand_paise
+      - currency
+      - disbursed_paise
+      - remaining_allocated_paise
+      - spent_paise
+      - utilization_percent
+    ResearchOpsDashboardMetrics:
+      type: object
+      description: Canonical 11 ResearchOps KPI metrics backing the 13 dashboard cards.
+      properties:
+        total_non_draft_projects:
+          type: integer
+        active_projects_count:
+          type: integer
+        completed_projects_count:
+          type: integer
+        project_completion_rate_percent:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+        projects_by_type:
+          $ref: '#/components/schemas/ResearchOpsDashboardProjectsByType'
+        overdue_milestones_count:
+          type: integer
+        open_pending_milestones_count:
+          type: integer
+        delayed_projects_count:
+          type: integer
+        faculty_participation_count:
+          type: integer
+        student_participation_count:
+          type: integer
+        funding:
+          $ref: '#/components/schemas/ResearchOpsDashboardFunding'
+        publications:
+          $ref: '#/components/schemas/ResearchOpsDashboardPublications'
+        patents:
+          $ref: '#/components/schemas/ResearchOpsDashboardPatents'
+        prototypes:
+          $ref: '#/components/schemas/ResearchOpsDashboardPrototypes'
+        completed_project_outcomes_count:
+          type: integer
+      required:
+      - active_projects_count
+      - completed_project_outcomes_count
+      - completed_projects_count
+      - delayed_projects_count
+      - faculty_participation_count
+      - funding
+      - open_pending_milestones_count
+      - overdue_milestones_count
+      - patents
+      - project_completion_rate_percent
+      - projects_by_type
+      - prototypes
+      - publications
+      - student_participation_count
+      - total_non_draft_projects
+    ResearchOpsDashboardPatents:
+      type: object
+      description: Scoped verified patents & verification queue counts.
+      properties:
+        verified_total_count:
+          type: integer
+        verified_by_status:
+          $ref: '#/components/schemas/ResearchOpsDashboardPatentsByStatus'
+        submitted_pending_count:
+          type: integer
+      required:
+      - submitted_pending_count
+      - verified_by_status
+      - verified_total_count
+    ResearchOpsDashboardPatentsByStatus:
+      type: object
+      description: Verified patent counts broken down by prosecution status.
+      properties:
+        FILED:
+          type: integer
+        PUBLISHED:
+          type: integer
+        EXAMINATION:
+          type: integer
+        GRANTED:
+          type: integer
+        ABANDONED:
+          type: integer
+        REJECTED:
+          type: integer
+      required:
+      - ABANDONED
+      - EXAMINATION
+      - FILED
+      - GRANTED
+      - PUBLISHED
+      - REJECTED
+    ResearchOpsDashboardProjectsByType:
+      type: object
+      description: Non-draft ResearchProject counts broken down by project_type.
+      properties:
+        faculty_research:
+          type: integer
+        student_project:
+          type: integer
+        innovation:
+          type: integer
+      required:
+      - faculty_research
+      - innovation
+      - student_project
+    ResearchOpsDashboardPrototypes:
+      type: object
+      description: Scoped prototype counts by build/test/demonstration stage.
+      properties:
+        total:
+          type: integer
+        in_build:
+          type: integer
+        tested:
+          type: integer
+        demonstrated:
+          type: integer
+      required:
+      - demonstrated
+      - in_build
+      - tested
+      - total
+    ResearchOpsDashboardPublications:
+      type: object
+      description: Scoped ResearchOps verified & pending publications metrics.
+      properties:
+        verified_count:
+          type: integer
+        submitted_pending_count:
+          type: integer
+      required:
+      - submitted_pending_count
+      - verified_count
+    ResearchOpsDashboardResponse:
+      type: object
+      description: M5.7 ResearchOps KPI dashboard response envelope.
+      properties:
+        as_of_date:
+          type: string
+          format: date
+        filters:
+          $ref: '#/components/schemas/ResearchOpsDashboardFilters'
+        metrics:
+          $ref: '#/components/schemas/ResearchOpsDashboardMetrics'
+      required:
+      - as_of_date
+      - filters
+      - metrics
+    ResearchOpsMemberCandidate:
+      type: object
+      description: Minimum staff membership projection returned by /researchops/members/.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        employee_code:
+          type: string
+          readOnly: true
+        primary_campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        primary_department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        has_faculty_profile:
+          type: boolean
+          readOnly: true
+      required:
+      - employee_code
+      - full_name
+      - has_faculty_profile
+      - id
+      - primary_campus_id
+      - primary_department_id
+    ResearchProjectCreateRequest:
+      type: object
+      description: Create payload for unified ResearchProject creation across all
+        3 types.
+      properties:
+        project_type:
+          $ref: '#/components/schemas/ResearchProjectTypeEnum'
+        department_id:
+          type: string
+          format: uuid
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        project_code:
+          type: string
+          minLength: 1
+          maxLength: 48
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+          default: ''
+          maxLength: 10000
+        principal_investigator_id:
+          type: string
+          format: uuid
+          nullable: true
+        start_date:
+          type: string
+          format: date
+          nullable: true
+        expected_end_date:
+          type: string
+          format: date
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectStatusEnum'
+          default: DRAFT
+        remarks:
+          type: string
+          default: ''
+          maxLength: 1000
+        innovation:
+          allOf:
+          - $ref: '#/components/schemas/InnovationProjectNestedInputRequest'
+          nullable: true
+      required:
+      - department_id
+      - project_code
+      - project_type
+      - title
+    ResearchProjectDetail:
+      type: object
+      description: Full unified ResearchProject detail including innovation profile
+        & history.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        project_code:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        project_type:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectTypeEnum'
+          readOnly: true
+        principal_investigator_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        principal_investigator_name:
+          type: string
+          readOnly: true
+          nullable: true
+        created_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        created_by_name:
+          type: string
+          readOnly: true
+        primary_guide_name:
+          type: string
+          readOnly: true
+          nullable: true
+        start_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        expected_end_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        actual_end_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectStatusEnum'
+          readOnly: true
+        outcome_summary:
+          type: string
+          readOnly: true
+        active_members_count:
+          type: integer
+          readOnly: true
+        active_guides_count:
+          type: integer
+          readOnly: true
+        milestones_count:
+          type: integer
+          readOnly: true
+        funding_grants_count:
+          type: integer
+          readOnly: true
+        documents_count:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        innovation_profile:
+          allOf:
+          - $ref: '#/components/schemas/InnovationProject'
+          readOnly: true
+          nullable: true
+        status_history:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProjectStatusHistoryEntry'
+          readOnly: true
+      required:
+      - active_guides_count
+      - active_members_count
+      - actual_end_date
+      - campus_id
+      - created_at
+      - created_by_membership_id
+      - created_by_name
+      - department_id
+      - description
+      - documents_count
+      - expected_end_date
+      - funding_grants_count
+      - id
+      - innovation_profile
+      - milestones_count
+      - outcome_summary
+      - primary_guide_name
+      - principal_investigator_id
+      - principal_investigator_name
+      - project_code
+      - project_type
+      - start_date
+      - status
+      - status_history
+      - title
+      - updated_at
+    ResearchProjectStatusEnum:
+      enum:
+      - DRAFT
+      - PROPOSED
+      - UNDER_REVIEW
+      - APPROVED
+      - IN_PROGRESS
+      - ON_HOLD
+      - COMPLETED
+      - CANCELLED
+      - REJECTED
+      type: string
+      description: |-
+        * `DRAFT` - Draft
+        * `PROPOSED` - Proposed
+        * `UNDER_REVIEW` - Under Review
+        * `APPROVED` - Approved
+        * `IN_PROGRESS` - In Progress
+        * `ON_HOLD` - On Hold
+        * `COMPLETED` - Completed
+        * `CANCELLED` - Cancelled
+        * `REJECTED` - Rejected
+    ResearchProjectSummary:
+      type: object
+      description: Enriched unified ResearchProject payload for list/create/patch
+        responses.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        project_code:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        project_type:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectTypeEnum'
+          readOnly: true
+        principal_investigator_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        principal_investigator_name:
+          type: string
+          readOnly: true
+          nullable: true
+        created_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        created_by_name:
+          type: string
+          readOnly: true
+        primary_guide_name:
+          type: string
+          readOnly: true
+          nullable: true
+        start_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        expected_end_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        actual_end_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectStatusEnum'
+          readOnly: true
+        outcome_summary:
+          type: string
+          readOnly: true
+        active_members_count:
+          type: integer
+          readOnly: true
+        active_guides_count:
+          type: integer
+          readOnly: true
+        milestones_count:
+          type: integer
+          readOnly: true
+        funding_grants_count:
+          type: integer
+          readOnly: true
+        documents_count:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - active_guides_count
+      - active_members_count
+      - actual_end_date
+      - campus_id
+      - created_at
+      - created_by_membership_id
+      - created_by_name
+      - department_id
+      - description
+      - documents_count
+      - expected_end_date
+      - funding_grants_count
+      - id
+      - milestones_count
+      - outcome_summary
+      - primary_guide_name
+      - principal_investigator_id
+      - principal_investigator_name
+      - project_code
+      - project_type
+      - start_date
+      - status
+      - title
+      - updated_at
+    ResearchProjectTypeEnum:
+      enum:
+      - FACULTY_RESEARCH
+      - STUDENT_PROJECT
+      - INNOVATION
+      type: string
+      description: |-
+        * `FACULTY_RESEARCH` - Faculty Research
+        * `STUDENT_PROJECT` - Student Project
+        * `INNOVATION` - Innovation
     RoleCreateRequest:
       type: object
       description: Create custom role request.
@@ -16279,6 +17958,239 @@ components:
         * `ADJUSTMENT_OUT` - Adjustment (-)
         * `TRANSFER_IN` - Transfer In
         * `TRANSFER_OUT` - Transfer Out
+    StudentParticipationBrief:
+      type: object
+      description: Scoped ResearchProject participation entry on StudentProfile detail.
+      properties:
+        project_id:
+          type: string
+          format: uuid
+          readOnly: true
+        project_code:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        project_type:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectTypeEnum'
+          readOnly: true
+        project_status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectStatusEnum'
+          readOnly: true
+        member_role:
+          allOf:
+          - $ref: '#/components/schemas/ProjectMemberRoleEnum'
+          readOnly: true
+        joined_at:
+          type: string
+          format: date
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        primary_guide_name:
+          type: string
+          readOnly: true
+          nullable: true
+      required:
+      - is_active
+      - joined_at
+      - member_role
+      - primary_guide_name
+      - project_code
+      - project_id
+      - project_status
+      - project_type
+      - title
+    StudentProfile:
+      type: object
+      description: Read allowlist for StudentProfile omitting contact PII per PO-M57-03.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        roll_number:
+          type: string
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        program:
+          type: string
+          readOnly: true
+        current_semester:
+          type: integer
+          readOnly: true
+          nullable: true
+        graduation_year:
+          type: integer
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StudentProfileStatusEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - campus_id
+      - created_at
+      - current_semester
+      - department_id
+      - full_name
+      - graduation_year
+      - id
+      - membership_id
+      - program
+      - roll_number
+      - status
+      - updated_at
+    StudentProfileCreateRequest:
+      type: object
+      description: 'Create payload for non-login student profiles rejecting email/phone
+        (Gate #1).'
+      properties:
+        department_id:
+          type: string
+          format: uuid
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        roll_number:
+          type: string
+          minLength: 1
+          maxLength: 64
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        program:
+          type: string
+          default: ''
+          maxLength: 100
+        current_semester:
+          type: integer
+          minimum: 1
+          nullable: true
+        graduation_year:
+          type: integer
+          maximum: 2100
+          minimum: 1950
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StudentProfileStatusEnum'
+          default: ACTIVE
+      required:
+      - department_id
+      - full_name
+      - roll_number
+    StudentProfileDetail:
+      type: object
+      description: Detailed StudentProfile with scoped project participations (0 contact
+        PII).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        roll_number:
+          type: string
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        program:
+          type: string
+          readOnly: true
+        current_semester:
+          type: integer
+          readOnly: true
+          nullable: true
+        graduation_year:
+          type: integer
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StudentProfileStatusEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        project_participations:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudentParticipationBrief'
+          readOnly: true
+      required:
+      - campus_id
+      - created_at
+      - current_semester
+      - department_id
+      - full_name
+      - graduation_year
+      - id
+      - membership_id
+      - program
+      - project_participations
+      - roll_number
+      - status
+      - updated_at
+    StudentProfileStatusEnum:
+      enum:
+      - ACTIVE
+      - GRADUATED
+      - WITHDRAWN
+      - ALUMNI
+      type: string
+      description: |-
+        * `ACTIVE` - Active
+        * `GRADUATED` - Graduated
+        * `WITHDRAWN` - Withdrawn
+        * `ALUMNI` - Alumni
     Subscription:
       type: object
       description: Institutional subscription detail including plan summary.

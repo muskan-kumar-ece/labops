@@ -478,6 +478,15 @@ SPECTACULAR_SETTINGS = {
         "PatentStatusEnum": "apps.researchops.enums.PatentStatus.choices",
         "IncubationStageEnum": "apps.researchops.enums.IncubationStage.choices",
         "PrototypeStatusEnum": "apps.researchops.enums.PrototypeStatus.choices",
+        "StudentProfileStatusEnum": (
+            "apps.researchops.enums.StudentProfileStatus.choices"
+        ),
+        "ResearchProjectTypeEnum": (
+            "apps.researchops.enums.ResearchProjectType.choices"
+        ),
+        "ResearchProjectStatusEnum": (
+            "apps.researchops.enums.ResearchProjectStatus.choices"
+        ),
     },
 }
 

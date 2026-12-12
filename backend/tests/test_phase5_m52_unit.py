@@ -363,6 +363,7 @@ def test_faculty_profile_create_update_aggregate_and_list_unit() -> None:
         department_ids=(did,),
     )
     perms = frozenset({"researchops.profiles.manage", "researchops.projects.view"})
+    oversight_perms = perms | {"researchops.projects.approve"}
     register_commercial_quota_provider(_FakeQuotaProvider(limit=5))
 
     with pytest.raises(TenantContextMissingError):
@@ -469,6 +470,24 @@ def test_faculty_profile_create_update_aggregate_and_list_unit() -> None:
                 actor_membership_id=actor_mid,
             )
 
+        # Colleague without .approve blocked creating target_mid's profile (Gate #4)
+        with (
+            patch(
+                "apps.researchops.services.profiles.require_active_membership",
+                side_effect=[actor_m, target_m],
+            ),
+            pytest.raises(PermissionDeniedDomainError),
+        ):
+            create_faculty_profile(
+                tenant_id=tid,
+                membership_id=target_mid,
+                department_id=did,
+                scope=scope_dept,
+                caller_permissions=perms,
+                actor_user_id=uid,
+                actor_membership_id=actor_mid,
+            )
+
         # Field validation failures (ORCID, Scopus, Scholar URL, research_areas)
         bad_kwargs_list: list[dict[str, Any]] = [
             {"orcid_id": "not-an-orcid"},
@@ -495,7 +514,7 @@ def test_faculty_profile_create_update_aggregate_and_list_unit() -> None:
                     membership_id=target_mid,
                     department_id=did,
                     scope=scope_tenant,
-                    caller_permissions=perms,
+                    caller_permissions=oversight_perms,
                     actor_user_id=uid,
                     actor_membership_id=actor_mid,
                     **bad_kw,
@@ -522,7 +541,7 @@ def test_faculty_profile_create_update_aggregate_and_list_unit() -> None:
                     membership_id=target_mid,
                     department_id=did,
                     scope=scope_tenant,
-                    caller_permissions=perms,
+                    caller_permissions=oversight_perms,
                     actor_user_id=uid,
                     actor_membership_id=actor_mid,
                 )
@@ -576,7 +595,7 @@ def test_faculty_profile_create_update_aggregate_and_list_unit() -> None:
                 google_scholar_url="https://scholar.google.com/citations?user=abc",
                 bio="Distributed robotics research.",
                 scope=scope_dept,
-                caller_permissions=perms,
+                caller_permissions=oversight_perms,
                 actor_user_id=uid,
                 actor_membership_id=actor_mid,
             )
@@ -590,7 +609,7 @@ def test_faculty_profile_create_update_aggregate_and_list_unit() -> None:
                 == "researchops.faculty_profile_created"
             )
 
-        # Update: structured diff, out-of-scope move rejected, optimistic lock 409
+        # Update: structured diff, peer without .approve blocked, out-of-scope move, 409
         created_fp.save = MagicMock()  # type: ignore[method-assign]
         created_fp.clean_fields = MagicMock()  # type: ignore[method-assign]
         created_fp.clean = MagicMock()  # type: ignore[method-assign]
@@ -608,6 +627,17 @@ def test_faculty_profile_create_update_aggregate_and_list_unit() -> None:
             patch("apps.researchops.services.profiles.AuditService") as mock_audit,
         ):
             mock_fp.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = created_fp  # noqa: E501
+            # Colleague without .approve blocked updating target_mid's profile (Gate #4)
+            with pytest.raises(PermissionDeniedDomainError):
+                update_faculty_profile(
+                    tenant_id=tid,
+                    profile_id=created_fp.id,
+                    designation="Hijacked",
+                    scope=scope_dept,
+                    caller_permissions=perms,
+                    actor_user_id=uid,
+                    actor_membership_id=actor_mid,
+                )
             # Moving outside dept scope fails
             with pytest.raises(PermissionDeniedDomainError):
                 update_faculty_profile(
@@ -615,7 +645,7 @@ def test_faculty_profile_create_update_aggregate_and_list_unit() -> None:
                     profile_id=created_fp.id,
                     department_id=other_did,
                     scope=scope_dept,
-                    caller_permissions=perms,
+                    caller_permissions=oversight_perms,
                     actor_user_id=uid,
                     actor_membership_id=actor_mid,
                 )
@@ -627,7 +657,7 @@ def test_faculty_profile_create_update_aggregate_and_list_unit() -> None:
                     designation="Senior Professor",
                     expected_updated_at=created_fp.updated_at - timedelta(minutes=1),
                     scope=scope_tenant,
-                    caller_permissions=perms,
+                    caller_permissions=oversight_perms,
                     actor_user_id=uid,
                     actor_membership_id=actor_mid,
                 )
@@ -638,7 +668,7 @@ def test_faculty_profile_create_update_aggregate_and_list_unit() -> None:
                 profile_id=created_fp.id,
                 designation="Professor",
                 scope=scope_tenant,
-                caller_permissions=perms,
+                caller_permissions=oversight_perms,
                 actor_user_id=uid,
                 actor_membership_id=actor_mid,
             )
@@ -653,7 +683,7 @@ def test_faculty_profile_create_update_aggregate_and_list_unit() -> None:
                 orcid_id="",
                 expected_updated_at=created_fp.updated_at,
                 scope=scope_tenant,
-                caller_permissions=perms,
+                caller_permissions=oversight_perms,
                 actor_user_id=uid,
                 actor_membership_id=actor_mid,
             )
@@ -798,6 +828,12 @@ def test_student_profile_contracts_minimization_and_zero_seat_consumption_unit()
     mid = uuid.uuid4()
     scope = _fake_scope(membership_id=mid)
     scope_own = _fake_scope(membership_id=mid, scope_level=ScopeLevel.OWNED_ONLY)
+    scope_own_dept = _fake_scope(
+        membership_id=mid,
+        scope_level=ScopeLevel.OWNED_ONLY,
+        campus_ids=(cid,),
+        department_ids=(did,),
+    )
     perms = frozenset({"researchops.students.manage"})
     actor = _fake_membership(tenant_id=tid, membership_id=mid)
     dept = _fake_dept(tenant_id=tid, campus_id=cid, department_id=did)
@@ -924,6 +960,29 @@ def test_student_profile_contracts_minimization_and_zero_seat_consumption_unit()
             patch("apps.accounts.models.User.objects.create_user") as mock_u_create,
             patch("apps.organizations.models.Membership.objects.create") as mock_m_crt,
         ):
+            # OWNED_ONLY with empty/out-of-scope campus/dept blocked on create (Gate #4)
+            with (
+                patch(
+                    "apps.researchops.services.profiles.require_active_membership",
+                    return_value=actor,
+                ),
+                patch(
+                    "apps.researchops.services.profiles.require_active_department",
+                    return_value=dept,
+                ),
+                pytest.raises(PermissionDeniedDomainError),
+            ):
+                create_student_profile(
+                    tenant_id=tid,
+                    department_id=did,
+                    roll_number="24CS001",
+                    full_name="Out Of Scope Student",
+                    scope=scope_own,
+                    caller_permissions=perms,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+
             mock_sp.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.exists.return_value = False  # noqa: E501
             mock_sp.return_value = stu
             res = create_student_profile(
@@ -936,7 +995,7 @@ def test_student_profile_contracts_minimization_and_zero_seat_consumption_unit()
                 program="B.Tech CSE",
                 current_semester=5,
                 graduation_year=2027,
-                scope=scope_own,
+                scope=scope_own_dept,
                 caller_permissions=perms,
                 actor_user_id=uid,
                 actor_membership_id=mid,

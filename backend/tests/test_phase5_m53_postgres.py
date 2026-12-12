@@ -371,7 +371,9 @@ class TestPhase5M53PostgresIntegration(TransactionTestCase):
                 membership_id=m_tech.id,
                 role_id=roles_a["lab_technician"].id,
             )
-            hod_profile_perms = frozenset({"researchops.profiles.manage"})
+            hod_profile_perms = frozenset(
+                {"researchops.profiles.manage", "researchops.projects.approve"}
+            )
             for fac_m, fac_dept_id in (
                 (m_fac1, d1.id),
                 (m_fac2, d2.id),

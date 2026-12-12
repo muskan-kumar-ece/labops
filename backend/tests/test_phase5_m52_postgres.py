@@ -258,6 +258,7 @@ class TestPhase5M52PostgresIntegration(TransactionTestCase):
                     "researchops.students.manage",
                     "researchops.projects.view",
                     "researchops.projects.create",
+                    "researchops.projects.approve",
                 }
             )
             fac_perms = frozenset(

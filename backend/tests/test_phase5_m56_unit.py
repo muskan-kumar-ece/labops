@@ -2871,15 +2871,6 @@ def test_m56_openapi_contract_enums_routes_and_gov015_isolation() -> None:
         assert route in paths, f"Missing M5.6 route from OpenAPI: {route}"
         assert set(paths[route].keys()) == methods
 
-    # M5.7 deferred endpoints must not be exposed prematurely
-    for deferred in (
-        "/api/v1/researchops/projects/",
-        "/api/v1/researchops/faculty-profiles/",
-        "/api/v1/researchops/student-profiles/",
-        "/api/v1/researchops/dashboard/",
-    ):
-        assert deferred not in paths
-
     ts_path = (
         Path(__file__).resolve().parents[2]
         / "frontend"

@@ -2360,6 +2360,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/researchops/dashboard/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Scoped 11-metric ResearchOps KPI dashboard requiring composite RBAC. */
+        get: operations["api_v1_researchops_dashboard_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/faculty-profiles/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped FacultyProfiles or create a 1:1 profile for an active member. */
+        get: operations["api_v1_researchops_faculty_profiles_list"];
+        put?: never;
+        /** @description List scoped FacultyProfiles or create a 1:1 profile for an active member. */
+        post: operations["api_v1_researchops_faculty_profiles_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/faculty-profiles/{profile_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve aggregated scoped summary or update a FacultyProfile. */
+        get: operations["api_v1_researchops_faculty_profiles_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve aggregated scoped summary or update a FacultyProfile. */
+        patch: operations["api_v1_researchops_faculty_profiles_partial_update"];
+        trace?: never;
+    };
     "/api/v1/researchops/funding/{funding_id}/transactions/": {
         parameters: {
             query?: never;
@@ -2372,6 +2425,23 @@ export interface paths {
         put?: never;
         /** @description List or append immutable ledger entries on a scoped research grant. */
         post: operations["api_v1_researchops_funding_transactions_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/members/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Scoped active staff selector endpoint for ResearchOps UI dropdowns (Gate #2). */
+        get: operations["api_v1_researchops_members_list"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2446,6 +2516,42 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or create unified ResearchProjects across FACULTY/STUDENT/INNOVATION. */
+        get: operations["api_v1_researchops_projects_list"];
+        put?: never;
+        /** @description List or create unified ResearchProjects across FACULTY/STUDENT/INNOVATION. */
+        post: operations["api_v1_researchops_projects_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/{project_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve unified detail + history or atomically PATCH metadata/status. */
+        get: operations["api_v1_researchops_projects_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve unified detail + history or atomically PATCH metadata/status. */
+        patch: operations["api_v1_researchops_projects_partial_update"];
         trace?: never;
     };
     "/api/v1/researchops/projects/{project_id}/documents/": {
@@ -2763,6 +2869,42 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/student-profiles/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or create non-login institutional StudentProfiles (0 contact PII). */
+        get: operations["api_v1_researchops_student_profiles_list"];
+        put?: never;
+        /** @description List or create non-login institutional StudentProfiles (0 contact PII). */
+        post: operations["api_v1_researchops_student_profiles_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/student-profiles/{student_profile_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve detail & scoped participations or PATCH a StudentProfile. */
+        get: operations["api_v1_researchops_student_profiles_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve detail & scoped participations or PATCH a StudentProfile. */
+        patch: operations["api_v1_researchops_student_profiles_partial_update"];
         trace?: never;
     };
     "/health/live/": {
@@ -3752,6 +3894,93 @@ export interface components {
          * @enum {string}
          */
         ExportTypeEnum: "ORG_STRUCTURE_CSV" | "USERS_CSV" | "AUDIT_LOGS_CSV" | "BILLING_SUMMARY_PDF" | "FULL_TENANT_ARCHIVE";
+        /** @description Detailed FacultyProfile joined with scoped projects and output counts. */
+        FacultyProfileAggregated: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly membership_id: string;
+            readonly full_name: string;
+            readonly employee_code: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            readonly designation: string;
+            readonly highest_qualification: string;
+            readonly research_areas: string[];
+            readonly orcid_id: string;
+            readonly scopus_id: string;
+            readonly google_scholar_url: string;
+            readonly bio: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly projects: components["schemas"]["FacultyProjectBrief"][];
+            readonly active_projects_count: number;
+            readonly completed_projects_count: number;
+            readonly verified_publications_count: number;
+            readonly submitted_publications_count: number;
+            readonly verified_patents_count: number;
+            readonly granted_patents_count: number;
+        };
+        /** @description Create payload for linking a 1:1 FacultyProfile to an active membership. */
+        FacultyProfileCreateRequest: {
+            /** Format: uuid */
+            membership_id: string;
+            /** Format: uuid */
+            department_id: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            /** @default  */
+            designation: string;
+            /** @default  */
+            highest_qualification: string;
+            research_areas?: string[];
+            /** @default  */
+            orcid_id: string;
+            /** @default  */
+            scopus_id: string;
+            /** @default  */
+            google_scholar_url: string;
+            /** @default  */
+            bio: string;
+        };
+        /** @description Enriched read representation of a FacultyProfile without PII. */
+        FacultyProfileSummary: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly membership_id: string;
+            readonly full_name: string;
+            readonly employee_code: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            readonly designation: string;
+            readonly highest_qualification: string;
+            readonly research_areas: string[];
+            readonly orcid_id: string;
+            readonly scopus_id: string;
+            readonly google_scholar_url: string;
+            readonly bio: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Scoped ResearchProject summary nested inside FacultyProfile detail. */
+        FacultyProjectBrief: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly project_code: string;
+            readonly title: string;
+            readonly project_type: components["schemas"]["ResearchProjectTypeEnum"];
+            readonly status: components["schemas"]["ResearchProjectStatusEnum"];
+            readonly roles: string[];
+        };
         /** @description Read-only representation of a persisted FileRecord metadata row. */
         FileRecord: {
             /** Format: uuid */
@@ -4017,6 +4246,17 @@ export interface components {
             readonly created_at: string;
             /** Format: date-time */
             readonly updated_at: string;
+        };
+        /** @description Nested 1:1 Innovation metadata accepted on INNOVATION project creation. */
+        InnovationProjectNestedInputRequest: {
+            /** @default  */
+            problem_statement: string;
+            /** @default 1 */
+            trl_level: number;
+            /** @default IDEATION */
+            incubation_stage: components["schemas"]["IncubationStageEnum"];
+            /** @default  */
+            target_sector: string;
         };
         /** @description Metadata-only university/college relationship view. */
         InstitutionRelationship: {
@@ -4921,6 +5161,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["Department"][];
         };
+        PaginatedFacultyProfileSummaryList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["FacultyProfileSummary"][];
+        };
         PaginatedFundingTransactionList: {
             /** @example 123 */
             count: number;
@@ -5336,6 +5591,36 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["ResearchMilestone"][];
         };
+        PaginatedResearchOpsMemberCandidateList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ResearchOpsMemberCandidate"][];
+        };
+        PaginatedResearchProjectSummaryList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ResearchProjectSummary"][];
+        };
         PaginatedRoleDetailList: {
             /** @example 123 */
             count: number;
@@ -5380,6 +5665,21 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["StockTransaction"][];
+        };
+        PaginatedStudentProfileList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["StudentProfile"][];
         };
         PaginatedSubscriptionPlanList: {
             /** @example 123 */
@@ -5539,6 +5839,22 @@ export interface components {
             /** Format: uuid */
             head_membership_id?: string | null;
             status?: components["schemas"]["OrgUnitStatusEnum"];
+        };
+        /** @description Partial update payload for an existing FacultyProfile. */
+        PatchedFacultyProfileUpdateRequest: {
+            /** Format: uuid */
+            department_id?: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            designation?: string;
+            highest_qualification?: string;
+            research_areas?: string[];
+            orcid_id?: string;
+            scopus_id?: string;
+            google_scholar_url?: string;
+            bio?: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
         };
         /** @description Partial update payload for INNOVATION project TRL & incubation metadata. */
         PatchedInnovationProjectUpdateRequest: {
@@ -5716,6 +6032,24 @@ export interface components {
             /** Format: date-time */
             expected_updated_at?: string | null;
         };
+        /** @description Atomic partial update and/or lifecycle transition payload for ResearchProject. */
+        PatchedResearchProjectUpdateRequest: {
+            title?: string;
+            description?: string;
+            /** Format: uuid */
+            principal_investigator_id?: string | null;
+            /** Format: date */
+            start_date?: string | null;
+            /** Format: date */
+            expected_end_date?: string | null;
+            outcome_summary?: string;
+            status?: components["schemas"]["ResearchProjectStatusEnum"];
+            remarks?: string;
+            /** Format: date */
+            actual_end_date?: string | null;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
         /** @description Update role details and permissions. */
         PatchedRoleUpdateRequest: {
             name?: string;
@@ -5723,6 +6057,21 @@ export interface components {
             default_scope?: components["schemas"]["ScopeLevelEnum"];
             is_active?: boolean;
             permission_codes?: string[];
+        };
+        /** @description Partial update payload for StudentProfile rejecting email/phone (Gate #1). */
+        PatchedStudentProfileUpdateRequest: {
+            /** Format: uuid */
+            campus_id?: string | null;
+            /** Format: uuid */
+            department_id?: string;
+            roll_number?: string;
+            full_name?: string;
+            program?: string;
+            current_semester?: number | null;
+            graduation_year?: number | null;
+            status?: components["schemas"]["StudentProfileStatusEnum"];
+            /** Format: date-time */
+            expected_updated_at?: string | null;
         };
         /** @description Update subscription tier metadata or default limits with mandatory reason. */
         PatchedSubscriptionPlanUpdateRequest: {
@@ -6210,6 +6559,19 @@ export interface components {
          * @enum {string}
          */
         ProjectMemberRoleEnum: "PI" | "CO_PI" | "STUDENT_LEAD" | "TEAM_MEMBER" | "MENTOR";
+        /** @description Append-only ResearchProject status transition entry with actor name. */
+        ProjectStatusHistoryEntry: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly from_status: (components["schemas"]["ResearchProjectStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            readonly to_status: components["schemas"]["ResearchProjectStatusEnum"];
+            /** Format: uuid */
+            readonly changed_by_membership_id: string;
+            readonly changed_by_name: string;
+            readonly remarks: string;
+            /** Format: date-time */
+            readonly changed_at: string;
+        };
         /** @description Read representation of a PrototypeRecord under an INNOVATION project. */
         PrototypeRecord: {
             /** Format: uuid */
@@ -6587,6 +6949,221 @@ export interface components {
          * @enum {string}
          */
         ResearchMilestoneStatusEnum: "PENDING" | "IN_PROGRESS" | "COMPLETED" | "OVERDUE" | "CANCELLED";
+        /** @description Resolved ResearchOps dashboard query filter metadata. */
+        ResearchOpsDashboardFilters: {
+            /** Format: uuid */
+            campus_id: string | null;
+            /** Format: uuid */
+            department_id: string | null;
+            project_type: (components["schemas"]["ResearchProjectTypeEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: date */
+            date_from: string | null;
+            /** Format: date */
+            date_to: string | null;
+            currency: string;
+            scope_level: components["schemas"]["ScopeLevelEnum"];
+        };
+        /** @description Integer-paise ResearchOps grant and ledger totals for selected currency. */
+        ResearchOpsDashboardFunding: {
+            currency: string;
+            allocated_amount_paise: number;
+            disbursed_paise: number;
+            spent_paise: number;
+            remaining_allocated_paise: number;
+            cash_in_hand_paise: number;
+            /** Format: decimal */
+            utilization_percent: string;
+        };
+        /** @description Canonical 11 ResearchOps KPI metrics backing the 13 dashboard cards. */
+        ResearchOpsDashboardMetrics: {
+            total_non_draft_projects: number;
+            active_projects_count: number;
+            completed_projects_count: number;
+            /** Format: decimal */
+            project_completion_rate_percent: string;
+            projects_by_type: components["schemas"]["ResearchOpsDashboardProjectsByType"];
+            overdue_milestones_count: number;
+            open_pending_milestones_count: number;
+            delayed_projects_count: number;
+            faculty_participation_count: number;
+            student_participation_count: number;
+            funding: components["schemas"]["ResearchOpsDashboardFunding"];
+            publications: components["schemas"]["ResearchOpsDashboardPublications"];
+            patents: components["schemas"]["ResearchOpsDashboardPatents"];
+            prototypes: components["schemas"]["ResearchOpsDashboardPrototypes"];
+            completed_project_outcomes_count: number;
+        };
+        /** @description Scoped verified patents & verification queue counts. */
+        ResearchOpsDashboardPatents: {
+            verified_total_count: number;
+            verified_by_status: components["schemas"]["ResearchOpsDashboardPatentsByStatus"];
+            submitted_pending_count: number;
+        };
+        /** @description Verified patent counts broken down by prosecution status. */
+        ResearchOpsDashboardPatentsByStatus: {
+            FILED: number;
+            PUBLISHED: number;
+            EXAMINATION: number;
+            GRANTED: number;
+            ABANDONED: number;
+            REJECTED: number;
+        };
+        /** @description Non-draft ResearchProject counts broken down by project_type. */
+        ResearchOpsDashboardProjectsByType: {
+            faculty_research: number;
+            student_project: number;
+            innovation: number;
+        };
+        /** @description Scoped prototype counts by build/test/demonstration stage. */
+        ResearchOpsDashboardPrototypes: {
+            total: number;
+            in_build: number;
+            tested: number;
+            demonstrated: number;
+        };
+        /** @description Scoped ResearchOps verified & pending publications metrics. */
+        ResearchOpsDashboardPublications: {
+            verified_count: number;
+            submitted_pending_count: number;
+        };
+        /** @description M5.7 ResearchOps KPI dashboard response envelope. */
+        ResearchOpsDashboardResponse: {
+            /** Format: date */
+            as_of_date: string;
+            filters: components["schemas"]["ResearchOpsDashboardFilters"];
+            metrics: components["schemas"]["ResearchOpsDashboardMetrics"];
+        };
+        /** @description Minimum staff membership projection returned by /researchops/members/. */
+        ResearchOpsMemberCandidate: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly full_name: string;
+            readonly employee_code: string;
+            /** Format: uuid */
+            readonly primary_campus_id: string | null;
+            /** Format: uuid */
+            readonly primary_department_id: string | null;
+            readonly has_faculty_profile: boolean;
+        };
+        /** @description Create payload for unified ResearchProject creation across all 3 types. */
+        ResearchProjectCreateRequest: {
+            project_type: components["schemas"]["ResearchProjectTypeEnum"];
+            /** Format: uuid */
+            department_id: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            project_code: string;
+            title: string;
+            /** @default  */
+            description: string;
+            /** Format: uuid */
+            principal_investigator_id?: string | null;
+            /** Format: date */
+            start_date?: string | null;
+            /** Format: date */
+            expected_end_date?: string | null;
+            /** @default DRAFT */
+            status: components["schemas"]["ResearchProjectStatusEnum"];
+            /** @default  */
+            remarks: string;
+            innovation?: components["schemas"]["InnovationProjectNestedInputRequest"] | null;
+        };
+        /** @description Full unified ResearchProject detail including innovation profile & history. */
+        ResearchProjectDetail: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            readonly project_code: string;
+            readonly title: string;
+            readonly description: string;
+            readonly project_type: components["schemas"]["ResearchProjectTypeEnum"];
+            /** Format: uuid */
+            readonly principal_investigator_id: string | null;
+            readonly principal_investigator_name: string | null;
+            /** Format: uuid */
+            readonly created_by_membership_id: string;
+            readonly created_by_name: string;
+            readonly primary_guide_name: string | null;
+            /** Format: date */
+            readonly start_date: string | null;
+            /** Format: date */
+            readonly expected_end_date: string | null;
+            /** Format: date */
+            readonly actual_end_date: string | null;
+            readonly status: components["schemas"]["ResearchProjectStatusEnum"];
+            readonly outcome_summary: string;
+            readonly active_members_count: number;
+            readonly active_guides_count: number;
+            readonly milestones_count: number;
+            readonly funding_grants_count: number;
+            readonly documents_count: number;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly innovation_profile: components["schemas"]["InnovationProject"] | null;
+            readonly status_history: components["schemas"]["ProjectStatusHistoryEntry"][];
+        };
+        /**
+         * @description * `DRAFT` - Draft
+         *     * `PROPOSED` - Proposed
+         *     * `UNDER_REVIEW` - Under Review
+         *     * `APPROVED` - Approved
+         *     * `IN_PROGRESS` - In Progress
+         *     * `ON_HOLD` - On Hold
+         *     * `COMPLETED` - Completed
+         *     * `CANCELLED` - Cancelled
+         *     * `REJECTED` - Rejected
+         * @enum {string}
+         */
+        ResearchProjectStatusEnum: "DRAFT" | "PROPOSED" | "UNDER_REVIEW" | "APPROVED" | "IN_PROGRESS" | "ON_HOLD" | "COMPLETED" | "CANCELLED" | "REJECTED";
+        /** @description Enriched unified ResearchProject payload for list/create/patch responses. */
+        ResearchProjectSummary: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            readonly project_code: string;
+            readonly title: string;
+            readonly description: string;
+            readonly project_type: components["schemas"]["ResearchProjectTypeEnum"];
+            /** Format: uuid */
+            readonly principal_investigator_id: string | null;
+            readonly principal_investigator_name: string | null;
+            /** Format: uuid */
+            readonly created_by_membership_id: string;
+            readonly created_by_name: string;
+            readonly primary_guide_name: string | null;
+            /** Format: date */
+            readonly start_date: string | null;
+            /** Format: date */
+            readonly expected_end_date: string | null;
+            /** Format: date */
+            readonly actual_end_date: string | null;
+            readonly status: components["schemas"]["ResearchProjectStatusEnum"];
+            readonly outcome_summary: string;
+            readonly active_members_count: number;
+            readonly active_guides_count: number;
+            readonly milestones_count: number;
+            readonly funding_grants_count: number;
+            readonly documents_count: number;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /**
+         * @description * `FACULTY_RESEARCH` - Faculty Research
+         *     * `STUDENT_PROJECT` - Student Project
+         *     * `INNOVATION` - Innovation
+         * @enum {string}
+         */
+        ResearchProjectTypeEnum: "FACULTY_RESEARCH" | "STUDENT_PROJECT" | "INNOVATION";
         /** @description Create custom role request. */
         RoleCreateRequest: {
             name: string;
@@ -6755,6 +7332,86 @@ export interface components {
          * @enum {string}
          */
         StockTransactionTransactionTypeEnum: "OPENING" | "RECEIPT" | "ISSUE" | "RETURN" | "ADJUSTMENT_IN" | "ADJUSTMENT_OUT" | "TRANSFER_IN" | "TRANSFER_OUT";
+        /** @description Scoped ResearchProject participation entry on StudentProfile detail. */
+        StudentParticipationBrief: {
+            /** Format: uuid */
+            readonly project_id: string;
+            readonly project_code: string;
+            readonly title: string;
+            readonly project_type: components["schemas"]["ResearchProjectTypeEnum"];
+            readonly project_status: components["schemas"]["ResearchProjectStatusEnum"];
+            readonly member_role: components["schemas"]["ProjectMemberRoleEnum"];
+            /** Format: date */
+            readonly joined_at: string;
+            readonly is_active: boolean;
+            readonly primary_guide_name: string | null;
+        };
+        /** @description Read allowlist for StudentProfile omitting contact PII per PO-M57-03. */
+        StudentProfile: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            /** Format: uuid */
+            readonly membership_id: string | null;
+            readonly roll_number: string;
+            readonly full_name: string;
+            readonly program: string;
+            readonly current_semester: number | null;
+            readonly graduation_year: number | null;
+            readonly status: components["schemas"]["StudentProfileStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create payload for non-login student profiles rejecting email/phone (Gate #1). */
+        StudentProfileCreateRequest: {
+            /** Format: uuid */
+            department_id: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            roll_number: string;
+            full_name: string;
+            /** @default  */
+            program: string;
+            current_semester?: number | null;
+            graduation_year?: number | null;
+            /** @default ACTIVE */
+            status: components["schemas"]["StudentProfileStatusEnum"];
+        };
+        /** @description Detailed StudentProfile with scoped project participations (0 contact PII). */
+        StudentProfileDetail: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            /** Format: uuid */
+            readonly membership_id: string | null;
+            readonly roll_number: string;
+            readonly full_name: string;
+            readonly program: string;
+            readonly current_semester: number | null;
+            readonly graduation_year: number | null;
+            readonly status: components["schemas"]["StudentProfileStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly project_participations: components["schemas"]["StudentParticipationBrief"][];
+        };
+        /**
+         * @description * `ACTIVE` - Active
+         *     * `GRADUATED` - Graduated
+         *     * `WITHDRAWN` - Withdrawn
+         *     * `ALUMNI` - Alumni
+         * @enum {string}
+         */
+        StudentProfileStatusEnum: "ACTIVE" | "GRADUATED" | "WITHDRAWN" | "ALUMNI";
         /** @description Institutional subscription detail including plan summary. */
         Subscription: {
             /** Format: uuid */
@@ -12260,6 +12917,151 @@ export interface operations {
             };
         };
     };
+    api_v1_researchops_dashboard_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Optional campus UUID */
+                campus_id?: string;
+                /** @description Optional 3-letter ASCII currency code (default INR) */
+                currency?: string;
+                /** @description Optional period start (YYYY-MM-DD) */
+                date_from?: string;
+                /** @description Optional period end (YYYY-MM-DD) */
+                date_to?: string;
+                /** @description Optional department UUID */
+                department_id?: string;
+                /** @description Optional ResearchProjectType filter */
+                project_type?: "FACULTY_RESEARCH" | "INNOVATION" | "STUDENT_PROJECT";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchOpsDashboardResponse"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_faculty_profiles_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by campus UUID */
+                campus_id?: string;
+                /** @description Filter by department UUID */
+                department_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search name, employee code, designation, ORCID, or Scopus */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedFacultyProfileSummaryList"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_faculty_profiles_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FacultyProfileCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["FacultyProfileCreateRequest"];
+                "multipart/form-data": components["schemas"]["FacultyProfileCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FacultyProfileSummary"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_faculty_profiles_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FacultyProfileAggregated"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_faculty_profiles_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedFacultyProfileUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedFacultyProfileUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedFacultyProfileUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FacultyProfileSummary"];
+                };
+            };
+        };
+    };
     api_v1_researchops_funding_transactions_list: {
         parameters: {
             query?: {
@@ -12342,6 +13144,40 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    api_v1_researchops_members_list: {
+        parameters: {
+            query?: {
+                /** @description Intersect campus UUID filter */
+                campus_id?: string;
+                /** @description Intersect department UUID filter */
+                department_id?: string;
+                /** @description Require faculty_member role + tenant FacultyProfile eligibility */
+                eligible_guide_only?: boolean;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search full_name or employee_code */
+                search?: string;
+                /** @description Filter members lacking (true) or holding (false) a FacultyProfile */
+                without_faculty_profile?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResearchOpsMemberCandidateList"];
+                };
             };
         };
     };
@@ -12537,6 +13373,127 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    api_v1_researchops_projects_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by campus UUID */
+                campus_id?: string;
+                /** @description Filter by department UUID */
+                department_id?: string;
+                /** @description Filter by active primary/co-guide membership UUID */
+                guide_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter by principal_investigator membership UUID */
+                principal_investigator_id?: string;
+                /** @description Filter by ResearchProjectType */
+                project_type?: "FACULTY_RESEARCH" | "INNOVATION" | "STUDENT_PROJECT";
+                /** @description Search project_code or title */
+                search?: string;
+                /** @description Filter by ResearchProjectStatus */
+                status?: "APPROVED" | "CANCELLED" | "COMPLETED" | "DRAFT" | "IN_PROGRESS" | "ON_HOLD" | "PROPOSED" | "REJECTED" | "UNDER_REVIEW";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedResearchProjectSummaryList"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResearchProjectCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ResearchProjectCreateRequest"];
+                "multipart/form-data": components["schemas"]["ResearchProjectCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchProjectSummary"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_projects_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchProjectDetail"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedResearchProjectUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedResearchProjectUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedResearchProjectUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchProjectSummary"];
+                };
             };
         };
     };
@@ -13411,6 +14368,123 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    api_v1_researchops_student_profiles_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by campus UUID */
+                campus_id?: string;
+                /** @description Filter by department UUID */
+                department_id?: string;
+                /** @description Filter by graduation year (1950-2100) */
+                graduation_year?: number;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search roll_number, full_name, or program only */
+                search?: string;
+                /** @description Filter by StudentProfileStatus */
+                status?: "ACTIVE" | "ALUMNI" | "GRADUATED" | "WITHDRAWN";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedStudentProfileList"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_student_profiles_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudentProfileCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["StudentProfileCreateRequest"];
+                "multipart/form-data": components["schemas"]["StudentProfileCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentProfile"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_student_profiles_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                student_profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentProfileDetail"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_student_profiles_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                student_profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedStudentProfileUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedStudentProfileUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedStudentProfileUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentProfile"];
+                };
             };
         };
     };

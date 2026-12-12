@@ -6,13 +6,14 @@ import uuid
 from collections.abc import Callable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Final, cast
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, QuerySet, Subquery
 
+from apps.accounts.models import UserStatus
 from apps.audit.services import AuditService
 from apps.core.exceptions import (
     PermissionDeniedDomainError,
@@ -20,10 +21,12 @@ from apps.core.exceptions import (
     ValidationDomainError,
 )
 from apps.core.tenancy import coerce_uuid
-from apps.organizations.models import Membership, ScopeLevel
+from apps.organizations.models import Membership, MembershipStatus, ScopeLevel
 from apps.permissions.evaluator import ScopeResolver
+from apps.permissions.models import MembershipRole, Role
 from apps.researchops.enums import (
     ACTIVE_RESEARCH_PROJECT_STATUSES,
+    GuideRole,
     PatentStatus,
     ResearchProjectStatus,
     StudentProfileStatus,
@@ -65,6 +68,9 @@ from apps.researchops.services.access import (
 FACULTY_PROFILE_MANAGE_PERMISSIONS: Final[tuple[str, ...]] = (
     "researchops.profiles.manage",
 )
+FACULTY_PROFILE_OVERSIGHT_PERMISSIONS: Final[tuple[str, ...]] = (
+    "researchops.projects.approve",
+)
 FACULTY_PROFILE_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
     "researchops.projects.view",
     "researchops.profiles.manage",
@@ -75,25 +81,93 @@ STUDENT_PROFILE_MANAGE_PERMISSIONS: Final[tuple[str, ...]] = (
 STUDENT_PROFILE_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
     "researchops.students.manage",
 )
+RESEARCHOPS_MEMBER_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
+    "researchops.profiles.manage",
+    "researchops.projects.create",
+    "researchops.projects.update",
+    "researchops.projects.approve",
+)
+_CANONICAL_FACULTY_ROLE_SLUG: Final[str] = "faculty_member"
+_REDACTED_STUDENT_CONTACT_FIELDS: Final[frozenset[str]] = frozenset({"email", "phone"})
 
 _UNSET: Final[Any] = object()
+PROFILE_UNSET: Final[Any] = _UNSET
 
 __all__ = [
     "FACULTY_PROFILE_MANAGE_PERMISSIONS",
+    "FACULTY_PROFILE_OVERSIGHT_PERMISSIONS",
     "FACULTY_PROFILE_VIEW_PERMISSIONS",
+    "PROFILE_UNSET",
+    "RESEARCHOPS_MEMBER_VIEW_PERMISSIONS",
     "STUDENT_PROFILE_MANAGE_PERMISSIONS",
     "STUDENT_PROFILE_VIEW_PERMISSIONS",
     "FacultyProfileAggregatedSummary",
+    "FacultyProfileEnriched",
     "FacultyProjectBrief",
+    "ResearchOpsMemberCandidate",
+    "StudentParticipationBrief",
+    "StudentProfileDetail",
     "create_faculty_profile",
     "create_student_profile",
+    "enrich_faculty_profiles",
+    "enrich_researchops_candidate_members",
     "get_faculty_profile",
     "get_student_profile",
+    "get_student_profile_detail",
     "list_faculty_profiles",
+    "list_faculty_profiles_queryset",
+    "list_researchops_candidate_members_queryset",
     "list_student_profiles",
+    "list_student_profiles_queryset",
+    "preflight_faculty_profile_create",
+    "preflight_student_profile_create",
     "update_faculty_profile",
     "update_student_profile",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class FacultyProfileEnriched:
+    """FacultyProfile paired with active member display name and employee code."""
+
+    profile: FacultyProfile
+    full_name: str
+    employee_code: str
+
+
+@dataclass(frozen=True, slots=True)
+class StudentParticipationBrief:
+    """Scoped ResearchProject membership entry surfaced on student profile detail."""
+
+    project_id: uuid.UUID
+    project_code: str
+    title: str
+    project_type: str
+    project_status: str
+    member_role: str
+    joined_at: date
+    is_active: bool
+    primary_guide_name: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class StudentProfileDetail:
+    """StudentProfile paired with scoped project participation summaries."""
+
+    student: StudentProfile
+    project_participations: tuple[StudentParticipationBrief, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ResearchOpsMemberCandidate:
+    """Minimum candidate staff member projection for ResearchOps workflows."""
+
+    id: uuid.UUID
+    full_name: str
+    employee_code: str
+    primary_campus_id: uuid.UUID | None
+    primary_department_id: uuid.UUID | None
+    has_faculty_profile: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -234,6 +308,60 @@ def _assert_student_in_scope(
         )
 
 
+def _assert_faculty_profile_actor_authorized(
+    *,
+    actor_membership_id: uuid.UUID,
+    target_membership_id: uuid.UUID,
+    caller_permissions: AbstractSet[str] | None,
+    action_label: str,
+    trusted_internal: bool = False,
+) -> None:
+    """Restrict colleague faculty profile writes to callers holding .approve."""
+    if trusted_internal:
+        return
+    if actor_membership_id == target_membership_id:
+        return
+    if caller_permissions is not None and any(
+        code in caller_permissions for code in FACULTY_PROFILE_OVERSIGHT_PERMISSIONS
+    ):
+        return
+    raise PermissionDeniedDomainError(
+        f"{action_label} for another institutional member requires "
+        "researchops.projects.approve permission."
+    )
+
+
+def _assert_campus_department_with_owned_scope(
+    *,
+    scope: ScopeResolver | None,
+    campus_id: uuid.UUID,
+    department_id: uuid.UUID,
+    owner_membership_id: uuid.UUID | None,
+    action_label: str,
+    trusted_internal: bool = False,
+) -> None:
+    """Enforce ScopeResolver including explicit campus/dept checks under OWNED_ONLY."""
+    assert_campus_department_scope(
+        scope=scope,
+        campus_id=campus_id,
+        department_id=department_id,
+        owner_membership_id=owner_membership_id,
+        action_label=action_label,
+        trusted_internal=trusted_internal,
+    )
+    if (
+        not trusted_internal
+        and scope is not None
+        and scope.scope_level == ScopeLevel.OWNED_ONLY
+    ):
+        campus_ok = str(campus_id) in {str(c) for c in scope.campus_ids}
+        dept_ok = str(department_id) in {str(d) for d in scope.department_ids}
+        if not (campus_ok and dept_ok):
+            raise PermissionDeniedDomainError(
+                f"{action_label} lies outside your assigned campus or department scope."
+            )
+
+
 def _filter_students_by_scope(
     *,
     tenant_id: uuid.UUID,
@@ -268,6 +396,62 @@ def _filter_students_by_scope(
 # ---------------------------------------------------------------------------
 # Work Package A: Faculty Profiles
 # ---------------------------------------------------------------------------
+
+
+def preflight_faculty_profile_create(
+    *,
+    tenant_id: uuid.UUID,
+    membership_id: uuid.UUID,
+    department_id: uuid.UUID,
+    campus_id: uuid.UUID | None = None,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    actor_membership_id: uuid.UUID,
+    trusted_internal: bool = False,
+) -> None:
+    """Run pre-idempotency auth, membership, self-only, and scope checks."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        FACULTY_PROFILE_MANAGE_PERMISSIONS,
+        detail=(
+            "Managing faculty research profiles requires "
+            "researchops.profiles.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    require_writable_subscription(tenant_id=validated_tenant)
+    actor = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=actor_membership_id,
+        field_label="Actor membership",
+    )
+    target_member_uuid = coerce_uuid(membership_id)
+    _assert_faculty_profile_actor_authorized(
+        actor_membership_id=actor.id,
+        target_membership_id=target_member_uuid,
+        caller_permissions=caller_permissions,
+        action_label="Creating faculty profile",
+        trusted_internal=trusted_internal,
+    )
+    target_member = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=target_member_uuid,
+        field_label="Faculty membership",
+    )
+    dept = require_active_department(
+        tenant_id=validated_tenant,
+        department_id=department_id,
+        campus_id=campus_id,
+    )
+    _assert_campus_department_with_owned_scope(
+        scope=scope,
+        campus_id=dept.campus_id,
+        department_id=dept.id,
+        owner_membership_id=target_member.id,
+        action_label="Creating faculty profile",
+        trusted_internal=trusted_internal,
+    )
 
 
 def create_faculty_profile(
@@ -315,12 +499,19 @@ def create_faculty_profile(
         membership_id=membership_id,
         field_label="Faculty membership",
     )
+    _assert_faculty_profile_actor_authorized(
+        actor_membership_id=actor.id,
+        target_membership_id=target_member.id,
+        caller_permissions=caller_permissions,
+        action_label="Creating faculty profile",
+        trusted_internal=trusted_internal,
+    )
     dept = require_active_department(
         tenant_id=validated_tenant,
         department_id=department_id,
         campus_id=campus_id,
     )
-    assert_campus_department_scope(
+    _assert_campus_department_with_owned_scope(
         scope=scope,
         campus_id=dept.campus_id,
         department_id=dept.id,
@@ -498,6 +689,13 @@ def update_faculty_profile(
             raise PermissionDeniedDomainError(
                 "Updating this faculty profile lies outside your institutional scope."
             )
+        _assert_faculty_profile_actor_authorized(
+            actor_membership_id=actor.id,
+            target_membership_id=profile.membership_id,
+            caller_permissions=caller_permissions,
+            action_label="Updating faculty profile",
+            trusted_internal=trusted_internal,
+        )
         assert_expected_updated_at(
             actual=profile.updated_at,
             expected=expected_updated_at,
@@ -523,7 +721,7 @@ def update_faculty_profile(
                 department_id=target_dept_id,
                 campus_id=target_campus_id,
             )
-            assert_campus_department_scope(
+            _assert_campus_department_with_owned_scope(
                 scope=scope,
                 campus_id=dept.campus_id,
                 department_id=dept.id,
@@ -744,7 +942,7 @@ def get_faculty_profile(
     )
 
 
-def list_faculty_profiles(
+def list_faculty_profiles_queryset(
     *,
     tenant_id: uuid.UUID,
     scope: ScopeResolver | None,
@@ -752,11 +950,9 @@ def list_faculty_profiles(
     campus_id: uuid.UUID | None = None,
     department_id: uuid.UUID | None = None,
     search: str | None = None,
-    limit: int = 25,
-    offset: int = 0,
     trusted_internal: bool = False,
-) -> list[FacultyProfile]:
-    """List scoped FacultyProfile rows filtered by department/campus/search."""
+) -> QuerySet[FacultyProfile]:
+    """Return ordered scoped FacultyProfile queryset for DRF pagination."""
     validated_tenant = require_matching_tenant(tenant_id)
     assert_has_any_permission(
         caller_permissions,
@@ -771,7 +967,6 @@ def list_faculty_profiles(
         raise PermissionDeniedDomainError(
             "Institutional workspace scope is required for listing faculty profiles."
         )
-    safe_limit, safe_offset = normalize_pagination_window(limit=limit, offset=offset)
 
     qs: QuerySet[FacultyProfile] = FacultyProfile.objects.for_tenant(validated_tenant)
     if scope is not None:
@@ -805,14 +1000,111 @@ def list_faculty_profiles(
             | Q(orcid_id__icontains=clean_search)
             | Q(scopus_id__icontains=clean_search)
         )
-    return list(
-        qs.order_by("-created_at", "id")[safe_offset : safe_offset + safe_limit]
+    return qs.order_by("-created_at", "id")
+
+
+def enrich_faculty_profiles(
+    *,
+    tenant_id: uuid.UUID,
+    rows: Sequence[FacultyProfile],
+) -> list[FacultyProfileEnriched]:
+    """Batch-enrich FacultyProfile rows with member display name and employee code."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if not rows:
+        return []
+    membership_ids = {row.membership_id for row in rows}
+    members_by_id = {
+        member.id: member
+        for member in Membership.objects.select_related("user")
+        .filter(tenant_id=validated_tenant, id__in=membership_ids)
+        .only("id", "employee_code", "user__full_name")
+    }
+    enriched: list[FacultyProfileEnriched] = []
+    for row in rows:
+        member = members_by_id.get(row.membership_id)
+        full_name = str(getattr(getattr(member, "user", None), "full_name", "") or "")
+        employee_code = str(getattr(member, "employee_code", "") or "")
+        enriched.append(
+            FacultyProfileEnriched(
+                profile=row,
+                full_name=full_name,
+                employee_code=employee_code,
+            )
+        )
+    return enriched
+
+
+def list_faculty_profiles(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    search: str | None = None,
+    limit: int = 25,
+    offset: int = 0,
+    trusted_internal: bool = False,
+) -> list[FacultyProfile]:
+    """List scoped FacultyProfile rows filtered by department/campus/search."""
+    safe_limit, safe_offset = normalize_pagination_window(limit=limit, offset=offset)
+    qs = list_faculty_profiles_queryset(
+        tenant_id=tenant_id,
+        scope=scope,
+        caller_permissions=caller_permissions,
+        campus_id=campus_id,
+        department_id=department_id,
+        search=search,
+        trusted_internal=trusted_internal,
     )
+    return list(qs[safe_offset : safe_offset + safe_limit])
 
 
 # ---------------------------------------------------------------------------
 # Work Package B: Institution-Managed Student Profiles (ADR-003, GOV-024)
 # ---------------------------------------------------------------------------
+
+
+def preflight_student_profile_create(
+    *,
+    tenant_id: uuid.UUID,
+    department_id: uuid.UUID,
+    campus_id: uuid.UUID | None = None,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    actor_membership_id: uuid.UUID,
+    trusted_internal: bool = False,
+) -> None:
+    """Run pre-idempotency auth, active department, and OWNED_ONLY scope checks."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        STUDENT_PROFILE_MANAGE_PERMISSIONS,
+        detail=(
+            "Creating student participant profiles requires "
+            "researchops.students.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    require_writable_subscription(tenant_id=validated_tenant)
+    actor = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=actor_membership_id,
+        field_label="Actor membership",
+    )
+    dept = require_active_department(
+        tenant_id=validated_tenant,
+        department_id=department_id,
+        campus_id=campus_id,
+    )
+    _assert_campus_department_with_owned_scope(
+        scope=scope,
+        campus_id=dept.campus_id,
+        department_id=dept.id,
+        owner_membership_id=actor.id,
+        action_label="Creating student profile",
+        trusted_internal=trusted_internal,
+    )
 
 
 def create_student_profile(
@@ -859,7 +1151,7 @@ def create_student_profile(
         department_id=department_id,
         campus_id=campus_id,
     )
-    assert_campus_department_scope(
+    _assert_campus_department_with_owned_scope(
         scope=scope,
         campus_id=dept.campus_id,
         department_id=dept.id,
@@ -1112,7 +1404,7 @@ def update_student_profile(
                 department_id=target_dept_id,
                 campus_id=target_campus_id,
             )
-            assert_campus_department_scope(
+            _assert_campus_department_with_owned_scope(
                 scope=scope,
                 campus_id=dept.campus_id,
                 department_id=dept.id,
@@ -1132,7 +1424,13 @@ def update_student_profile(
         for field_name, new_val in validated_updates.items():
             old_val = getattr(student, field_name)
             if old_val != new_val:
-                _record_diff(changes, field_name, old_val, new_val)
+                if field_name in _REDACTED_STUDENT_CONTACT_FIELDS:
+                    changes[field_name] = {
+                        "from": "[REDACTED]" if old_val else "",
+                        "to": "[REDACTED]" if new_val else "",
+                    }
+                else:
+                    _record_diff(changes, field_name, old_val, new_val)
                 setattr(student, field_name, new_val)
                 update_fields.append(field_name)
 
@@ -1201,6 +1499,162 @@ def get_student_profile(
     return cast(StudentProfile, student)
 
 
+def get_student_profile_detail(
+    *,
+    tenant_id: uuid.UUID,
+    student_profile_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    trusted_internal: bool = False,
+) -> StudentProfileDetail:
+    """Retrieve a StudentProfile with scoped ResearchProject participations."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    student = get_student_profile(
+        tenant_id=validated_tenant,
+        student_profile_id=student_profile_id,
+        scope=scope,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
+    )
+    member_rows = list(
+        ResearchProjectMember.objects.for_tenant(validated_tenant)
+        .filter(student_profile_id=student.id)
+        .only("research_project_id", "member_role", "joined_at", "is_active")
+    )
+    if not member_rows:
+        return StudentProfileDetail(student=student, project_participations=())
+
+    project_ids = {row.research_project_id for row in member_rows}
+    scoped_projects = list(
+        filter_projects_by_scope(
+            tenant_id=validated_tenant,
+            queryset=ResearchProject.objects.for_tenant(validated_tenant).filter(
+                id__in=project_ids
+            ),
+            scope=scope,
+            trusted_internal=trusted_internal,
+        ).only("id", "project_code", "title", "project_type", "status")
+    )
+    projects_by_id = {proj.id: proj for proj in scoped_projects}
+    if not projects_by_id:
+        return StudentProfileDetail(student=student, project_participations=())
+
+    guide_rows = list(
+        ProjectGuide.objects.for_tenant(validated_tenant)
+        .filter(
+            research_project_id__in=list(projects_by_id.keys()),
+            guide_role=GuideRole.PRIMARY_GUIDE,
+            is_active=True,
+        )
+        .only("research_project_id", "guide_membership_id")
+    )
+    guide_mids = {g.guide_membership_id for g in guide_rows}
+    guide_names: dict[uuid.UUID, str] = {}
+    if guide_mids:
+        for member in (
+            Membership.objects.select_related("user")
+            .filter(tenant_id=validated_tenant, id__in=guide_mids)
+            .only("id", "user__full_name")
+        ):
+            full_name = str(
+                getattr(getattr(member, "user", None), "full_name", "") or ""
+            )
+            if full_name:
+                guide_names[member.id] = full_name
+    primary_guide_by_project: dict[uuid.UUID, str | None] = {
+        g.research_project_id: guide_names.get(g.guide_membership_id)
+        for g in guide_rows
+    }
+
+    participations: list[StudentParticipationBrief] = []
+    for row in member_rows:
+        proj = projects_by_id.get(row.research_project_id)
+        if proj is None:
+            continue
+        participations.append(
+            StudentParticipationBrief(
+                project_id=proj.id,
+                project_code=proj.project_code,
+                title=proj.title,
+                project_type=proj.project_type,
+                project_status=proj.status,
+                member_role=row.member_role,
+                joined_at=row.joined_at,
+                is_active=bool(row.is_active),
+                primary_guide_name=primary_guide_by_project.get(proj.id),
+            )
+        )
+    participations.sort(
+        key=lambda item: (
+            -item.joined_at.toordinal(),
+            item.project_code,
+            str(item.project_id),
+        )
+    )
+    return StudentProfileDetail(
+        student=student,
+        project_participations=tuple(participations),
+    )
+
+
+def list_student_profiles_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    graduation_year: int | None = None,
+    status: str | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[StudentProfile]:
+    """Return ordered scoped StudentProfile queryset matching institutional filters."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        STUDENT_PROFILE_VIEW_PERMISSIONS,
+        detail=(
+            "Listing student participant profiles requires "
+            "researchops.students.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+
+    qs = _filter_students_by_scope(
+        tenant_id=validated_tenant,
+        queryset=StudentProfile.objects.for_tenant(validated_tenant),
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    if campus_id is not None:
+        qs = qs.filter(campus_id=coerce_uuid(campus_id))
+    if department_id is not None:
+        qs = qs.filter(department_id=coerce_uuid(department_id))
+    if graduation_year is not None:
+        validated_grad_year = _run_validator(
+            validate_optional_int_bound,
+            graduation_year,
+            field_name="graduation_year",
+            min_value=1950,
+            max_value=2100,
+        )
+        qs = qs.filter(graduation_year=validated_grad_year)
+    if status is not None:
+        if status not in StudentProfileStatus.values:
+            raise ValidationDomainError(f"Unsupported student status '{status}'.")
+        qs = qs.filter(status=status)
+    clean_search = (search or "").strip()
+    if clean_search:
+        # PO-M57-03: never search student email or phone fields.
+        qs = qs.filter(
+            Q(roll_number__icontains=clean_search)
+            | Q(full_name__icontains=clean_search)
+            | Q(program__icontains=clean_search)
+        )
+    return qs.order_by("roll_number", "id")
+
+
 def list_student_profiles(
     *,
     tenant_id: uuid.UUID,
@@ -1216,41 +1670,135 @@ def list_student_profiles(
     trusted_internal: bool = False,
 ) -> list[StudentProfile]:
     """List scoped StudentProfile rows matching institutional filters."""
+    safe_limit, safe_offset = normalize_pagination_window(limit=limit, offset=offset)
+    qs = list_student_profiles_queryset(
+        tenant_id=tenant_id,
+        scope=scope,
+        caller_permissions=caller_permissions,
+        campus_id=campus_id,
+        department_id=department_id,
+        graduation_year=graduation_year,
+        status=status,
+        search=search,
+        trusted_internal=trusted_internal,
+    )
+    return list(qs[safe_offset : safe_offset + safe_limit])
+
+
+def list_researchops_candidate_members_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    search: str | None = None,
+    without_faculty_profile: bool | None = None,
+    eligible_guide_only: bool = False,
+    trusted_internal: bool = False,
+) -> QuerySet[Membership]:
+    """Return active scoped Membership candidates for ResearchOps selectors."""
     validated_tenant = require_matching_tenant(tenant_id)
     assert_has_any_permission(
         caller_permissions,
-        STUDENT_PROFILE_VIEW_PERMISSIONS,
+        RESEARCHOPS_MEMBER_VIEW_PERMISSIONS,
         detail=(
-            "Listing student participant profiles requires "
-            "researchops.students.manage permission."
+            "Listing ResearchOps candidate members requires "
+            "researchops.profiles.manage, projects.create, projects.update, "
+            "or projects.approve permission."
         ),
         trusted_internal=trusted_internal,
     )
-    safe_limit, safe_offset = normalize_pagination_window(limit=limit, offset=offset)
+    if scope is None and not trusted_internal:
+        raise PermissionDeniedDomainError(
+            "Institutional workspace scope is required for listing candidate members."
+        )
 
-    qs = _filter_students_by_scope(
-        tenant_id=validated_tenant,
-        queryset=StudentProfile.objects.for_tenant(validated_tenant),
-        scope=scope,
-        trusted_internal=trusted_internal,
+    qs = (
+        Membership.objects.select_related("user")
+        .filter(
+            tenant_id=validated_tenant,
+            status=MembershipStatus.ACTIVE,
+            user__status=UserStatus.ACTIVE,
+        )
+        .only(
+            "id",
+            "employee_code",
+            "primary_campus_id",
+            "primary_department_id",
+            "user__full_name",
+        )
     )
+    if scope is not None:
+        qs = cast(
+            QuerySet[Membership],
+            scope.filter_queryset(
+                qs,
+                campus_field="primary_campus_id",
+                department_field="primary_department_id",
+                owner_fields=("id",),
+            ),
+        )
     if campus_id is not None:
-        qs = qs.filter(campus_id=coerce_uuid(campus_id))
+        qs = qs.filter(primary_campus_id=coerce_uuid(campus_id))
     if department_id is not None:
-        qs = qs.filter(department_id=coerce_uuid(department_id))
-    if graduation_year is not None:
-        qs = qs.filter(graduation_year=graduation_year)
-    if status is not None:
-        if status not in StudentProfileStatus.values:
-            raise ValidationDomainError(f"Unsupported student status '{status}'.")
-        qs = qs.filter(status=status)
+        qs = qs.filter(primary_department_id=coerce_uuid(department_id))
+
+    faculty_profile_mids = FacultyProfile.objects.for_tenant(validated_tenant).values(
+        "membership_id"
+    )
+    if without_faculty_profile is True:
+        qs = qs.exclude(id__in=Subquery(faculty_profile_mids))
+    elif without_faculty_profile is False:
+        qs = qs.filter(id__in=Subquery(faculty_profile_mids))
+
+    if eligible_guide_only:
+        active_faculty_role_ids = Role.objects.filter(
+            tenant_id=validated_tenant,
+            slug=_CANONICAL_FACULTY_ROLE_SLUG,
+            is_active=True,
+            is_portal_role=False,
+        ).values("id")
+        faculty_role_mids = MembershipRole.objects.filter(
+            tenant_id=validated_tenant,
+            role_id__in=Subquery(active_faculty_role_ids),
+        ).values("membership_id")
+        qs = qs.filter(id__in=Subquery(faculty_profile_mids)).filter(
+            id__in=Subquery(faculty_role_mids)
+        )
+
     clean_search = (search or "").strip()
     if clean_search:
         qs = qs.filter(
-            Q(roll_number__icontains=clean_search)
-            | Q(full_name__icontains=clean_search)
-            | Q(program__icontains=clean_search)
+            Q(user__full_name__icontains=clean_search)
+            | Q(employee_code__icontains=clean_search)
         )
-    return list(
-        qs.order_by("roll_number", "id")[safe_offset : safe_offset + safe_limit]
+    return qs.order_by("user__full_name", "id")
+
+
+def enrich_researchops_candidate_members(
+    *,
+    tenant_id: uuid.UUID,
+    rows: Sequence[Membership],
+) -> list[ResearchOpsMemberCandidate]:
+    """Project Membership rows into minimum candidate payload."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if not rows:
+        return []
+    member_ids = [row.id for row in rows]
+    profile_mids = set(
+        FacultyProfile.objects.for_tenant(validated_tenant)
+        .filter(membership_id__in=member_ids)
+        .values_list("membership_id", flat=True)
     )
+    return [
+        ResearchOpsMemberCandidate(
+            id=row.id,
+            full_name=str(getattr(getattr(row, "user", None), "full_name", "") or ""),
+            employee_code=str(row.employee_code or ""),
+            primary_campus_id=row.primary_campus_id,
+            primary_department_id=row.primary_department_id,
+            has_faculty_profile=row.id in profile_mids,
+        )
+        for row in rows
+    ]
