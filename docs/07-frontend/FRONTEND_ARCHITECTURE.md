@@ -62,13 +62,13 @@ frontend/
         bookings/[id]/page.tsx
 
       researchops/
-        page.tsx                        # ResearchOps Dashboard (11 KPIs / 13 Cards, PO-M57-01/02)
+        page.tsx                        # ResearchOps Dashboard (11 KPIs / 13 Cards, analytics.dashboard.view + researchops.projects.view, PO-M57-01/02)
         faculty/page.tsx
         faculty/[id]/page.tsx
         students/page.tsx
-        students/[id]/page.tsx          # Scoped student detail (zero contact PII, PO-M57-03/04)
-        projects/page.tsx               # Filterable: All / Faculty / Student / Innovation
-        projects/[id]/page.tsx          # Workspace tabs (?tab=milestones|funding|innovation|lab...)
+        students/[id]/page.tsx          # Scoped student detail (no contact inputs/display until GOV-024, zero DELETE, PO-M57-03/04)
+        projects/page.tsx               # Filterable: All / Faculty / Student / Innovation (uses GET /researchops/members/)
+        projects/[id]/page.tsx          # Workspace tabs (?tab=milestones|funding|innovation|lab..., PO-M57-05 gated reads)
         publications/page.tsx           # Scoped publications & verification queue
         patents/page.tsx                # Scoped patents & verification queue
         # Project milestones, funding ledger & innovation/prototypes compose inside projects/[id] tabs in M5.7
@@ -132,7 +132,7 @@ frontend/
    - If `401`, Next.js server layout redirects cleanly to `/login` (or triggers safe refresh flow); if `MFA_ENROLLMENT_REQUIRED`, redirects to `/mfa`.
    - Passes strictly non-secret session metadata (`user`, `active_tenant`, `permissions`, `subscription`) into an in-memory client `AuthContext`.
 3. **Tenant Switching Integrity:** When the user picks another institution in `WorkspaceSwitcher`, frontend calls `POST /api/v1/auth/switch-tenant/`, which sets fresh `HttpOnly` cookies server-side, then triggers full query cache reset (`queryClient.clear()`) and `router.refresh()` so zero stale data from Tenant A remains in memory.
-4. **UI Permission Gating vs. Server Enforcement:** Helper `<PermissionGate permission="...">` and `can(permission)` control sidebar visibility and disabled buttons for UX clarity; backend DRF permission classes + PostgreSQL RLS remain the sole security authority.
+4. **UI Permission Gating vs. Server Enforcement:** Helper `<PermissionGate permission="...">` and `can(permission)` / `canAll(...)` control sidebar visibility and disabled buttons for UX clarity (e.g., `/researchops` navigation requires `can("analytics.dashboard.view") && can("researchops.projects.view")` per Gate #3; Lab workspace links check caller LabOps read permissions per `PO-M57-05`); backend DRF permission classes + PostgreSQL RLS remain the sole security authority.
 
 ---
 

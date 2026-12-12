@@ -25,7 +25,7 @@
 |---|---|---|
 | **Sensitive Auth / Credentials** | `password_hash`, `mfa_secret_encrypted`, `mfa_recovery_hashes`, `refresh_token_hash`, `invitations.token_hash` | Never exported, never logged, envelope-encrypted or hashed |
 | **Personal Data (PII) — Staff/Faculty** | `users.email`, `full_name`, `phone`, `memberships.employee_code`, `faculty_profiles` (ORCID/bio), `audit_logs.ip_address` | RLS-protected, TLS/AES-256 encrypted, scoped RBAC visibility |
-| **Personal Data (PII) — Students** | `student_profiles` (`roll_number`, `full_name`, `email`, `phone`, `program`), `internship_applications`, `student_internships`, `research_project_members` | Minimized collection (no Aadhaar/caste/medical/DOB fields in MVP); no public exposure; tenant & dept scoped |
+| **Personal Data (PII) — Students** | `student_profiles` (`roll_number`, `full_name`, `program`, `current_semester`, `graduation_year`; legacy DB `email`/`phone` rejected on ResearchOps APIs until `GOV-024`), `internship_applications`, `student_internships`, `research_project_members` | Minimized collection (no Aadhaar/caste/medical/DOB fields in MVP; no ResearchOps student `email`/`phone` collection/storage until `GOV-024`); no public exposure; tenant & dept scoped |
 | **B2B Contact PII** | `company_contacts` (`full_name`, `email`, `phone`), `suppliers.contact_*`, `calibration_providers.contact_*` | Tenant-scoped confidential business records |
 | **Confidential Institutional & Financial** | `tenants.gstin`, `research_funding`, `funding_transactions`, `billing_invoices`, `mou_agreements`, `patents`, `file_records` | Private S3 signed URLs, integer paise storage, RBAC restricted |
 
@@ -34,7 +34,7 @@
 ## 2. Student Data
 
 - Stored in `student_profiles` without requiring direct MVP login accounts (`ADR-003`).
-- **Minimization & Response Redaction (`PO-M57-03`):** Collect only academic/operational fields needed for projects and internships (`roll_number`, `full_name`, department, program, optional institutional `email`/`phone`, graduation year). Do **not** collect Aadhaar numbers, government IDs, financial bank details, home addresses, or health data in MVP. Per **`PO-M57-03`**, optional `email` and `phone` **MUST NEVER** appear in ordinary `GET`/`POST`/`PATCH` ResearchOps student responses, project-member summaries, publication author payloads, dashboards, notifications, or `audit_logs` diffs (`[REDACTED]` when changed). Per **`PO-M57-04`**, `/api/v1/researchops/student-profiles/` permits zero `DELETE` actions (`405`).
+- **Minimization & API Contact Ban (`PO-M57-03` + Gate #1):** Collect only academic/operational fields needed for projects and participation (`roll_number`, `full_name`, campus/department, `program`, `current_semester`, `graduation_year`, `status`). Do **not** collect Aadhaar numbers, government IDs, financial bank details, home addresses, or health data in MVP. Per **`PO-M57-03` and Gate #1 (`2026-12-12`)**, ResearchOps `POST`/`PATCH /api/v1/researchops/student-profiles/` **strictly reject `email` and `phone` inputs (`400 VALIDATION_ERROR`)** and do **not** collect or store student contact details until `GOV-024` legal review completes *(preserving existing nullable DB columns empty without migration)*. Student `email`/`phone` **MUST NEVER** appear in API responses, `?search=` filters, project-member summaries, publication author payloads, dashboards, server logs, notifications, `audit_logs` diffs (`update_student_profile` MUST implement `[REDACTED]` scrubbing as defense-in-depth), or frontend interfaces; candidate picker `GET /api/v1/researchops/members/` also exposes minimum staff fields only (`id`, `full_name`, `employee_code`, `primary_campus_id`, `primary_department_id`, `has_faculty_profile`). Per **`PO-M57-04`**, `/api/v1/researchops/student-profiles/` permits zero `DELETE` actions (`405`).
 - **Minors Consideration (Legal Review Required):** Polytechnic and early undergraduate students may be under 18. Because institutions act as the primary Data Fiduciary enrolling students, institutional onboarding agreements must clarify the institution's responsibility for obtaining any required consent/notice prior to uploading student records into LabOps.
 
 ---
@@ -111,7 +111,7 @@ LabOps **never** sells institutional or personal data, uses customer records for
 ## 11. Data Correction
 
 - Authenticated staff can update permitted own profile fields (`full_name`, `faculty_profiles` bio/areas) via `/api/v1/auth/me/` or `/researchops/faculty-profiles/`.
-- Institution Admins and authorized coordinators correct `student_profiles`, `company_contacts`, and `memberships` records via audited `PATCH` endpoints (writing change summaries to `audit_logs`, with `student_profiles` `email`/`phone` values redacted per `PO-M57-03`).
+- Institution Admins and authorized coordinators correct `student_profiles`, `company_contacts`, and `memberships` records via audited `PATCH` endpoints (writing change summaries to `audit_logs`; ResearchOps `student_profiles` APIs reject `email`/`phone` inputs until `GOV-024` and enforce `[REDACTED]` defense-in-depth in `audit_logs` per `PO-M57-03`).
 
 ---
 

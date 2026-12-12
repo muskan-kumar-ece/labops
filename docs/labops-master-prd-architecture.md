@@ -1135,6 +1135,7 @@ Base URL:
 /api/v1/researchops/faculty-profiles/{id}/
 /api/v1/researchops/student-profiles/
 /api/v1/researchops/student-profiles/{id}/
+/api/v1/researchops/members/
 /api/v1/researchops/projects/
 /api/v1/researchops/projects/{id}/
 /api/v1/researchops/projects/{id}/members/
@@ -1416,7 +1417,7 @@ The current dependency-ordered engineering sequence is maintained in [docs/11-pr
 
 Phases are dependency-ordered engineering work, not a change to the commercial goal of launching one unified platform with useful LabOps, ResearchOps and IndustryOps capabilities together.
 
-**Delivery status (2026-12-12):** ResearchOps milestones M5.1–M5.6 are merged to `main`. M5.7 (profile/project APIs, ResearchOps dashboard and workspace integration) is in planning and review; it is not yet authorized for implementation. Phase 6 and later work remain subject to separate authorization and their stated gates. No production deployment has been performed.
+**Delivery status (2026-12-12):** ResearchOps milestones M5.1–M5.6 are merged to `main`. M5.7 (profile/member/project APIs, ResearchOps dashboard and workspace integration) documentation and Product Owner confirmation gates (#1–#4) are finalized and architecture-reviewed ([M5_7_IMPLEMENTATION_PLAN.md](11-project-management/M5_7_IMPLEMENTATION_PLAN.md)); code implementation awaits explicit implementation authorization. Phase 6 and later work remain subject to separate authorization and their stated gates. No production deployment has been performed.
 
 # 18. Progressive Product Expansion
 
