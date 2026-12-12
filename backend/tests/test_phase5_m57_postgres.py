@@ -35,6 +35,7 @@ from apps.organizations.models import (
     Tenant,
     TenantStatus,
 )
+from apps.outbox.models import OutboxEvent
 from apps.permissions.auth_services import _create_session_for_user
 from apps.permissions.catalog import ALL_TENANT_CANONICAL_CODES
 from apps.permissions.evaluator import ScopeResolver
@@ -61,13 +62,17 @@ from apps.researchops.enums import (
     StudentProfileStatus,
     VerificationStatus,
 )
+from apps.researchops.exceptions import GovernanceBlockerError
 from apps.researchops.models import (
     FacultyProfile,
+    InnovationProject,
     Patent,
+    ProjectStatusHistory,
     PrototypeRecord,
     Publication,
     ResearchMilestone,
     ResearchProject,
+    ResearchProjectMember,
     StudentProfile,
 )
 from apps.researchops.services import (
@@ -82,7 +87,9 @@ from apps.researchops.services import (
     get_researchops_dashboard_summary,
     get_student_profile_detail,
     list_faculty_profiles,
+    list_research_projects,
     list_student_profiles,
+    preflight_research_project_create,
     record_funding_transaction,
     update_faculty_profile,
     update_student_profile,
@@ -1729,3 +1736,564 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
             assert FacultyProfile.objects.count() == 0
             assert StudentProfile.objects.count() == 0
             assert ResearchProject.objects.count() == 0
+
+    def test_m57_pg16_owned_only_project_create_placement_and_idempotency(
+        self,
+    ) -> None:
+        """Verify PG16 FORCE RLS OWNED_ONLY project creation placement & replay lock."""
+        tag = uuid.uuid4().hex[:8]
+        with platform_admin_db_context():
+            tenant_a = Tenant.objects.create(
+                name=f"M57 ProjRem Alpha {tag}",
+                slug=f"m57-projrem-a-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="ProjRem Alpha Univ",
+                billing_email=f"m57-pa-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            tenant_b = Tenant.objects.create(
+                name=f"M57 ProjRem Beta {tag}",
+                slug=f"m57-projrem-b-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="ProjRem Beta College",
+                billing_email=f"m57-pb-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+        self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
+
+        sub_a, _ = provision_subscription_for_tenant(
+            tenant_id=tenant_a.id, initial_status=SubscriptionStatus.ACTIVE
+        )
+        provision_subscription_for_tenant(
+            tenant_id=tenant_b.id, initial_status=SubscriptionStatus.ACTIVE
+        )
+        with (
+            platform_admin_db_context(),
+            transaction.atomic(using="platform_admin"),
+        ):
+            for key in (
+                EntitlementKey.MAX_RESEARCH_PROJECTS,
+                EntitlementKey.MAX_STUDENT_PROJECTS,
+            ):
+                SubscriptionEntitlement.objects.update_or_create(
+                    tenant_id=tenant_a.id,
+                    subscription=sub_a,
+                    entitlement_key=key,
+                    defaults={"limit_value": 10, "is_unlimited": False},
+                )
+
+        def _mk_user(prefix: str, full_name: str, *, mfa: bool = False) -> User:
+            u = User.objects.create_user(
+                email=f"m57-pr-{prefix}-{tag}@labops.internal",
+                password="ProjRemPass!2026",
+                full_name=full_name,
+            )
+            if mfa:
+                u.mfa_enabled = True
+                u.save(update_fields=["mfa_enabled"])
+            self._cleanup_users.append(u.id)
+            return u
+
+        u_owner = _mk_user("owner", "Inst Owner", mfa=True)
+        u_own = _mk_user("own", "Dr. Owned Creator")
+        u_own_empty = _mk_user("ownempty", "Dr. Empty Placement")
+        u_campus = _mk_user("campus", "Campus Dean")
+        u_dept = _mk_user("dept", "Dept Lead")
+        u_b = _mk_user("tb", "Tenant B Owner", mfa=True)
+
+        with tenant_context(tenant_a.id):
+            roles_a = seed_tenant_default_roles(tenant_id=tenant_a.id).roles_by_slug
+            c1 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="North", code="NORTH", is_default=True
+            )
+            c2 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="South", code="SOUTH", is_default=False
+            )
+            d1 = Department.objects.create(
+                tenant_id=tenant_a.id, campus_id=c1.id, name="ECE", code="ECE"
+            )
+            d1_other = Department.objects.create(
+                tenant_id=tenant_a.id, campus_id=c1.id, name="EEE", code="EEE"
+            )
+            d2 = Department.objects.create(
+                tenant_id=tenant_a.id, campus_id=c2.id, name="CSE", code="CSE"
+            )
+            own_role = Role.objects.create(
+                tenant_id=tenant_a.id,
+                slug=f"owned_proj_{tag[:6]}",
+                name="Owned Project Creator",
+                default_scope=ScopeLevel.OWNED_ONLY,
+            )
+            campus_role = Role.objects.create(
+                tenant_id=tenant_a.id,
+                slug=f"campus_proj_{tag[:6]}",
+                name="Campus Project Creator",
+                default_scope=ScopeLevel.CAMPUS,
+            )
+            dept_role = Role.objects.create(
+                tenant_id=tenant_a.id,
+                slug=f"dept_proj_{tag[:6]}",
+                name="Dept Project Creator",
+                default_scope=ScopeLevel.DEPARTMENT,
+            )
+            for role_obj in (own_role, campus_role, dept_role):
+                for code in (
+                    "researchops.projects.view",
+                    "researchops.projects.create",
+                    "researchops.projects.update",
+                ):
+                    RolePermission.objects.create(
+                        tenant_id=tenant_a.id,
+                        role_id=role_obj.id,
+                        permission=Permission.objects.get(code=code),
+                    )
+            m_owner = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_owner,
+                employee_code="OWNR-01",
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scope_level=ScopeLevel.TENANT,
+            )
+            m_own = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_own,
+                employee_code="OWN-C1D1",
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scope_level=ScopeLevel.OWNED_ONLY,
+            )
+            m_own_empty = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_own_empty,
+                employee_code="OWN-EMPTY",
+                primary_campus_id=None,
+                primary_department_id=None,
+                scope_level=ScopeLevel.OWNED_ONLY,
+            )
+            m_campus = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_campus,
+                employee_code="CAMP-C1",
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scope_level=ScopeLevel.CAMPUS,
+                scoped_campus_ids=[str(c1.id)],
+                scoped_department_ids=[str(d1.id)],
+            )
+            m_dept = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_dept,
+                employee_code="DEPT-D1",
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scope_level=ScopeLevel.DEPARTMENT,
+                scoped_campus_ids=[str(c1.id)],
+                scoped_department_ids=[str(d1.id)],
+            )
+            for m_obj, r_id in (
+                (m_owner, roles_a["institution_owner"].id),
+                (m_own, own_role.id),
+                (m_own_empty, own_role.id),
+                (m_campus, campus_role.id),
+                (m_dept, dept_role.id),
+            ):
+                MembershipRole.objects.create(
+                    tenant_id=tenant_a.id, membership_id=m_obj.id, role_id=r_id
+                )
+
+        with tenant_context(tenant_b.id):
+            roles_b = seed_tenant_default_roles(tenant_id=tenant_b.id).roles_by_slug
+            cb = Campus.objects.create(
+                tenant_id=tenant_b.id, name="B Campus", code="BCAMP", is_default=True
+            )
+            db = Department.objects.create(
+                tenant_id=tenant_b.id, campus_id=cb.id, name="B Dept", code="BDEPT"
+            )
+            m_b = Membership.objects.create(
+                tenant_id=tenant_b.id,
+                user=u_b,
+                employee_code="TB-01",
+                primary_campus_id=cb.id,
+                primary_department_id=db.id,
+                scope_level=ScopeLevel.TENANT,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_b.id,
+                membership_id=m_b.id,
+                role_id=roles_b["institution_owner"].id,
+            )
+
+        cl_own = _auth_client_for_member(
+            user=u_own, tenant_id=tenant_a.id, membership=m_own
+        )
+        cl_own_empty = _auth_client_for_member(
+            user=u_own_empty, tenant_id=tenant_a.id, membership=m_own_empty
+        )
+        cl_campus = _auth_client_for_member(
+            user=u_campus, tenant_id=tenant_a.id, membership=m_campus
+        )
+        cl_dept = _auth_client_for_member(
+            user=u_dept, tenant_id=tenant_a.id, membership=m_dept
+        )
+        cl_owner = _auth_client_for_member(
+            user=u_owner, tenant_id=tenant_a.id, membership=m_owner
+        )
+
+        # 1. OWNED_ONLY creates project inside authorized placement (c1, d1)
+        idem_key = f"pg16-own-key-{tag}"
+        r_ok = cl_own.post(
+            "/api/v1/researchops/projects/",
+            {
+                "project_type": ResearchProjectType.FACULTY_RESEARCH,
+                "campus_id": str(c1.id),
+                "department_id": str(d1.id),
+                "project_code": f"OWN-PG-OK-{tag[:4]}",
+                "title": "Authorized Campus1 Dept1 Project",
+                "principal_investigator_id": str(m_own.id),
+                "status": ResearchProjectStatus.DRAFT,
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=idem_key,
+        )
+        assert r_ok.status_code == 201, r_ok.content
+        ok_proj_id = uuid.UUID(r_ok.data["id"])
+
+        # Same user, same placement, same Idempotency-Key replays cleanly (201)
+        r_ok_replay = cl_own.post(
+            "/api/v1/researchops/projects/",
+            {
+                "project_type": ResearchProjectType.FACULTY_RESEARCH,
+                "campus_id": str(c1.id),
+                "department_id": str(d1.id),
+                "project_code": f"OWN-PG-OK-{tag[:4]}",
+                "title": "Authorized Campus1 Dept1 Project",
+                "principal_investigator_id": str(m_own.id),
+                "status": ResearchProjectStatus.DRAFT,
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=idem_key,
+        )
+        assert r_ok_replay.status_code == 201
+        assert r_ok_replay.headers.get("X-Idempotent-Replay") == "true"
+
+        with tenant_context(tenant_a.id):
+            proj_count_baseline = ResearchProject.objects.for_tenant(
+                tenant_a.id
+            ).count()
+            aud_count_baseline = AuditLog.objects.for_tenant(tenant_a.id).count()
+
+        # 2. Cross-campus & same-campus foreign-department creation blocked via API
+        # (including nonexistent foreign UUID -> identical 403, no 404 enum leak)
+        for bad_payload in (
+            {
+                "project_type": ResearchProjectType.STUDENT_PROJECT,
+                "campus_id": str(c2.id),
+                "department_id": str(d2.id),
+                "project_code": f"OWN-X-CAMP-{tag[:4]}",
+                "title": "Cross Campus Blocked",
+            },
+            {
+                "project_type": ResearchProjectType.STUDENT_PROJECT,
+                "department_id": str(d2.id),
+                "project_code": f"OWN-X-IMPLICIT-{tag[:4]}",
+                "title": "Cross Campus Implicit Blocked",
+            },
+            {
+                "project_type": ResearchProjectType.STUDENT_PROJECT,
+                "campus_id": str(c1.id),
+                "department_id": str(d1_other.id),
+                "project_code": f"OWN-SAME-C-D2-{tag[:4]}",
+                "title": "Same Campus Foreign Dept Blocked",
+            },
+            {
+                "project_type": ResearchProjectType.STUDENT_PROJECT,
+                "campus_id": str(c2.id),
+                "department_id": str(d1.id),
+                "project_code": f"OWN-BAD-CAMPUS-{tag[:4]}",
+                "title": "Authorized Dept Foreign Campus Blocked",
+            },
+            {
+                "project_type": ResearchProjectType.STUDENT_PROJECT,
+                "department_id": str(generate_uuid7()),
+                "project_code": f"OWN-GHOST-UUID-{tag[:4]}",
+                "title": "Foreign Nonexistent UUID Blocked",
+            },
+        ):
+            r_blk = cl_own.post(
+                "/api/v1/researchops/projects/",
+                bad_payload,
+                format="json",
+            )
+            assert r_blk.status_code == 403
+
+        # 3. Empty campus/department authorization fails closed on both API & service
+        r_empty = cl_own_empty.post(
+            "/api/v1/researchops/projects/",
+            {
+                "project_type": ResearchProjectType.STUDENT_PROJECT,
+                "campus_id": str(c1.id),
+                "department_id": str(d1.id),
+                "project_code": f"OWN-EMP-{tag[:4]}",
+                "title": "Empty Placement Blocked",
+            },
+            format="json",
+        )
+        assert r_empty.status_code == 403
+
+        # 4. Direct service invocation (bypassing API serializer & preflight) blocked
+        with tenant_context(tenant_a.id):
+            scope_own = ScopeResolver(m_own)
+            scope_own_empty = ScopeResolver(m_own_empty)
+            own_perms = frozenset({"researchops.projects.create"})
+
+            for srv_kwargs in (
+                {"campus_id": c2.id, "department_id": d2.id},
+                {"campus_id": None, "department_id": d2.id},
+                {"campus_id": c1.id, "department_id": d1_other.id},
+                {"campus_id": c2.id, "department_id": d1.id},
+            ):
+                with pytest.raises(PermissionDeniedDomainError):
+                    preflight_research_project_create(
+                        tenant_id=tenant_a.id,
+                        project_type=ResearchProjectType.STUDENT_PROJECT,
+                        scope=scope_own,
+                        caller_permissions=own_perms,
+                        actor_membership_id=m_own.id,
+                        **srv_kwargs,
+                    )
+                with pytest.raises(PermissionDeniedDomainError):
+                    create_research_project(
+                        tenant_id=tenant_a.id,
+                        project_code=f"SRV-BLK-{uuid.uuid4().hex[:6]}",
+                        title="Direct Service Bypass Blocked",
+                        project_type=ResearchProjectType.STUDENT_PROJECT,
+                        scope=scope_own,
+                        caller_permissions=own_perms,
+                        actor_user_id=u_own.id,
+                        actor_membership_id=m_own.id,
+                        **srv_kwargs,
+                    )
+
+            with pytest.raises(PermissionDeniedDomainError):
+                create_research_project(
+                    tenant_id=tenant_a.id,
+                    campus_id=c1.id,
+                    department_id=d1.id,
+                    project_code=f"SRV-EMP-{tag[:4]}",
+                    title="Empty Scope Service Blocked",
+                    project_type=ResearchProjectType.STUDENT_PROJECT,
+                    scope=scope_own_empty,
+                    caller_permissions=own_perms,
+                    actor_user_id=u_own_empty.id,
+                    actor_membership_id=m_own_empty.id,
+                )
+
+            # Inconsistent campus/dept pair even when caller holds multi-location set
+            m_own.scoped_campus_ids = [str(c1.id), str(c2.id)]
+            m_own.scoped_department_ids = [str(d1.id), str(d2.id)]
+            scope_own_multi = ScopeResolver(m_own)
+            with pytest.raises(PermissionDeniedDomainError):
+                preflight_research_project_create(
+                    tenant_id=tenant_a.id,
+                    campus_id=c2.id,
+                    department_id=d1.id,
+                    project_type=ResearchProjectType.STUDENT_PROJECT,
+                    scope=scope_own_multi,
+                    caller_permissions=own_perms,
+                    actor_membership_id=m_own.id,
+                )
+            with pytest.raises(PermissionDeniedDomainError):
+                create_research_project(
+                    tenant_id=tenant_a.id,
+                    campus_id=c2.id,
+                    department_id=d1.id,
+                    project_code=f"SRV-MIS-{tag[:4]}",
+                    title="Inconsistent Campus Dept Service Blocked",
+                    project_type=ResearchProjectType.STUDENT_PROJECT,
+                    scope=scope_own_multi,
+                    caller_permissions=own_perms,
+                    actor_user_id=u_own.id,
+                    actor_membership_id=m_own.id,
+                )
+            m_own.refresh_from_db()
+
+            assert ResearchProject.objects.for_tenant(tenant_a.id).count() == (
+                proj_count_baseline
+            )
+            assert (
+                AuditLog.objects.for_tenant(tenant_a.id).count() == aud_count_baseline
+            )
+
+        # 5. Reassign m_own placement from (c1, d1) -> (c2, d2); replaying the exact
+        # same Idempotency-Key for (c1, d1) MUST return 403 WITHOUT replaying 201 data!
+        with tenant_context(tenant_a.id):
+            Membership.objects.filter(tenant_id=tenant_a.id, id=m_own.id).update(
+                primary_campus_id=c2.id,
+                primary_department_id=d2.id,
+                scoped_campus_ids=[],
+                scoped_department_ids=[],
+            )
+            m_own.refresh_from_db()
+
+        r_stale_replay = cl_own.post(
+            "/api/v1/researchops/projects/",
+            {
+                "project_type": ResearchProjectType.FACULTY_RESEARCH,
+                "campus_id": str(c1.id),
+                "department_id": str(d1.id),
+                "project_code": f"OWN-PG-OK-{tag[:4]}",
+                "title": "Authorized Campus1 Dept1 Project",
+                "principal_investigator_id": str(m_own.id),
+                "status": ResearchProjectStatus.DRAFT,
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=idem_key,
+        )
+        assert r_stale_replay.status_code == 403
+        assert "X-Idempotent-Replay" not in r_stale_replay
+        assert str(ok_proj_id) not in str(r_stale_replay.content)
+
+        # Same key + tampered payload -> STILL 403 before 422 mismatch oracle!
+        r_stale_tamper = cl_own.post(
+            "/api/v1/researchops/projects/",
+            {
+                "project_type": ResearchProjectType.STUDENT_PROJECT,
+                "campus_id": str(c1.id),
+                "department_id": str(d1.id),
+                "project_code": f"OWN-DIFF-{tag[:4]}",
+                "title": "Tampered Replay Oracle",
+            },
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=idem_key,
+        )
+        assert r_stale_tamper.status_code == 403
+
+        # 6. Scope compatibility + ownership-based project read visibility preserved
+        r_camp_ok = cl_campus.post(
+            "/api/v1/researchops/projects/",
+            {
+                "project_type": ResearchProjectType.STUDENT_PROJECT,
+                "campus_id": str(c1.id),
+                "department_id": str(d1_other.id),
+                "project_code": f"CAMP-OK-{tag[:4]}",
+                "title": "Campus Scope Other Dept Allowed",
+            },
+            format="json",
+        )
+        assert r_camp_ok.status_code == 201, r_camp_ok.content
+
+        r_dept_ok = cl_dept.post(
+            "/api/v1/researchops/projects/",
+            {
+                "project_type": ResearchProjectType.STUDENT_PROJECT,
+                "campus_id": str(c1.id),
+                "department_id": str(d1.id),
+                "project_code": f"DEPT-OK-{tag[:4]}",
+                "title": "Dept Scope Allowed",
+            },
+            format="json",
+        )
+        assert r_dept_ok.status_code == 201, r_dept_ok.content
+
+        # Attach m_own (now placed at c2, d2) as participant on c1/d1 project ->
+        # OWNED_ONLY project read visibility remains ownership/participation-based!
+        with tenant_context(tenant_a.id):
+            owner_scope = ScopeResolver(m_owner)
+            peer_d1_proj = create_research_project(
+                tenant_id=tenant_a.id,
+                campus_id=c1.id,
+                department_id=d1.id,
+                project_code=f"PEER-C1D1-{tag[:4]}",
+                title="Peer C1 D1 Project",
+                project_type=ResearchProjectType.STUDENT_PROJECT,
+                scope=owner_scope,
+                caller_permissions=frozenset(ALL_TENANT_CANONICAL_CODES),
+                actor_user_id=u_owner.id,
+                actor_membership_id=m_owner.id,
+            ).project
+            add_project_member(
+                tenant_id=tenant_a.id,
+                project_id=peer_d1_proj.id,
+                membership_id=m_own.id,
+                member_role=ProjectMemberRole.CO_PI,
+                scope=owner_scope,
+                caller_permissions=frozenset(ALL_TENANT_CANONICAL_CODES),
+                actor_user_id=u_owner.id,
+                actor_membership_id=m_owner.id,
+            )
+            visible_ids = {
+                p.id
+                for p in list_research_projects(
+                    tenant_id=tenant_a.id,
+                    scope=ScopeResolver(m_own),
+                    caller_permissions=frozenset({"researchops.projects.view"}),
+                )
+            }
+            assert {ok_proj_id, peer_d1_proj.id}.issubset(visible_ids)
+
+        # 7. GOV-004 Innovation regression on PG16: DRAFT in (c2, d2) succeeds;
+        # PROPOSED in (c2, d2) fails closed (403); DRAFT in foreign (c1, d1) fails 403
+        r_inn_draft = cl_own.post(
+            "/api/v1/researchops/projects/",
+            {
+                "project_type": ResearchProjectType.INNOVATION,
+                "campus_id": str(c2.id),
+                "department_id": str(d2.id),
+                "project_code": f"INN-OWN-DRF-{tag[:4]}",
+                "title": "Owned In-Scope Innovation Draft",
+                "status": ResearchProjectStatus.DRAFT,
+                "innovation": {
+                    "problem_statement": "Grid telemetry",
+                    "trl_level": 2,
+                    "incubation_stage": IncubationStage.IDEATION,
+                    "target_sector": "Energy",
+                },
+            },
+            format="json",
+        )
+        assert r_inn_draft.status_code == 201, r_inn_draft.content
+
+        r_inn_prop = cl_own.post(
+            "/api/v1/researchops/projects/",
+            {
+                "project_type": ResearchProjectType.INNOVATION,
+                "campus_id": str(c2.id),
+                "department_id": str(d2.id),
+                "project_code": f"INN-OWN-PRP-{tag[:4]}",
+                "title": "Owned In-Scope Non-Draft Innovation Blocked",
+                "status": ResearchProjectStatus.PROPOSED,
+            },
+            format="json",
+        )
+        assert r_inn_prop.status_code == 403
+
+        with tenant_context(tenant_a.id), pytest.raises(GovernanceBlockerError):
+            create_research_project(
+                tenant_id=tenant_a.id,
+                campus_id=c2.id,
+                department_id=d2.id,
+                project_code=f"INN-SRV-PRP-{tag[:4]}",
+                title="Service Non-Draft Innovation Blocked",
+                project_type=ResearchProjectType.INNOVATION,
+                status=ResearchProjectStatus.PROPOSED,
+                scope=ScopeResolver(m_own),
+                caller_permissions=frozenset({"researchops.projects.create"}),
+                actor_user_id=u_own.id,
+                actor_membership_id=m_own.id,
+            )
+
+        # 8. FORCE RLS cross-tenant isolation holds (Tenant B sees 0 records)
+        r_tb_create = cl_owner.get("/api/v1/researchops/projects/")
+        assert r_tb_create.status_code == 200 and len(r_tb_create.data["results"]) >= 4
+        with tenant_context(tenant_b.id):
+            assert ResearchProject.objects.count() == 0
+            assert InnovationProject.objects.count() == 0
+            assert ProjectStatusHistory.objects.count() == 0
+            assert ResearchProjectMember.objects.count() == 0
+            assert (
+                OutboxEvent.objects.filter(
+                    event_type__startswith="researchops."
+                ).count()
+                == 0
+            )

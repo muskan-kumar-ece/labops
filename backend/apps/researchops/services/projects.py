@@ -16,10 +16,11 @@ from django.utils import timezone
 from apps.audit.services import AuditService
 from apps.core.exceptions import (
     PermissionDeniedDomainError,
+    ResourceNotFoundDomainError,
     ValidationDomainError,
 )
 from apps.core.tenancy import coerce_uuid
-from apps.organizations.models import Membership, ScopeLevel
+from apps.organizations.models import Department, Membership, ScopeLevel
 from apps.outbox.services import OutboxService
 from apps.permissions.evaluator import ScopeResolver
 from apps.researchops.enums import (
@@ -332,6 +333,195 @@ def append_initial_project_history(
     )
 
 
+def _normalize_location_identifier(raw_id: Any) -> str | None:
+    """Normalize UUID or string location ID without assuming UUID-only unit mocks."""
+    if raw_id is None:
+        return None
+    try:
+        return str(coerce_uuid(raw_id))
+    except (ValidationDomainError, TypeError, ValueError):
+        text = str(raw_id).strip()
+        return text or None
+
+
+def _extract_authorized_scope_ids(scope: Any, attr_name: str) -> frozenset[str] | None:
+    """Extract non-empty normalized scope IDs fail-closed from a ScopeResolver."""
+    raw_ids = getattr(scope, attr_name, None)
+    if raw_ids is None or isinstance(raw_ids, (str, bytes)):
+        return None
+    try:
+        items = list(raw_ids)
+    except TypeError:
+        return None
+    normalized: set[str] = set()
+    for item in items:
+        if item is None:
+            return None
+        norm = _normalize_location_identifier(item)
+        if norm is None:
+            return None
+        normalized.add(norm)
+    return frozenset(normalized) if normalized else None
+
+
+def _assert_owned_project_create_scope_precheck(
+    *,
+    scope: ScopeResolver,
+    actor_membership_id: uuid.UUID,
+    principal_investigator_id: uuid.UUID | None,
+    department_id: Any,
+    campus_id: Any,
+) -> tuple[frozenset[str], frozenset[str], str, str | None]:
+    """Fail closed on OWNED_ONLY ownership & placement before foreign DB probes."""
+    scope_member_id = getattr(getattr(scope, "membership", None), "id", None)
+    if (
+        scope_member_id is None
+        or actor_membership_id != scope_member_id
+        or (
+            principal_investigator_id is not None
+            and principal_investigator_id != scope_member_id
+        )
+    ):
+        raise PermissionDeniedDomainError(
+            "OWNED_ONLY scope cannot create projects owned by another member."
+        )
+    authorized_campuses = _extract_authorized_scope_ids(scope, "campus_ids")
+    authorized_depts = _extract_authorized_scope_ids(scope, "department_ids")
+    if not authorized_campuses or not authorized_depts:
+        raise PermissionDeniedDomainError(
+            "Creating a research project requires an assigned campus and "
+            "department scope."
+        )
+    req_dept_id = _normalize_location_identifier(department_id)
+    if req_dept_id is None or req_dept_id not in authorized_depts:
+        raise PermissionDeniedDomainError(
+            "Creating a research project lies outside your assigned campus or "
+            "department scope."
+        )
+    req_campus_id: str | None = None
+    if campus_id is not None:
+        req_campus_id = _normalize_location_identifier(campus_id)
+        if req_campus_id is None or req_campus_id not in authorized_campuses:
+            raise PermissionDeniedDomainError(
+                "Creating a research project lies outside your assigned campus or "
+                "department scope."
+            )
+    return authorized_campuses, authorized_depts, req_dept_id, req_campus_id
+
+
+def _validate_research_project_create_access(
+    *,
+    validated_tenant: uuid.UUID,
+    department_id: uuid.UUID,
+    campus_id: uuid.UUID | None,
+    project_type: str | None,
+    principal_investigator_id: uuid.UUID | None,
+    status: str,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    actor_membership_id: uuid.UUID,
+    trusted_internal: bool,
+) -> tuple[Membership, uuid.UUID | None, Department]:
+    """Enforce actor, PI, location, OWNED_ONLY placement, direct-start & GOV-004."""
+    if scope is None and not trusted_internal:
+        raise PermissionDeniedDomainError(
+            "Institutional workspace scope is required for Creating a research project."
+        )
+    actor = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=actor_membership_id,
+        field_label="Actor membership",
+    )
+    pi_uuid = (
+        coerce_uuid(principal_investigator_id)
+        if principal_investigator_id is not None
+        else None
+    )
+    is_owned_only = (
+        not trusted_internal
+        and scope is not None
+        and getattr(scope, "scope_level", None) == ScopeLevel.OWNED_ONLY
+    )
+    owned_bounds: tuple[frozenset[str], frozenset[str], str, str | None] | None = None
+    if is_owned_only and scope is not None:
+        owned_bounds = _assert_owned_project_create_scope_precheck(
+            scope=scope,
+            actor_membership_id=actor.id,
+            principal_investigator_id=pi_uuid,
+            department_id=department_id,
+            campus_id=campus_id,
+        )
+
+    if pi_uuid is not None:
+        require_active_membership(
+            tenant_id=validated_tenant,
+            membership_id=pi_uuid,
+            field_label="Principal investigator",
+        )
+
+    if is_owned_only and owned_bounds is not None:
+        authorized_campuses, authorized_depts, req_dept_id, req_campus_id = owned_bounds
+        try:
+            dept = require_active_department(
+                tenant_id=validated_tenant,
+                department_id=department_id,
+                campus_id=None,
+            )
+        except ResourceNotFoundDomainError as exc:
+            raise PermissionDeniedDomainError(
+                "Creating a research project lies outside your assigned campus or "
+                "department scope."
+            ) from exc
+        resolved_dept_id = _normalize_location_identifier(getattr(dept, "id", None))
+        resolved_campus_id = _normalize_location_identifier(
+            getattr(dept, "campus_id", None)
+        )
+        if (
+            resolved_dept_id is None
+            or resolved_campus_id is None
+            or resolved_dept_id != req_dept_id
+            or resolved_dept_id not in authorized_depts
+            or resolved_campus_id not in authorized_campuses
+            or (req_campus_id is not None and resolved_campus_id != req_campus_id)
+        ):
+            raise PermissionDeniedDomainError(
+                "Creating a research project lies outside your assigned campus or "
+                "department scope."
+            )
+    else:
+        dept = require_active_department(
+            tenant_id=validated_tenant,
+            department_id=department_id,
+            campus_id=campus_id,
+        )
+
+    assert_campus_department_scope(
+        scope=scope,
+        campus_id=dept.campus_id,
+        department_id=dept.id,
+        owner_membership_id=actor.id,
+        action_label="Creating a research project",
+        trusted_internal=trusted_internal,
+    )
+    if status == ResearchProjectStatus.IN_PROGRESS:
+        _assert_direct_start_authorized(
+            caller_permissions=caller_permissions,
+            scope=scope,
+            actor_membership_id=actor.id,
+            principal_investigator_id=pi_uuid,
+            trusted_internal=trusted_internal,
+            detail=(
+                "Direct project start (IN_PROGRESS) requires "
+                "researchops.projects.approve permission or active PI ownership."
+            ),
+        )
+    if project_type == ResearchProjectType.INNOVATION and consumes_project_quota(
+        status
+    ):
+        resolve_project_entitlement_key(ResearchProjectType.INNOVATION)
+    return actor, pi_uuid, dept
+
+
 def preflight_research_project_create(
     *,
     tenant_id: uuid.UUID,
@@ -357,62 +547,18 @@ def preflight_research_project_create(
         trusted_internal=trusted_internal,
     )
     require_writable_subscription(tenant_id=validated_tenant)
-    actor = require_active_membership(
-        tenant_id=validated_tenant,
-        membership_id=actor_membership_id,
-        field_label="Actor membership",
-    )
-    pi_uuid = (
-        coerce_uuid(principal_investigator_id)
-        if principal_investigator_id is not None
-        else None
-    )
-    if pi_uuid is not None:
-        require_active_membership(
-            tenant_id=validated_tenant,
-            membership_id=pi_uuid,
-            field_label="Principal investigator",
-        )
-    dept = require_active_department(
-        tenant_id=validated_tenant,
+    _validate_research_project_create_access(
+        validated_tenant=validated_tenant,
         department_id=department_id,
         campus_id=campus_id,
-    )
-    assert_campus_department_scope(
+        project_type=project_type,
+        principal_investigator_id=principal_investigator_id,
+        status=status,
         scope=scope,
-        campus_id=dept.campus_id,
-        department_id=dept.id,
-        owner_membership_id=actor.id,
-        action_label="Creating a research project",
+        caller_permissions=caller_permissions,
+        actor_membership_id=actor_membership_id,
         trusted_internal=trusted_internal,
     )
-    if (
-        scope is not None
-        and scope.scope_level == ScopeLevel.OWNED_ONLY
-        and (
-            actor.id != scope.membership.id
-            or (pi_uuid is not None and pi_uuid != scope.membership.id)
-        )
-    ):
-        raise PermissionDeniedDomainError(
-            "OWNED_ONLY scope cannot create projects owned by another member."
-        )
-    if status == ResearchProjectStatus.IN_PROGRESS:
-        _assert_direct_start_authorized(
-            caller_permissions=caller_permissions,
-            scope=scope,
-            actor_membership_id=actor.id,
-            principal_investigator_id=pi_uuid,
-            trusted_internal=trusted_internal,
-            detail=(
-                "Direct project start (IN_PROGRESS) requires "
-                "researchops.projects.approve permission or active PI ownership."
-            ),
-        )
-    if project_type == ResearchProjectType.INNOVATION and consumes_project_quota(
-        status
-    ):
-        resolve_project_entitlement_key(ResearchProjectType.INNOVATION)
 
 
 def create_research_project(
@@ -485,64 +631,19 @@ def create_research_project(
     if project_type == ResearchProjectType.INNOVATION:
         validated_innovation = _validate_innovation_input(innovation)
 
-    actor = require_active_membership(
-        tenant_id=validated_tenant,
-        membership_id=actor_membership_id,
-        field_label="Actor membership",
-    )
-    pi_uuid = (
-        coerce_uuid(principal_investigator_id)
-        if principal_investigator_id is not None
-        else None
-    )
-    if pi_uuid is not None:
-        require_active_membership(
-            tenant_id=validated_tenant,
-            membership_id=pi_uuid,
-            field_label="Principal investigator",
-        )
-
-    dept = require_active_department(
-        tenant_id=validated_tenant,
+    actor, pi_uuid, dept = _validate_research_project_create_access(
+        validated_tenant=validated_tenant,
         department_id=department_id,
         campus_id=campus_id,
-    )
-    assert_campus_department_scope(
+        project_type=project_type,
+        principal_investigator_id=principal_investigator_id,
+        status=status,
         scope=scope,
-        campus_id=dept.campus_id,
-        department_id=dept.id,
-        owner_membership_id=actor.id,
-        action_label="Creating a research project",
+        caller_permissions=caller_permissions,
+        actor_membership_id=actor_membership_id,
         trusted_internal=trusted_internal,
     )
-    if (
-        scope is not None
-        and scope.scope_level == ScopeLevel.OWNED_ONLY
-        and (
-            actor.id != scope.membership.id
-            or (pi_uuid is not None and pi_uuid != scope.membership.id)
-        )
-    ):
-        raise PermissionDeniedDomainError(
-            "OWNED_ONLY scope cannot create projects owned by another member."
-        )
-    if status == ResearchProjectStatus.IN_PROGRESS:
-        _assert_direct_start_authorized(
-            caller_permissions=caller_permissions,
-            scope=scope,
-            actor_membership_id=actor.id,
-            principal_investigator_id=pi_uuid,
-            trusted_internal=trusted_internal,
-            detail=(
-                "Direct project start (IN_PROGRESS) requires "
-                "researchops.projects.approve permission or active PI ownership."
-            ),
-        )
     clean_remarks = (remarks or "").strip() or "Initial project record"
-    if project_type == ResearchProjectType.INNOVATION and consumes_project_quota(
-        status
-    ):
-        resolve_project_entitlement_key(ResearchProjectType.INNOVATION)
 
     with transaction.atomic():
         # Check/lock any existing row with the same code BEFORE acquiring the

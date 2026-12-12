@@ -25,6 +25,7 @@ from apps.accounts.models import UserStatus
 from apps.core.exceptions import (
     LabOpsAPIError,
     PermissionDeniedDomainError,
+    ResourceNotFoundDomainError,
     ValidationDomainError,
 )
 from apps.core.logging import (
@@ -54,9 +55,13 @@ from apps.researchops.enums import (
     ResearchProjectType,
     StudentProfileStatus,
 )
-from apps.researchops.exceptions import InvalidStateTransitionError
+from apps.researchops.exceptions import (
+    GovernanceBlockerError,
+    InvalidStateTransitionError,
+)
 from apps.researchops.models import (
     FacultyProfile,
+    ProjectStatusHistory,
     ResearchProject,
     StudentProfile,
 )
@@ -78,7 +83,9 @@ from apps.researchops.services import (
     StudentParticipationBrief,
     StudentProfileDetail,
     create_faculty_profile,
+    create_research_project,
     create_student_profile,
+    filter_projects_by_scope,
     get_faculty_profile,
     get_researchops_dashboard_summary,
     get_student_profile,
@@ -86,6 +93,7 @@ from apps.researchops.services import (
     list_faculty_profiles_queryset,
     list_student_profiles_queryset,
     patch_research_project_with_transition,
+    preflight_research_project_create,
     update_faculty_profile,
     update_research_project,
     update_student_profile,
@@ -1771,3 +1779,460 @@ def test_m57_views_preidempotency_403_composite_rbac_405_and_grace_period() -> N
                 )
             )
             assert resp_grace_read.status_code == 200
+
+
+def test_owned_only_project_create_placement_fail_closed_and_idempotency_unit() -> None:
+    """Verify OWNED_ONLY project creation enforces placement in preflight & service."""
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    c1, c2 = generate_uuid7(), generate_uuid7()
+    d1, d1_other, d2 = generate_uuid7(), generate_uuid7(), generate_uuid7()
+    d_unknown = generate_uuid7()
+    perms = frozenset({"researchops.projects.create", "researchops.projects.view"})
+    actor_stub = SimpleNamespace(
+        id=mid,
+        tenant_id=tid,
+        status=MembershipStatus.ACTIVE,
+        user=SimpleNamespace(status=UserStatus.ACTIVE),
+    )
+    dept_d1 = SimpleNamespace(
+        id=d1, tenant_id=tid, campus_id=c1, status=OrgUnitStatus.ACTIVE
+    )
+    dept_d1_other = SimpleNamespace(
+        id=d1_other, tenant_id=tid, campus_id=c1, status=OrgUnitStatus.ACTIVE
+    )
+    dept_d2 = SimpleNamespace(
+        id=d2, tenant_id=tid, campus_id=c2, status=OrgUnitStatus.ACTIVE
+    )
+
+    scope_own = _make_scope(
+        scope_level=ScopeLevel.OWNED_ONLY,
+        tenant_id=tid,
+        membership_id=mid,
+        campus_ids=[str(c1)],
+        department_ids=[str(d1)],
+    )
+    scope_own_multi = _make_scope(
+        scope_level=ScopeLevel.OWNED_ONLY,
+        tenant_id=tid,
+        membership_id=mid,
+        campus_ids=[str(c1), str(c2)],
+        department_ids=[str(d1), str(d2)],
+    )
+
+    factory = APIRequestFactory()
+    sub_ok = SubscriptionAccessState(
+        status=SubscriptionStatus.ACTIVE, is_write_restricted=False
+    )
+
+    with _offline_dispatch(tenant_id=tid, perms=perms, sub_state=sub_ok):
+        # A. Positive OWNED_ONLY preflight & direct service create in (c1, d1)
+        mock_rp_ok = ResearchProject(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            campus_id=c1,
+            department_id=d1,
+            project_code="OWN-OK-1",
+            title="Authorized Owned Project",
+            project_type=ResearchProjectType.FACULTY_RESEARCH,
+            principal_investigator_id=mid,
+            created_by_membership_id=mid,
+            status=ResearchProjectStatus.DRAFT,
+        )
+        mock_rp_ok.clean_fields = MagicMock()  # type: ignore[method-assign]
+        mock_rp_ok.clean = MagicMock()  # type: ignore[method-assign]
+        mock_rp_ok.save = MagicMock()  # type: ignore[method-assign]
+        mock_hist = ProjectStatusHistory(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            research_project_id=mock_rp_ok.id,
+            from_status=None,
+            to_status=ResearchProjectStatus.DRAFT,
+            changed_by_membership_id=mid,
+        )
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=actor_stub,
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department",
+                return_value=dept_d1,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic"),
+            patch("apps.researchops.services.projects.ResearchProject") as mock_rp,
+            patch(
+                "apps.researchops.services.projects.append_initial_project_history",
+                return_value=mock_hist,
+            ),
+            patch("apps.researchops.services.projects.AuditService"),
+            patch("apps.researchops.services.projects.OutboxService"),
+        ):
+            mock_rp.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.exists.return_value = False  # noqa: E501
+            mock_rp.return_value = mock_rp_ok
+            preflight_research_project_create(
+                tenant_id=tid,
+                department_id=d1,
+                campus_id=c1,
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                principal_investigator_id=mid,
+                status=ResearchProjectStatus.DRAFT,
+                scope=scope_own,
+                caller_permissions=perms,
+                actor_membership_id=mid,
+            )
+            res = create_research_project(
+                tenant_id=tid,
+                department_id=d1,
+                campus_id=c1,
+                project_code="OWN-OK-1",
+                title="Authorized Owned Project",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                principal_investigator_id=mid,
+                status=ResearchProjectStatus.DRAFT,
+                scope=scope_own,
+                caller_permissions=perms,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+            assert res.project is mock_rp_ok
+
+        # B & C. Cross-campus, same-campus foreign-department, foreign campus &
+        # nonexistent UUID all fail BEFORE department DB resolution (no enum leak)
+        for bad_dept, bad_campus in (
+            (d2, c2),  # cross-campus explicit
+            (d2, None),  # cross-campus implicit
+            (d1_other, c1),  # same-campus foreign department explicit
+            (d1_other, None),  # same-campus foreign department implicit
+            (d1, c2),  # authorized dept paired with foreign campus
+            (d_unknown, None),  # nonexistent foreign UUID -> identical 403, not 404
+        ):
+            with (
+                patch(
+                    "apps.researchops.services.projects.require_active_membership",
+                    return_value=actor_stub,
+                ),
+                patch(
+                    "apps.researchops.services.projects.require_active_department"
+                ) as mock_dept_lookup,
+                patch("apps.researchops.services.projects.transaction.atomic") as m_tx,
+            ):
+                with pytest.raises(PermissionDeniedDomainError):
+                    preflight_research_project_create(
+                        tenant_id=tid,
+                        department_id=bad_dept,
+                        campus_id=bad_campus,
+                        project_type=ResearchProjectType.STUDENT_PROJECT,
+                        scope=scope_own,
+                        caller_permissions=perms,
+                        actor_membership_id=mid,
+                    )
+                with pytest.raises(PermissionDeniedDomainError):
+                    create_research_project(
+                        tenant_id=tid,
+                        department_id=bad_dept,
+                        campus_id=bad_campus,
+                        project_code="OWN-DENY-1",
+                        title="Unauthorized Location",
+                        project_type=ResearchProjectType.STUDENT_PROJECT,
+                        scope=scope_own,
+                        caller_permissions=perms,
+                        actor_user_id=uid,
+                        actor_membership_id=mid,
+                    )
+                mock_dept_lookup.assert_not_called()
+                m_tx.assert_not_called()
+
+        # D. Fail-closed checks: missing/empty/string scope collections, missing
+        # membership, inconsistent dept<->campus, and unresolvable location
+        malformed_scopes: list[Any] = [
+            _make_scope(
+                scope_level=ScopeLevel.OWNED_ONLY,
+                tenant_id=tid,
+                membership_id=mid,
+                campus_ids=[],
+                department_ids=[str(d1)],
+            ),
+            _make_scope(
+                scope_level=ScopeLevel.OWNED_ONLY,
+                tenant_id=tid,
+                membership_id=mid,
+                campus_ids=[str(c1)],
+                department_ids=[],
+            ),
+            SimpleNamespace(
+                scope_level=ScopeLevel.OWNED_ONLY,
+                membership=SimpleNamespace(id=mid),
+                department_ids=(str(d1),),
+            ),
+            SimpleNamespace(
+                scope_level=ScopeLevel.OWNED_ONLY,
+                membership=SimpleNamespace(id=mid),
+                campus_ids=(str(c1),),
+            ),
+            SimpleNamespace(
+                scope_level=ScopeLevel.OWNED_ONLY,
+                membership=SimpleNamespace(id=mid),
+                campus_ids=str(c1),
+                department_ids=(str(d1),),
+            ),
+            SimpleNamespace(
+                scope_level=ScopeLevel.OWNED_ONLY,
+                campus_ids=(str(c1),),
+                department_ids=(str(d1),),
+            ),
+        ]
+        for bad_scope in malformed_scopes:
+            with (
+                patch(
+                    "apps.researchops.services.projects.require_active_membership",
+                    return_value=actor_stub,
+                ),
+                patch(
+                    "apps.researchops.services.projects.require_active_department"
+                ) as mock_dept_lookup,
+            ):
+                with pytest.raises(PermissionDeniedDomainError):
+                    preflight_research_project_create(
+                        tenant_id=tid,
+                        department_id=d1,
+                        campus_id=c1,
+                        project_type=ResearchProjectType.STUDENT_PROJECT,
+                        scope=bad_scope,
+                        caller_permissions=perms,
+                        actor_membership_id=mid,
+                    )
+                with pytest.raises(PermissionDeniedDomainError):
+                    create_research_project(
+                        tenant_id=tid,
+                        department_id=d1,
+                        campus_id=c1,
+                        project_code="OWN-FAIL-1",
+                        title="Malformed Scope",
+                        project_type=ResearchProjectType.STUDENT_PROJECT,
+                        scope=bad_scope,
+                        caller_permissions=perms,
+                        actor_user_id=uid,
+                        actor_membership_id=mid,
+                    )
+                mock_dept_lookup.assert_not_called()
+
+        # Inconsistent dept.campus_id vs requested campus_id even inside multi-scope
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=actor_stub,
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department",
+                return_value=dept_d1,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic") as m_tx,
+        ):
+            with pytest.raises(PermissionDeniedDomainError):
+                preflight_research_project_create(
+                    tenant_id=tid,
+                    department_id=d1,
+                    campus_id=c2,  # dept_d1 belongs to c1, not c2
+                    project_type=ResearchProjectType.STUDENT_PROJECT,
+                    scope=scope_own_multi,
+                    caller_permissions=perms,
+                    actor_membership_id=mid,
+                )
+            with pytest.raises(PermissionDeniedDomainError):
+                create_research_project(
+                    tenant_id=tid,
+                    department_id=d1,
+                    campus_id=c2,
+                    project_code="OWN-MISMATCH",
+                    title="Campus Dept Mismatch",
+                    project_type=ResearchProjectType.STUDENT_PROJECT,
+                    scope=scope_own_multi,
+                    caller_permissions=perms,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            m_tx.assert_not_called()
+
+        # Unresolvable department (ResourceNotFoundDomainError) fails closed -> 403
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=actor_stub,
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department",
+                side_effect=ResourceNotFoundDomainError("Missing dept"),
+            ),
+            pytest.raises(PermissionDeniedDomainError),
+        ):
+            preflight_research_project_create(
+                tenant_id=tid,
+                department_id=d1,
+                campus_id=c1,
+                project_type=ResearchProjectType.STUDENT_PROJECT,
+                scope=scope_own,
+                caller_permissions=perms,
+                actor_membership_id=mid,
+            )
+
+        # E. Idempotency replay ordering: replaying same key from displaced OWNED_ONLY
+        # caller denies 403 BEFORE execute_idempotent_operation (no replay / no 422)
+        scope_own_moved = _make_scope(
+            scope_level=ScopeLevel.OWNED_ONLY,
+            tenant_id=tid,
+            membership_id=mid,
+            campus_ids=[str(c2)],
+            department_ids=[str(d2)],
+        )
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=actor_stub,
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department",
+            ) as mock_dept_lookup,
+            patch("apps.researchops.views.execute_idempotent_operation") as mock_idem,
+        ):
+            resp_replay_blocked = ResearchProjectListCreateView.as_view()(
+                _bind_request(
+                    factory.post(
+                        "/api/v1/researchops/projects/",
+                        data={
+                            "project_type": ResearchProjectType.STUDENT_PROJECT,
+                            "campus_id": str(c1),
+                            "department_id": str(d1),
+                            "project_code": "OWN-KEY-1",
+                            "title": "Replayed Out Of Placement",
+                        },
+                        format="json",
+                        HTTP_IDEMPOTENCY_KEY="owned-create-key-1",
+                    ),
+                    tenant_id=tid,
+                    user_id=uid,
+                    scope=scope_own_moved,
+                )
+            )
+            assert resp_replay_blocked.status_code == 403
+            assert "X-Idempotent-Replay" not in resp_replay_blocked
+            mock_idem.assert_not_called()
+            mock_dept_lookup.assert_not_called()
+
+        # G. Scope compatibility: CAMPUS allows any dept in authorized campus (e.g.
+        # d1_other), TENANT allows c2/d2, DEPARTMENT allows d1, and OWNED_ONLY
+        # project list visibility stays ownership/participation-based.
+        scope_campus = _make_scope(
+            scope_level=ScopeLevel.CAMPUS,
+            tenant_id=tid,
+            membership_id=mid,
+            campus_ids=[str(c1)],
+            department_ids=[str(d1)],
+        )
+        scope_dept = _make_scope(
+            scope_level=ScopeLevel.DEPARTMENT,
+            tenant_id=tid,
+            membership_id=mid,
+            campus_ids=[str(c1)],
+            department_ids=[str(d1)],
+        )
+        scope_tenant = _make_scope(
+            scope_level=ScopeLevel.TENANT,
+            tenant_id=tid,
+            membership_id=mid,
+            campus_ids=[str(c1)],
+            department_ids=[str(d1)],
+        )
+        for compat_scope, target_dept in (
+            (scope_campus, dept_d1_other),
+            (scope_dept, dept_d1),
+            (scope_tenant, dept_d2),
+        ):
+            with (
+                patch(
+                    "apps.researchops.services.projects.require_active_membership",
+                    return_value=actor_stub,
+                ),
+                patch(
+                    "apps.researchops.services.projects.require_active_department",
+                    return_value=target_dept,
+                ),
+            ):
+                preflight_research_project_create(
+                    tenant_id=tid,
+                    department_id=target_dept.id,
+                    campus_id=target_dept.campus_id,
+                    project_type=ResearchProjectType.STUDENT_PROJECT,
+                    scope=compat_scope,
+                    caller_permissions=perms,
+                    actor_membership_id=mid,
+                )
+        mock_proj_qs = MagicMock(spec=QuerySet)
+        mock_proj_qs.filter.return_value = mock_proj_qs
+        with (
+            patch("apps.researchops.services.access.ResearchProjectMember"),
+            patch("apps.researchops.services.access.ProjectGuide"),
+        ):
+            assert (
+                filter_projects_by_scope(
+                    tenant_id=tid, queryset=mock_proj_qs, scope=scope_own
+                )
+                is mock_proj_qs
+            )
+            filter_kwargs = mock_proj_qs.filter.call_args.args[0]
+            assert "campus_id__in" not in str(filter_kwargs)
+
+        # H. GOV-004 Innovation regression: non-DRAFT Innovation remains blocked
+        # (GovernanceBlockerError in authorized placement; 403 in foreign placement)
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=actor_stub,
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department",
+                return_value=dept_d1,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic") as m_tx,
+        ):
+            with pytest.raises(GovernanceBlockerError):
+                create_research_project(
+                    tenant_id=tid,
+                    department_id=d1,
+                    campus_id=c1,
+                    project_code="INN-OWN-BLK",
+                    title="Blocked Innovation In Scope",
+                    project_type=ResearchProjectType.INNOVATION,
+                    status=ResearchProjectStatus.PROPOSED,
+                    scope=scope_own,
+                    caller_permissions=perms,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
+            m_tx.assert_not_called()
+
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=actor_stub,
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department"
+            ) as mock_dept_lookup,
+            pytest.raises(PermissionDeniedDomainError),
+        ):
+            create_research_project(
+                tenant_id=tid,
+                department_id=d2,
+                campus_id=c2,
+                project_code="INN-OWN-OOS",
+                title="Blocked Foreign Innovation",
+                project_type=ResearchProjectType.INNOVATION,
+                status=ResearchProjectStatus.DRAFT,
+                scope=scope_own,
+                caller_permissions=perms,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+            mock_dept_lookup.assert_not_called()
