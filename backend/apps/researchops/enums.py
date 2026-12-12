@@ -14,6 +14,15 @@ class StudentProfileStatus(models.TextChoices):
     ALUMNI = "ALUMNI", "Alumni"
 
 
+ELIGIBLE_PUBLICATION_STUDENT_STATUSES: frozenset[str] = frozenset(
+    {
+        StudentProfileStatus.ACTIVE,
+        StudentProfileStatus.GRADUATED,
+        StudentProfileStatus.ALUMNI,
+    }
+)
+
+
 class ResearchProjectType(models.TextChoices):
     """Unified ResearchOps project categories (ADR-008 / DATA_DICTIONARY §5.3)."""
 
@@ -215,6 +224,18 @@ class VerificationStatus(models.TextChoices):
     SUBMITTED = "SUBMITTED", "Submitted"
     VERIFIED = "VERIFIED", "Verified"
     REJECTED = "REJECTED", "Rejected"
+
+
+class VerificationDecision(models.TextChoices):
+    """Coordinator verification decisions allowed on SUBMITTED records."""
+
+    VERIFIED = "VERIFIED", "Verified"
+    REJECTED = "REJECTED", "Rejected"
+
+
+VERIFICATION_DECISION_TARGET_STATUSES: frozenset[str] = frozenset(
+    VerificationDecision.values
+)
 
 
 class PatentStatus(models.TextChoices):

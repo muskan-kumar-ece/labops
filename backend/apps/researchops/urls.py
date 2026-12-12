@@ -6,6 +6,10 @@ from django.urls import path
 
 from apps.researchops.views import (
     FundingTransactionListCreateView,
+    PatentDetailView,
+    PatentListCreateView,
+    PatentResubmitView,
+    PatentVerifyView,
     ProjectDocumentDetailView,
     ProjectDocumentDownloadUrlView,
     ProjectDocumentListAttachView,
@@ -13,10 +17,17 @@ from apps.researchops.views import (
     ProjectFundingListCreateView,
     ProjectGuideDetailView,
     ProjectGuideListAssignView,
+    ProjectInnovationView,
     ProjectMemberDetailView,
     ProjectMemberListCreateView,
     ProjectMilestoneDetailView,
     ProjectMilestoneListCreateView,
+    ProjectPrototypeDetailView,
+    ProjectPrototypeListCreateView,
+    PublicationDetailView,
+    PublicationListCreateView,
+    PublicationResubmitView,
+    PublicationVerifyView,
 )
 
 urlpatterns = [
@@ -79,5 +90,60 @@ urlpatterns = [
         "funding/<uuid:funding_id>/transactions/",
         FundingTransactionListCreateView.as_view(),
         name="researchops-funding-transactions",
+    ),
+    path(
+        "publications/",
+        PublicationListCreateView.as_view(),
+        name="researchops-publications",
+    ),
+    path(
+        "publications/<uuid:publication_id>/",
+        PublicationDetailView.as_view(),
+        name="researchops-publication-detail",
+    ),
+    path(
+        "publications/<uuid:publication_id>/verify/",
+        PublicationVerifyView.as_view(),
+        name="researchops-publication-verify",
+    ),
+    path(
+        "publications/<uuid:publication_id>/resubmit/",
+        PublicationResubmitView.as_view(),
+        name="researchops-publication-resubmit",
+    ),
+    path(
+        "patents/",
+        PatentListCreateView.as_view(),
+        name="researchops-patents",
+    ),
+    path(
+        "patents/<uuid:patent_id>/",
+        PatentDetailView.as_view(),
+        name="researchops-patent-detail",
+    ),
+    path(
+        "patents/<uuid:patent_id>/verify/",
+        PatentVerifyView.as_view(),
+        name="researchops-patent-verify",
+    ),
+    path(
+        "patents/<uuid:patent_id>/resubmit/",
+        PatentResubmitView.as_view(),
+        name="researchops-patent-resubmit",
+    ),
+    path(
+        "projects/<uuid:project_id>/innovation/",
+        ProjectInnovationView.as_view(),
+        name="researchops-project-innovation",
+    ),
+    path(
+        "projects/<uuid:project_id>/prototypes/",
+        ProjectPrototypeListCreateView.as_view(),
+        name="researchops-project-prototypes",
+    ),
+    path(
+        "projects/<uuid:project_id>/prototypes/<uuid:prototype_id>/",
+        ProjectPrototypeDetailView.as_view(),
+        name="researchops-project-prototype-detail",
     ),
 ]

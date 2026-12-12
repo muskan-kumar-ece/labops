@@ -99,6 +99,7 @@ MODULE_VIEW_PERMISSIONS: dict[str, tuple[str, ...]] = {
     ),
     DocumentModule.RESEARCHOPS: (
         "researchops.projects.view",
+        "researchops.patents.verify",
         *MODULE_UPLOAD_PERMISSIONS[DocumentModule.RESEARCHOPS],
     ),
     DocumentModule.INDUSTRYOPS: (

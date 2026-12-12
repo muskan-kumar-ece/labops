@@ -2378,6 +2378,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/researchops/patents/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped patents or record a new institutional IP / patent filing. */
+        get: operations["api_v1_researchops_patents_list"];
+        put?: never;
+        /** @description List scoped patents or record a new institutional IP / patent filing. */
+        post: operations["api_v1_researchops_patents_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/patents/{patent_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update a scoped Patent (prosecution-only once VERIFIED). */
+        get: operations["api_v1_researchops_patents_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update a scoped Patent (prosecution-only once VERIFIED). */
+        patch: operations["api_v1_researchops_patents_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/researchops/patents/{patent_id}/resubmit/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Controlled REJECTED -> SUBMITTED transition for institutional patents. */
+        post: operations["api_v1_researchops_patents_resubmit_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/patents/{patent_id}/verify/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Verify or reject a SUBMITTED patent (blocks creator & lead inventor). */
+        post: operations["api_v1_researchops_patents_verify_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/researchops/projects/{project_id}/documents/": {
         parameters: {
             query?: never;
@@ -2500,6 +2570,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/researchops/projects/{project_id}/innovation/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update the 1:1 InnovationProject TRL/incubation extension. */
+        get: operations["api_v1_researchops_projects_innovation_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update the 1:1 InnovationProject TRL/incubation extension. */
+        patch: operations["api_v1_researchops_projects_innovation_partial_update"];
+        trace?: never;
+    };
     "/api/v1/researchops/projects/{project_id}/members/": {
         parameters: {
             query?: never;
@@ -2569,6 +2657,112 @@ export interface paths {
         head?: never;
         /** @description Retrieve or update/transition a single scoped ResearchMilestone. */
         patch: operations["api_v1_researchops_projects_milestones_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/{project_id}/prototypes/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or record prototypes strictly under an INNOVATION project. */
+        get: operations["api_v1_researchops_projects_prototypes_list"];
+        put?: never;
+        /** @description List or record prototypes strictly under an INNOVATION project. */
+        post: operations["api_v1_researchops_projects_prototypes_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/projects/{project_id}/prototypes/{prototype_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update a PrototypeRecord under an INNOVATION project. */
+        get: operations["api_v1_researchops_projects_prototypes_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update a PrototypeRecord under an INNOVATION project. */
+        patch: operations["api_v1_researchops_projects_prototypes_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/researchops/publications/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped publications or create a publication with ordered authors. */
+        get: operations["api_v1_researchops_publications_list"];
+        put?: never;
+        /** @description List scoped publications or create a publication with ordered authors. */
+        post: operations["api_v1_researchops_publications_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/publications/{publication_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update a scoped institutional Publication. */
+        get: operations["api_v1_researchops_publications_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update a scoped institutional Publication. */
+        patch: operations["api_v1_researchops_publications_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/researchops/publications/{publication_id}/resubmit/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Controlled REJECTED -> SUBMITTED transition for institutional publications. */
+        post: operations["api_v1_researchops_publications_resubmit_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/researchops/publications/{publication_id}/verify/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Verify or reject a SUBMITTED publication (blocks creator & internal authors). */
+        post: operations["api_v1_researchops_publications_verify_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/health/live/": {
@@ -3012,6 +3206,13 @@ export interface components {
             tenant_status: string;
             membership_status: string;
         };
+        /**
+         * @description * `STAFF` - Staff
+         *     * `STUDENT` - Student
+         *     * `EXTERNAL` - External
+         * @enum {string}
+         */
+        AuthorTypeEnum: "STAFF" | "STUDENT" | "EXTERNAL";
         /**
          * @description * `ANNUAL` - Annual
          * @enum {string}
@@ -3793,6 +3994,29 @@ export interface components {
             operational_status: string;
             condition: string;
             purchase_cost_paise: number | null;
+        };
+        /**
+         * @description * `IDEATION` - Ideation
+         *     * `PROTOTYPING` - Prototyping
+         *     * `INCUBATED` - Incubated
+         *     * `COMMERCIALIZED` - Commercialized
+         * @enum {string}
+         */
+        IncubationStageEnum: "IDEATION" | "PROTOTYPING" | "INCUBATED" | "COMMERCIALIZED";
+        /** @description Read representation of 1:1 InnovationProject TRL & incubation extension. */
+        InnovationProject: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly research_project_id: string;
+            readonly problem_statement: string;
+            readonly trl_level: number;
+            readonly incubation_stage: components["schemas"]["IncubationStageEnum"];
+            readonly target_sector: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
         };
         /** @description Metadata-only university/college relationship view. */
         InstitutionRelationship: {
@@ -4932,6 +5156,21 @@ export interface components {
             unread_count: number;
             results: components["schemas"]["Notification"][];
         };
+        PaginatedPatentList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Patent"][];
+        };
         PaginatedPermissionCatalogList: {
             /** @example 123 */
             count: number;
@@ -5021,6 +5260,36 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["ProjectMember"][];
+        };
+        PaginatedPrototypeRecordList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["PrototypeRecord"][];
+        };
+        PaginatedPublicationList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Publication"][];
         };
         PaginatedPurchaseRecordList: {
             /** @example 123 */
@@ -5271,6 +5540,15 @@ export interface components {
             head_membership_id?: string | null;
             status?: components["schemas"]["OrgUnitStatusEnum"];
         };
+        /** @description Partial update payload for INNOVATION project TRL & incubation metadata. */
+        PatchedInnovationProjectUpdateRequest: {
+            trl_level?: number;
+            incubation_stage?: components["schemas"]["IncubationStageEnum"];
+            problem_statement?: string;
+            target_sector?: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
         /** @description Input payload for creating or updating an InventoryCategory. */
         PatchedInventoryCategoryWriteRequest: {
             code?: string;
@@ -5338,6 +5616,30 @@ export interface components {
             scoped_department_ids?: string[];
             role_ids?: string[];
         };
+        /** @description Partial update payload for patents (prosecution-only once VERIFIED). */
+        PatchedPatentUpdateRequest: {
+            /** Format: uuid */
+            campus_id?: string;
+            /** Format: uuid */
+            department_id?: string;
+            /** Format: uuid */
+            research_project_id?: string | null;
+            title?: string;
+            application_number?: string;
+            patent_number?: string;
+            jurisdiction?: string;
+            /** Format: date */
+            filing_date?: string;
+            /** Format: date */
+            grant_date?: string | null;
+            status?: components["schemas"]["PatentStatusEnum"];
+            /** Format: uuid */
+            lead_inventor_membership_id?: string | null;
+            /** Format: uuid */
+            document_file_id?: string | null;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
         /** @description Control-plane support ticket triage payload. */
         PatchedPlatformSupportTicketUpdateRequest: {
             /** Format: uuid */
@@ -5369,6 +5671,39 @@ export interface components {
             billing_email?: string;
             timezone?: string;
             reason?: string;
+        };
+        /** @description Partial update payload for a PrototypeRecord. */
+        PatchedPrototypeRecordUpdateRequest: {
+            name?: string;
+            version_label?: string;
+            description?: string;
+            /** Format: date */
+            demonstration_date?: string | null;
+            status?: components["schemas"]["PrototypeStatusEnum"];
+            /** Format: uuid */
+            photo_file_id?: string | null;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /** @description Partial update payload for SUBMITTED or REJECTED publications. */
+        PatchedPublicationUpdateRequest: {
+            /** Format: uuid */
+            campus_id?: string;
+            /** Format: uuid */
+            department_id?: string;
+            /** Format: uuid */
+            research_project_id?: string | null;
+            title?: string;
+            publication_type?: components["schemas"]["PublicationTypeEnum"];
+            venue_name?: string;
+            indexing?: string;
+            doi?: string;
+            publication_year?: number;
+            /** Format: date */
+            published_date?: string | null;
+            authors?: components["schemas"]["PublicationAuthorInputRequest"][];
+            /** Format: date-time */
+            expected_updated_at?: string | null;
         };
         /** @description Partial update / lifecycle transition payload for ResearchMilestone. */
         PatchedResearchMilestoneUpdateRequest: {
@@ -5424,6 +5759,94 @@ export interface components {
             address?: string;
             state_code?: string;
             timezone?: string;
+        };
+        /** @description Read representation of an institutional Patent record. */
+        Patent: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            /** Format: uuid */
+            readonly research_project_id: string | null;
+            readonly title: string;
+            readonly application_number: string;
+            readonly patent_number: string;
+            readonly jurisdiction: string;
+            /** Format: date */
+            readonly filing_date: string;
+            /** Format: date */
+            readonly grant_date: string | null;
+            readonly status: components["schemas"]["PatentStatusEnum"];
+            readonly verification_status: components["schemas"]["VerificationStatusEnum"];
+            /** Format: uuid */
+            readonly lead_inventor_membership_id: string | null;
+            readonly lead_inventor_name: string;
+            /** Format: uuid */
+            readonly verified_by_membership_id: string | null;
+            readonly verified_by_name: string;
+            /** Format: date-time */
+            readonly verified_at: string | null;
+            /** Format: uuid */
+            readonly created_by_membership_id: string | null;
+            readonly created_by_name: string;
+            /** Format: uuid */
+            readonly document_file_id: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create payload for recording an institutional IP / patent filing. */
+        PatentCreateRequest: {
+            /** Format: uuid */
+            campus_id: string;
+            /** Format: uuid */
+            department_id: string;
+            /** Format: uuid */
+            research_project_id?: string | null;
+            title: string;
+            application_number: string;
+            /** @default  */
+            patent_number: string;
+            /** @default IN */
+            jurisdiction: string;
+            /** Format: date */
+            filing_date: string;
+            /** Format: date */
+            grant_date?: string | null;
+            /** @default FILED */
+            status: components["schemas"]["PatentStatusEnum"];
+            /** Format: uuid */
+            lead_inventor_membership_id?: string | null;
+            /** Format: uuid */
+            document_file_id?: string | null;
+        };
+        /** @description Controlled REJECTED -> SUBMITTED resubmission payload for patents. */
+        PatentResubmitRequest: {
+            /** @default  */
+            remarks: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /**
+         * @description * `FILED` - Filed
+         *     * `PUBLISHED` - Published
+         *     * `EXAMINATION` - Examination
+         *     * `GRANTED` - Granted
+         *     * `ABANDONED` - Abandoned
+         *     * `REJECTED` - Rejected
+         * @enum {string}
+         */
+        PatentStatusEnum: "FILED" | "PUBLISHED" | "EXAMINATION" | "GRANTED" | "ABANDONED" | "REJECTED";
+        /** @description Verify or reject a SUBMITTED patent record. */
+        PatentVerifyRequest: {
+            decision: components["schemas"]["VerificationDecisionEnum"];
+            /** @default  */
+            remarks: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
         };
         /**
          * @description * `BANK_TRANSFER_NEFT` - Bank Transfer (NEFT)
@@ -5537,15 +5960,9 @@ export interface components {
             /** Format: uuid */
             target_tenant_id?: string | null;
         };
-        /**
-         * @description * `VERIFIED` - Verified
-         *     * `REJECTED` - Rejected
-         * @enum {string}
-         */
-        PlatformPaymentVerifyDecisionEnum: "VERIFIED" | "REJECTED";
         /** @description Platform Admin payment verification/rejection payload. */
         PlatformPaymentVerifyRequest: {
-            decision: components["schemas"]["PlatformPaymentVerifyDecisionEnum"];
+            decision: components["schemas"]["VerificationDecisionEnum"];
             reason: string;
             /** @default  */
             notes: string;
@@ -5793,6 +6210,154 @@ export interface components {
          * @enum {string}
          */
         ProjectMemberRoleEnum: "PI" | "CO_PI" | "STUDENT_LEAD" | "TEAM_MEMBER" | "MENTOR";
+        /** @description Read representation of a PrototypeRecord under an INNOVATION project. */
+        PrototypeRecord: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly research_project_id: string;
+            readonly name: string;
+            readonly version_label: string;
+            readonly description: string;
+            /** Format: date */
+            readonly demonstration_date: string | null;
+            readonly status: components["schemas"]["PrototypeStatusEnum"];
+            /** Format: uuid */
+            readonly photo_file_id: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create payload for recording a prototype build on an INNOVATION project. */
+        PrototypeRecordCreateRequest: {
+            name: string;
+            /** @default v1.0 */
+            version_label: string;
+            /** @default  */
+            description: string;
+            /** Format: date */
+            demonstration_date?: string | null;
+            /** @default IN_BUILD */
+            status: components["schemas"]["PrototypeStatusEnum"];
+            /** Format: uuid */
+            photo_file_id?: string | null;
+        };
+        /**
+         * @description * `IN_BUILD` - In Build
+         *     * `TESTED` - Tested
+         *     * `DEMONSTRATED` - Demonstrated
+         * @enum {string}
+         */
+        PrototypeStatusEnum: "IN_BUILD" | "TESTED" | "DEMONSTRATED";
+        /** @description Read representation of an institutional Publication with ordered authors. */
+        Publication: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            /** Format: uuid */
+            readonly research_project_id: string | null;
+            readonly title: string;
+            readonly publication_type: components["schemas"]["PublicationTypeEnum"];
+            readonly venue_name: string;
+            readonly indexing: string;
+            readonly doi: string;
+            readonly publication_year: number;
+            /** Format: date */
+            readonly published_date: string | null;
+            readonly verification_status: components["schemas"]["VerificationStatusEnum"];
+            /** Format: uuid */
+            readonly verified_by_membership_id: string | null;
+            readonly verified_by_name: string;
+            /** Format: date-time */
+            readonly verified_at: string | null;
+            /** Format: uuid */
+            readonly created_by_membership_id: string;
+            readonly created_by_name: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly authors: components["schemas"]["PublicationAuthor"][];
+        };
+        /** @description Enriched ordered author row adhering to GOV-024 student PII minimization. */
+        PublicationAuthor: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly publication_id: string;
+            readonly author_type: components["schemas"]["AuthorTypeEnum"];
+            /** Format: uuid */
+            readonly membership_id: string | null;
+            /** Format: uuid */
+            readonly student_profile_id: string | null;
+            readonly external_author_name: string;
+            readonly author_order: number;
+            readonly is_corresponding: boolean;
+            readonly display_name: string;
+            readonly designation: string | null;
+            readonly roll_number: string | null;
+            readonly program: string | null;
+        };
+        /** @description Strict 3-way XOR ordered author input entry. */
+        PublicationAuthorInputRequest: {
+            /** Format: uuid */
+            membership_id?: string | null;
+            /** Format: uuid */
+            student_profile_id?: string | null;
+            /** @default  */
+            external_author_name: string;
+            author_order: number;
+            /** @default false */
+            is_corresponding: boolean;
+        };
+        /** @description Create payload for recording an institutional publication & ordered authors. */
+        PublicationCreateRequest: {
+            /** Format: uuid */
+            campus_id: string;
+            /** Format: uuid */
+            department_id: string;
+            /** Format: uuid */
+            research_project_id?: string | null;
+            title: string;
+            publication_type: components["schemas"]["PublicationTypeEnum"];
+            venue_name: string;
+            /** @default  */
+            indexing: string;
+            /** @default  */
+            doi: string;
+            publication_year: number;
+            /** Format: date */
+            published_date?: string | null;
+            authors: components["schemas"]["PublicationAuthorInputRequest"][];
+        };
+        /** @description Controlled REJECTED -> SUBMITTED resubmission payload for publications. */
+        PublicationResubmitRequest: {
+            /** @default  */
+            remarks: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /**
+         * @description * `JOURNAL` - Journal Article
+         *     * `CONFERENCE` - Conference Paper
+         *     * `BOOK_CHAPTER` - Book Chapter
+         *     * `BOOK` - Book
+         *     * `PREPRINT` - Preprint
+         * @enum {string}
+         */
+        PublicationTypeEnum: "JOURNAL" | "CONFERENCE" | "BOOK_CHAPTER" | "BOOK" | "PREPRINT";
+        /** @description Verify or reject a SUBMITTED publication. */
+        PublicationVerifyRequest: {
+            decision: components["schemas"]["VerificationDecisionEnum"];
+            /** @default  */
+            remarks: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
         /** @description Input payload for binding a confirmed invoice FileRecord to a purchase. */
         PurchaseInvoiceAttachRequest: {
             /** Format: uuid */
@@ -6438,6 +7003,19 @@ export interface components {
             expires_in: number;
             s3_key: string;
         };
+        /**
+         * @description * `VERIFIED` - Verified
+         *     * `REJECTED` - Rejected
+         * @enum {string}
+         */
+        VerificationDecisionEnum: "VERIFIED" | "REJECTED";
+        /**
+         * @description * `SUBMITTED` - Submitted
+         *     * `VERIFIED` - Verified
+         *     * `REJECTED` - Rejected
+         * @enum {string}
+         */
+        VerificationStatusEnum: "SUBMITTED" | "VERIFIED" | "REJECTED";
     };
     responses: never;
     parameters: never;
@@ -11767,6 +12345,201 @@ export interface operations {
             };
         };
     };
+    api_v1_researchops_patents_list: {
+        parameters: {
+            query?: {
+                /** @description Filter patents by campus UUID. */
+                campus_id?: string;
+                /** @description Filter patents by department UUID. */
+                department_id?: string;
+                /** @description Filter by patent jurisdiction code (case-insensitive). */
+                jurisdiction?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter patents by linked research project UUID. */
+                research_project_id?: string;
+                /** @description Match against title, application_number, or patent_number. */
+                search?: string;
+                /** @description Filter by PatentStatus. */
+                status?: "ABANDONED" | "EXAMINATION" | "FILED" | "GRANTED" | "PUBLISHED" | "REJECTED";
+                /** @description Filter by VerificationStatus. */
+                verification_status?: "REJECTED" | "SUBMITTED" | "VERIFIED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedPatentList"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_patents_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatentCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatentCreateRequest"];
+                "multipart/form-data": components["schemas"]["PatentCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Patent"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_patents_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                patent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Patent"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_patents_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                patent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedPatentUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedPatentUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedPatentUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Patent"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_patents_resubmit_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                patent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatentResubmitRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatentResubmitRequest"];
+                "multipart/form-data": components["schemas"]["PatentResubmitRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Patent"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_patents_verify_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                patent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatentVerifyRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatentVerifyRequest"];
+                "multipart/form-data": components["schemas"]["PatentVerifyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Patent"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     api_v1_researchops_projects_documents_list: {
         parameters: {
             query?: {
@@ -12074,6 +12847,54 @@ export interface operations {
             };
         };
     };
+    api_v1_researchops_projects_innovation_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InnovationProject"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_innovation_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedInnovationProjectUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedInnovationProjectUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedInnovationProjectUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InnovationProject"];
+                };
+            };
+        };
+    };
     api_v1_researchops_projects_members_list: {
         parameters: {
             query?: {
@@ -12278,6 +13099,318 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ResearchMilestone"];
                 };
+            };
+        };
+    };
+    api_v1_researchops_projects_prototypes_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Case-insensitive match against prototype name. */
+                search?: string;
+                /** @description Filter prototypes by PrototypeStatus. */
+                status?: "DEMONSTRATED" | "IN_BUILD" | "TESTED";
+            };
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedPrototypeRecordList"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_prototypes_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PrototypeRecordCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PrototypeRecordCreateRequest"];
+                "multipart/form-data": components["schemas"]["PrototypeRecordCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrototypeRecord"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_projects_prototypes_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                prototype_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrototypeRecord"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_projects_prototypes_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+                prototype_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedPrototypeRecordUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedPrototypeRecordUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedPrototypeRecordUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PrototypeRecord"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_publications_list: {
+        parameters: {
+            query?: {
+                /** @description Filter publications by campus UUID. */
+                campus_id?: string;
+                /** @description Filter publications by department UUID. */
+                department_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter by PublicationType. */
+                publication_type?: "BOOK" | "BOOK_CHAPTER" | "CONFERENCE" | "JOURNAL" | "PREPRINT";
+                /** @description Filter by four-digit publication year (1900-2100). */
+                publication_year?: number;
+                /** @description Filter publications by linked research project UUID. */
+                research_project_id?: string;
+                /** @description Case-insensitive match against title, venue_name, or DOI. */
+                search?: string;
+                /** @description Filter by VerificationStatus. */
+                verification_status?: "REJECTED" | "SUBMITTED" | "VERIFIED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedPublicationList"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_publications_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicationCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PublicationCreateRequest"];
+                "multipart/form-data": components["schemas"]["PublicationCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Publication"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_publications_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                publication_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Publication"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_publications_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                publication_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedPublicationUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedPublicationUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedPublicationUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Publication"];
+                };
+            };
+        };
+    };
+    api_v1_researchops_publications_resubmit_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                publication_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PublicationResubmitRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PublicationResubmitRequest"];
+                "multipart/form-data": components["schemas"]["PublicationResubmitRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Publication"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_researchops_publications_verify_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                publication_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublicationVerifyRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PublicationVerifyRequest"];
+                "multipart/form-data": components["schemas"]["PublicationVerifyRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Publication"];
+                };
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

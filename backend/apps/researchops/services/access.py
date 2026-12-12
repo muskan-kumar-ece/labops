@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from collections.abc import Set as AbstractSet
 from datetime import datetime
-from typing import Final, cast
+from typing import Any, Final, cast
 
 from django.db.models import Q, QuerySet, Subquery
 
@@ -38,7 +38,10 @@ from apps.permissions.models import (
 )
 from apps.researchops.enums import StudentProfileStatus
 from apps.researchops.models import (
+    Patent,
     ProjectGuide,
+    Publication,
+    PublicationAuthor,
     ResearchProject,
     ResearchProjectMember,
     StudentProfile,
@@ -406,6 +409,7 @@ def require_student_profile(
     tenant_id: uuid.UUID,
     student_profile_id: uuid.UUID,
     require_active: bool = True,
+    allowed_statuses: AbstractSet[str] | None = None,
     lock_for_update: bool = False,
 ) -> StudentProfile:
     """Ensure StudentProfile exists in tenant and meets enrollment state checks."""
@@ -418,11 +422,295 @@ def require_student_profile(
         raise ResourceNotFoundDomainError(
             "Referenced student profile was not found in this institution."
         )
-    if require_active and student.status != StudentProfileStatus.ACTIVE:
+    if allowed_statuses is not None:
+        if student.status not in allowed_statuses:
+            allowed_label = ", ".join(sorted(str(s) for s in allowed_statuses))
+            raise ValidationDomainError(
+                f"Student profile status '{student.status}' is not eligible; "
+                f"allowed statuses: {allowed_label}."
+            )
+    elif require_active and student.status != StudentProfileStatus.ACTIVE:
         raise ValidationDomainError(
             "Student profile must be ACTIVE to join an active project roster."
         )
     return cast(StudentProfile, student)
+
+
+def _research_output_owned_q(
+    *,
+    validated_tenant: uuid.UUID,
+    scope: ScopeResolver,
+    owner_fields: tuple[str, ...],
+    extra_owned_q: Q | None = None,
+) -> Q:
+    """Build OWNED_ONLY visibility filter across direct owners and project."""
+    owned_q = Q()
+    for field_name in owner_fields:
+        owned_q |= Q(**{field_name: scope.membership.id})
+    if extra_owned_q is not None:
+        owned_q |= extra_owned_q
+    owned_project_ids = Subquery(
+        filter_projects_by_scope(
+            tenant_id=validated_tenant,
+            queryset=ResearchProject.objects.for_tenant(validated_tenant),
+            scope=scope,
+        ).values("id")
+    )
+    return owned_q | (
+        Q(research_project_id__isnull=False)
+        & Q(research_project_id__in=owned_project_ids)
+    )
+
+
+def _filter_research_output_by_scope(
+    *,
+    tenant_id: uuid.UUID,
+    queryset: QuerySet[Any],
+    scope: ScopeResolver | None,
+    owner_fields: tuple[str, ...],
+    extra_owned_q_fn: Callable[[uuid.UUID, ScopeResolver], Q] | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[Any]:
+    """Filter Publication or Patent querysets via caller's ScopeResolver."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return queryset
+    if scope is None:
+        raise PermissionDeniedDomainError(
+            "Institutional workspace scope is required for accessing research outputs."
+        )
+    if scope.scope_level == ScopeLevel.TENANT:
+        return queryset
+    if scope.scope_level != ScopeLevel.OWNED_ONLY:
+        return scope.filter_queryset(
+            queryset,
+            campus_field="campus_id",
+            department_field="department_id",
+            owner_fields=owner_fields,
+        )
+    extra_q = extra_owned_q_fn(validated_tenant, scope) if extra_owned_q_fn else None
+    return queryset.filter(
+        _research_output_owned_q(
+            validated_tenant=validated_tenant,
+            scope=scope,
+            owner_fields=owner_fields,
+            extra_owned_q=extra_q,
+        )
+    )
+
+
+def _research_output_allowed_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    obj: Publication | Patent,
+    scope: ScopeResolver,
+    owner_attrs: tuple[str, ...],
+    allow_team_member: bool = True,
+    extra_owned_check_fn: Callable[[uuid.UUID, Any, ScopeResolver], bool] | None = None,
+) -> bool:
+    """Return True if a single Publication or Patent lies within caller scope."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if scope.scope_level != ScopeLevel.OWNED_ONLY:
+        return scope.allows_object(
+            obj,
+            campus_attr="campus_id",
+            department_attr="department_id",
+            owner_attrs=owner_attrs,
+        )
+    if any(
+        getattr(obj, attr, None) is not None
+        and str(getattr(obj, attr)) == str(scope.membership.id)
+        for attr in owner_attrs
+    ):
+        return True
+    if extra_owned_check_fn is not None and extra_owned_check_fn(
+        validated_tenant, obj, scope
+    ):
+        return True
+    if allow_team_member and obj.research_project_id is not None:
+        project = (
+            ResearchProject.objects.for_tenant(validated_tenant)
+            .filter(id=obj.research_project_id)
+            .first()
+        )
+        if project is not None:
+            return project_allowed_in_scope(
+                tenant_id=validated_tenant,
+                project=project,
+                scope=scope,
+                allow_team_member=True,
+            )
+    return False
+
+
+def _publication_author_owned_q(validated_tenant: uuid.UUID, scope: ScopeResolver) -> Q:
+    author_pub_ids = Subquery(
+        PublicationAuthor.objects.for_tenant(validated_tenant)
+        .filter(membership_id=scope.membership.id)
+        .values("publication_id")
+    )
+    return Q(id__in=author_pub_ids)
+
+
+def _publication_author_matches(
+    validated_tenant: uuid.UUID, publication: Publication, scope: ScopeResolver
+) -> bool:
+    return (
+        PublicationAuthor.objects.for_tenant(validated_tenant)
+        .filter(
+            publication_id=publication.id,
+            membership_id=scope.membership.id,
+        )
+        .exists()
+    )
+
+
+def filter_publications_by_scope(
+    *,
+    tenant_id: uuid.UUID,
+    queryset: QuerySet[Publication],
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+) -> QuerySet[Publication]:
+    """Restrict Publication queryset rows strictly within caller's ScopeResolver."""
+    return cast(
+        QuerySet[Publication],
+        _filter_research_output_by_scope(
+            tenant_id=tenant_id,
+            queryset=queryset,
+            scope=scope,
+            owner_fields=("created_by_membership_id",),
+            extra_owned_q_fn=_publication_author_owned_q,
+            trusted_internal=trusted_internal,
+        ),
+    )
+
+
+def publication_allowed_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    publication: Publication,
+    scope: ScopeResolver,
+    allow_team_member: bool = True,
+) -> bool:
+    """Return True if a single Publication is accessible inside caller scope."""
+    return _research_output_allowed_in_scope(
+        tenant_id=tenant_id,
+        obj=publication,
+        scope=scope,
+        owner_attrs=("created_by_membership_id",),
+        allow_team_member=allow_team_member,
+        extra_owned_check_fn=_publication_author_matches,
+    )
+
+
+def get_publication_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    publication_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    action_label: str = "Accessing this publication",
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> Publication:
+    """Load tenant Publication (404 cross-tenant) and enforce ScopeResolver (403)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    qs = Publication.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    publication = qs.filter(id=publication_id).first()
+    if publication is None:
+        raise ResourceNotFoundDomainError(
+            "Requested publication was not found in this institution."
+        )
+    if not trusted_internal:
+        if scope is None:
+            raise PermissionDeniedDomainError(
+                f"Institutional workspace scope is required for {action_label.lower()}."
+            )
+        if not publication_allowed_in_scope(
+            tenant_id=validated_tenant,
+            publication=publication,
+            scope=scope,
+            allow_team_member=True,
+        ):
+            raise PermissionDeniedDomainError(
+                f"{action_label} lies outside your institutional scope."
+            )
+    return cast(Publication, publication)
+
+
+def filter_patents_by_scope(
+    *,
+    tenant_id: uuid.UUID,
+    queryset: QuerySet[Patent],
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+) -> QuerySet[Patent]:
+    """Restrict Patent queryset rows strictly within caller's ScopeResolver."""
+    return cast(
+        QuerySet[Patent],
+        _filter_research_output_by_scope(
+            tenant_id=tenant_id,
+            queryset=queryset,
+            scope=scope,
+            owner_fields=("created_by_membership_id", "lead_inventor_membership_id"),
+            trusted_internal=trusted_internal,
+        ),
+    )
+
+
+def patent_allowed_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    patent: Patent,
+    scope: ScopeResolver,
+    allow_team_member: bool = True,
+) -> bool:
+    """Return True if a single Patent is accessible inside caller scope."""
+    return _research_output_allowed_in_scope(
+        tenant_id=tenant_id,
+        obj=patent,
+        scope=scope,
+        owner_attrs=("created_by_membership_id", "lead_inventor_membership_id"),
+        allow_team_member=allow_team_member,
+    )
+
+
+def get_patent_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    patent_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    action_label: str = "Accessing this patent",
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> Patent:
+    """Load tenant Patent (404 cross-tenant) and enforce ScopeResolver (403)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    qs = Patent.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    patent = qs.filter(id=patent_id).first()
+    if patent is None:
+        raise ResourceNotFoundDomainError(
+            "Requested patent was not found in this institution."
+        )
+    if not trusted_internal:
+        if scope is None:
+            raise PermissionDeniedDomainError(
+                f"Institutional workspace scope is required for {action_label.lower()}."
+            )
+        if not patent_allowed_in_scope(
+            tenant_id=validated_tenant,
+            patent=patent,
+            scope=scope,
+            allow_team_member=True,
+        ):
+            raise PermissionDeniedDomainError(
+                f"{action_label} lies outside your institutional scope."
+            )
+    return cast(Patent, patent)
 
 
 def resolve_project_notification_recipients(

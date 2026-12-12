@@ -5821,6 +5821,255 @@ paths:
           description: Grant status is PROPOSED/CLOSED or EXHAUSTED on expenditure.
         '422':
           description: Idempotency-Key payload mismatch.
+  /api/v1/researchops/patents/:
+    get:
+      operationId: api_v1_researchops_patents_list
+      description: List scoped patents or record a new institutional IP / patent filing.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter patents by campus UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter patents by department UUID.
+      - in: query
+        name: jurisdiction
+        schema:
+          type: string
+        description: Filter by patent jurisdiction code (case-insensitive).
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: research_project_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter patents by linked research project UUID.
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Match against title, application_number, or patent_number.
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - ABANDONED
+          - EXAMINATION
+          - FILED
+          - GRANTED
+          - PUBLISHED
+          - REJECTED
+        description: Filter by PatentStatus.
+      - in: query
+        name: verification_status
+        schema:
+          type: string
+          enum:
+          - REJECTED
+          - SUBMITTED
+          - VERIFIED
+        description: Filter by VerificationStatus.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPatentList'
+          description: ''
+    post:
+      operationId: api_v1_researchops_patents_create
+      description: List scoped patents or record a new institutional IP / patent filing.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatentCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatentCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatentCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Patent'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/researchops/patents/{patent_id}/:
+    get:
+      operationId: api_v1_researchops_patents_retrieve
+      description: Retrieve or update a scoped Patent (prosecution-only once VERIFIED).
+      parameters:
+      - in: path
+        name: patent_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Patent'
+          description: ''
+    patch:
+      operationId: api_v1_researchops_patents_partial_update
+      description: Retrieve or update a scoped Patent (prosecution-only once VERIFIED).
+      parameters:
+      - in: path
+        name: patent_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPatentUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPatentUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPatentUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Patent'
+          description: ''
+  /api/v1/researchops/patents/{patent_id}/resubmit/:
+    post:
+      operationId: api_v1_researchops_patents_resubmit_create
+      description: Controlled REJECTED -> SUBMITTED transition for institutional patents.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: patent_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatentResubmitRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatentResubmitRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatentResubmitRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Patent'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/researchops/patents/{patent_id}/verify/:
+    post:
+      operationId: api_v1_researchops_patents_verify_create
+      description: Verify or reject a SUBMITTED patent (blocks creator & lead inventor).
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: patent_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatentVerifyRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatentVerifyRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatentVerifyRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Patent'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
   /api/v1/researchops/projects/{project_id}/documents/:
     get:
       operationId: api_v1_researchops_projects_documents_list
@@ -6211,6 +6460,60 @@ paths:
       responses:
         '204':
           description: Guide deactivated.
+  /api/v1/researchops/projects/{project_id}/innovation/:
+    get:
+      operationId: api_v1_researchops_projects_innovation_retrieve
+      description: Retrieve or update the 1:1 InnovationProject TRL/incubation extension.
+      parameters:
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InnovationProject'
+          description: ''
+    patch:
+      operationId: api_v1_researchops_projects_innovation_partial_update
+      description: Retrieve or update the 1:1 InnovationProject TRL/incubation extension.
+      parameters:
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedInnovationProjectUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedInnovationProjectUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedInnovationProjectUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InnovationProject'
+          description: ''
   /api/v1/researchops/projects/{project_id}/members/:
     get:
       operationId: api_v1_researchops_projects_members_list
@@ -6483,6 +6786,410 @@ paths:
               schema:
                 $ref: '#/components/schemas/ResearchMilestone'
           description: ''
+  /api/v1/researchops/projects/{project_id}/prototypes/:
+    get:
+      operationId: api_v1_researchops_projects_prototypes_list
+      description: List or record prototypes strictly under an INNOVATION project.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Case-insensitive match against prototype name.
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - DEMONSTRATED
+          - IN_BUILD
+          - TESTED
+        description: Filter prototypes by PrototypeStatus.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPrototypeRecordList'
+          description: ''
+    post:
+      operationId: api_v1_researchops_projects_prototypes_create
+      description: List or record prototypes strictly under an INNOVATION project.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PrototypeRecordCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PrototypeRecordCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PrototypeRecordCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrototypeRecord'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/researchops/projects/{project_id}/prototypes/{prototype_id}/:
+    get:
+      operationId: api_v1_researchops_projects_prototypes_retrieve
+      description: Retrieve or update a PrototypeRecord under an INNOVATION project.
+      parameters:
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: prototype_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrototypeRecord'
+          description: ''
+    patch:
+      operationId: api_v1_researchops_projects_prototypes_partial_update
+      description: Retrieve or update a PrototypeRecord under an INNOVATION project.
+      parameters:
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: prototype_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPrototypeRecordUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPrototypeRecordUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPrototypeRecordUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PrototypeRecord'
+          description: ''
+  /api/v1/researchops/publications/:
+    get:
+      operationId: api_v1_researchops_publications_list
+      description: List scoped publications or create a publication with ordered authors.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter publications by campus UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter publications by department UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: publication_type
+        schema:
+          type: string
+          enum:
+          - BOOK
+          - BOOK_CHAPTER
+          - CONFERENCE
+          - JOURNAL
+          - PREPRINT
+        description: Filter by PublicationType.
+      - in: query
+        name: publication_year
+        schema:
+          type: integer
+        description: Filter by four-digit publication year (1900-2100).
+      - in: query
+        name: research_project_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter publications by linked research project UUID.
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Case-insensitive match against title, venue_name, or DOI.
+      - in: query
+        name: verification_status
+        schema:
+          type: string
+          enum:
+          - REJECTED
+          - SUBMITTED
+          - VERIFIED
+        description: Filter by VerificationStatus.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPublicationList'
+          description: ''
+    post:
+      operationId: api_v1_researchops_publications_create
+      description: List scoped publications or create a publication with ordered authors.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicationCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PublicationCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PublicationCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Publication'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/researchops/publications/{publication_id}/:
+    get:
+      operationId: api_v1_researchops_publications_retrieve
+      description: Retrieve or update a scoped institutional Publication.
+      parameters:
+      - in: path
+        name: publication_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Publication'
+          description: ''
+    patch:
+      operationId: api_v1_researchops_publications_partial_update
+      description: Retrieve or update a scoped institutional Publication.
+      parameters:
+      - in: path
+        name: publication_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPublicationUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedPublicationUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedPublicationUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Publication'
+          description: ''
+  /api/v1/researchops/publications/{publication_id}/resubmit/:
+    post:
+      operationId: api_v1_researchops_publications_resubmit_create
+      description: Controlled REJECTED -> SUBMITTED transition for institutional publications.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: publication_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicationResubmitRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PublicationResubmitRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PublicationResubmitRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Publication'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/researchops/publications/{publication_id}/verify/:
+    post:
+      operationId: api_v1_researchops_publications_verify_create
+      description: Verify or reject a SUBMITTED publication (blocks creator & internal
+        authors).
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: publication_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublicationVerifyRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PublicationVerifyRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PublicationVerifyRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Publication'
+          description: ''
+        '422':
+          description: Idempotency-Key payload mismatch
   /health/live/:
     get:
       operationId: health_live_retrieve
@@ -7532,6 +8239,16 @@ components:
       - tenant_name
       - tenant_slug
       - tenant_status
+    AuthorTypeEnum:
+      enum:
+      - STAFF
+      - STUDENT
+      - EXTERNAL
+      type: string
+      description: |-
+        * `STAFF` - Staff
+        * `STUDENT` - Student
+        * `EXTERNAL` - External
     BillingIntervalEnum:
       enum:
       - ANNUAL
@@ -9470,6 +10187,60 @@ components:
       - operational_status
       - purchase_cost_paise
       - row_number
+    IncubationStageEnum:
+      enum:
+      - IDEATION
+      - PROTOTYPING
+      - INCUBATED
+      - COMMERCIALIZED
+      type: string
+      description: |-
+        * `IDEATION` - Ideation
+        * `PROTOTYPING` - Prototyping
+        * `INCUBATED` - Incubated
+        * `COMMERCIALIZED` - Commercialized
+    InnovationProject:
+      type: object
+      description: Read representation of 1:1 InnovationProject TRL & incubation extension.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+        problem_statement:
+          type: string
+          readOnly: true
+        trl_level:
+          type: integer
+          readOnly: true
+        incubation_stage:
+          allOf:
+          - $ref: '#/components/schemas/IncubationStageEnum'
+          readOnly: true
+        target_sector:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - incubation_stage
+      - problem_statement
+      - research_project_id
+      - target_sector
+      - trl_level
+      - updated_at
     InstitutionRelationship:
       type: object
       description: Metadata-only university/college relationship view.
@@ -11906,6 +12677,29 @@ components:
       - count
       - results
       - unread_count
+    PaginatedPatentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Patent'
     PaginatedPermissionCatalogList:
       type: object
       required:
@@ -12044,6 +12838,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ProjectMember'
+    PaginatedPrototypeRecordList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PrototypeRecord'
+    PaginatedPublicationList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Publication'
     PaginatedPurchaseRecordList:
       type: object
       required:
@@ -12492,6 +13332,27 @@ components:
           nullable: true
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    PatchedInnovationProjectUpdateRequest:
+      type: object
+      description: Partial update payload for INNOVATION project TRL & incubation
+        metadata.
+      properties:
+        trl_level:
+          type: integer
+          maximum: 9
+          minimum: 1
+        incubation_stage:
+          $ref: '#/components/schemas/IncubationStageEnum'
+        problem_statement:
+          type: string
+          maxLength: 5000
+        target_sector:
+          type: string
+          maxLength: 100
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedInventoryCategoryWriteRequest:
       type: object
       description: Input payload for creating or updating an InventoryCategory.
@@ -12642,6 +13503,56 @@ components:
           items:
             type: string
             format: uuid
+    PatchedPatentUpdateRequest:
+      type: object
+      description: Partial update payload for patents (prosecution-only once VERIFIED).
+      properties:
+        campus_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+          format: uuid
+        research_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+        application_number:
+          type: string
+          minLength: 1
+          maxLength: 80
+        patent_number:
+          type: string
+          maxLength: 80
+        jurisdiction:
+          type: string
+          minLength: 1
+          maxLength: 40
+        filing_date:
+          type: string
+          format: date
+        grant_date:
+          type: string
+          format: date
+          nullable: true
+        status:
+          $ref: '#/components/schemas/PatentStatusEnum'
+        lead_inventor_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        document_file_id:
+          type: string
+          format: uuid
+          nullable: true
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedPlatformSupportTicketUpdateRequest:
       type: object
       description: Control-plane support ticket triage payload.
@@ -12714,6 +13625,81 @@ components:
           type: string
           minLength: 3
           maxLength: 500
+    PatchedPrototypeRecordUpdateRequest:
+      type: object
+      description: Partial update payload for a PrototypeRecord.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        version_label:
+          type: string
+          minLength: 1
+          maxLength: 32
+        description:
+          type: string
+          maxLength: 5000
+        demonstration_date:
+          type: string
+          format: date
+          nullable: true
+        status:
+          $ref: '#/components/schemas/PrototypeStatusEnum'
+        photo_file_id:
+          type: string
+          format: uuid
+          nullable: true
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    PatchedPublicationUpdateRequest:
+      type: object
+      description: Partial update payload for SUBMITTED or REJECTED publications.
+      properties:
+        campus_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+          format: uuid
+        research_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        publication_type:
+          $ref: '#/components/schemas/PublicationTypeEnum'
+        venue_name:
+          type: string
+          minLength: 1
+          maxLength: 220
+        indexing:
+          type: string
+          maxLength: 80
+        doi:
+          type: string
+          maxLength: 120
+        publication_year:
+          type: integer
+          maximum: 2100
+          minimum: 1900
+        published_date:
+          type: string
+          format: date
+          nullable: true
+        authors:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicationAuthorInputRequest'
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedResearchMilestoneUpdateRequest:
       type: object
       description: Partial update / lifecycle transition payload for ResearchMilestone.
@@ -12844,6 +13830,221 @@ components:
           type: string
           minLength: 1
           maxLength: 64
+    Patent:
+      type: object
+      description: Read representation of an institutional Patent record.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        title:
+          type: string
+          readOnly: true
+        application_number:
+          type: string
+          readOnly: true
+        patent_number:
+          type: string
+          readOnly: true
+        jurisdiction:
+          type: string
+          readOnly: true
+        filing_date:
+          type: string
+          format: date
+          readOnly: true
+        grant_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/PatentStatusEnum'
+          readOnly: true
+        verification_status:
+          allOf:
+          - $ref: '#/components/schemas/VerificationStatusEnum'
+          readOnly: true
+        lead_inventor_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        lead_inventor_name:
+          type: string
+          readOnly: true
+        verified_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        verified_by_name:
+          type: string
+          readOnly: true
+        verified_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        created_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_by_name:
+          type: string
+          readOnly: true
+        document_file_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - application_number
+      - campus_id
+      - created_at
+      - created_by_membership_id
+      - created_by_name
+      - department_id
+      - document_file_id
+      - filing_date
+      - grant_date
+      - id
+      - jurisdiction
+      - lead_inventor_membership_id
+      - lead_inventor_name
+      - patent_number
+      - research_project_id
+      - status
+      - title
+      - updated_at
+      - verification_status
+      - verified_at
+      - verified_by_membership_id
+      - verified_by_name
+    PatentCreateRequest:
+      type: object
+      description: Create payload for recording an institutional IP / patent filing.
+      properties:
+        campus_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+          format: uuid
+        research_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+        application_number:
+          type: string
+          minLength: 1
+          maxLength: 80
+        patent_number:
+          type: string
+          default: ''
+          maxLength: 80
+        jurisdiction:
+          type: string
+          minLength: 1
+          default: IN
+          maxLength: 40
+        filing_date:
+          type: string
+          format: date
+        grant_date:
+          type: string
+          format: date
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/PatentStatusEnum'
+          default: FILED
+        lead_inventor_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        document_file_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - application_number
+      - campus_id
+      - department_id
+      - filing_date
+      - title
+    PatentResubmitRequest:
+      type: object
+      description: Controlled REJECTED -> SUBMITTED resubmission payload for patents.
+      properties:
+        remarks:
+          type: string
+          default: ''
+          maxLength: 1000
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    PatentStatusEnum:
+      enum:
+      - FILED
+      - PUBLISHED
+      - EXAMINATION
+      - GRANTED
+      - ABANDONED
+      - REJECTED
+      type: string
+      description: |-
+        * `FILED` - Filed
+        * `PUBLISHED` - Published
+        * `EXAMINATION` - Examination
+        * `GRANTED` - Granted
+        * `ABANDONED` - Abandoned
+        * `REJECTED` - Rejected
+    PatentVerifyRequest:
+      type: object
+      description: Verify or reject a SUBMITTED patent record.
+      properties:
+        decision:
+          $ref: '#/components/schemas/VerificationDecisionEnum'
+        remarks:
+          type: string
+          default: ''
+          maxLength: 1000
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - decision
     PaymentMethodEnum:
       enum:
       - BANK_TRANSFER_NEFT
@@ -13111,20 +14312,12 @@ components:
           nullable: true
       required:
       - reason
-    PlatformPaymentVerifyDecisionEnum:
-      enum:
-      - VERIFIED
-      - REJECTED
-      type: string
-      description: |-
-        * `VERIFIED` - Verified
-        * `REJECTED` - Rejected
     PlatformPaymentVerifyRequest:
       type: object
       description: Platform Admin payment verification/rejection payload.
       properties:
         decision:
-          $ref: '#/components/schemas/PlatformPaymentVerifyDecisionEnum'
+          $ref: '#/components/schemas/VerificationDecisionEnum'
         reason:
           type: string
           minLength: 3
@@ -13737,6 +14930,388 @@ components:
         * `STUDENT_LEAD` - Student Lead
         * `TEAM_MEMBER` - Team Member
         * `MENTOR` - Mentor
+    PrototypeRecord:
+      type: object
+      description: Read representation of a PrototypeRecord under an INNOVATION project.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        version_label:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        demonstration_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/PrototypeStatusEnum'
+          readOnly: true
+        photo_file_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - demonstration_date
+      - description
+      - id
+      - name
+      - photo_file_id
+      - research_project_id
+      - status
+      - updated_at
+      - version_label
+    PrototypeRecordCreateRequest:
+      type: object
+      description: Create payload for recording a prototype build on an INNOVATION
+        project.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 160
+        version_label:
+          type: string
+          minLength: 1
+          default: v1.0
+          maxLength: 32
+        description:
+          type: string
+          default: ''
+          maxLength: 5000
+        demonstration_date:
+          type: string
+          format: date
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/PrototypeStatusEnum'
+          default: IN_BUILD
+        photo_file_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - name
+    PrototypeStatusEnum:
+      enum:
+      - IN_BUILD
+      - TESTED
+      - DEMONSTRATED
+      type: string
+      description: |-
+        * `IN_BUILD` - In Build
+        * `TESTED` - Tested
+        * `DEMONSTRATED` - Demonstrated
+    Publication:
+      type: object
+      description: Read representation of an institutional Publication with ordered
+        authors.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        title:
+          type: string
+          readOnly: true
+        publication_type:
+          allOf:
+          - $ref: '#/components/schemas/PublicationTypeEnum'
+          readOnly: true
+        venue_name:
+          type: string
+          readOnly: true
+        indexing:
+          type: string
+          readOnly: true
+        doi:
+          type: string
+          readOnly: true
+        publication_year:
+          type: integer
+          readOnly: true
+        published_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        verification_status:
+          allOf:
+          - $ref: '#/components/schemas/VerificationStatusEnum'
+          readOnly: true
+        verified_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        verified_by_name:
+          type: string
+          readOnly: true
+        verified_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        created_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        created_by_name:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        authors:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicationAuthor'
+          readOnly: true
+      required:
+      - authors
+      - campus_id
+      - created_at
+      - created_by_membership_id
+      - created_by_name
+      - department_id
+      - doi
+      - id
+      - indexing
+      - publication_type
+      - publication_year
+      - published_date
+      - research_project_id
+      - title
+      - updated_at
+      - venue_name
+      - verification_status
+      - verified_at
+      - verified_by_membership_id
+      - verified_by_name
+    PublicationAuthor:
+      type: object
+      description: Enriched ordered author row adhering to GOV-024 student PII minimization.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        publication_id:
+          type: string
+          format: uuid
+          readOnly: true
+        author_type:
+          allOf:
+          - $ref: '#/components/schemas/AuthorTypeEnum'
+          readOnly: true
+        membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        student_profile_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        external_author_name:
+          type: string
+          readOnly: true
+        author_order:
+          type: integer
+          readOnly: true
+        is_corresponding:
+          type: boolean
+          readOnly: true
+        display_name:
+          type: string
+          readOnly: true
+        designation:
+          type: string
+          readOnly: true
+          nullable: true
+        roll_number:
+          type: string
+          readOnly: true
+          nullable: true
+        program:
+          type: string
+          readOnly: true
+          nullable: true
+      required:
+      - author_order
+      - author_type
+      - designation
+      - display_name
+      - external_author_name
+      - id
+      - is_corresponding
+      - membership_id
+      - program
+      - publication_id
+      - roll_number
+      - student_profile_id
+    PublicationAuthorInputRequest:
+      type: object
+      description: Strict 3-way XOR ordered author input entry.
+      properties:
+        membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        student_profile_id:
+          type: string
+          format: uuid
+          nullable: true
+        external_author_name:
+          type: string
+          default: ''
+          maxLength: 150
+        author_order:
+          type: integer
+          minimum: 1
+        is_corresponding:
+          type: boolean
+          default: false
+      required:
+      - author_order
+    PublicationCreateRequest:
+      type: object
+      description: Create payload for recording an institutional publication & ordered
+        authors.
+      properties:
+        campus_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+          format: uuid
+        research_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 300
+        publication_type:
+          $ref: '#/components/schemas/PublicationTypeEnum'
+        venue_name:
+          type: string
+          minLength: 1
+          maxLength: 220
+        indexing:
+          type: string
+          default: ''
+          maxLength: 80
+        doi:
+          type: string
+          default: ''
+          maxLength: 120
+        publication_year:
+          type: integer
+          maximum: 2100
+          minimum: 1900
+        published_date:
+          type: string
+          format: date
+          nullable: true
+        authors:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicationAuthorInputRequest'
+      required:
+      - authors
+      - campus_id
+      - department_id
+      - publication_type
+      - publication_year
+      - title
+      - venue_name
+    PublicationResubmitRequest:
+      type: object
+      description: Controlled REJECTED -> SUBMITTED resubmission payload for publications.
+      properties:
+        remarks:
+          type: string
+          default: ''
+          maxLength: 1000
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    PublicationTypeEnum:
+      enum:
+      - JOURNAL
+      - CONFERENCE
+      - BOOK_CHAPTER
+      - BOOK
+      - PREPRINT
+      type: string
+      description: |-
+        * `JOURNAL` - Journal Article
+        * `CONFERENCE` - Conference Paper
+        * `BOOK_CHAPTER` - Book Chapter
+        * `BOOK` - Book
+        * `PREPRINT` - Preprint
+    PublicationVerifyRequest:
+      type: object
+      description: Verify or reject a SUBMITTED publication.
+      properties:
+        decision:
+          $ref: '#/components/schemas/VerificationDecisionEnum'
+        remarks:
+          type: string
+          default: ''
+          maxLength: 1000
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - decision
     PurchaseInvoiceAttachRequest:
       type: object
       description: Input payload for binding a confirmed invoice FileRecord to a purchase.
@@ -15333,6 +16908,24 @@ components:
       - headers
       - s3_key
       - upload_url
+    VerificationDecisionEnum:
+      enum:
+      - VERIFIED
+      - REJECTED
+      type: string
+      description: |-
+        * `VERIFIED` - Verified
+        * `REJECTED` - Rejected
+    VerificationStatusEnum:
+      enum:
+      - SUBMITTED
+      - VERIFIED
+      - REJECTED
+      type: string
+      description: |-
+        * `SUBMITTED` - Submitted
+        * `VERIFIED` - Verified
+        * `REJECTED` - Rejected
   securitySchemes:
     labopsCookieAuth:
       type: apiKey

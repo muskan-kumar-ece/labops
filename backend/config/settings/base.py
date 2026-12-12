@@ -470,6 +470,14 @@ SPECTACULAR_SETTINGS = {
         "FundingTransactionTypeEnum": (
             "apps.researchops.enums.FundingTransactionType.choices"
         ),
+        "PublicationTypeEnum": "apps.researchops.enums.PublicationType.choices",
+        "VerificationStatusEnum": ("apps.researchops.enums.VerificationStatus.choices"),
+        "VerificationDecisionEnum": (
+            "apps.researchops.enums.VerificationDecision.choices"
+        ),
+        "PatentStatusEnum": "apps.researchops.enums.PatentStatus.choices",
+        "IncubationStageEnum": "apps.researchops.enums.IncubationStage.choices",
+        "PrototypeStatusEnum": "apps.researchops.enums.PrototypeStatus.choices",
     },
 }
 
