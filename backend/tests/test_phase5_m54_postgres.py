@@ -396,8 +396,6 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
                 department_id=d1.id,
                 roll_number=f"22ECE54{tag[-3:]}",
                 full_name="Student Private Name",
-                email=f"stu-private-{tag}@example.edu",
-                phone="+919876543210",
                 scope=adm_scope,
                 caller_permissions=adm_perms,
                 actor_user_id=u_adm.id,

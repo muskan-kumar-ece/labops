@@ -79,7 +79,11 @@ from apps.researchops.services import (
     StudentProfileDetail,
     create_faculty_profile,
     create_student_profile,
+    get_faculty_profile,
     get_researchops_dashboard_summary,
+    get_student_profile,
+    get_student_profile_detail,
+    list_faculty_profiles_queryset,
     list_student_profiles_queryset,
     patch_research_project_with_transition,
     update_faculty_profile,
@@ -447,12 +451,19 @@ def test_student_serializers_reject_email_phone_and_scrub_outputs_logs() -> None
     assert "phone" not in detail_serialized
     assert len(detail_serialized["project_participations"]) == 1
 
-    # Service-level update_student_profile scrubs email/phone diffs with [REDACTED]
+    # Service-level create/update MUST reject email & phone (non-empty, "", None)
+    # per GOV-024 without touching DB, mutating legacy rows, or emitting PII diffs
     tid = stu_obj.tenant_id
+    c1_id = stu_obj.campus_id
+    d1_id = stu_obj.department_id
     mid = generate_uuid7()
     uid = generate_uuid7()
     scope_ten = _make_scope(
-        scope_level=ScopeLevel.TENANT, tenant_id=tid, membership_id=mid
+        scope_level=ScopeLevel.TENANT,
+        tenant_id=tid,
+        membership_id=mid,
+        campus_ids=[str(c1_id)],
+        department_ids=[str(d1_id)],
     )
     actor = SimpleNamespace(
         id=mid,
@@ -460,6 +471,7 @@ def test_student_serializers_reject_email_phone_and_scrub_outputs_logs() -> None
         status="ACTIVE",
         user=SimpleNamespace(id=uid, status=UserStatus.ACTIVE),
     )
+    dept1 = SimpleNamespace(id=d1_id, tenant_id=tid, campus_id=c1_id, status="ACTIVE")
     mock_conn = MagicMock(in_atomic_block=False, needs_rollback=False)
     mock_conn.cursor.return_value.__enter__.return_value = MagicMock()
     stu_obj.clean_fields = MagicMock()  # type: ignore[method-assign]
@@ -474,27 +486,56 @@ def test_student_serializers_reject_email_phone_and_scrub_outputs_logs() -> None
             "apps.researchops.services.profiles.require_active_membership",
             return_value=actor,
         ),
+        patch(
+            "apps.researchops.services.profiles.require_active_department",
+            return_value=dept1,
+        ),
         patch("apps.researchops.services.profiles.transaction.atomic"),
         patch("apps.researchops.services.profiles.StudentProfile") as mock_sp,
         patch("apps.researchops.services.profiles.AuditService") as mock_aud,
     ):
-        mock_sp.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = stu_obj  # noqa: E501
-        update_student_profile(
-            tenant_id=tid,
-            student_profile_id=stu_obj.id,
-            email="new-secret@univ.edu",
-            phone="",
-            scope=scope_ten,
-            caller_permissions={"researchops.students.manage"},
-            actor_user_id=uid,
-            actor_membership_id=mid,
-        )
-        changes = mock_aud.log_tenant_event.call_args.kwargs["changes"]
-        assert changes["email"] == {"from": REDACTED, "to": REDACTED}
-        assert changes["phone"] == {"from": REDACTED, "to": ""}
-        assert "secret-legacy@univ.edu" not in str(changes)
-        assert "new-secret@univ.edu" not in str(changes)
-        assert "+91-9988776655" not in str(changes)
+        for pii_kw in (
+            {"email": "new-secret@univ.edu"},
+            {"email": ""},
+            {"email": None},
+            {"phone": "+91-9876543210"},
+            {"phone": ""},
+            {"phone": None},
+            {"email": "both@univ.edu", "phone": "+919988776655"},
+        ):
+            with pytest.raises(ValidationDomainError, match="GOV-024") as exc_c:
+                create_student_profile(
+                    tenant_id=tid,
+                    department_id=d1_id,
+                    roll_number="24CS099",
+                    full_name="Rejected Student",
+                    scope=scope_ten,
+                    caller_permissions={"researchops.students.manage"},
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                    **pii_kw,
+                )
+            assert "new-secret@univ.edu" not in str(exc_c.value)
+            assert "9876543210" not in str(exc_c.value)
+            with pytest.raises(ValidationDomainError, match="GOV-024") as exc_u:
+                update_student_profile(
+                    tenant_id=tid,
+                    student_profile_id=stu_obj.id,
+                    full_name="Should Not Persist",
+                    scope=scope_ten,
+                    caller_permissions={"researchops.students.manage"},
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                    **pii_kw,
+                )
+            assert "new-secret@univ.edu" not in str(exc_u.value)
+            assert "9876543210" not in str(exc_u.value)
+        mock_sp.return_value.save.assert_not_called()
+        stu_obj.save.assert_not_called()
+        mock_aud.log_tenant_event.assert_not_called()
+        assert stu_obj.email == "secret-legacy@univ.edu"
+        assert stu_obj.phone == "+91-9988776655"
+        assert stu_obj.full_name == "Redacted Student"
 
     # Log filter & formatter scrub phones/emails (incl. space-separated & nested keys)
     assert REDACTED in redact_text(
@@ -710,6 +751,120 @@ def test_gate4_profile_owned_only_and_faculty_self_only_hardening() -> None:
                 graduation_year=2027,
             )
             mock_qs.filter.assert_any_call(graduation_year=2027)
+
+        # OWNED_ONLY reads/writes enforce campus/dept placement on Faculty + Student
+        fp_own_d2 = FacultyProfile(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            membership_id=m1,
+            campus_id=c2,
+            department_id=d2,
+            updated_at=timezone.now(),
+        )
+        with (
+            patch("apps.researchops.services.profiles.FacultyProfile") as mock_fp,
+            patch(
+                "apps.researchops.services.profiles.require_active_membership",
+                return_value=m1_stub,
+            ),
+            patch("apps.researchops.services.profiles.transaction.atomic"),
+        ):
+            mock_fp_qs = MagicMock(spec=QuerySet)
+            mock_fp.objects.for_tenant.return_value = mock_fp_qs
+            mock_fp_qs.filter.return_value = mock_fp_qs
+            mock_fp_qs.order_by.return_value = mock_fp_qs
+            list_faculty_profiles_queryset(
+                tenant_id=tid,
+                scope=scope_own_d1,
+                caller_permissions={"researchops.projects.view"},
+            )
+            mock_fp_qs.filter.assert_any_call(
+                campus_id__in=scope_own_d1.campus_ids,
+                department_id__in=scope_own_d1.department_ids,
+            )
+            mock_fp_qs.filter.return_value.first.return_value = fp_own_d2
+            with pytest.raises(
+                PermissionDeniedDomainError, match="campus or department"
+            ):
+                get_faculty_profile(
+                    tenant_id=tid,
+                    profile_id=fp_own_d2.id,
+                    scope=scope_own_d1,
+                    caller_permissions={"researchops.projects.view"},
+                )
+            mock_fp_qs.select_for_update.return_value.filter.return_value.first.return_value = fp_own_d2  # noqa: E501
+            with pytest.raises(
+                PermissionDeniedDomainError, match="campus or department"
+            ):
+                update_faculty_profile(
+                    tenant_id=tid,
+                    profile_id=fp_own_d2.id,
+                    bio="Attempt outside placement",
+                    scope=scope_own_d1,
+                    caller_permissions={"researchops.profiles.manage"},
+                    actor_user_id=uid,
+                    actor_membership_id=m1,
+                )
+
+        stu_d2 = StudentProfile(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            campus_id=c2,
+            department_id=d2,
+            roll_number="24EC-OOS",
+            full_name="Out Placement Student",
+            status=StudentProfileStatus.ACTIVE,
+            updated_at=timezone.now(),
+        )
+        with (
+            patch("apps.researchops.services.profiles.StudentProfile") as mock_sp,
+            patch(
+                "apps.researchops.services.profiles._owned_project_student_ids_subquery",
+                return_value=MagicMock(),
+            ),
+            patch(
+                "apps.researchops.services.profiles.require_active_membership",
+                return_value=m1_stub,
+            ),
+            patch("apps.researchops.services.profiles.transaction.atomic"),
+        ):
+            mock_sp_qs = MagicMock(spec=QuerySet)
+            mock_sp.objects.for_tenant.return_value = mock_sp_qs
+            mock_sp_qs.filter.return_value = mock_sp_qs
+            mock_sp_qs.order_by.return_value = mock_sp_qs
+            list_student_profiles_queryset(
+                tenant_id=tid,
+                scope=scope_own_d1,
+                caller_permissions={"researchops.students.manage"},
+            )
+            mock_sp_qs.filter.assert_any_call(
+                campus_id__in=scope_own_d1.campus_ids,
+                department_id__in=scope_own_d1.department_ids,
+            )
+            mock_sp_qs.filter.return_value.first.return_value = stu_d2
+            for reader in (get_student_profile, get_student_profile_detail):
+                with pytest.raises(
+                    PermissionDeniedDomainError, match="campus or department"
+                ):
+                    reader(
+                        tenant_id=tid,
+                        student_profile_id=stu_d2.id,
+                        scope=scope_own_d1,
+                        caller_permissions={"researchops.students.manage"},
+                    )
+            mock_sp_qs.select_for_update.return_value.filter.return_value.first.return_value = stu_d2  # noqa: E501
+            with pytest.raises(
+                PermissionDeniedDomainError, match="campus or department"
+            ):
+                update_student_profile(
+                    tenant_id=tid,
+                    student_profile_id=stu_d2.id,
+                    program="OOS Blocked",
+                    scope=scope_own_d1,
+                    caller_permissions={"researchops.students.manage"},
+                    actor_user_id=uid,
+                    actor_membership_id=m1,
+                )
 
 
 def test_gate4_project_peer_pi_hijack_and_completed_locks_unit() -> None:

@@ -463,8 +463,6 @@ class TestPhase5M52PostgresIntegration(TransactionTestCase):
                 department_id=d1.id,
                 roll_number=f"24CS-{tag[:4]}",
                 full_name="Asha Rao",
-                email="ASHA@ALPHAU.EDU",
-                phone="+91 98765 43210",
                 program="B.Tech CSE",
                 current_semester=4,
                 graduation_year=2028,
@@ -473,6 +471,8 @@ class TestPhase5M52PostgresIntegration(TransactionTestCase):
                 actor_user_id=u_hod1.id,
                 actor_membership_id=m_hod1.id,
             )
+            assert stu1.email == ""
+            assert stu1.phone == ""
             assert stu1.membership_id is None
             assert User.objects.count() == users_before
             assert Membership.objects.count() == members_before
@@ -483,6 +483,38 @@ class TestPhase5M52PostgresIntegration(TransactionTestCase):
                 )
                 == seat_usage_before
             )
+
+            # GOV-024 service-boundary rejection on PG16 (create + update, zero writes)
+            for pii_kw in (
+                {"email": "asha@alphau.edu"},
+                {"email": ""},
+                {"email": None},
+                {"phone": "+91 98765 43210"},
+                {"phone": ""},
+                {"phone": None},
+            ):
+                with pytest.raises(ValidationDomainError, match="GOV-024"):
+                    create_student_profile(
+                        tenant_id=tenant_a.id,
+                        department_id=d1.id,
+                        roll_number=f"24CS-REJ-{tag[:4]}",
+                        full_name="Rejected PII",
+                        scope=scope_hod1,
+                        caller_permissions=hod_perms,
+                        actor_user_id=u_hod1.id,
+                        actor_membership_id=m_hod1.id,
+                        **pii_kw,
+                    )
+                with pytest.raises(ValidationDomainError, match="GOV-024"):
+                    update_student_profile(
+                        tenant_id=tenant_a.id,
+                        student_profile_id=stu1.id,
+                        scope=scope_hod1,
+                        caller_permissions=hod_perms,
+                        actor_user_id=u_hod1.id,
+                        actor_membership_id=m_hod1.id,
+                        **pii_kw,
+                    )
 
             # Case-insensitive duplicate roll number blocked in Tenant A
             with pytest.raises(DuplicateResourceError):

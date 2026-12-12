@@ -18,6 +18,10 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User, UserSession
 from apps.audit.models import AuditLog
+from apps.core.exceptions import (
+    PermissionDeniedDomainError,
+    ValidationDomainError,
+)
 from apps.core.models import generate_uuid7
 from apps.core.tenancy import tenant_context
 from apps.organizations.auth import ACCESS_COOKIE_NAME
@@ -69,10 +73,19 @@ from apps.researchops.models import (
 from apps.researchops.services import (
     add_project_member,
     assign_project_guide,
+    create_faculty_profile,
     create_project_milestone,
     create_research_funding,
+    create_research_project,
+    create_student_profile,
+    get_faculty_profile,
     get_researchops_dashboard_summary,
+    get_student_profile_detail,
+    list_faculty_profiles,
+    list_student_profiles,
     record_funding_transaction,
+    update_faculty_profile,
+    update_student_profile,
 )
 from apps.subscriptions.models import (
     EntitlementKey,
@@ -1187,3 +1200,531 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
             ).status_code
             == 403
         )
+
+    def test_m57_pg16_owned_only_placement_and_student_pii_service_boundaries(
+        self,
+    ) -> None:
+        """Verify PG16 OWNED_ONLY placement locks and service-level student PII ban."""
+        expected_db = assert_disposable_postgres_test_environment(
+            check_live_db_name=True
+        )
+        assert_live_connections_are_disposable_test_db(
+            {alias: connections[alias] for alias in ("default", "platform_admin")},
+            expected_test_db_name=expected_db,
+        )
+
+        tag = generate_uuid7().hex[-10:]
+        with platform_admin_db_context():
+            tenant_a = Tenant.objects.create(
+                name=f"M57 Remediate {tag}",
+                slug=f"m57-rem-{tag}",
+                institution_type=InstitutionType.MULTI_CAMPUS_UNIVERSITY,
+                legal_name="Remediate Research Inst",
+                billing_email=f"m57-rem-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+            tenant_b = Tenant.objects.create(
+                name=f"M57 Remediate B {tag}",
+                slug=f"m57-remb-{tag}",
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                legal_name="Remediate Beta College",
+                billing_email=f"m57-remb-{tag}@labops.internal",
+                status=TenantStatus.ACTIVE,
+            )
+        self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
+
+        provision_subscription_for_tenant(
+            tenant_id=tenant_a.id, initial_status=SubscriptionStatus.ACTIVE
+        )
+        provision_subscription_for_tenant(
+            tenant_id=tenant_b.id, initial_status=SubscriptionStatus.ACTIVE
+        )
+        with (
+            platform_admin_db_context(),
+            transaction.atomic(using="platform_admin"),
+        ):
+            for key in (
+                EntitlementKey.MAX_RESEARCH_PROJECTS,
+                EntitlementKey.MAX_STUDENT_PROJECTS,
+            ):
+                SubscriptionEntitlement.objects.update_or_create(
+                    tenant_id=tenant_a.id,
+                    key=key,
+                    defaults={"limit_value": 10, "is_unlimited": False},
+                )
+
+        def _mk_user(prefix: str, full_name: str, *, mfa: bool = False) -> User:
+            u = User.objects.create_user(
+                email=f"m57-r-{prefix}-{tag}@labops.internal",
+                password="UserPass!2026",
+                full_name=full_name,
+            )
+            if mfa:
+                u.mfa_enabled = True
+                u.save(update_fields=["mfa_enabled"])
+            self._cleanup_users.append(u.id)
+            return u
+
+        u_owner = _mk_user("owner", "Inst Owner", mfa=True)
+        u_own_in = _mk_user("ownin", "Dr. Owned In")
+        u_own_oos = _mk_user("ownoos", "Dr. Owned OOS")
+        u_fac_d2 = _mk_user("facd2", "Dr. Colleague D2")
+        u_b = _mk_user("tb", "Tenant B Owner", mfa=True)
+
+        with tenant_context(tenant_a.id):
+            roles_a = seed_tenant_default_roles(tenant_id=tenant_a.id).roles_by_slug
+            c1 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="North", code="NORTH", is_default=True
+            )
+            c2 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="South", code="SOUTH", is_default=False
+            )
+            d1 = Department.objects.create(
+                tenant_id=tenant_a.id, campus_id=c1.id, name="ECE", code="ECE"
+            )
+            d2 = Department.objects.create(
+                tenant_id=tenant_a.id, campus_id=c2.id, name="CSE", code="CSE"
+            )
+            own_role = Role.objects.create(
+                tenant_id=tenant_a.id,
+                slug=f"owned_prof_{tag[:6]}",
+                name="Owned Profile Researcher",
+                default_scope=ScopeLevel.OWNED_ONLY,
+            )
+            for code in (
+                "researchops.profiles.manage",
+                "researchops.students.manage",
+                "researchops.projects.view",
+                "researchops.projects.create",
+                "researchops.projects.update",
+            ):
+                RolePermission.objects.create(
+                    tenant_id=tenant_a.id,
+                    role_id=own_role.id,
+                    permission=Permission.objects.get(code=code),
+                )
+            m_owner = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_owner,
+                employee_code="OWN-01",
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scope_level=ScopeLevel.TENANT,
+            )
+            m_own_in = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_own_in,
+                employee_code="OWN-IN",
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scope_level=ScopeLevel.OWNED_ONLY,
+            )
+            m_own_oos = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_own_oos,
+                employee_code="OWN-OOS",
+                primary_campus_id=c1.id,
+                primary_department_id=d1.id,
+                scope_level=ScopeLevel.OWNED_ONLY,
+            )
+            m_fac_d2 = Membership.objects.create(
+                tenant_id=tenant_a.id,
+                user=u_fac_d2,
+                employee_code="FAC-D2",
+                primary_campus_id=c2.id,
+                primary_department_id=d2.id,
+                scope_level=ScopeLevel.DEPARTMENT,
+                scoped_campus_ids=[str(c2.id)],
+                scoped_department_ids=[str(d2.id)],
+            )
+            for m_obj, r_id in (
+                (m_owner, roles_a["institution_owner"].id),
+                (m_own_in, own_role.id),
+                (m_own_oos, own_role.id),
+                (m_fac_d2, roles_a["faculty_member"].id),
+            ):
+                MembershipRole.objects.create(
+                    tenant_id=tenant_a.id, membership_id=m_obj.id, role_id=r_id
+                )
+
+        with tenant_context(tenant_b.id):
+            roles_b = seed_tenant_default_roles(tenant_id=tenant_b.id).roles_by_slug
+            cb = Campus.objects.create(
+                tenant_id=tenant_b.id, name="B Campus", code="BCAMP", is_default=True
+            )
+            db = Department.objects.create(
+                tenant_id=tenant_b.id, campus_id=cb.id, name="B Dept", code="BDEPT"
+            )
+            m_b = Membership.objects.create(
+                tenant_id=tenant_b.id,
+                user=u_b,
+                employee_code="TB-01",
+                primary_campus_id=cb.id,
+                primary_department_id=db.id,
+                scope_level=ScopeLevel.TENANT,
+            )
+            MembershipRole.objects.create(
+                tenant_id=tenant_b.id,
+                membership_id=m_b.id,
+                role_id=roles_b["institution_owner"].id,
+            )
+
+        cl_own_in = _auth_client_for_member(
+            user=u_own_in, tenant_id=tenant_a.id, membership=m_own_in
+        )
+        cl_own_oos = _auth_client_for_member(
+            user=u_own_oos, tenant_id=tenant_a.id, membership=m_own_oos
+        )
+
+        with tenant_context(tenant_a.id):
+            owner_scope = ScopeResolver(m_owner)
+            owner_perms = frozenset(ALL_TENANT_CANONICAL_CODES)
+
+            # Create:
+            # 1) m_own_in's faculty profile in-scope (c1, d1)
+            # 2) m_own_oos's faculty profile placed outside caller placement (c2, d2)
+            # 3) m_fac_d2's faculty profile placed outside placement (c2, d2)
+            fp_in = create_faculty_profile(
+                tenant_id=tenant_a.id,
+                membership_id=m_own_in.id,
+                department_id=d1.id,
+                designation="Assistant Professor",
+                scope=owner_scope,
+                caller_permissions=owner_perms,
+                actor_user_id=u_owner.id,
+                actor_membership_id=m_owner.id,
+            )
+            fp_oos = create_faculty_profile(
+                tenant_id=tenant_a.id,
+                membership_id=m_own_oos.id,
+                department_id=d2.id,
+                designation="Professor Out-of-Scope",
+                scope=owner_scope,
+                caller_permissions=owner_perms,
+                actor_user_id=u_owner.id,
+                actor_membership_id=m_owner.id,
+            )
+            fp_d2 = create_faculty_profile(
+                tenant_id=tenant_a.id,
+                membership_id=m_fac_d2.id,
+                department_id=d2.id,
+                designation="Partner Faculty D2",
+                scope=owner_scope,
+                caller_permissions=owner_perms,
+                actor_user_id=u_owner.id,
+                actor_membership_id=m_owner.id,
+            )
+
+            # Create projects owned by m_own_in and m_own_oos in d1, and attach
+            # m_fac_d2 (placed in d2) + students in d1 & d2 to m_own_in's project.
+            p_in = create_research_project(
+                tenant_id=tenant_a.id,
+                department_id=d1.id,
+                project_code=f"OWN-IN-{tag[:4]}",
+                title="In-Scope Owned Research",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                principal_investigator_id=m_own_in.id,
+                status=ResearchProjectStatus.PROPOSED,
+                scope=ScopeResolver(m_own_in),
+                caller_permissions={"researchops.projects.create"},
+                actor_user_id=u_own_in.id,
+                actor_membership_id=m_own_in.id,
+            ).project
+            create_research_project(
+                tenant_id=tenant_a.id,
+                department_id=d1.id,
+                project_code=f"OWN-OOS-{tag[:4]}",
+                title="Out-of-Scope Owned Faculty Project",
+                project_type=ResearchProjectType.FACULTY_RESEARCH,
+                principal_investigator_id=m_own_oos.id,
+                status=ResearchProjectStatus.PROPOSED,
+                scope=ScopeResolver(m_own_oos),
+                caller_permissions={"researchops.projects.create"},
+                actor_user_id=u_own_oos.id,
+                actor_membership_id=m_own_oos.id,
+            )
+
+            add_project_member(
+                tenant_id=tenant_a.id,
+                project_id=p_in.id,
+                membership_id=m_fac_d2.id,
+                member_role=ProjectMemberRole.CO_PI,
+                scope=owner_scope,
+                caller_permissions=owner_perms,
+                actor_user_id=u_owner.id,
+                actor_membership_id=m_owner.id,
+            )
+            assign_project_guide(
+                tenant_id=tenant_a.id,
+                project_id=p_in.id,
+                guide_membership_id=m_fac_d2.id,
+                guide_role=GuideRole.PRIMARY_GUIDE,
+                scope=owner_scope,
+                caller_permissions=owner_perms,
+                actor_user_id=u_owner.id,
+                actor_membership_id=m_owner.id,
+            )
+
+            stu_d1_in = create_student_profile(
+                tenant_id=tenant_a.id,
+                department_id=d1.id,
+                roll_number=f"24IN-{tag[:4]}",
+                full_name="In Placement Student",
+                scope=owner_scope,
+                caller_permissions=owner_perms,
+                actor_user_id=u_owner.id,
+                actor_membership_id=m_owner.id,
+            )
+            stu_d2_oos = create_student_profile(
+                tenant_id=tenant_a.id,
+                department_id=d2.id,
+                roll_number=f"24OOS-{tag[:4]}",
+                full_name="Out Placement Linked Student",
+                scope=owner_scope,
+                caller_permissions=owner_perms,
+                actor_user_id=u_owner.id,
+                actor_membership_id=m_owner.id,
+            )
+            stu_d1_unlinked = create_student_profile(
+                tenant_id=tenant_a.id,
+                department_id=d1.id,
+                roll_number=f"24UNL-{tag[:4]}",
+                full_name="Unlinked Same Dept Student",
+                scope=owner_scope,
+                caller_permissions=owner_perms,
+                actor_user_id=u_owner.id,
+                actor_membership_id=m_owner.id,
+            )
+            # Legacy row holding existing DB contact PII must remain immutable via API
+            stu_legacy = StudentProfile.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=c1.id,
+                department_id=d1.id,
+                membership_id=None,
+                roll_number=f"24LEG-{tag[:4]}",
+                full_name="Legacy Contact Row",
+                email=f"legacy-{tag}@univ.edu",
+                phone="+91-9876543210",
+                status=StudentProfileStatus.ACTIVE,
+            )
+            for s_obj in (stu_d1_in, stu_d2_oos):
+                add_project_member(
+                    tenant_id=tenant_a.id,
+                    project_id=p_in.id,
+                    student_profile_id=s_obj.id,
+                    member_role=ProjectMemberRole.TEAM_MEMBER,
+                    scope=owner_scope,
+                    caller_permissions=owner_perms,
+                    actor_user_id=u_owner.id,
+                    actor_membership_id=m_owner.id,
+                )
+
+            # Service-level GOV-024 PII rejection + legacy row preservation on PG16
+            stu_count_before = StudentProfile.objects.for_tenant(tenant_a.id).count()
+            audit_count_before = AuditLog.objects.for_tenant(tenant_a.id).count()
+            for blocked_pii in (
+                {"email": "blocked@univ.edu"},
+                {"email": ""},
+                {"email": None},
+                {"phone": "+919988776655"},
+                {"phone": ""},
+                {"phone": None},
+                {"email": "both@univ.edu", "phone": "+919988776655"},
+            ):
+                with pytest.raises(ValidationDomainError, match="GOV-024"):
+                    create_student_profile(
+                        tenant_id=tenant_a.id,
+                        department_id=d1.id,
+                        roll_number=f"24NO-{tag[:4]}",
+                        full_name="Should Fail Service",
+                        scope=owner_scope,
+                        caller_permissions=owner_perms,
+                        actor_user_id=u_owner.id,
+                        actor_membership_id=m_owner.id,
+                        **blocked_pii,
+                    )
+                with pytest.raises(ValidationDomainError, match="GOV-024"):
+                    update_student_profile(
+                        tenant_id=tenant_a.id,
+                        student_profile_id=stu_legacy.id,
+                        full_name="Attempt Mutate Legacy",
+                        scope=owner_scope,
+                        caller_permissions=owner_perms,
+                        actor_user_id=u_owner.id,
+                        actor_membership_id=m_owner.id,
+                        **blocked_pii,
+                    )
+            assert (
+                StudentProfile.objects.for_tenant(tenant_a.id).count()
+                == stu_count_before
+            )
+            assert (
+                AuditLog.objects.for_tenant(tenant_a.id).count() == audit_count_before
+            )
+            stu_legacy.refresh_from_db()
+            assert stu_legacy.email == f"legacy-{tag}@univ.edu"
+            assert stu_legacy.phone == "+91-9876543210"
+            assert stu_legacy.full_name == "Legacy Contact Row"
+
+            # Service-level OWNED_ONLY placement checks
+            scope_own_in = ScopeResolver(m_own_in)
+            scope_own_oos = ScopeResolver(m_own_oos)
+            own_in_perms = frozenset(
+                {
+                    "researchops.profiles.manage",
+                    "researchops.students.manage",
+                    "researchops.projects.view",
+                }
+            )
+            assert [
+                p.id
+                for p in list_faculty_profiles(
+                    tenant_id=tenant_a.id,
+                    scope=scope_own_in,
+                    caller_permissions=own_in_perms,
+                )
+            ] == [fp_in.id]
+            assert (
+                list_faculty_profiles(
+                    tenant_id=tenant_a.id,
+                    scope=scope_own_oos,
+                    caller_permissions=own_in_perms,
+                )
+                == []
+            )
+            assert (
+                list_faculty_profiles(
+                    tenant_id=tenant_a.id,
+                    scope=scope_own_oos,
+                    caller_permissions=own_in_perms,
+                    campus_id=c2.id,
+                    department_id=d2.id,
+                )
+                == []
+            )
+            with pytest.raises(PermissionDeniedDomainError):
+                get_faculty_profile(
+                    tenant_id=tenant_a.id,
+                    profile_id=fp_oos.id,
+                    scope=scope_own_oos,
+                    caller_permissions=own_in_perms,
+                )
+            with pytest.raises(PermissionDeniedDomainError):
+                update_faculty_profile(
+                    tenant_id=tenant_a.id,
+                    profile_id=fp_oos.id,
+                    designation="Service Bypass",
+                    scope=scope_own_oos,
+                    caller_permissions=own_in_perms,
+                    actor_user_id=u_own_oos.id,
+                    actor_membership_id=m_own_oos.id,
+                )
+            with pytest.raises(PermissionDeniedDomainError):
+                get_faculty_profile(
+                    tenant_id=tenant_a.id,
+                    profile_id=fp_d2.id,
+                    scope=scope_own_in,
+                    caller_permissions=own_in_perms,
+                )
+            assert [
+                s.id
+                for s in list_student_profiles(
+                    tenant_id=tenant_a.id,
+                    scope=scope_own_in,
+                    caller_permissions=own_in_perms,
+                )
+            ] == [stu_d1_in.id]
+            with pytest.raises(PermissionDeniedDomainError):
+                get_student_profile_detail(
+                    tenant_id=tenant_a.id,
+                    student_profile_id=stu_d2_oos.id,
+                    scope=scope_own_in,
+                    caller_permissions=own_in_perms,
+                )
+
+        # HTTP endpoint verification on PG16: list, detail, query param tampering, PATCH
+        # 1. Faculty in-scope vs out-of-scope placement & project collaborator
+        fac_in_list = cl_own_in.get("/api/v1/researchops/faculty-profiles/")
+        assert fac_in_list.status_code == 200
+        assert [r["id"] for r in fac_in_list.data["results"]] == [str(fp_in.id)]
+        fac_in_det = cl_own_in.get(f"/api/v1/researchops/faculty-profiles/{fp_in.id}/")
+        assert fac_in_det.status_code == 200
+        # Query parameter manipulation cannot bypass placement
+        fac_tamper = cl_own_in.get(
+            f"/api/v1/researchops/faculty-profiles/?campus_id={c2.id}&department_id={d2.id}"
+        )
+        assert fac_tamper.status_code == 200 and fac_tamper.data["results"] == []
+
+        # Out-of-scope own faculty profile (c2, d2) invisible to list/query & 403 detail
+        fac_oos_list = cl_own_oos.get("/api/v1/researchops/faculty-profiles/")
+        assert fac_oos_list.status_code == 200 and fac_oos_list.data["results"] == []
+        fac_oos_tamper = cl_own_oos.get(
+            f"/api/v1/researchops/faculty-profiles/?campus_id={c2.id}&department_id={d2.id}"
+        )
+        assert (
+            fac_oos_tamper.status_code == 200 and fac_oos_tamper.data["results"] == []
+        )
+        assert (
+            cl_own_oos.get(
+                f"/api/v1/researchops/faculty-profiles/{fp_oos.id}/"
+            ).status_code
+            == 403
+        )
+        assert (
+            cl_own_oos.patch(
+                f"/api/v1/researchops/faculty-profiles/{fp_oos.id}/",
+                {"designation": "Bypass"},
+                format="json",
+            ).status_code
+            == 403
+        )
+        # Out-of-placement faculty collaborator (d2) on authorized project -> 403
+        assert (
+            cl_own_in.get(
+                f"/api/v1/researchops/faculty-profiles/{fp_d2.id}/"
+            ).status_code
+            == 403
+        )
+
+        # 2. Student in-scope vs out-of-scope placement (both on m_own_in's project)
+        stu_list = cl_own_in.get("/api/v1/researchops/student-profiles/")
+        assert stu_list.status_code == 200
+        assert [r["id"] for r in stu_list.data["results"]] == [str(stu_d1_in.id)]
+        assert (
+            cl_own_in.get(
+                f"/api/v1/researchops/student-profiles/{stu_d1_in.id}/"
+            ).status_code
+            == 200
+        )
+        # Query parameter manipulation cannot retrieve out-of-placement linked student
+        stu_tamper = cl_own_in.get(
+            f"/api/v1/researchops/student-profiles/?campus_id={c2.id}&department_id={d2.id}"
+        )
+        assert stu_tamper.status_code == 200 and stu_tamper.data["results"] == []
+        # Linked out-of-placement & unlinked same-dept student return 403 on detail
+        assert (
+            cl_own_in.get(
+                f"/api/v1/researchops/student-profiles/{stu_d2_oos.id}/"
+            ).status_code
+            == 403
+        )
+        assert (
+            cl_own_in.patch(
+                f"/api/v1/researchops/student-profiles/{stu_d2_oos.id}/",
+                {"program": "Bypass Placement"},
+                format="json",
+            ).status_code
+            == 403
+        )
+        assert (
+            cl_own_in.get(
+                f"/api/v1/researchops/student-profiles/{stu_d1_unlinked.id}/"
+            ).status_code
+            == 403
+        )
+
+        # 3. Tenant B FORCE RLS isolation holds across all related models
+        with tenant_context(tenant_b.id):
+            assert FacultyProfile.objects.count() == 0
+            assert StudentProfile.objects.count() == 0
+            assert ResearchProject.objects.count() == 0

@@ -860,13 +860,19 @@ def test_student_profile_contracts_minimization_and_zero_seat_consumption_unit()
                 caller_permissions={"researchops.projects.view"},
             )
 
-        # Invalid field validation matrix
+        # Invalid field validation & GOV-024 service-level PII rejection matrix
         for bad_kw in (
             {"roll_number": "   "},
             {"full_name": "  "},
             {"email": "not-an-email"},
+            {"email": "valid@univ.edu"},
+            {"email": ""},
+            {"email": None},
             {"phone": "abc"},
             {"phone": "123"},
+            {"phone": "+91-9876543210"},
+            {"phone": ""},
+            {"phone": None},
             {"current_semester": 0},
             {"current_semester": True},
             {"graduation_year": False},
@@ -990,8 +996,6 @@ def test_student_profile_contracts_minimization_and_zero_seat_consumption_unit()
                 department_id=did,
                 roll_number=" 24CS001 ",
                 full_name=" Asha Rao ",
-                email="ASHA@UNIV.EDU",
-                phone="+91-9876543210",
                 program="B.Tech CSE",
                 current_semester=5,
                 graduation_year=2027,
@@ -1002,7 +1006,8 @@ def test_student_profile_contracts_minimization_and_zero_seat_consumption_unit()
             )
             assert res is stu
             assert mock_sp.call_args.kwargs["membership_id"] is None
-            assert mock_sp.call_args.kwargs["email"] == "asha@univ.edu"
+            assert mock_sp.call_args.kwargs["email"] == ""
+            assert mock_sp.call_args.kwargs["phone"] == ""
             mock_u_create.assert_not_called()
             mock_m_crt.assert_not_called()
             stu.save.assert_called_once()
@@ -1833,6 +1838,18 @@ def test_m52_update_filter_scope_and_validation_edge_cases_unit() -> None:
                 _filter_students_by_scope(
                     tenant_id=tid, queryset=mock_qs, scope=scope_own
                 )
+                is mock_qs.none.return_value
+            )
+            scope_own_placed = _fake_scope(
+                membership_id=mid,
+                scope_level=ScopeLevel.OWNED_ONLY,
+                campus_ids=(cid,),
+                department_ids=(did,),
+            )
+            assert (
+                _filter_students_by_scope(
+                    tenant_id=tid, queryset=mock_qs, scope=scope_own_placed
+                )
                 is mock_qs
             )
             with pytest.raises(PermissionDeniedDomainError):
@@ -1994,8 +2011,6 @@ def test_m52_update_filter_scope_and_validation_edge_cases_unit() -> None:
                 department_id=did2,
                 roll_number="24EC100",
                 full_name="Updated Name",
-                email="NEW@UNIV.EDU",
-                phone="+91-9999999999",
                 program="M.Tech VLSI",
                 graduation_year=2029,
                 scope=scope,
@@ -2006,6 +2021,30 @@ def test_m52_update_filter_scope_and_validation_edge_cases_unit() -> None:
             assert stu.campus_id == cid2
             assert stu.program == "M.Tech VLSI"
             assert stu.graduation_year == 2029
+
+            # Service-level GOV-024 rejection on email/phone update
+            stu.save.reset_mock()
+            mock_aud.log_tenant_event.reset_mock()
+            for blocked_kw in (
+                {"email": "NEW@UNIV.EDU"},
+                {"email": ""},
+                {"email": None},
+                {"phone": "+91-9999999999"},
+                {"phone": ""},
+                {"phone": None},
+            ):
+                with pytest.raises(ValidationDomainError, match="GOV-024"):
+                    update_student_profile(
+                        tenant_id=tid,
+                        student_profile_id=stu.id,
+                        scope=scope,
+                        caller_permissions={"researchops.students.manage"},
+                        actor_user_id=uid,
+                        actor_membership_id=mid,
+                        **blocked_kw,
+                    )
+            stu.save.assert_not_called()
+            mock_aud.log_tenant_event.assert_not_called()
 
             # No-op skips save
             stu.save.reset_mock()
@@ -2633,26 +2672,37 @@ def test_faculty_profile_aggregation_scope_unit() -> None:
     scope_own_self = _fake_scope(
         membership_id=fac_mid,
         scope_level=ScopeLevel.OWNED_ONLY,
+        campus_ids=(c1_id,),
+        department_ids=(d1_id,),
+    )
+    scope_own_wrong_dept = _fake_scope(
+        membership_id=fac_mid,
+        scope_level=ScopeLevel.OWNED_ONLY,
+        campus_ids=(c1_id,),
+        department_ids=(d2_id,),
     )
     scope_own_other = _fake_scope(
         membership_id=other_own_mid,
         scope_level=ScopeLevel.OWNED_ONLY,
+        campus_ids=(c1_id,),
+        department_ids=(d1_id,),
     )
 
     c1, c2, ctx = _offline_tenant(tid)
     with c1, c2, ctx:
-        # OWNED_ONLY caller viewing someone else's profile denied cleanly
-        with (
-            patch("apps.researchops.services.profiles.FacultyProfile") as mock_fp,
-            pytest.raises(PermissionDeniedDomainError),
-        ):
-            mock_fp.objects.for_tenant.return_value.filter.return_value.first.return_value = fp  # noqa: E501
-            get_faculty_profile(
-                tenant_id=tid,
-                profile_id=fp.id,
-                scope=scope_own_other,
-                caller_permissions={"researchops.projects.view"},
-            )
+        # OWNED_ONLY caller viewing peer or out-of-placement own profile denied
+        for denied_scope in (scope_own_other, scope_own_wrong_dept):
+            with (
+                patch("apps.researchops.services.profiles.FacultyProfile") as mock_fp,
+                pytest.raises(PermissionDeniedDomainError),
+            ):
+                mock_fp.objects.for_tenant.return_value.filter.return_value.first.return_value = fp  # noqa: E501
+                get_faculty_profile(
+                    tenant_id=tid,
+                    profile_id=fp.id,
+                    scope=denied_scope,
+                    caller_permissions={"researchops.projects.view"},
+                )
 
         # Verify filter_projects_by_scope stops DEPARTMENT / CAMPUS / OWNED_ONLY leaks
         for target_scope, expected_projects, exp_active, exp_done in (

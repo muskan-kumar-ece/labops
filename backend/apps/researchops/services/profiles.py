@@ -48,8 +48,6 @@ from apps.researchops.models import (
     validate_research_areas,
     validate_scholar_url,
     validate_scopus_id,
-    validate_student_email,
-    validate_student_phone,
 )
 from apps.researchops.services.access import (
     assert_campus_department_scope,
@@ -88,7 +86,6 @@ RESEARCHOPS_MEMBER_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
     "researchops.projects.approve",
 )
 _CANONICAL_FACULTY_ROLE_SLUG: Final[str] = "faculty_member"
-_REDACTED_STUDENT_CONTACT_FIELDS: Final[frozenset[str]] = frozenset({"email", "phone"})
 
 _UNSET: Final[Any] = object()
 PROFILE_UNSET: Final[Any] = _UNSET
@@ -291,6 +288,14 @@ def _assert_student_in_scope(
                 f"{action_label} lies outside your institutional scope."
             )
         return
+    if not _has_owned_scope_placement(
+        scope,
+        campus_id=student.campus_id,
+        department_id=student.department_id,
+    ):
+        raise PermissionDeniedDomainError(
+            f"{action_label} lies outside your assigned campus or department scope."
+        )
     in_owned_project = (
         StudentProfile.objects.for_tenant(tenant_id)
         .filter(
@@ -305,6 +310,128 @@ def _assert_student_in_scope(
     if not in_owned_project:
         raise PermissionDeniedDomainError(
             f"{action_label} lies outside your institutional scope."
+        )
+
+
+def _has_owned_scope_placement(
+    scope: ScopeResolver,
+    *,
+    campus_id: uuid.UUID | None,
+    department_id: uuid.UUID | None,
+) -> bool:
+    """Return True when campus & department match OWNED_ONLY caller placement."""
+    if campus_id is None or department_id is None:
+        return False
+    campus_ok = str(campus_id) in {str(c) for c in scope.campus_ids}
+    dept_ok = str(department_id) in {str(d) for d in scope.department_ids}
+    return campus_ok and dept_ok
+
+
+def _filter_owned_scope_placement(
+    queryset: QuerySet[Any],
+    *,
+    scope: ScopeResolver,
+    campus_field: str = "campus_id",
+    department_field: str = "department_id",
+) -> QuerySet[Any]:
+    """Fail-closed campus & department queryset intersection for OWNED_ONLY callers."""
+    if not scope.campus_ids or not scope.department_ids:
+        return queryset.none()
+    return queryset.filter(
+        **{
+            f"{campus_field}__in": scope.campus_ids,
+            f"{department_field}__in": scope.department_ids,
+        }
+    )
+
+
+def _assert_faculty_profile_in_scope(
+    *,
+    profile: FacultyProfile,
+    scope: ScopeResolver | None,
+    action_label: str,
+    trusted_internal: bool = False,
+) -> None:
+    """Enforce ScopeResolver including OWNED_ONLY campus/department placement."""
+    if scope is None:
+        if trusted_internal:
+            return
+        raise PermissionDeniedDomainError(
+            f"Institutional workspace scope is required for {action_label}."
+        )
+    if not scope.allows_object(profile, owner_attrs=("membership_id",)):
+        raise PermissionDeniedDomainError(
+            f"{action_label} lies outside your institutional scope."
+        )
+    if (
+        not trusted_internal
+        and scope.scope_level == ScopeLevel.OWNED_ONLY
+        and not _has_owned_scope_placement(
+            scope,
+            campus_id=profile.campus_id,
+            department_id=profile.department_id,
+        )
+    ):
+        raise PermissionDeniedDomainError(
+            f"{action_label} lies outside your assigned campus or department scope."
+        )
+
+
+def _filter_faculty_by_scope(
+    *,
+    queryset: QuerySet[FacultyProfile],
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+) -> QuerySet[FacultyProfile]:
+    """Enforce ScopeResolver including OWNED_ONLY campus/department placement."""
+    if scope is None:
+        if trusted_internal:
+            return queryset
+        raise PermissionDeniedDomainError(
+            "Institutional workspace scope is required for listing faculty profiles."
+        )
+    scoped = cast(
+        QuerySet[FacultyProfile],
+        scope.filter_queryset(
+            queryset,
+            campus_field="campus_id",
+            department_field="department_id",
+            owner_fields=("membership_id",),
+        ),
+    )
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        return cast(
+            QuerySet[FacultyProfile],
+            _filter_owned_scope_placement(
+                scoped,
+                scope=scope,
+                campus_field="campus_id",
+                department_field="department_id",
+            ),
+        )
+    return scoped
+
+
+def _reject_restricted_student_contact_inputs(
+    *,
+    email: Any = _UNSET,
+    phone: Any = _UNSET,
+) -> None:
+    """Reject student email/phone at service boundary (GOV-024 / PO-M57-03)."""
+    rejected = [
+        name
+        for name, value in (("email", email), ("phone", phone))
+        if value is not _UNSET
+    ]
+    if rejected:
+        # Never embed caller-supplied contact values into exceptions or logs.
+        msg = (
+            "Student contact details (email/phone) are restricted pending "
+            "GOV-024 legal review."
+        )
+        raise ValidationDomainError(
+            msg,
+            details={field_name: msg for field_name in rejected},
         )
 
 
@@ -353,13 +480,15 @@ def _assert_campus_department_with_owned_scope(
         not trusted_internal
         and scope is not None
         and scope.scope_level == ScopeLevel.OWNED_ONLY
+        and not _has_owned_scope_placement(
+            scope,
+            campus_id=campus_id,
+            department_id=department_id,
+        )
     ):
-        campus_ok = str(campus_id) in {str(c) for c in scope.campus_ids}
-        dept_ok = str(department_id) in {str(d) for d in scope.department_ids}
-        if not (campus_ok and dept_ok):
-            raise PermissionDeniedDomainError(
-                f"{action_label} lies outside your assigned campus or department scope."
-            )
+        raise PermissionDeniedDomainError(
+            f"{action_label} lies outside your assigned campus or department scope."
+        )
 
 
 def _filter_students_by_scope(
@@ -385,11 +514,20 @@ def _filter_students_by_scope(
                 owner_fields=(),
             ),
         )
-    return queryset.filter(
+    owned_students_qs = queryset.filter(
         id__in=_owned_project_student_ids_subquery(
             tenant_id=tenant_id,
             membership_id=scope.membership.id,
         )
+    )
+    return cast(
+        QuerySet[StudentProfile],
+        _filter_owned_scope_placement(
+            owned_students_qs,
+            scope=scope,
+            campus_field="campus_id",
+            department_field="department_id",
+        ),
     )
 
 
@@ -683,12 +821,12 @@ def update_faculty_profile(
         )
         if profile is None:
             raise ResourceNotFoundDomainError("Faculty profile was not found.")
-        if scope is not None and not scope.allows_object(
-            profile, owner_attrs=("membership_id",)
-        ):
-            raise PermissionDeniedDomainError(
-                "Updating this faculty profile lies outside your institutional scope."
-            )
+        _assert_faculty_profile_in_scope(
+            profile=profile,
+            scope=scope,
+            action_label="Updating this faculty profile",
+            trusted_internal=trusted_internal,
+        )
         _assert_faculty_profile_actor_authorized(
             actor_membership_id=actor.id,
             target_membership_id=profile.membership_id,
@@ -798,12 +936,12 @@ def get_faculty_profile(
     )
     if profile is None:
         raise ResourceNotFoundDomainError("Faculty profile was not found.")
-    if scope is not None and not scope.allows_object(
-        profile, owner_attrs=("membership_id",)
-    ):
-        raise PermissionDeniedDomainError(
-            "Viewing this faculty profile lies outside your institutional scope."
-        )
+    _assert_faculty_profile_in_scope(
+        profile=profile,
+        scope=scope,
+        action_label="Viewing this faculty profile",
+        trusted_internal=trusted_internal,
+    )
 
     member = (
         Membership.objects.select_related("user")
@@ -963,22 +1101,11 @@ def list_faculty_profiles_queryset(
         ),
         trusted_internal=trusted_internal,
     )
-    if scope is None and not trusted_internal:
-        raise PermissionDeniedDomainError(
-            "Institutional workspace scope is required for listing faculty profiles."
-        )
-
-    qs: QuerySet[FacultyProfile] = FacultyProfile.objects.for_tenant(validated_tenant)
-    if scope is not None:
-        qs = cast(
-            QuerySet[FacultyProfile],
-            scope.filter_queryset(
-                qs,
-                campus_field="campus_id",
-                department_field="department_id",
-                owner_fields=("membership_id",),
-            ),
-        )
+    qs = _filter_faculty_by_scope(
+        queryset=FacultyProfile.objects.for_tenant(validated_tenant),
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
     if campus_id is not None:
         qs = qs.filter(campus_id=coerce_uuid(campus_id))
     if department_id is not None:
@@ -1114,8 +1241,8 @@ def create_student_profile(
     roll_number: str,
     full_name: str,
     campus_id: uuid.UUID | None = None,
-    email: str = "",
-    phone: str = "",
+    email: Any = _UNSET,
+    phone: Any = _UNSET,
     program: str = "",
     current_semester: int | None = None,
     graduation_year: int | None = None,
@@ -1129,7 +1256,7 @@ def create_student_profile(
     request_id: str | None = None,
     trusted_internal: bool = False,
 ) -> StudentProfile:
-    """Create a minimized non-login StudentProfile (zero User/Membership created)."""
+    """Create a minimized non-login StudentProfile (zero User/Membership/PII)."""
     validated_tenant = require_matching_tenant(tenant_id)
     assert_has_any_permission(
         caller_permissions,
@@ -1159,6 +1286,7 @@ def create_student_profile(
         action_label="Creating student profile",
         trusted_internal=trusted_internal,
     )
+    _reject_restricted_student_contact_inputs(email=email, phone=phone)
 
     clean_roll = _run_validator(
         normalize_text_field,
@@ -1174,8 +1302,6 @@ def create_student_profile(
         max_length=150,
         required=True,
     )
-    clean_email = _run_validator(validate_student_email, email)
-    clean_phone = _run_validator(validate_student_phone, phone)
     clean_program = _run_validator(
         normalize_text_field, program, field_name="program", max_length=100
     )
@@ -1207,7 +1333,7 @@ def create_student_profile(
                 "in this institution."
             )
 
-        # ADR-003: membership_id remains NULL in MVP (zero User or staff seat created).
+        # ADR-003 + GOV-024: no User/Membership and no student contact PII stored.
         student = StudentProfile(
             tenant_id=validated_tenant,
             campus_id=dept.campus_id,
@@ -1215,8 +1341,8 @@ def create_student_profile(
             membership_id=None,
             roll_number=clean_roll,
             full_name=clean_name,
-            email=clean_email,
-            phone=clean_phone,
+            email="",
+            phone="",
             program=clean_program,
             current_semester=validated_sem,
             graduation_year=validated_grad_year,
@@ -1302,6 +1428,7 @@ def update_student_profile(
         raise PermissionDeniedDomainError(
             "Institutional workspace scope is required for updating student profiles."
         )
+    _reject_restricted_student_contact_inputs(email=email, phone=phone)
 
     validated_updates: dict[str, Any] = {}
     if roll_number is not _UNSET:
@@ -1320,10 +1447,6 @@ def update_student_profile(
             max_length=150,
             required=True,
         )
-    if email is not _UNSET:
-        validated_updates["email"] = _run_validator(validate_student_email, email)
-    if phone is not _UNSET:
-        validated_updates["phone"] = _run_validator(validate_student_phone, phone)
     if program is not _UNSET:
         validated_updates["program"] = _run_validator(
             normalize_text_field, program, field_name="program", max_length=100
@@ -1424,13 +1547,7 @@ def update_student_profile(
         for field_name, new_val in validated_updates.items():
             old_val = getattr(student, field_name)
             if old_val != new_val:
-                if field_name in _REDACTED_STUDENT_CONTACT_FIELDS:
-                    changes[field_name] = {
-                        "from": "[REDACTED]" if old_val else "",
-                        "to": "[REDACTED]" if new_val else "",
-                    }
-                else:
-                    _record_diff(changes, field_name, old_val, new_val)
+                _record_diff(changes, field_name, old_val, new_val)
                 setattr(student, field_name, new_val)
                 update_fields.append(field_name)
 
@@ -1739,6 +1856,16 @@ def list_researchops_candidate_members_queryset(
                 owner_fields=("id",),
             ),
         )
+        if scope.scope_level == ScopeLevel.OWNED_ONLY:
+            qs = cast(
+                QuerySet[Membership],
+                _filter_owned_scope_placement(
+                    qs,
+                    scope=scope,
+                    campus_field="primary_campus_id",
+                    department_field="primary_department_id",
+                ),
+            )
     if campus_id is not None:
         qs = qs.filter(primary_campus_id=coerce_uuid(campus_id))
     if department_id is not None:
