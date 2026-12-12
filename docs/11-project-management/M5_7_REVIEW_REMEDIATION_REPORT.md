@@ -3,10 +3,10 @@
 - **Repository:** `muskan-kumar-ece/labops`
 - **Pull Request:** [#15 — `feat(researchops): M5.7 Stage 1 backend core APIs, hardening & dashboard`](https://github.com/muskan-kumar-ece/labops/pull/15) (`OPEN`, targeting `main`)
 - **Branch:** `feat/researchops-m5.7-api-dashboard`
-- **Previously Reviewed Head SHA:** `d8fd8fa728c2aa52c41571e56a9c677fbd420418`
-- **Code + Test Remediation Commit SHA:** `f80327fb185f1c2b64c29febd8f5b8221935c7b9`
-- **PG16 CI Test Stabilization Commit SHA:** `f57a08a4f104f8cc6622d7c71c462a222f789b3c`
-- **Status:** Remediated & Verified in Full CI (`4/4` green on `f57a08a4f104f8cc6622d7c71c462a222f789b3c`); awaiting Owner review/approval (NOT merged, NOT deployed, Stage 2 frontend UI NOT started)
+- **Previously Reviewed Stage 1 Baseline SHA:** `d8fd8fa728c2aa52c41571e56a9c677fbd420418`
+- **Stage 1 Code + Test Remediation Commit SHAs:** `f80327fb185f1c2b64c29febd8f5b8221935c7b9`, `f57a08a4f104f8cc6622d7c71c462a222f789b3c`, `8312bc0a8d0d567975652deaf091e9afc19b0d84`
+- **`OWNED_ONLY` Project Creation HIGH-Severity Remediation Commit SHA:** `077b0f8b0ef0e019f1de55b9c01bfb20cfbcb217`
+- **Status:** Remediated & Verified in Full CI (`4/4` green on `077b0f8b0ef0e019f1de55b9c01bfb20cfbcb217`); awaiting Owner review/approval (NOT merged, NOT deployed, Stage 2 frontend UI NOT started)
 
 ---
 
@@ -204,3 +204,83 @@ Both GitHub Actions runs on code+test head `f57a08a4f104f8cc6622d7c71c462a222f78
   - Nothing has been deployed.
   - Stage 2 frontend UI implementation has **NOT** started.
   - Protected WIP worktree `c:/workflow/procamp` remains **untouched**.
+
+---
+
+## 12. Addendum — HIGH-Severity Remediation: `OWNED_ONLY` Project Creation Campus & Department Scope Bypass (`8312bc0a` -> `077b0f8b`)
+
+### 12.1 Finding Description
+
+During broader M5.7 security review against baseline `8312bc0a8d0d567975652deaf091e9afc19b0d84`, an additional **HIGH-severity** finding was identified in [`backend/apps/researchops/services/projects.py`](../../backend/apps/researchops/services/projects.py): callers holding `ScopeLevel.OWNED_ONLY` could invoke `preflight_research_project_create()` and `create_research_project()` targeting a campus or department outside their authorized `(scope.campus_ids, scope.department_ids)` placement, provided self-ownership (`actor == scope.membership` and optional `principal_investigator_id == scope.membership`) held.
+
+### 12.2 Root Cause
+
+- [`ScopeResolver.allows_location()`](../../backend/apps/permissions/evaluator.py#L209-L227) evaluates `ScopeLevel.OWNED_ONLY` strictly on `owner_membership_id == self.membership.id` without inspecting `campus_id` or `department_id` (intentionally preserving ownership-based visibility across other operations).
+- Both `preflight_research_project_create()` and `create_research_project()` called `assert_campus_department_scope()` plus an `OWNED_ONLY` actor/PI ownership check, but omitted explicit validation of the requested campus, requested department, and department-to-campus relationship against `scope.campus_ids` and `scope.department_ids`.
+
+### 12.3 Why Previous Checks Did Not Detect It
+
+- Earlier M5.2/M5.7 unit and PostgreSQL integration suites verified cross-location denial for `CAMPUS` and `DEPARTMENT` scopes and verified `OWNED_ONLY` peer-PI denial on project creation, while testing positive `OWNED_ONLY` creation only inside the user's own assigned `(c1, d1)` placement.
+- The preceding M5.7 remediation hardened `OWNED_ONLY` placement checks in [`profiles.py`](../../backend/apps/researchops/services/profiles.py), leaving `projects.py` project creation without equivalent pre-DB/post-resolution `OWNED_ONLY` placement checks.
+
+### 12.4 Exact Files Changed (Commit `077b0f8b0ef0e019f1de55b9c01bfb20cfbcb217`)
+
+| File | Change Summary |
+|---|---|
+| [`backend/apps/researchops/services/projects.py`](../../backend/apps/researchops/services/projects.py) | Added [`_normalize_location_identifier()`](../../backend/apps/researchops/services/projects.py#L336), [`_extract_authorized_scope_ids()`](../../backend/apps/researchops/services/projects.py#L347), [`_assert_owned_project_create_scope_precheck()`](../../backend/apps/researchops/services/projects.py#L367), and [`_validate_research_project_create_access()`](../../backend/apps/researchops/services/projects.py#L412); wired both `preflight_research_project_create()` (`L525`) and `create_research_project()` (`L564`) through this single validation path |
+| [`backend/tests/test_phase5_m57_unit.py`](../../backend/tests/test_phase5_m57_unit.py) | Added [`test_owned_only_project_create_placement_fail_closed_and_idempotency_unit()`](../../backend/tests/test_phase5_m57_unit.py#L1784) covering Sections 4A–4H |
+| [`backend/tests/test_phase5_m57_postgres.py`](../../backend/tests/test_phase5_m57_postgres.py) | Added [`test_m57_pg16_owned_only_project_create_placement_and_idempotency()`](../../backend/tests/test_phase5_m57_postgres.py#L1740) covering real PG16 `FORCE RLS`, HTTP API, direct service calls, idempotency replay ordering, scope compatibility, and `GOV-004` |
+| [`docs/11-project-management/M5_7_REVIEW_REMEDIATION_REPORT.md`](./M5_7_REVIEW_REMEDIATION_REPORT.md) | Added Section 12 remediation report & CI evidence (docs-only follow-up commit atop `077b0f8b0ef0e019f1de55b9c01bfb20cfbcb217`) |
+
+Zero database migrations modified/added; zero OpenAPI schema or TypeScript contract drift (`npm run api:generate` produced zero diff).
+
+### 12.5 Authorization Logic Implemented
+
+- **Fail-closed `OWNED_ONLY` placement & ownership pre-check ([`_assert_owned_project_create_scope_precheck()`](../../backend/apps/researchops/services/projects.py#L367-L409)):**
+  - Verifies `scope.membership.id` exists and matches both `actor.id` and optional `principal_investigator_id`.
+  - Extracts `scope.campus_ids` and `scope.department_ids` via [`_extract_authorized_scope_ids()`](../../backend/apps/researchops/services/projects.py#L347), failing closed with `PermissionDeniedDomainError` (HTTP `403`) if missing, `None`, bare `str`/`bytes`, empty, or containing invalid/blank entries.
+  - Validates requested `department_id` (and requested `campus_id` if provided) against the caller's authorized sets **before** calling `require_active_department()` or `require_active_membership(pi_uuid)` — preventing `404` / `400` location-enumeration oracles between non-existent UUIDs, inactive foreign org units, and valid foreign departments.
+- **Post-resolution consistency validation ([`_validate_research_project_create_access()`](../../backend/apps/researchops/services/projects.py#L412-L522)):**
+  - Converts unresolvable `ResourceNotFoundDomainError` under `OWNED_ONLY` into `PermissionDeniedDomainError` (`403`).
+  - Re-validates resolved `(dept.id, dept.campus_id)` against `(authorized_depts, authorized_campuses)` AND requires `resolved_campus_id == req_campus_id` when `campus_id` is supplied (denying inconsistent multi-campus/department pairs with `403`).
+  - Preserves `ScopeResolver.allows_location()`, `assert_campus_department_scope()`, `TENANT`/`CAMPUS`/`DEPARTMENT` creation semantics, `OWNED_ONLY` project read visibility, direct-start PI/approver checks, and `GOV-004` fail-closed `INNOVATION` quota guards.
+
+### 12.6 Preflight & Service Enforcement + Idempotency Ordering Protection
+
+- [`preflight_research_project_create()`](../../backend/apps/researchops/services/projects.py#L525) invokes `_validate_research_project_create_access()` inside [`ResearchProjectListCreateView.post()`](../../backend/apps/researchops/views.py#L2977) **prior to** `execute_idempotent_operation()`.
+- Replaying a previously succeeding `Idempotency-Key` (exact same payload or tampered payload) after an `OWNED_ONLY` caller's placement no longer authorizes the target location is denied HTTP `403` without `X-Idempotent-Replay`, stored project payload exposure, or `422` payload-mismatch oracle.
+- [`create_research_project()`](../../backend/apps/researchops/services/projects.py#L564) executes the exact same `_validate_research_project_create_access()` check **prior to** `with transaction.atomic():`, blocking direct Python service callers that bypass HTTP serializers/preflight with zero DB mutations.
+
+### 12.7 Unit, Frontend & Static Verification Evidence (`077b0f8b0ef0e019f1de55b9c01bfb20cfbcb217`)
+
+- **Local Backend Static, Schema & Offline Suite:**
+  - `ruff format --check .` (`290 files already formatted`) & `ruff check .` (`All checks passed!`)
+  - `mypy config apps tests/test_phase5_m52_unit.py tests/test_phase5_m57_unit.py tests/test_phase5_m57_postgres.py` (`Success: no issues found in 233 source files`)
+  - `lint-imports` (`Contracts: 5 kept, 0 broken.`)
+  - `bandit -r config apps -c pyproject.toml` (`No issues identified.` across `73,818` LOC)
+  - `manage.py makemigrations --check --dry-run` (`No changes detected`) & `manage.py spectacular --file schema/openapi-v1.yaml --validate --fail-on-warn` (exit `0`)
+  - `pytest -m "not postgres_rls and not cloud_live"`: **`331 passed, 50 deselected, 11 warnings in 29.11s`** (includes [`test_owned_only_project_create_placement_fail_closed_and_idempotency_unit`](../../backend/tests/test_phase5_m57_unit.py#L1784)).
+- **Local Frontend & Contract Sync:**
+  - `npm run api:generate` (zero drift on `frontend/lib/api/generated/v1.ts`) & `npx prettier --check lib/api/generated/v1.ts`
+  - `npm run lint`, `npm run typecheck` (`next typegen && tsc --noEmit`), `npm test` (**`11` files, `75` tests passed in `12.23s`**), and `npm run build` (`8/8` static pages built).
+
+### 12.8 PostgreSQL 16 + FORCE RLS & Full CI Evidence (`077b0f8b0ef0e019f1de55b9c01bfb20cfbcb217`)
+
+- **Push CI Run [`49015083932`](https://github.com/muskan-kumar-ece/labops/actions/runs/49015083932) & Pull Request CI Run [`49015088775`](https://github.com/muskan-kumar-ece/labops/actions/runs/49015088775):** Both completed **`4/4` `success`** on `077b0f8b0ef0e019f1de55b9c01bfb20cfbcb217`:
+  - **`Backend Lint, Typecheck, DAG, OpenAPI & Real PG 16 Tests`** (`150763174891`, `5m45s`):
+    - Full backend (`-m "not cloud_live"`): **`375 passed, 6 deselected, 11 warnings in 91.81s`**, total branch coverage **`88.24%`** (`>= 85%`)
+    - Phase 3 (`tests/test_phase3_*.py`): `52 passed in 9.10s`, coverage `86.51%`
+    - Phase 4 (`tests/test_phase4_*.py`): `105 passed in 28.30s`, LabOps coverage `86.12%`
+    - Phase 5 (`tests/test_phase5_*.py`, `--cov=apps/researchops --cov-branch`): **`99 passed in 40.60s`**, ResearchOps branch coverage **`90.05%`**, [`projects.py`](../../backend/apps/researchops/services/projects.py) branch coverage **`92%`** (`543` statements, `242` branches)
+    - [`test_m57_pg16_owned_only_project_create_placement_and_idempotency`](../../backend/tests/test_phase5_m57_postgres.py#L1740) verified all 8 required real PG16 `FORCE RLS` criteria (`labops_app` role, cross-campus, same-campus foreign-department, empty scope, direct service bypass denial, idempotency replay ordering, `CAMPUS`/`DEPARTMENT` + ownership-based read compatibility, `GOV-004`, and Tenant B `0`-row `FORCE RLS` isolation).
+  - **`Frontend Format, Lint, Typecheck, Vitest & Next Build`** (`150763175123`, `1m20s`): `success`
+  - **`Secret Detection (Gitleaks)`** (`150763175177`, `13s`): `success`
+  - **`Phase 0-3 Full-Stack Playwright Smoke & Accessibility (PG 16 + Redis)`** (`150765126257`, `7m4s`): `success` (`50 passed (1.3m)` + `150 passed (4.1m)` E2E suites)
+
+> **Final Commit Note:** This Section 12 documentation update is committed as a standalone docs-only commit atop `077b0f8b0ef0e019f1de55b9c01bfb20cfbcb217` and verified via GitHub Actions CI before final handover.
+
+### 12.9 Remaining Limitations, Risks & PR Authorization State
+
+- **Scope boundary by design:** `ResearchProject` campus/department remains immutable in `update_research_project()`, so no project location-move path exists; `ScopeResolver.allows_location()` remains unchanged for read visibility and unrelated modules.
+- **No ResearchOps UI Stage 2 yet:** Frontend verification covers existing Phase 0–4 screens plus generated API types only; ResearchOps Stage 2 UI remains deferred until Stage 1 backend review and merge authorization.
+- **Authorization status:** PR [#15](https://github.com/muskan-kumar-ece/labops/pull/15) remains **`OPEN`** and **UNMERGED**, no deployment was performed, and protected worktree `c:/workflow/procamp` remains untouched.
