@@ -8,7 +8,8 @@
 **Modules:** LabOps + ResearchOps + IndustryOps  
 **Launch strategy:** Simultaneous MVP launch across all three modules, followed by progressive expansion  
 **Initial development target:** 12 weeks  
-**Document status:** Integrated Master PRD, Architecture & Implementation Specification  
+**Document status:** Integrated Master PRD, Architecture & Implementation Baseline
+**Governance note:** This document defines the product baseline. Approved governance decisions, accepted ADRs, and the current dependency-ordered Implementation Roadmap plus module/API/privacy specifications refine or override earlier baseline wording where they explicitly differ.  
 **Working brand:** LabOps (subject to trademark and domain clearance)
 
 ---
@@ -133,7 +134,7 @@ Initial predefined roles:
 - Research Director
 - Industry Relations Officer
 - Placement Officer
-- Student
+- Student (reserved future portal role; disabled for MVP — no student login or account)
 - Auditor / Read-only User
 
 Institutions must be able to create custom roles and assign granular permissions.
@@ -212,7 +213,7 @@ Core workflows:
 
 **Student project**
 
-Student or faculty creates project → department reviews → guide assigned → milestones created → progress updated → project completed → outcome recorded.
+Faculty or authorized institutional staff registers the project → department reviews → guide assigned → student participant profiles are linked (no student login) → milestones created → progress updated → project completed → outcome recorded.
 
 **Research funding**
 
@@ -253,7 +254,7 @@ Company registered → contacts recorded → interactions logged → MoU created
 
 **Internship**
 
-Company creates opportunity → institution records opportunity → student applies → officer tracks application → internship status and outcome recorded.
+Company opportunity is recorded by the institution → authorized officer nominates or records the student application → officer tracks application → internship status and outcome recorded. Student self-service login is not part of the MVP.
 
 **Sponsored project**
 
@@ -1130,14 +1131,21 @@ Base URL:
 ## 12.3 ResearchOps APIs
 
 ```text
-/research/projects/
-/research/projects/{id}/members/
-/research/projects/{id}/milestones/
-/research/projects/{id}/funding/
-/research/publications/
-/research/patents/
-/research/innovation/
-/research/profiles/
+/api/v1/researchops/faculty-profiles/
+/api/v1/researchops/faculty-profiles/{id}/
+/api/v1/researchops/student-profiles/
+/api/v1/researchops/student-profiles/{id}/
+/api/v1/researchops/projects/
+/api/v1/researchops/projects/{id}/
+/api/v1/researchops/projects/{id}/members/
+/api/v1/researchops/projects/{id}/guides/
+/api/v1/researchops/projects/{id}/milestones/
+/api/v1/researchops/projects/{id}/funding/
+/api/v1/researchops/publications/
+/api/v1/researchops/patents/
+/api/v1/researchops/projects/{id}/innovation/
+/api/v1/researchops/projects/{id}/prototypes/
+/api/v1/researchops/dashboard/
 ```
 
 ## 12.4 IndustryOps APIs
@@ -1179,15 +1187,14 @@ Base URL:
 
 Initial implementation:
 
-- Built-in platform authentication.
-- Email-based login.
+- Built-in platform authentication with invite-only institutional onboarding; no unrestricted public signup.
+- Email-based login for authorized staff memberships. Student participant profiles do not receive login credentials in MVP (ADR-003).
 - Secure password hashing.
-- Short-lived access tokens.
-- Refresh token rotation.
-- Refresh token revocation.
-- Password reset.
-- Session and device management where appropriate.
-- MFA for privileged administrators.
+- Short-lived access tokens and rotating, revocable refresh sessions.
+- HttpOnly, Secure, SameSite cookies with CSRF protection for unsafe methods (ADR-004).
+- Server-validated tenant switching; never trust client-supplied tenant identifiers.
+- Password reset and session revocation.
+- Mandatory MFA for Platform Super Admins, Institution Owners and Institution Administrators; other roles follow the accepted ADR-004 policy.
 
 Future integrations:
 
@@ -1391,242 +1398,25 @@ WhatsApp and SMS integrations can be considered later after validating demand an
 
 # 17. Implementation Roadmap
 
-The launch target is 12 weeks, with all three modules receiving useful MVP functionality.
+The original 12-week build target is an aggressive planning aspiration, not a committed calendar schedule or a reason to bypass governance, security, legal, or acceptance gates.
 
-This is an aggressive target for a small development team. The schedule assumes focused development, limited custom integrations and a controlled MVP scope.
+The current dependency-ordered engineering sequence is maintained in [docs/11-project-management/IMPLEMENTATION_ROADMAP.md](11-project-management/IMPLEMENTATION_ROADMAP.md). That roadmap is the execution-level reference and refines the initial phase sequence below:
 
-## Phase 0 — Product Definition and Validation
+1. **Phase 0 — Project Setup and Engineering Foundation**
+2. **Phase 1 — Database and Multi-Tenant Foundation**
+3. **Phase 2 — Authentication and Platform Governance**
+4. **Phase 3 — Shared Services and Billing Foundations**
+5. **Phase 4 — LabOps MVP**
+6. **Phase 5 — ResearchOps MVP**
+7. **Phase 6 — IndustryOps MVP**
+8. **Phase 7 — Cross-Module Workflows A–E**
+9. **Phase 8 — Analytics and Reporting**
+10. **Phase 9 — QA, Security and Disaster-Recovery Hardening**
+11. **Phase 10 — Pilot and Production Launch**
 
-**Duration:** Before development / Week 1
+Phases are dependency-ordered engineering work, not a change to the commercial goal of launching one unified platform with useful LabOps, ResearchOps and IndustryOps capabilities together.
 
-Deliverables:
-
-- Final product scope.
-- User journeys.
-- Wireframes.
-- Core database model.
-- Tenant architecture.
-- Permission matrix.
-- API conventions.
-- Pilot institution requirements.
-- Subscription plan definitions.
-
-Validation:
-
-- Interview at least 15 institutional stakeholders.
-- Identify the budget owner.
-- Understand current workflows.
-- Obtain at least three credible pilot expressions of interest.
-
-Exit criteria:
-
-- Confirmed operational problems.
-- Clear MVP requirements.
-- At least two institutions willing to participate in a pilot.
-
-## Phase 1 — Shared SaaS Foundation
-
-**Duration:** Weeks 1–2
-
-Build:
-
-- Django backend foundation.
-- Next.js frontend foundation.
-- PostgreSQL.
-- Tenant model.
-- Authentication.
-- User memberships.
-- Campuses.
-- Departments.
-- Roles and permissions.
-- Tenant middleware and scoping.
-- RLS foundation.
-- Audit logging.
-- File storage foundation.
-- API documentation.
-
-Testing:
-
-- Authentication tests.
-- Permission tests.
-- Cross-tenant isolation tests.
-- Database constraint tests.
-
-Exit criteria:
-
-- A user can log in to an institution.
-- Multiple tenants can operate independently.
-- Campus and department permissions work.
-
-## Phase 2 — LabOps MVP
-
-**Duration:** Weeks 3–5
-
-Build:
-
-- Laboratory registry.
-- Equipment registry.
-- Asset categories.
-- QR generation and scanning.
-- Asset document management.
-- Maintenance requests.
-- Technician assignment.
-- Maintenance history.
-- Calibration records.
-- Basic inventory.
-- Stock transactions.
-- Basic laboratory booking.
-- LabOps dashboard.
-
-Testing:
-
-- Asset lifecycle.
-- QR authorization.
-- Maintenance workflow.
-- Stock calculations.
-- Booking conflict prevention.
-
-Exit criteria:
-
-- An institution can register laboratories and equipment.
-- Users can report and resolve maintenance issues.
-- Inventory and calibration records are usable.
-
-## Phase 3 — ResearchOps MVP
-
-**Duration:** Weeks 6–7
-
-Build:
-
-- Faculty profiles.
-- Research project registration.
-- Student project registration.
-- Team management.
-- Guide assignment.
-- Milestones.
-- Project status history.
-- Basic funding records.
-- Publications.
-- Patents.
-- Innovation records.
-- Research dashboard.
-
-Testing:
-
-- Project permissions.
-- Guide assignments.
-- Milestone workflows.
-- Research document access.
-- Tenant isolation.
-
-Exit criteria:
-
-- An institution can register and track research projects from creation through completion.
-
-## Phase 4 — IndustryOps MVP
-
-**Duration:** Weeks 8–9
-
-Build:
-
-- Company database.
-- Company contacts.
-- Interaction history.
-- MoUs.
-- MoU expiry tracking.
-- Internship opportunities.
-- Student internship tracking.
-- Industrial visits.
-- Sponsored projects.
-- Expert sessions.
-- Collaboration outcomes.
-- Industry dashboard.
-
-Testing:
-
-- Company and MoU workflows.
-- Internship status transitions.
-- Sponsored project linking.
-- Document authorization.
-
-Exit criteria:
-
-- An institution can manage its industry relationships and collaboration activities.
-
-## Phase 5 — Unified Integration and Analytics
-
-**Duration:** Week 10
-
-Build:
-
-- Sponsored project to research project workflow.
-- Research project to laboratory booking association.
-- Shared notifications.
-- Cross-module dashboard.
-- Unified reporting.
-- CSV/PDF export where required.
-- Activity history.
-
-Testing:
-
-- Cross-module permissions.
-- Shared entity relationships.
-- Event processing.
-- Dashboard data accuracy.
-
-Exit criteria:
-
-- All three modules work independently and in connected workflows.
-
-## Phase 6 — Commercial and Security Readiness
-
-**Duration:** Week 11
-
-Build:
-
-- Annual subscription management.
-- Plan and entitlement checks.
-- Invoice generation.
-- Manual payment verification.
-- Renewal reminders.
-- Subscription expiry handling.
-- Platform administration.
-- Security review.
-- Backup and restore testing.
-- Monitoring.
-
-Exit criteria:
-
-- Institutions can be onboarded, billed and managed.
-- Subscription restrictions work correctly.
-- Critical security issues are resolved.
-
-## Phase 7 — Pilot and Launch
-
-**Duration:** Week 12 and ongoing
-
-Activities:
-
-- Deploy production infrastructure.
-- Onboard pilot institutions.
-- Import initial institutional data.
-- Train administrators.
-- Test actual workflows.
-- Collect feedback.
-- Fix critical issues.
-- Prepare onboarding guides.
-- Publish website and demo.
-- Begin paid institutional sales.
-
-Exit criteria:
-
-- Two active or completed pilots.
-- At least one paid annual customer.
-- No unresolved critical tenant-isolation issues.
-- Tested backup restoration.
-- Working support and onboarding process.
-
----
+**Delivery status (2026-12-12):** ResearchOps milestones M5.1–M5.6 are merged to `main`. M5.7 (profile/project APIs, ResearchOps dashboard and workspace integration) is in planning and review; it is not yet authorized for implementation. Phase 6 and later work remain subject to separate authorization and their stated gates. No production deployment has been performed.
 
 # 18. Progressive Product Expansion
 
@@ -1903,12 +1693,14 @@ The following decisions are considered locked for the initial product direction.
 | Tenancy | Shared PostgreSQL database with tenant_id and RLS |
 | Backend | Django + Django REST Framework |
 | Frontend | Next.js + React + TypeScript |
-| Authentication | Built-in authentication initially |
+| Authentication | Built-in staff authentication with invite-only onboarding, secure HttpOnly cookie sessions and server-validated tenant switching; no student login in MVP |
 | Hosting | Managed cloud infrastructure, India region where available |
 | Mobile | Responsive web + PWA first |
 | Initial payment | Manual bank transfer and institutional invoice |
 | Initial target | ₹20,000–₹50,000 monthly-equivalent revenue |
-| Initial build target | 12 weeks |
+| Initial build target | 12 weeks (aspirational planning target; dependency-ordered execution and formal gates are authoritative) |
+| Student access | Institution-managed non-login student profiles in MVP; future student portal requires separate approval |
+| Delivery roadmap | Governed Phase 0–10 sequence in IMPLEMENTATION_ROADMAP.md |
 | Brand | Independent LabOps brand, pending clearance |
 
 ---
