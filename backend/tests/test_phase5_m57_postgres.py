@@ -1233,7 +1233,7 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
             )
         self._cleanup_tenants.extend([tenant_a.id, tenant_b.id])
 
-        provision_subscription_for_tenant(
+        sub_a, _ = provision_subscription_for_tenant(
             tenant_id=tenant_a.id, initial_status=SubscriptionStatus.ACTIVE
         )
         provision_subscription_for_tenant(
@@ -1249,7 +1249,8 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
             ):
                 SubscriptionEntitlement.objects.update_or_create(
                     tenant_id=tenant_a.id,
-                    key=key,
+                    subscription=sub_a,
+                    entitlement_key=key,
                     defaults={"limit_value": 10, "is_unlimited": False},
                 )
 
