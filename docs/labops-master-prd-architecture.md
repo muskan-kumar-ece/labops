@@ -1526,7 +1526,7 @@ Do not rely on free-tier services for a paid production SaaS without verifying t
 
 ## Core platform
 
-- Users can register and authenticate.
+- Invited staff can accept an institutional invitation and authenticate; unrestricted public signup is not supported.
 - Institutions can be created and managed.
 - Users can belong to the correct tenant.
 - Permissions are enforced on the server.
