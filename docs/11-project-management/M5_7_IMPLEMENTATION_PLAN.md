@@ -1,6 +1,6 @@
 # LabOps Phase 5 — M5.7 ResearchOps Core Management & Workspace Plan
 
-**Document status:** Proposed implementation plan — pending Product Owner approval and independent architecture/security review  
+**Document status:** Product Owner approved planning baseline — independent architecture/security review required before implementation  
 **Milestone:** M5.7 — ResearchOps Core Management & Workspace  
 **Baseline:** M5.6 merged to `main` via PR #13, squash commit `49d3fd50910c8d14cb19a12917d9f6055067a938`  
 **Planning date:** 2026-12-12  
@@ -42,13 +42,14 @@ The corresponding service functions exist; profile serializers/views and parent 
 
 The ResearchOps workspace pages are deferred. The approved UI/UX and frontend architecture specifications already define the intended route structure. M5.7 should implement those routes and reuse the existing M5.3–M5.6 APIs rather than duplicate their workflows.
 
-### 2.4 Contract and scope issues to resolve before implementation
+### 2.4 Product Owner decisions (approved 2026-12-12)
 
-1. **Dashboard metric mapping:** `AC-RES-07` defines 11 canonical ResearchOps KPI metrics, while `RESEARCHOPS_SPECIFICATION.md §4.9` describes 13 module-level dashboard card summaries. M5.7 must publish an explicit mapping from the 13 display cards to the 11 canonical metric definitions; it must not invent new formulas.
-2. **IndustryOps boundary:** The current “Project Outcomes” card description references `industryops.collaboration_outcomes`. ResearchOps must not query/import IndustryOps directly. The M5.7 dashboard may count ResearchOps-owned completed-project outcomes and verified research outputs only. Cross-module collaboration outcomes belong to the Phase-7/8 composition layer unless a later approved contract says otherwise.
-3. **Student profile HTTP contract:** Clarify collection methods as `GET/POST` and detail methods as `GET/PATCH`; do not expose `DELETE` unless a separate approved lifecycle rule is documented. Preserve student records and participation history.
-4. **Student contact fields:** `student_profiles.email` and `phone` are optional schema fields. API serializers must follow the existing GOV-024 minimization boundary and must not leak these fields into project-member summaries, author payloads, dashboard responses, logs, or notifications. Any broader access policy requires explicit review before implementation.
-5. **Innovation quota:** `GOV-004` remains fail-closed for non-DRAFT Innovation projects. M5.7 must not map the unresolved Innovation quota to either faculty or student quotas.
+1. **PO-M57-01 — Dashboard KPI mapping (APPROVED):** Preserve all 11 canonical `AC-RES-07` metric definitions. Explicitly map the 13 UI display cards to those definitions by splitting presentation only; do not create new formulas or alter canonical calculations.
+2. **PO-M57-02 — IndustryOps boundary (APPROVED):** ResearchOps dashboard metrics may count ResearchOps-owned completed-project outcomes and verified research outputs only. Do not query/import `industryops.collaboration_outcomes`; cross-module outcomes remain deferred to the Phase-7/8 composition layer.
+3. **PO-M57-03 — Student profile response privacy (APPROVED):** Ordinary student detail and list responses exclude optional `email` and `phone`. Do not expose student contact fields in project-member summaries, author payloads, dashboard responses, logs, or notifications. Preserve academic/operational fields and participation history within authorized scope. This does not waive GOV-024 or its outstanding legal review.
+4. **PO-M57-04 — Student profile HTTP contract (APPROVED):** Collection supports `GET/POST`; detail supports `GET/PATCH`; no `DELETE`. Preserve student records and historical participation.
+5. **PO-M57-05 — LabOps workspace links (APPROVED):** The ResearchOps project workspace may display LabOps booking/usage information only through existing read-only contracts. No LabOps model/service imports or new backend cross-module dependency.
+6. **Innovation quota constraint (UNCHANGED):** `GOV-004` remains fail-closed for non-DRAFT Innovation projects. Do not map the unresolved Innovation quota to faculty or student quotas.
 
 ---
 
@@ -235,11 +236,10 @@ M5.7 is complete when:
 
 ---
 
-## 9. Open review items (must be resolved before implementation)
+## 9. Approval and remaining gates
 
-1. Approve the mapping between 11 canonical ResearchOps KPIs and 13 UI card summaries; resolve the ResearchOps/IndustryOps outcomes boundary as described in §2.4.
-2. Confirm student profile detail response fields remain within GOV-024 minimization and the current canonical permission model.
-3. Confirm the documented collection/detail method split for student profile endpoints.
-4. Review whether the project workspace may display LabOps booking/usage links using existing read-only service contracts without creating a new cross-module dependency.
+The Product Owner approved PO-M57-01 through PO-M57-05 on 2026-12-12. These decisions close the four M5.7 planning questions and are binding implementation constraints.
 
-**Current decision:** These are review gates, not permission to silently change governance or widen the milestone.
+**Remaining gate:** An independent architecture/security review must assess the approved plan, especially dashboard formula mapping, student PII allowlists and authorization, PostgreSQL RLS/scope behavior, project lifecycle/quota enforcement, and the read-only LabOps contract boundary. Resolve all findings before implementation begins.
+
+Approval authorizes planning/documentation updates and independent review only. It does not authorize M5.7 implementation, PR merge, Phase 6 IndustryOps, or any deployment.
