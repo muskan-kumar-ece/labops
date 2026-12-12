@@ -4,7 +4,7 @@
 **Milestone:** M5.6 — Publications, Patents & Innovation (`AC-RES-06`, `US-RES-05`, `US-RES-06`)  
 **Branch:** `feat/researchops-m5.6-publications-patents-innovation`  
 **Finalized Plan Baseline:** `10b5f2706ca5e53b94b92b0bd7296a3502ec723d` *(PR #12 `docs/researchops-m5.6-implementation-plan` squash-merged into `main` on 2026-12-11)*  
-**Code & PG16 Verified Head:** `2fe9ac8d9bab94a1722c3d213495cfbf632b4cef` *(rebased implementation head; PR CI Run `#167 / 48848807239` — `4/4` Green)*  
+**Final Code & PG16 Verified Head:** `949d840e0bd4d4e540500ebc742fdeddaf14fcd6` *(final implementation/report head; exact-head PR CI Run `#169 / 48853128969` — `4/4` Green; squash-merged through PR #13)*  
 **Date:** 2026-12-12
 
 ---
@@ -66,8 +66,10 @@ All seven M5.6 Product Owner decisions (`PO-M56-01` through `PO-M56-06`) were re
 ## 4. Merge & Deployment Status
 
 - PR #12 (`docs/researchops-m5.6-implementation-plan`) was **squash-merged** into `main` as `10b5f2706ca5e53b94b92b0bd7296a3502ec723d` on 2026-12-11.
-- PR #13 implementation head `2fe9ac8d9bab94a1722c3d213495cfbf632b4cef` is based directly on the merged PR #12 baseline (`10b5f2706ca5e53b94b92b0bd7296a3502ec723d`), with `9` commits ahead and `0` behind `main` at final pre-merge review.
-- Exact-head PR CI Run [`#167 / 48848807239`](https://github.com/muskan-kumar-ece/labops/actions/runs/48848807239) completed successfully: **all 4/4 jobs green**, including frontend format/lint/typecheck/Vitest/Next build, backend lint/mypy/import boundary/security audit/OpenAPI + PostgreSQL 16 migration rollback/re-apply and full tests, Gitleaks, and full-stack Playwright smoke/accessibility.
-- Earlier pre-rebase Run `#162` and intermediate rebase Runs `#165`/`#166` are historical evidence only; Run `#167` is the authoritative exact-head check.
-- PR #13 was open and unmerged at the time of this report update. No production deployment has been performed.
+- PR #13 final implementation/report head `949d840e0bd4d4e540500ebc742fdeddaf14fcd6` was based on the merged PR #12 baseline (`10b5f2706ca5e53b94b92b0bd7296a3502ec723d`).
+- Exact-head PR CI Run [`#169 / 48853128969`](https://github.com/muskan-kumar-ece/labops/actions/runs/48853128969) completed successfully: **all 4/4 jobs green** on the final head, including frontend format/lint/typecheck/Vitest/Next build, backend lint/mypy/import boundary/security audit/OpenAPI + PostgreSQL 16 migration rollback/re-apply and full tests, Gitleaks, and full-stack Playwright smoke/accessibility.
+- PR #13 was squash-merged into `main` on 2026-12-12 as `49d3fd50910c8d14cb19a12917d9f6055067a938`.
+- Post-merge CI Run [`#171 / 48933191715`](https://github.com/muskan-kumar-ece/labops/actions/runs/48933191715) is the merge-commit verification run; its final result is recorded in the repository after all jobs complete.
+- Earlier Runs `#160`, `#162`, `#165`, `#166`, and `#167` are historical implementation/rebase evidence; Run `#169` is the authoritative exact-head PR check.
+- No production deployment has been performed.
 - Protected WIP worktree `c:/workflow/procamp` (`e4a701065c7e144d56c8763bedabe79284521c3f`) remains completely untouched.
