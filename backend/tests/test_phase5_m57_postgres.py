@@ -32,6 +32,7 @@ from apps.organizations.models import (
     TenantStatus,
 )
 from apps.permissions.auth_services import _create_session_for_user
+from apps.permissions.catalog import ALL_TENANT_CANONICAL_CODES
 from apps.permissions.evaluator import ScopeResolver
 from apps.permissions.models import (
     MembershipRole,
@@ -801,20 +802,7 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
         # plus publication + patent + prototype
         with tenant_context(tenant_a.id):
             scope_owner = ScopeResolver(m_owner)
-            owner_perms = frozenset(
-                {
-                    "researchops.projects.view",
-                    "researchops.projects.update",
-                    "researchops.projects.approve",
-                    "researchops.milestones.manage",
-                    "researchops.funding.manage",
-                    "researchops.publications.manage",
-                    "researchops.publications.verify",
-                    "researchops.patents.manage",
-                    "researchops.patents.verify",
-                    "researchops.innovation.manage",
-                }
-            )
+            owner_perms = frozenset(ALL_TENANT_CANONICAL_CODES)
             add_project_member(
                 tenant_id=tenant_a.id,
                 project_id=fac_proj_id,
@@ -1124,7 +1112,7 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
 
         # PG16 date-windowed & filtered SQL execution verification
         dash_win = cl_owner.get(
-            f"/api/v1/researchops/dashboard/?date_from=2025-01-01&date_to=2027-12-31"
+            "/api/v1/researchops/dashboard/?date_from=2025-01-01&date_to=2027-12-31"
             f"&campus_id={c1.id}&department_id={d1.id}&currency=INR"
         )
         assert dash_win.status_code == 200, dash_win.content
