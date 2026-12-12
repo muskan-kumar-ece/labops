@@ -513,7 +513,8 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
         # Journey 3: Student Profiles (PO-M57-03, PO-M57-04, Gate #1, Races)
         # ------------------------------------------------------------------
         users_before = User.objects.count()
-        members_before = Membership.objects.count()
+        with tenant_context(tenant_a.id):
+            members_before = Membership.objects.count()
 
         # Gate #1: email and phone rejected (400) with zero DB writes
         assert (
@@ -559,7 +560,8 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
         stu_id = stu_create.data["id"]
         assert "email" not in stu_create.data and "phone" not in stu_create.data
         assert User.objects.count() == users_before
-        assert Membership.objects.count() == members_before
+        with tenant_context(tenant_a.id):
+            assert Membership.objects.count() == members_before
 
         # Placement Officer can GET/PATCH students (200) but denied projects & dashboard
         assert cl_place.get("/api/v1/researchops/projects/").status_code == 403
@@ -1024,7 +1026,7 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
                     action="researchops.project_updated",
                     resource_id=stu_own_id,
                 )
-                .order_by("-timestamp")
+                .order_by("-created_at")
                 .first()
             )
             assert latest_upd_log is not None
