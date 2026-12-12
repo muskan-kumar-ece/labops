@@ -853,7 +853,7 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
         is authorize_researchops_document_access
     )
 
-    # GOV-015 & ResearchOps M5.5 URL boundary (M5.6+ routes stay deferred)
+    # GOV-015 & ResearchOps M5.1-M5.7 URL registrations
     assert settings.LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS is False
     url_patterns = [str(getattr(p, "pattern", p)) for p in root_urls.urlpatterns]
     assert "api/v1/researchops/" in url_patterns
@@ -866,15 +866,11 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
     assert any("patents" in pat for pat in ro_patterns)
     assert any("innovation" in pat for pat in ro_patterns)
     assert any("prototypes" in pat for pat in ro_patterns)
-    assert not any(
-        kw in pat
-        for pat in ro_patterns
-        for kw in (
-            "faculty-profiles",
-            "student-profiles",
-            "dashboard",
-        )
-    )
+    assert any("faculty-profiles" in pat for pat in ro_patterns)
+    assert any("student-profiles" in pat for pat in ro_patterns)
+    assert any("members" in pat for pat in ro_patterns)
+    assert any("projects" in pat for pat in ro_patterns)
+    assert any("dashboard" in pat for pat in ro_patterns)
 
 
 def test_gov004_quota_guards_split_and_innovation_blocker() -> None:

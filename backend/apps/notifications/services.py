@@ -726,6 +726,76 @@ def _format_event_copy(event: OutboxEvent) -> tuple[str, str, str, str]:
             action_url,
             str(event.idempotency_key),
         )
+    if ev == "researchops.project.created":
+        proj_id = str(data.get("project_id", "")).strip()
+        proj_code = str(data.get("project_code", "")).strip()
+        proj_title = str(data.get("title", "")).strip() or "Research Project"
+        status_val = str(data.get("status", "")).strip()
+        action_url = (
+            f"/researchops/projects/{proj_id}" if proj_id else "/researchops/projects"
+        )
+        code_prefix = f" ({proj_code})" if proj_code else ""
+        status_note = f" in status {status_val}" if status_val else ""
+        return (
+            f"Research Project Created{code_prefix}",
+            f"Project '{proj_title}'{code_prefix} was created{status_note}.",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "researchops.project.status_changed":
+        proj_id = str(data.get("project_id", "")).strip()
+        proj_code = str(data.get("project_code", "")).strip()
+        proj_title = str(data.get("title", "")).strip() or "Research Project"
+        from_status = str(data.get("from_status", "")).strip()
+        to_status = str(data.get("to_status", "")).strip()
+        action_url = (
+            f"/researchops/projects/{proj_id}" if proj_id else "/researchops/projects"
+        )
+        code_prefix = f" ({proj_code})" if proj_code else ""
+        transition_note = (
+            f"transitioned from {from_status} to {to_status}"
+            if from_status and to_status
+            else f"moved to {to_status}"
+            if to_status
+            else "updated its status"
+        )
+        return (
+            f"Project Status Updated{code_prefix}: {to_status or 'Updated'}",
+            f"Project '{proj_title}'{code_prefix} {transition_note}.",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "researchops.project.assigned":
+        proj_id = str(data.get("project_id", "")).strip()
+        proj_code = str(data.get("project_code", "")).strip()
+        proj_title = str(data.get("title", "")).strip() or "Research Project"
+        member_role = str(data.get("member_role", "")).strip() or "TEAM_MEMBER"
+        action_url = (
+            f"/researchops/projects/{proj_id}" if proj_id else "/researchops/projects"
+        )
+        code_prefix = f" ({proj_code})" if proj_code else ""
+        return (
+            f"Assigned to Research Project{code_prefix}",
+            f"You were assigned to project '{proj_title}'{code_prefix} "
+            f"as {member_role}.",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "researchops.project.guide_assigned":
+        proj_id = str(data.get("project_id", "")).strip()
+        proj_code = str(data.get("project_code", "")).strip()
+        proj_title = str(data.get("title", "")).strip() or "Research Project"
+        guide_role = str(data.get("guide_role", "")).strip() or "GUIDE"
+        action_url = (
+            f"/researchops/projects/{proj_id}" if proj_id else "/researchops/projects"
+        )
+        code_prefix = f" ({proj_code})" if proj_code else ""
+        return (
+            f"Faculty Guide Assigned{code_prefix}",
+            f"A {guide_role} was assigned to project '{proj_title}'{code_prefix}.",
+            action_url,
+            str(event.idempotency_key),
+        )
     if ev == "researchops.milestone.approaching":
         proj_code = str(data.get("project_code", "")).strip()
         ms_title = str(data.get("milestone_title", "")).strip() or "Milestone"

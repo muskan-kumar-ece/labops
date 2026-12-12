@@ -46,6 +46,27 @@ _URL_CREDS_PATTERN = re.compile(
     r"([^\s/?#:@]+(?:@[^\s/?#:@]+)?):(?!\[REDACTED\])([^\s/?#@]+)@"
 )
 _EMAIL_PATTERN = re.compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+_PHONE_VALUE_PATTERN = re.compile(
+    r"(?:\+\d{1,3}[\s.-]?(?:\(\d{1,5}\)[\s.-]?)?\d[\d\s().-]{4,}\d"
+    r"|\(\d{3,5}\)[\s.-]?\d{3,5}[\s.-]?\d{3,5})"
+)
+_INLINE_PII_KV_PATTERN = re.compile(
+    r"(?i)\b(email|student_email|phone|student_phone|mobile|phone_number)"
+    r"(\s*[:=]\s*)(?!\[REDACTED\])(?:\"[^\"]*\"|'[^']*'|[^\s,;\}\]]+)"
+)
+_LOG_PII_KEY_PATTERN = re.compile(
+    r"(?:^|_)(?:email|phone|mobile)(?:$|_)", re.IGNORECASE
+)
+_LOG_PII_KEYS = frozenset(
+    {
+        "email",
+        "student_email",
+        "phone",
+        "student_phone",
+        "mobile",
+        "phone_number",
+    }
+)
 _QUERY_SECRET_PATTERN = re.compile(
     r"(?i)([?&](?:token|password|passwd|secret|api_key|apikey|signing_key|"
     r"session_id|session_key|otp|totp|recovery_code|backup_code|csrf)=)"
@@ -86,6 +107,12 @@ def get_current_request_id() -> str:
     return _REQUEST_ID_CTX.get()
 
 
+def _is_log_pii_key(key: str) -> bool:
+    """Return True if key name identifies contact PII for stdout log scrubbing."""
+    lower = key.lower()
+    return lower in _LOG_PII_KEYS or bool(_LOG_PII_KEY_PATTERN.search(lower))
+
+
 def is_sensitive_key(key: str) -> bool:
     """Return True if key name matches sensitive credential/secret/auth patterns."""
     lower = key.lower()
@@ -95,7 +122,7 @@ def is_sensitive_key(key: str) -> bool:
 
 
 def redact_text(text: str, *, mask_emails: bool = False) -> str:
-    """Scrub bearer tokens, URL creds, query secrets, KV pairs & optional emails."""
+    """Scrub bearer tokens, URL creds, query secrets, KV pairs & contact PII."""
     if not text:
         return text
     scrubbed = _BEARER_PATTERN.sub(rf"\1 {REDACTED}", text)
@@ -104,6 +131,8 @@ def redact_text(text: str, *, mask_emails: bool = False) -> str:
     scrubbed = _INLINE_KV_PATTERN.sub(rf"\1\2{REDACTED}", scrubbed)
     if mask_emails:
         scrubbed = _EMAIL_PATTERN.sub(REDACTED, scrubbed)
+        scrubbed = _PHONE_VALUE_PATTERN.sub(REDACTED, scrubbed)
+        scrubbed = _INLINE_PII_KV_PATTERN.sub(rf"\1\2{REDACTED}", scrubbed)
     return scrubbed
 
 
@@ -113,7 +142,7 @@ def redact_value(value: Any, *, mask_emails: bool = False) -> Any:
         return {
             str(k): (
                 REDACTED
-                if is_sensitive_key(str(k))
+                if is_sensitive_key(str(k)) or (mask_emails and _is_log_pii_key(str(k)))
                 else redact_value(v, mask_emails=mask_emails)
             )
             for k, v in value.items()

@@ -396,8 +396,6 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
                 department_id=d1.id,
                 roll_number=f"22ECE54{tag[-3:]}",
                 full_name="Student Private Name",
-                email=f"stu-private-{tag}@example.edu",
-                phone="+919876543210",
                 scope=adm_scope,
                 caller_permissions=adm_perms,
                 actor_user_id=u_adm.id,
@@ -687,12 +685,13 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
             )
 
         # Create milestones via PI & Guide with Idempotency-Key replay check
+        sensitive_email_marker = f"stu-private-{tag}@example.edu"
         idem_key = f"ms-create-{tag}"
         r_app = c_pi.post(
             f"/api/v1/researchops/projects/{p1.id}/milestones/",
             {
                 "title": "Approaching Hardware Gate",
-                "description": f"Private {stu.email} {stu.roll_number}",
+                "description": f"Private {sensitive_email_marker} {stu.roll_number}",
                 "due_date": "2026-12-17",
                 "sort_order": 1,
             },
@@ -706,7 +705,7 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
             f"/api/v1/researchops/projects/{p1.id}/milestones/",
             {
                 "title": "Approaching Hardware Gate",
-                "description": f"Private {stu.email} {stu.roll_number}",
+                "description": f"Private {sensitive_email_marker} {stu.roll_number}",
                 "due_date": "2026-12-17",
                 "sort_order": 1,
             },
@@ -1017,8 +1016,10 @@ class TestPhase5M54PostgresIntegration(TransactionTestCase):
             )
             app_recipients = {n.recipient_membership_id for n in app_notifs}
             assert app_recipients == {m_pi.id, m_guide.id}
+            assert stu.email == ""
+            assert stu.phone == ""
             for notif in app_notifs:
-                assert stu.email not in notif.body
+                assert sensitive_email_marker not in notif.body
                 assert stu.roll_number not in notif.body
                 assert "PRIVATE" not in notif.body.upper()
 

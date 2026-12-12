@@ -5,6 +5,8 @@ from __future__ import annotations
 from django.urls import path
 
 from apps.researchops.views import (
+    FacultyProfileDetailView,
+    FacultyProfileListCreateView,
     FundingTransactionListCreateView,
     PatentDetailView,
     PatentListCreateView,
@@ -28,9 +30,55 @@ from apps.researchops.views import (
     PublicationListCreateView,
     PublicationResubmitView,
     PublicationVerifyView,
+    ResearchOpsDashboardView,
+    ResearchOpsMemberCandidateListView,
+    ResearchProjectDetailView,
+    ResearchProjectListCreateView,
+    StudentProfileDetailView,
+    StudentProfileListCreateView,
 )
 
 urlpatterns = [
+    path(
+        "dashboard/",
+        ResearchOpsDashboardView.as_view(),
+        name="researchops-dashboard",
+    ),
+    path(
+        "faculty-profiles/",
+        FacultyProfileListCreateView.as_view(),
+        name="researchops-faculty-profiles",
+    ),
+    path(
+        "faculty-profiles/<uuid:profile_id>/",
+        FacultyProfileDetailView.as_view(),
+        name="researchops-faculty-profile-detail",
+    ),
+    path(
+        "student-profiles/",
+        StudentProfileListCreateView.as_view(),
+        name="researchops-student-profiles",
+    ),
+    path(
+        "student-profiles/<uuid:student_profile_id>/",
+        StudentProfileDetailView.as_view(),
+        name="researchops-student-profile-detail",
+    ),
+    path(
+        "members/",
+        ResearchOpsMemberCandidateListView.as_view(),
+        name="researchops-members",
+    ),
+    path(
+        "projects/",
+        ResearchProjectListCreateView.as_view(),
+        name="researchops-projects",
+    ),
+    path(
+        "projects/<uuid:project_id>/",
+        ResearchProjectDetailView.as_view(),
+        name="researchops-project-detail",
+    ),
     path(
         "projects/<uuid:project_id>/members/",
         ProjectMemberListCreateView.as_view(),
