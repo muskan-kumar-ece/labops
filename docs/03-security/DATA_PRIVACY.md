@@ -34,7 +34,7 @@
 ## 2. Student Data
 
 - Stored in `student_profiles` without requiring direct MVP login accounts (`ADR-003`).
-- **Minimization:** Collect only academic/operational fields needed for projects and internships (`roll_number`, `full_name`, department, program, institutional email, graduation year). Do **not** collect Aadhaar numbers, government IDs, financial bank details, home addresses, or health data in MVP.
+- **Minimization & Response Redaction (`PO-M57-03`):** Collect only academic/operational fields needed for projects and internships (`roll_number`, `full_name`, department, program, optional institutional `email`/`phone`, graduation year). Do **not** collect Aadhaar numbers, government IDs, financial bank details, home addresses, or health data in MVP. Per **`PO-M57-03`**, optional `email` and `phone` **MUST NEVER** appear in ordinary `GET`/`POST`/`PATCH` ResearchOps student responses, project-member summaries, publication author payloads, dashboards, notifications, or `audit_logs` diffs (`[REDACTED]` when changed). Per **`PO-M57-04`**, `/api/v1/researchops/student-profiles/` permits zero `DELETE` actions (`405`).
 - **Minors Consideration (Legal Review Required):** Polytechnic and early undergraduate students may be under 18. Because institutions act as the primary Data Fiduciary enrolling students, institutional onboarding agreements must clarify the institution's responsibility for obtaining any required consent/notice prior to uploading student records into LabOps.
 
 ---
@@ -111,7 +111,7 @@ LabOps **never** sells institutional or personal data, uses customer records for
 ## 11. Data Correction
 
 - Authenticated staff can update permitted own profile fields (`full_name`, `faculty_profiles` bio/areas) via `/api/v1/auth/me/` or `/researchops/faculty-profiles/`.
-- Institution Admins and authorized coordinators correct `student_profiles`, `company_contacts`, and `memberships` records via audited `PATCH` endpoints (writing change summaries to `audit_logs`).
+- Institution Admins and authorized coordinators correct `student_profiles`, `company_contacts`, and `memberships` records via audited `PATCH` endpoints (writing change summaries to `audit_logs`, with `student_profiles` `email`/`phone` values redacted per `PO-M57-03`).
 
 ---
 

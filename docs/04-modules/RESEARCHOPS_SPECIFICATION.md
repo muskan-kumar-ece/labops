@@ -42,12 +42,12 @@
 - Linked `1:1` per tenant to an active `memberships` record (`faculty_profiles.membership_id`, unique per tenant).
 - Captures `campus_id`, `department_id`, `designation`, `highest_qualification`, `research_areas` (keyword list), `orcid_id`, `scopus_id`, `google_scholar_url`, and `bio`.
 - Profile view dynamically aggregates active/completed `research_projects` (as PI, Co-PI, or Guide), verified `publications` (via `publication_authors`), and `patents`.
-- **Edit Rules:** Faculty members (`researchops.profiles.manage` at `OWNED_ONLY` or `department_head` / `research_coordinator`) update their profile; changes write structured diffs to `audit_logs`.
+- **Edit Rules:** Faculty members (`researchops.profiles.manage` — self-only in service layer when lacking oversight `researchops.projects.approve`) or `department_head` / `research_coordinator` / admins (within their `ScopeResolver` ceiling) update profiles; changes write structured diffs to `audit_logs`.
 
 ### 4.2 Student Profiles (`P0`)
 - **No Student Login in MVP (`ADR-003`):** `student_profiles` are managed strictly by `faculty_member`, `research_coordinator`, `department_head`, `placement_officer`, or admins—never consuming licensed staff seats (`counts_toward_seat_limit` applies only to staff `memberships`).
-- **Privacy Minimization (`DATA_PRIVACY.md`):** Stores only `roll_number` (unique per tenant), `full_name`, `campus_id`, `department_id`, `program`, `current_semester`, `graduation_year`, institutional `email`, optional `phone`, and `status` (`ACTIVE`, `GRADUATED`, `WITHDRAWN`, `ALUMNI`). Excludes national IDs, DOB, home address, or sensitive attributes.
-- **Project History:** Student profile detail displays every `research_project_members` participation, assigned guide (`project_guides`), and `student_internships` record (`IndustryOps`).
+- **Privacy Minimization (`DATA_PRIVACY.md` & `PO-M57-03`):** Table stores `roll_number` (unique per tenant, case-insensitive), `full_name`, `campus_id`, `department_id`, `program`, `current_semester`, `graduation_year`, optional `email`/`phone`, and `status` (`ACTIVE`, `GRADUATED`, `WITHDRAWN`, `ALUMNI`). Excludes national IDs, DOB, home address, or sensitive attributes. **Strict M5.7 Response & Log Privacy (`PO-M57-03`):** Ordinary student list/detail responses, `POST`/`PATCH` responses, project-member summaries, publication author payloads, dashboard payloads, notifications, and audit logs **MUST NEVER** expose `email` or `phone` (`AuditLog` redacts contact diffs). **No Deletion (`PO-M57-04`):** Detail routes support `GET`/`PATCH` only (no `DELETE`; preserve student records and participation history).
+- **Project History:** Student profile detail displays every scoped `research_project_members` participation (and assigned project guides); *(cross-module `student_internships` display from `IndustryOps` is deferred to Phase 6/7 cross-module integration and MUST NOT be queried in M5.7)*.
 - **Future Portal Compatibility:** Nullable `membership_id` allows attaching an optional future `Student` login account without migrating history.
 
 ### 4.3 Research Project Management (`P0`)
@@ -121,23 +121,23 @@ stateDiagram-v2
 
 ### 4.9 ResearchOps Dashboard Metrics (`P0`)
 
-Scoped by `tenant_id` + `ScopeResolver` (`campus_ids` / `department_ids` / `OWNED_ONLY`). *(Terminology Note: This table enumerates `13` ResearchOps **module-level dashboard card summaries** splitting project-type cards for module UI views; canonical mathematical KPI definitions reside in the `38`-metric dictionary at [ANALYTICS_REPORTING_SPECIFICATION.md §4.3](../08-analytics/ANALYTICS_REPORTING_SPECIFICATION.md#L78-L92) containing `11` ResearchOps dictionary metrics.)*
+Scoped by `tenant_id` + `ScopeResolver` (`campus_ids` / `department_ids` / `OWNED_ONLY`). *(Governance Compliance `PO-M57-01` & `PO-M57-02`: All `11` canonical KPI definitions reside in [ANALYTICS_REPORTING_SPECIFICATION.md §4.3](../08-analytics/ANALYTICS_REPORTING_SPECIFICATION.md#L85-L101) (`AC-RES-07`). The `13` module-level dashboard cards below represent a presentation-only split of those `11` metrics — including `Project Completion Rate (%)`, `Faculty Participation`, and `Student Project Participation` surfaced inside portfolio/type card helpers — without inventing new formulas. Under `PO-M57-02`, ResearchOps dashboard counts ONLY ResearchOps-owned completed-project outcomes and verified outputs; `industryops.collaboration_outcomes` MUST NOT be imported or queried.)*
 
-| Dashboard Metric | Exact Calculation Definition | Source Table(s) |
+| Dashboard Card (`13` UI Cards) | Canonical Presentation & Formula (`ANALYTICS §4.3` Alignment) | Source Table(s) |
 |---|---|---|
-| **Total Research Projects** | `COUNT(*)` excluding `DRAFT` / `CANCELLED` / `REJECTED` *(or filterable by all statuses)* | `research_projects` |
+| **Total Non-Draft Projects** | `COUNT(*)` excluding `DRAFT`, `CANCELLED`, and `REJECTED` (`NON_QUOTA_CONSUMING_PROJECT_STATUSES`) | `research_projects` |
 | **Active Projects** | `COUNT(*)` where `status IN ('APPROVED', 'IN_PROGRESS', 'ON_HOLD')` | `research_projects` |
-| **Completed Projects** | `COUNT(*)` where `status = 'COMPLETED'` | `research_projects` |
-| **Student Projects** | `COUNT(*)` where `project_type = 'STUDENT_PROJECT'` (within active/completed scope) | `research_projects` |
-| **Faculty Research Projects** | `COUNT(*)` where `project_type = 'FACULTY_RESEARCH'` | `research_projects` |
-| **Innovation Projects** | `COUNT(*)` where `project_type = 'INNOVATION'` | `research_projects` |
-| **Pending Milestones** | `COUNT(*)` where `status IN ('PENDING', 'IN_PROGRESS')` on active projects | `research_milestones` |
-| **Delayed / Overdue Projects** | `COUNT(DISTINCT rp.id)` where `rp.status = 'IN_PROGRESS'` AND (`rp.expected_end_date < CURRENT_DATE` OR exists `research_milestones.status = 'OVERDUE'`) | `research_projects`, `research_milestones` |
-| **Publications (Verified / Total)** | `COUNT(*)` grouped by `verification_status` (default dashboard KPI highlights `VERIFIED`, shows `SUBMITTED` pending count) | `publications` |
-| **Patents (Filed / Granted)** | `COUNT(*)` where `verification_status = 'VERIFIED'` grouped by `status` (`FILED`, `PUBLISHED`, `GRANTED`) | `patents` |
-| **Research Funding (Sanctioned / Spent)** | `SUM(allocated_amount_paise)` across active/sanctioned `research_funding`; `SUM(amount_paise)` where `transaction_type = 'EXPENDITURE'` | `research_funding`, `funding_transactions` |
+| **Completed Projects & Completion Rate (%)** | `COUNT(*)` where `status = 'COMPLETED'`; rate = `COMPLETED / COUNT(IN_PROGRESS, ON_HOLD, COMPLETED) * 100` (`0.00%` if 0) | `research_projects` |
+| **Faculty Research Projects** | Non-draft `COUNT(*)` where `project_type = 'FACULTY_RESEARCH'` *(with `Faculty Participation` active distinct count)* | `research_projects`, `research_project_members`, `project_guides` |
+| **Student Projects** | Non-draft `COUNT(*)` where `project_type = 'STUDENT_PROJECT'` *(with `Student Participation` active distinct count)* | `research_projects`, `research_project_members` |
+| **Innovation Projects** | Non-draft `COUNT(*)` where `project_type = 'INNOVATION'` | `research_projects` |
+| **Overdue Milestones & Open Queue** | `COUNT(*)` where `status = 'OVERDUE'` on non-draft/non-cancelled/non-rejected projects *(surfacing open `PENDING`/`IN_PROGRESS` count on active projects as queue helper)* | `research_milestones` |
+| **Delayed Projects** | `COUNT(DISTINCT rp.id)` across active projects (`APPROVED`, `IN_PROGRESS`, `ON_HOLD`) where `rp.expected_end_date < CURRENT_DATE` OR exists `research_milestones.status = 'OVERDUE'` | `research_projects`, `research_milestones` |
+| **Publications (Verified / Pending)** | `COUNT(*)` grouped by `verification_status` (primary KPI = `VERIFIED`, surfaces `SUBMITTED` pending count) | `publications` |
+| **Patents (Verified Filed / Granted)** | `COUNT(*)` where `verification_status = 'VERIFIED'` grouped by prosecution `status` (`FILED`..`GRANTED`) + `SUBMITTED` pending count | `patents` |
+| **Research Funding (Sanctioned / Spent INR)** | Integer paise `SUM(allocated_amount_paise)` across sanctioned/active/exhausted/closed `research_funding` (`status <> 'PROPOSED'`, filtered by `currency`, `INR` default); `SUM(amount_paise)` where `transaction_type = 'EXPENDITURE'`; `utilization_% = spent / allocated * 100` | `research_funding`, `funding_transactions` |
 | **Prototype Development** | `COUNT(*)` on `prototype_records` grouped by `status` (`IN_BUILD`, `TESTED`, `DEMONSTRATED`) | `prototype_records` |
-| **Project Outcomes** | `COUNT(*)` of completed projects with non-empty `outcome_summary` + linked `collaboration_outcomes` / `publications` / `patents` | `research_projects`, `collaboration_outcomes` |
+| **Completed Project Outcomes** | `COUNT(*)` of ResearchOps `COMPLETED` projects with non-empty trimmed `outcome_summary` *(ResearchOps-owned only per `PO-M57-02`; `collaboration_outcomes` deferred to Phase 7/8)* | `research_projects` |
 
 ---
 

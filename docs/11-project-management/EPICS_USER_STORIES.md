@@ -345,9 +345,9 @@
 - **Story ID:** `US-RES-01` | **Epic ID:** `EP-RES` | **Priority:** `P0`
 - **User Role:** `faculty_member`, `research_coordinator`, `department_head`, `placement_officer`
 - **User Story:** As a `research_coordinator`, I want to manage `faculty_profiles` and institution-managed `student_profiles` without issuing student logins, so that students participate in projects and internships without consuming licensed staff seats (`ADR-003`).
-- **Functional Requirements:** `1:1` `faculty_profiles` per tenant membership (ORCID/Scopus/Scholar, audit diff logging); minimized `student_profiles` (`roll_number`, name, email, phone, program, semester, graduation year — **zero** Aadhaar/address/DOB/bank fields, `membership_id = NULL`, `counts = 0` against `max_staff_users`).
-- **Acceptance Criteria:** **Given** a tenant at `max_staff_users` capacity **When** creating `student_profiles` rows **Then** creation succeeds (`201`), zero `users` rows are created, and `max_staff_users` usage stays unchanged.
-- **Negative / Security Scenarios:** Duplicate `roll_number` in tenant returns `409`; unrelated roles blocked from unauthorized student PII (`403`); self-updating only own `faculty_profiles` enforced.
+- **Functional Requirements:** `1:1` `faculty_profiles` per tenant membership (ORCID/Scopus/Scholar, audit diff logging, `faculty_member` self-only create/edit unless oversight `.approve`); minimized `student_profiles` (`roll_number`, name, program, semester, graduation year, status — **zero** Aadhaar/address/DOB/bank fields, `email`/`phone` excluded from ordinary responses and redacted in audit logs per `PO-M57-03`, no `DELETE` per `PO-M57-04`, `membership_id = NULL`, `counts = 0` against `max_staff_users`).
+- **Acceptance Criteria:** **Given** a tenant at `max_staff_users` capacity **When** creating `student_profiles` rows **Then** creation succeeds (`201`), zero `users` rows are created, `max_staff_users` usage stays unchanged, and response JSON omits `email`/`phone`.
+- **Negative / Security Scenarios:** Duplicate case-insensitive `roll_number` in tenant returns `409`; unrelated roles blocked from unauthorized student PII (`403`); self-updating only own `faculty_profiles` enforced (`403` on non-self `faculty_member`); `DELETE /student-profiles/*` returns `405`.
 - **Dependencies:** API: `/api/v1/researchops/faculty-profiles/`, `/student-profiles/`; DB: `faculty_profiles`, `student_profiles`; FE: `/researchops/faculty/`, `/researchops/students/`.
 - **Testing Requirements:** Zero-seat consumption verification, PII minimization review (`AC-RES-01`).
 - **Dependencies (Story):** `US-PLT-02`, `US-AUT-04`.
@@ -384,7 +384,7 @@
 - **Functional Requirements:** `research_funding` (`INTERNAL_INSTITUTION`, `GOVERNMENT_GRANT`, `INDUSTRY_SPONSORSHIP`, `OTHER_EXTERNAL`), immutable `funding_transactions` (`DISBURSEMENT`, `EXPENDITURE`, `REFUND` in `amount_paise > 0`, `Idempotency-Key` support), calculated Remaining Allocated Budget & Cash-in-Hand. (Operational recordkeeping only—non-ERP).
 - **Acceptance Criteria:** **Given** `allocated_amount_paise = 50000000` (₹5,00,000) **When** posting `DISBURSEMENT` and `EXPENDITURE` entries **Then** remaining balance updates dynamically and `funding_transactions` rejects updates/deletes.
 - **Negative / Security Scenarios:** `amount_paise <= 0` rejected (`400`); `UPDATE`/`DELETE` on `funding_transactions` blocked (`restrict_violation`); duplicate `Idempotency-Key` replays cached `201`.
-- **Dependencies:** API: `/api/v1/researchops/projects/{id}/funding/`, `/funding/{fid}/transactions/`; DB: `research_funding`, `funding_transactions`; FE: `/researchops/funding/`.
+- **Dependencies:** API: `/api/v1/researchops/projects/{id}/funding/`, `/funding/{fid}/transactions/`; DB: `research_funding`, `funding_transactions`; FE: Project workspace tab (`/researchops/projects/[id]?tab=funding`).
 - **Testing Requirements:** Immutability trigger test, paise arithmetic accuracy test, idempotency replay test (`AC-RES-05`).
 - **Dependencies (Story):** `US-RES-02`.
 - **Definition of Completion:** `AC-RES-05` passes.
@@ -396,7 +396,7 @@
 - **Functional Requirements:** `publications` + ordered `publication_authors` (faculty `membership`, `ACTIVE`/`GRADUATED`/`ALUMNI` `student_profile`, or external name, at most 1 corresponding author, unique non-empty DOI), `patents` (unique normalized `(jurisdiction, application_number)`, `created_by_membership_id`, `lead_inventor_membership_id` & doc PDF), verification transition (`SUBMITTED → VERIFIED | REJECTED` via `/verify/` disallowing creator/author/lead-inventor self-verification; controlled `REJECTED → SUBMITTED` via `/resubmit/`; `VERIFIED` bibliographic lock w/ audited prosecution updates preserving `VERIFIED`), `innovation_projects` TRL/stage, `prototype_records` (`INNOVATION` projects only; `IN_BUILD | TESTED | DEMONSTRATED`).
 - **Acceptance Criteria:** **Given** a `SUBMITTED` publication/patent by `faculty_member` **When** `research_coordinator` runs `/verify/` **Then** `verification_status → VERIFIED` (`verified_at` & verifier stored) and verified output totals update; **When** creator/author/`lead_inventor` calls `/verify/` on own record **Then** API returns `403`; **When** `REJECTED`, owner edits via `PATCH` and explicitly calls `/resubmit/` (`REJECTED → SUBMITTED`) preserving audit history.
 - **Negative / Security Scenarios:** Duplicate `author_order`, >1 corresponding author, `WITHDRAWN` student co-author, or non-`INNOVATION` prototype rejected (`400`); duplicate DOI or patent `(jurisdiction, application_number)` returns `409`; non-coordinator role blocked from verifying (`403`); patent attachment cross-tenant ID returns `404`.
-- **Dependencies:** API: `/api/v1/researchops/publications/*`, `/patents/*`, `/projects/{id}/innovation/`, `/projects/{id}/prototypes/*`; DB: `publications`, `publication_authors`, `patents`, `innovation_projects`, `prototype_records`; FE: `/researchops/publications/`, `/patents/`, `/prototypes/`.
+- **Dependencies:** API: `/api/v1/researchops/publications/*`, `/patents/*`, `/projects/{id}/innovation/`, `/projects/{id}/prototypes/*`; DB: `publications`, `publication_authors`, `patents`, `innovation_projects`, `prototype_records`; FE: `/researchops/publications`, `/researchops/patents`, and Project workspace tab (`/researchops/projects/[id]?tab=innovation`).
 - **Testing Requirements:** Self-verification block test, author order unique check, `AC-RES-06`.
 - **Dependencies (Story):** `US-RES-01`, `US-RES-02`, `US-PLT-04`.
 - **Definition of Completion:** `AC-RES-06` passes.
@@ -783,7 +783,7 @@
 | `EP-AUT` | `US-AUT-01`–`05` | `5` | `4` | `1` (`US-AUT-05` `P2`) | `AUTH_AUTHZ`, `API_SPEC §2`, `AC-PLT-02,03,05,07` |
 | `EP-TNT` | `US-TNT-01`–`02` | `2` | `2` | `0` | `MULTI_TENANCY`, `DATABASE_CONSTRAINTS`, `AC-PLT-06` |
 | `EP-LAB` | `US-LAB-01`–`09` | `9` | `8` | `1` (`US-LAB-09` `P1`/`P2`) | `LABOPS_SPEC`, `API_SPEC §4`, `AC-LAB-01`–`10` *(Phase-4 basic dashboard per `GOV-037`)* |
-| `EP-RES` | `US-RES-01`–`06` | `6` | `5` | `1` (`US-RES-06` `P1`/`P2`) | `RESEARCHOPS_SPEC`, `API_SPEC §5`, `AC-RES-01`–`06` |
+| `EP-RES` | `US-RES-01`–`06` | `6` | `5` | `1` (`US-RES-06` `P1`/`P2`) | `RESEARCHOPS_SPEC`, `API_SPEC §5`, `AC-RES-01`–`07` |
 | `EP-IND` | `US-IND-01`–`06` | `6` | `5` | `1` (`US-IND-06` `P1`/`P2`) | `INDUSTRYOPS_SPEC`, `API_SPEC §6`, `AC-IND-01`–`05` |
 | `EP-XMD` | `US-XMD-01`–`05` | `5` | `5` | `0` | `BUSINESS_LOGIC §4`, `INTEGRATION_ARCH`, `AC-XMOD-A`–`E` |
 | `EP-BIL` | `US-BIL-01`–`03` | `3` | `2` | `1` (`US-BIL-03` `P1`/`P2`) | `SUBSCRIPTION_BILLING`, `AC-SUB-01`–`03` |

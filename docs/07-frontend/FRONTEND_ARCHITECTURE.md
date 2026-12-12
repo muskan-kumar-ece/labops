@@ -8,7 +8,7 @@
 
 ## 1. Stack & Modular Monolith Alignment
 
-- **Core Stack:** Next.js (App Router), React, TypeScript (strict mode), Tailwind CSS, `shadcn/ui`, `Recharts` (charts), `lucide-react` (icons), PWA Web App Manifest + Service Worker shell.
+- **Core Stack:** Next.js (App Router), React, TypeScript (strict mode), Tailwind CSS, `shadcn/ui`, `Recharts` (deferred to Phase 8 analytics per `GOV-037`; zero Recharts in Phase 4/5 M5.7), `lucide-react` (icons), PWA Web App Manifest + Service Worker shell.
 - **No Micro-Frontends:** One unified Next.js repository/application serves the public/auth entry, Platform Control Plane, and all three integrated modules (`LabOps`, `ResearchOps`, `IndustryOps`), mirroring the Django modular monolith cleanly.
 
 ---
@@ -46,7 +46,7 @@ frontend/
         exports/page.tsx
 
       labops/
-        page.tsx                        # LabOps Dashboard
+        dashboard/page.tsx              # LabOps Dashboard (M4.7 AC-LAB-10 / GOV-037)
         laboratories/page.tsx
         laboratories/[id]/page.tsx
         assets/page.tsx                 # UI label: "Equipment & Assets"
@@ -62,16 +62,16 @@ frontend/
         bookings/[id]/page.tsx
 
       researchops/
-        page.tsx                        # ResearchOps Dashboard
+        page.tsx                        # ResearchOps Dashboard (11 KPIs / 13 Cards, PO-M57-01/02)
         faculty/page.tsx
         faculty/[id]/page.tsx
         students/page.tsx
+        students/[id]/page.tsx          # Scoped student detail (zero contact PII, PO-M57-03/04)
         projects/page.tsx               # Filterable: All / Faculty / Student / Innovation
-        projects/[id]/page.tsx
-        funding/page.tsx
-        publications/page.tsx
-        patents/page.tsx
-        prototypes/page.tsx
+        projects/[id]/page.tsx          # Workspace tabs (?tab=milestones|funding|innovation|lab...)
+        publications/page.tsx           # Scoped publications & verification queue
+        patents/page.tsx                # Scoped patents & verification queue
+        # Project milestones, funding ledger & innovation/prototypes compose inside projects/[id] tabs in M5.7
 
       industryops/
         page.tsx                        # IndustryOps Dashboard
