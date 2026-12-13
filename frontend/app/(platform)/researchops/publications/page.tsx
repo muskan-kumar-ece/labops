@@ -31,20 +31,20 @@ export default function ResearchOpsPublicationsPage() {
   const params = new URLSearchParams();
   if (search.trim()) params.set("search", search.trim());
   if (verificationStatus) params.set("verification_status", verificationStatus);
-  const suffix = params.size ? \`?\${params.toString()}\` : "";
+  const suffix = params.size ? `?${params.toString()}` : "";
   const query = useQuery({
     queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "publications", search, verificationStatus) : ["idle"],
-    queryFn: () => apiFetch<PublicationList>(\`/researchops/publications/\${suffix}\`),
+    queryFn: () => apiFetch<PublicationList>(`/researchops/publications/${suffix}`),
     enabled: Boolean(tenantId && canAny("researchops.projects.view", "researchops.publications.manage", "researchops.publications.verify")),
   });
 
   const verify = async (publication: Publication, decision: VerifyPayload["decision"]) => {
     const payload: VerifyPayload = { decision, remarks: (remarks[publication.id] ?? "").trim(), expected_updated_at: publication.updated_at };
-    await apiFetch<Publication>(\`/researchops/publications/\${publication.id}/verify/\`, { method: "POST", body: payload });
+    await apiFetch<Publication>(`/researchops/publications/${publication.id}/verify/`, { method: "POST", body: payload });
     await queryClient.invalidateQueries({ queryKey: tenantQueryKey(tenantId, "researchops", "publications") });
   };
   const resubmit = async (publication: Publication) => {
-    await apiFetch<Publication>(\`/researchops/publications/\${publication.id}/resubmit/\`, { method: "POST", body: { remarks: (remarks[publication.id] ?? "").trim(), expected_updated_at: publication.updated_at } });
+    await apiFetch<Publication>(`/researchops/publications/${publication.id}/resubmit/`, { method: "POST", body: { remarks: (remarks[publication.id] ?? "").trim(), expected_updated_at: publication.updated_at } });
     await queryClient.invalidateQueries({ queryKey: tenantQueryKey(tenantId, "researchops", "publications") });
   };
 
@@ -57,10 +57,10 @@ export default function ResearchOpsPublicationsPage() {
       <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2"><label className="relative"><span className="sr-only">Search publications</span><Search className="absolute left-3 top-3 size-4 text-[var(--muted-foreground)]" aria-hidden="true" /><Input className="pl-9" placeholder="Search title, DOI or venue" value={search} onChange={(event) => setSearch(event.target.value)} /></label><label><span className="sr-only">Filter verification status</span><Select value={verificationStatus} onChange={(event) => setVerificationStatus(event.target.value)}><option value="">All verification statuses</option><option value="SUBMITTED">Submitted</option><option value="VERIFIED">Verified</option><option value="REJECTED">Rejected</option></Select></label></div>
       {query.isError ? <ErrorState message={query.error instanceof Error ? query.error.message : "Unable to load publications."} requestId={query.error instanceof LabOpsClientError ? query.error.requestId : undefined} onRetry={() => void query.refetch()} /> : null}
       {query.isLoading ? <div aria-busy="true" className="h-36 animate-pulse rounded border bg-[var(--muted)]" /> : query.data?.results.length ? <div className="space-y-3">{query.data.results.map((item) => <article key={item.id} className="rounded border border-[var(--border)] p-3"><div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><h2 className="text-[14px] font-semibold">{item.title}</h2><p className="mt-1 text-[12px] text-[var(--muted-foreground)]">{item.publication_type} · {item.venue_name} · {item.publication_year}</p><p className="mt-1 break-all font-mono text-[11px] text-[var(--muted-foreground)]">{item.doi || "DOI not recorded"}</p></div><Badge variant={item.verification_status === "VERIFIED" ? "success" : item.verification_status === "REJECTED" ? "destructive" : "warning"}>{item.verification_status}</Badge></div>
-        {item.verification_status === "SUBMITTED" && can("researchops.publications.verify") && item.created_by_membership_id !== auth.membership?.id ? <div className="mt-3 flex flex-wrap gap-2"><Input className="min-w-48 flex-1" aria-label={\`Review remarks for \${item.title}\`} placeholder="Review remarks (required for rejection)" value={remarks[item.id] ?? ""} onChange={(event) => setRemarks({ ...remarks, [item.id]: event.target.value })} /><Button size="sm" onClick={() => void verify(item, "VERIFIED")}>Verify</Button><Button size="sm" variant="destructive" disabled={!remarks[item.id]?.trim()} onClick={() => void verify(item, "REJECTED")}>Reject</Button></div> : item.verification_status === "SUBMITTED" && item.created_by_membership_id === auth.membership?.id ? <p className="mt-2 text-[11px] text-[var(--muted-foreground)]">You submitted this record; independent verification is required.</p> : null}
-        {item.verification_status === "REJECTED" && can("researchops.publications.manage") ? <div className="mt-3 flex gap-2"><Input aria-label={\`Resubmission remarks for \${item.title}\`} placeholder="Resubmission remarks" value={remarks[item.id] ?? ""} onChange={(event) => setRemarks({ ...remarks, [item.id]: event.target.value })} /><Button size="sm" disabled={!remarks[item.id]?.trim()} onClick={() => void resubmit(item)}>Resubmit</Button></div> : null}
+        {item.verification_status === "SUBMITTED" && can("researchops.publications.verify") && item.created_by_membership_id !== auth.membership?.id ? <div className="mt-3 flex flex-wrap gap-2"><Input className="min-w-48 flex-1" aria-label={`Review remarks for ${item.title}`} placeholder="Review remarks (required for rejection)" value={remarks[item.id] ?? ""} onChange={(event) => setRemarks({ ...remarks, [item.id]: event.target.value })} /><Button size="sm" onClick={() => void verify(item, "VERIFIED")}>Verify</Button><Button size="sm" variant="destructive" disabled={!remarks[item.id]?.trim()} onClick={() => void verify(item, "REJECTED")}>Reject</Button></div> : item.verification_status === "SUBMITTED" && item.created_by_membership_id === auth.membership?.id ? <p className="mt-2 text-[11px] text-[var(--muted-foreground)]">You submitted this record; independent verification is required.</p> : null}
+        {item.verification_status === "REJECTED" && can("researchops.publications.manage") ? <div className="mt-3 flex gap-2"><Input aria-label={`Resubmission remarks for ${item.title}`} placeholder="Resubmission remarks" value={remarks[item.id] ?? ""} onChange={(event) => setRemarks({ ...remarks, [item.id]: event.target.value })} /><Button size="sm" disabled={!remarks[item.id]?.trim()} onClick={() => void resubmit(item)}>Resubmit</Button></div> : null}
       </article>)}</div> : <EmptyState icon={<BookOpen className="size-5" />} title="No publications found" description="No publication records match the selected filters." />}
-      <p className="mt-3 text-[11px] text-[var(--muted-foreground)]">{query.data ? \`\${query.data.count} records in this result set\` : ""}</p>
+      <p className="mt-3 text-[11px] text-[var(--muted-foreground)]">{query.data ? `${query.data.count} records in this result set` : ""}</p>
     </CardContent></Card>
   </div>;
 }
