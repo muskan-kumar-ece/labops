@@ -66,14 +66,25 @@ function renderShell(permissions: string[]) {
   return render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider initialAuth={authWith(permissions)}>
-        <AppShell><div>Workspace test content</div></AppShell>
+        <AppShell>
+          <div>Workspace test content</div>
+        </AppShell>
       </AuthProvider>
     </QueryClientProvider>
   );
 }
 
 beforeEach(() => {
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ count: 0, results: [], unread_count: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ count: 0, results: [], unread_count: 0 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+    )
+  );
 });
 
 afterEach(() => {
@@ -85,21 +96,31 @@ afterEach(() => {
 describe("M5.7 ResearchOps navigation governance", () => {
   it("shows ResearchOps dashboard only when both composite permissions are present", () => {
     renderShell(["analytics.dashboard.view", "researchops.projects.view"]);
-    expect(screen.getByRole("link", { name: "ResearchOps Dashboard" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "ResearchOps Dashboard" })
+    ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Research Projects" })).toBeInTheDocument();
   });
 
   it("does not expose ResearchOps dashboard to analytics-only users", () => {
     renderShell(["analytics.dashboard.view"]);
-    expect(screen.queryByRole("link", { name: "ResearchOps Dashboard" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Research Projects" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "ResearchOps Dashboard" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Research Projects" })
+    ).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "LabOps Dashboard" })).toBeInTheDocument();
   });
 
   it("allows placement-style student record access without revealing the ResearchOps dashboard", () => {
     renderShell(["researchops.students.manage", "analytics.dashboard.view"]);
     expect(screen.getByRole("link", { name: "Student Profiles" })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "ResearchOps Dashboard" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Research Projects" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "ResearchOps Dashboard" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "Research Projects" })
+    ).not.toBeInTheDocument();
   });
 });

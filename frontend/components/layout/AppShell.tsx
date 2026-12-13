@@ -95,13 +95,21 @@ export function AppShell({ children }: { children: ReactNode }) {
       href: "/researchops/publications",
       label: "Publications Queue",
       icon: BookOpen,
-      visible: canAny("researchops.projects.view", "researchops.publications.manage", "researchops.publications.verify"),
+      visible: canAny(
+        "researchops.projects.view",
+        "researchops.publications.manage",
+        "researchops.publications.verify"
+      ),
     },
     {
       href: "/researchops/patents",
       label: "Patents Queue",
       icon: FileSearch,
-      visible: canAny("researchops.projects.view", "researchops.patents.manage", "researchops.patents.verify"),
+      visible: canAny(
+        "researchops.projects.view",
+        "researchops.patents.manage",
+        "researchops.patents.verify"
+      ),
     },
     {
       href: "/labops/laboratories",
@@ -250,7 +258,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             ? pathname.startsWith("/labops/assets/") &&
               !pathname.startsWith("/labops/assets/scan") &&
               !pathname.startsWith("/labops/assets/import")
-            : item.href !== "/dashboard" && item.href !== "/researchops" && pathname.startsWith(`${item.href}/`));
+            : item.href !== "/dashboard" &&
+              item.href !== "/researchops" &&
+              pathname.startsWith(`${item.href}/`));
         const Icon = item.icon;
         return (
           <Link
