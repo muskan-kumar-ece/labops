@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, GraduationCap } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -38,7 +38,9 @@ export default function ResearchOpsStudentDetailPage() {
     enabled: Boolean(tenantId && id && can("researchops.students.manage")),
   });
   const student = detailQuery.data;
-  const current = student ? { full_name: student.full_name, roll_number: student.roll_number, program: student.program, current_semester: student.current_semester?.toString() ?? "", graduation_year: student.graduation_year?.toString() ?? "", status: student.status } : form;
+  useEffect(() => {
+    if (student) setForm({ full_name: student.full_name, roll_number: student.roll_number, program: student.program, current_semester: student.current_semester?.toString() ?? "", graduation_year: student.graduation_year?.toString() ?? "", status: student.status });
+  }, [student]);
 
   const save = async () => {
     if (!student) return;
@@ -72,12 +74,12 @@ export default function ResearchOpsStudentDetailPage() {
       <div className="rounded-[var(--radius-lg)] border border-[var(--info)] bg-[var(--info-subtle)] p-3 text-[13px]">No student login required in MVP · Staff-managed participant record (ADR-003). Contact details are not collected or displayed.</div>
       <Card><CardHeader><CardTitle as="h2">Academic record</CardTitle><CardDescription>Update the institution-managed student profile. Historical project participation is retained.</CardDescription></CardHeader><CardContent>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <label className="text-[12px] font-medium">Full name<Input value={current.full_name} onChange={(event) => setForm({ ...form, full_name: event.target.value })} onFocus={() => { if (!form.full_name) setForm({ ...form, ...current }); }} /></label>
-          <label className="text-[12px] font-medium">Roll number<Input value={current.roll_number} onChange={(event) => setForm({ ...form, roll_number: event.target.value })} onFocus={() => { if (!form.roll_number) setForm({ ...form, ...current }); }} /></label>
-          <label className="text-[12px] font-medium">Program<Input value={current.program} onChange={(event) => setForm({ ...form, program: event.target.value })} onFocus={() => { if (!form.program) setForm({ ...form, ...current }); }} /></label>
-          <label className="text-[12px] font-medium">Current semester<Input type="number" min={1} max={20} value={current.current_semester} onChange={(event) => setForm({ ...form, ...current, current_semester: event.target.value })} /></label>
-          <label className="text-[12px] font-medium">Graduation year<Input type="number" min={1950} max={2100} value={current.graduation_year} onChange={(event) => setForm({ ...form, ...current, graduation_year: event.target.value })} /></label>
-          <label className="text-[12px] font-medium">Status<Select value={current.status} onChange={(event) => setForm({ ...form, ...current, status: event.target.value as StudentUpdate["status"] })}>{statuses.map((value) => <option key={value} value={value}>{value}</option>)}</Select></label>
+          <label className="text-[12px] font-medium">Full name<Input value={form.full_name} onChange={(event) => setForm({ ...form, full_name: event.target.value })} /></label>
+          <label className="text-[12px] font-medium">Roll number<Input value={form.roll_number} onChange={(event) => setForm({ ...form, roll_number: event.target.value })} /></label>
+          <label className="text-[12px] font-medium">Program<Input value={form.program} onChange={(event) => setForm({ ...form, program: event.target.value })} /></label>
+          <label className="text-[12px] font-medium">Current semester<Input type="number" min={1} max={20} value={form.current_semester} onChange={(event) => setForm({ ...form, current_semester: event.target.value })} /></label>
+          <label className="text-[12px] font-medium">Graduation year<Input type="number" min={1950} max={2100} value={form.graduation_year} onChange={(event) => setForm({ ...form, graduation_year: event.target.value })} /></label>
+          <label className="text-[12px] font-medium">Status<Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as StudentUpdate["status"] })}>{statuses.map((value) => <option key={value} value={value}>{value}</option>)}</Select></label>
         </div>
         <div className="mt-4 flex justify-end"><Button onClick={() => void save()} isLoading={saving}>Save changes</Button></div>
       </CardContent></Card>
