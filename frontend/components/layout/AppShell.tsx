@@ -250,7 +250,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             ? pathname.startsWith("/labops/assets/") &&
               !pathname.startsWith("/labops/assets/scan") &&
               !pathname.startsWith("/labops/assets/import")
-            : item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
+            : item.href !== "/dashboard" && item.href !== "/researchops" && pathname.startsWith(`${item.href}/`));
         const Icon = item.icon;
         return (
           <Link
