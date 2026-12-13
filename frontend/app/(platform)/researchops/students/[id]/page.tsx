@@ -34,7 +34,7 @@ export default function ResearchOpsStudentDetailPage() {
 
   const detailQuery = useQuery({
     queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "student", id) : ["idle"],
-    queryFn: () => apiFetch<StudentDetail>(\`/researchops/student-profiles/\${id}/\`),
+    queryFn: () => apiFetch<StudentDetail>(`/researchops/student-profiles/${id}/`),
     enabled: Boolean(tenantId && id && can("researchops.students.manage")),
   });
   const student = detailQuery.data;
@@ -55,7 +55,7 @@ export default function ResearchOpsStudentDetailPage() {
         status: form.status,
         expected_updated_at: student.updated_at,
       };
-      await apiFetch<StudentDetail>(\`/researchops/student-profiles/\${id}/\`, { method: "PATCH", body: payload });
+      await apiFetch<StudentDetail>(`/researchops/student-profiles/${id}/`, { method: "PATCH", body: payload });
       await queryClient.invalidateQueries({ queryKey: tenantQueryKey(tenantId, "researchops", "student", id) });
       await queryClient.invalidateQueries({ queryKey: tenantQueryKey(tenantId, "researchops", "students") });
     } finally {
