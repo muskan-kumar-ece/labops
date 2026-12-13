@@ -113,7 +113,7 @@ export default function ResearchOpsDashboardPage() {
           <h1 className="mt-2 text-[24px] font-semibold tracking-[-0.02em]">Research dashboard</h1>
           <p className="mt-1 text-[13px] text-[var(--muted-foreground)]">
             Scoped research portfolio, academic outputs and funding utilization.
-            {dashboardQuery.data ? \` As of \${dashboardQuery.data.as_of_date}.\` : ""}
+            {dashboardQuery.data ? ` As of ${dashboardQuery.data.as_of_date}.` : ""}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -192,11 +192,11 @@ export default function ResearchOpsDashboardPage() {
           <section aria-label="Research portfolio metrics" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard label="Total non-draft projects" value={formatCount(metrics.total_non_draft_projects)} helperText="Approved portfolio excluding draft and terminal rejected/cancelled records" />
             <StatCard label="Active projects" value={formatCount(metrics.active_projects_count)} helperText="Approved, in progress or on hold" />
-            <StatCard label="Completed projects" value={formatCount(metrics.completed_projects_count)} helperText={\`Completion rate \${metrics.project_completion_rate_percent}%\`} />
-            <StatCard label="Faculty research projects" value={formatCount(metrics.projects_by_type.faculty_research)} helperText={\`\${formatCount(metrics.faculty_participation_count)} active faculty participants\`} />
-            <StatCard label="Student projects" value={formatCount(metrics.projects_by_type.student_project)} helperText={\`\${formatCount(metrics.student_participation_count)} active student participants\`} />
+            <StatCard label="Completed projects" value={formatCount(metrics.completed_projects_count)} helperText={`Completion rate ${metrics.project_completion_rate_percent}%`} />
+            <StatCard label="Faculty research projects" value={formatCount(metrics.projects_by_type.faculty_research)} helperText={`${formatCount(metrics.faculty_participation_count)} active faculty participants`} />
+            <StatCard label="Student projects" value={formatCount(metrics.projects_by_type.student_project)} helperText={`${formatCount(metrics.student_participation_count)} active student participants`} />
             <StatCard label="Innovation projects" value={formatCount(metrics.projects_by_type.innovation)} helperText="Non-draft innovation portfolio" />
-            <StatCard label="Milestones overdue" value={formatCount(metrics.overdue_milestones_count)} helperText={\`\${formatCount(metrics.open_pending_milestones_count)} pending / in progress\`} />
+            <StatCard label="Milestones overdue" value={formatCount(metrics.overdue_milestones_count)} helperText={`${formatCount(metrics.open_pending_milestones_count)} pending / in progress`} />
             <StatCard label="Delayed projects" value={formatCount(metrics.delayed_projects_count)} helperText="Past expected end date or containing overdue milestones" />
             <Card>
               <CardHeader className="pb-2">
@@ -207,14 +207,14 @@ export default function ResearchOpsDashboardPage() {
                 <p className="tabular-nums text-[22px] font-semibold">{formatINR(metrics.funding.allocated_amount_paise)}</p>
                 <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">Spent {formatINR(metrics.funding.spent_paise)} · Remaining {formatINR(metrics.funding.remaining_allocated_paise)}</p>
                 <div className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--muted)]" role="progressbar" aria-label="Funding utilization" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.max(0, Number(metrics.funding.utilization_percent) || 0))}>
-                  <div className="h-full rounded-full bg-[var(--module-researchops)]" style={{ width: \`\${Math.min(100, Math.max(0, Number(metrics.funding.utilization_percent) || 0))}%\` }} />
+                  <div className="h-full rounded-full bg-[var(--module-researchops)]" style={{ width: `${Math.min(100, Math.max(0, Number(metrics.funding.utilization_percent) || 0))}%` }} />
                 </div>
                 <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">{metrics.funding.utilization_percent}% utilized</p>
               </CardContent>
             </Card>
-            <StatCard label="Verified publications" value={formatCount(metrics.publications.verified_count)} helperText={\`\${formatCount(metrics.publications.submitted_pending_count)} awaiting verification\`} />
-            <StatCard label="Verified patents" value={formatCount(metrics.patents.verified_total_count)} helperText={\`\${formatCount(metrics.patents.verified_by_status.GRANTED)} granted · \${formatCount(metrics.patents.submitted_pending_count)} pending verification\`} />
-            <StatCard label="Prototypes" value={formatCount(metrics.prototypes.total)} helperText={\`\${formatCount(metrics.prototypes.in_build)} in build · \${formatCount(metrics.prototypes.tested)} tested · \${formatCount(metrics.prototypes.demonstrated)} demonstrated\`} />
+            <StatCard label="Verified publications" value={formatCount(metrics.publications.verified_count)} helperText={`${formatCount(metrics.publications.submitted_pending_count)} awaiting verification`} />
+            <StatCard label="Verified patents" value={formatCount(metrics.patents.verified_total_count)} helperText={`${formatCount(metrics.patents.verified_by_status.GRANTED)} granted · ${formatCount(metrics.patents.submitted_pending_count)} pending verification`} />
+            <StatCard label="Prototypes" value={formatCount(metrics.prototypes.total)} helperText={`${formatCount(metrics.prototypes.in_build)} in build · ${formatCount(metrics.prototypes.tested)} tested · ${formatCount(metrics.prototypes.demonstrated)} demonstrated`} />
             <StatCard label="Completed project outcomes" value={formatCount(metrics.completed_project_outcomes_count)} helperText="ResearchOps-owned completed projects with recorded outcomes" />
           </section>
 
