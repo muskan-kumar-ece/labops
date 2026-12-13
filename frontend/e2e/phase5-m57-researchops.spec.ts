@@ -293,6 +293,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
   });
 
   test("enforces Publications/Patents separation of duties, VERIFIED prosecution-only edit, and read-only zero-403 containment", async ({
+    browser,
     page,
   }) => {
     test.setTimeout(150_000);
@@ -362,74 +363,75 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     await expect(patRow).toBeVisible();
     await expect(patRow.getByRole("button", { name: /^Verify$/i })).toHaveCount(0);
 
-    await signOutAndAssertRedirect(page);
+    // 2. Independent Research Coordinator verifies faculty outputs in an isolated context (prevents same-window TOTP replay)
+    const coordCtx = await browser.newContext();
+    try {
+      const coordPage = await coordCtx.newPage();
+      const coordFailures = trackApiFailures(coordPage);
+      await completePasswordAndMfaSignIn(coordPage, coordinatorCreds, {
+        expectedUrl: /\/dashboard/,
+      });
+      await navigateViaAppShell(coordPage, /Publications Queue/i);
+      await coordPage.waitForURL(/\/researchops\/publications$/);
+      await coordPage.getByRole("button", { name: /Submit Publication/i }).click();
+      const coordPubDialog = coordPage.getByRole("dialog");
+      await expect(
+        coordPubDialog.locator(
+          `#pub-author-val-0 option[value="${coordinatorCreds.membershipId}"]`
+        )
+      ).toBeAttached({ timeout: 15_000 });
+      await coordPubDialog.locator("#pub-form-title").fill(`E2E Coord Paper ${tag}`);
+      await coordPubDialog.locator("#pub-form-venue").fill("IEEE Nano");
+      await coordPubDialog
+        .locator("#pub-form-doi")
+        .fill(`10.9999/coord-${tag.toLowerCase()}`);
+      await coordPubDialog
+        .locator("#pub-author-val-0")
+        .selectOption(coordinatorCreds.membershipId!);
+      await coordPubDialog
+        .locator("button[type='submit']")
+        .filter({ hasText: /Submit Publication/i })
+        .click();
+      await expect(coordPubDialog).toBeHidden();
 
-    // 2. Independent Research Coordinator verifies faculty outputs & sees self-verify block on own submission
-    await completePasswordAndMfaSignIn(page, coordinatorCreds, {
-      expectedUrl: /\/dashboard/,
-    });
-    await navigateViaAppShell(page, /Publications Queue/i);
-    await page.waitForURL(/\/researchops\/publications$/);
-    await page.getByRole("button", { name: /Submit Publication/i }).click();
-    const coordPubDialog = page.getByRole("dialog");
-    await expect(
-      coordPubDialog.locator(
-        `#pub-author-val-0 option[value="${coordinatorCreds.membershipId}"]`
-      )
-    ).toBeAttached({ timeout: 15_000 });
-    await coordPubDialog.locator("#pub-form-title").fill(`E2E Coord Paper ${tag}`);
-    await coordPubDialog.locator("#pub-form-venue").fill("IEEE Nano");
-    await coordPubDialog
-      .locator("#pub-form-doi")
-      .fill(`10.9999/coord-${tag.toLowerCase()}`);
-    await coordPubDialog
-      .locator("#pub-author-val-0")
-      .selectOption(coordinatorCreds.membershipId!);
-    await coordPubDialog
-      .locator("button[type='submit']")
-      .filter({ hasText: /Submit Publication/i })
-      .click();
-    await expect(coordPubDialog).toBeHidden();
+      await coordPage.locator("#pub-filter-search").fill(tag);
+      const coordPubRow = coordPage.locator("tr", { hasText: `E2E Coord Paper ${tag}` });
+      await expect(coordPubRow.getByText(/Self-verify blocked/i)).toBeVisible();
+      await expect(coordPubRow.getByRole("button", { name: /^Verify$/i })).toHaveCount(0);
 
-    await page.locator("#pub-filter-search").fill(tag);
-    const coordPubRow = page.locator("tr", { hasText: `E2E Coord Paper ${tag}` });
-    await expect(coordPubRow.getByText(/Self-verify blocked/i)).toBeVisible();
-    await expect(coordPubRow.getByRole("button", { name: /^Verify$/i })).toHaveCount(0);
-
-    await page
-      .locator("tr", { hasText: `E2E Paper ${tag}` })
-      .getByRole("button", { name: /^Verify$/i })
-      .click();
-    await page.getByRole("button", { name: /Submit Decision/i }).click();
-    await expect(page.getByRole("dialog")).toBeHidden();
-    await expect(
-      page
+      await coordPage
         .locator("tr", { hasText: `E2E Paper ${tag}` })
-        .getByText("VERIFIED", { exact: true })
-    ).toBeVisible();
+        .getByRole("button", { name: /^Verify$/i })
+        .click();
+      await coordPage.getByRole("button", { name: /Submit Decision/i }).click();
+      await expect(coordPage.getByRole("dialog")).toBeHidden();
+      await expect(
+        coordPage
+          .locator("tr", { hasText: `E2E Paper ${tag}` })
+          .getByText("VERIFIED", { exact: true })
+      ).toBeVisible();
 
-    await navigateViaAppShell(page, /Patents Queue/i);
-    await page.waitForURL(/\/researchops\/patents$/);
-    await page.locator("#pat-filter-search").fill(tag);
-    await page
-      .locator("tr", { hasText: `E2E Patent ${tag}` })
-      .getByRole("button", { name: /^Verify$/i })
-      .click();
-    await page.getByRole("button", { name: /Submit Decision/i }).click();
-    await expect(page.getByRole("dialog")).toBeHidden();
-    await expect(
-      page
+      await navigateViaAppShell(coordPage, /Patents Queue/i);
+      await coordPage.waitForURL(/\/researchops\/patents$/);
+      await coordPage.locator("#pat-filter-search").fill(tag);
+      await coordPage
         .locator("tr", { hasText: `E2E Patent ${tag}` })
-        .getByText("VERIFIED", { exact: true })
-    ).toBeVisible();
-    await signOutAndAssertRedirect(page);
+        .getByRole("button", { name: /^Verify$/i })
+        .click();
+      await coordPage.getByRole("button", { name: /Submit Decision/i }).click();
+      await expect(coordPage.getByRole("dialog")).toBeHidden();
+      await expect(
+        coordPage
+          .locator("tr", { hasText: `E2E Patent ${tag}` })
+          .getByText("VERIFIED", { exact: true })
+      ).toBeVisible();
+      expect(coordFailures).toEqual([]);
+    } finally {
+      await coordCtx.close();
+    }
 
-    // 3. Author performs PO-M56-03 prosecution-only update on VERIFIED patent
-    await completePasswordAndMfaSignIn(page, facultyCreds, {
-      startPath: "/researchops/patents",
-      expectedMfaUrl: /\/mfa\?next=%2Fresearchops%2Fpatents/,
-      expectedUrl: /\/researchops\/patents$/,
-    });
+    // 3. Author performs PO-M56-03 prosecution-only update on VERIFIED patent (still signed in as facultyCreds)
+    await page.reload({ waitUntil: "networkidle" });
     await page.locator("#pat-filter-search").fill(tag);
     const verifiedPatRow = page.locator("tr", { hasText: `E2E Patent ${tag}` });
     await expect(verifiedPatRow.getByRole("button", { name: /^Edit$/i })).toHaveCount(0);
