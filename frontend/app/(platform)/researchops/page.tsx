@@ -1,9 +1,9 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, ArrowDownRight, ArrowUpRight, BookOpen, FileCheck2, FlaskConical, GraduationCap, Lightbulb, Users } from "lucide-react";
+import { Activity, BookOpen, FileCheck2, FlaskConical } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { ReactNode, useMemo, useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -39,7 +39,7 @@ function formatCount(value: number): string {
   return new Intl.NumberFormat("en-IN").format(value);
 }
 
-function FilterField({ label, children }: { label: string; children: React.ReactNode }) {
+function FilterField({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="flex min-w-0 flex-col gap-1.5 text-[12px] font-medium text-[var(--muted-foreground)]">
       <span>{label}</span>
@@ -63,11 +63,13 @@ export default function ResearchOpsDashboardPage() {
     queryFn: () => apiFetch<PaginatedResponse<DepartmentRecord>>("/organization/departments/"),
     enabled: Boolean(tenantId),
   });
+  const invalidDateRange = Boolean(filters.date_from && filters.date_to && filters.date_from > filters.date_to);
   const dashboardQuery = useQuery({
     queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "dashboard", filters) : ["idle"],
     queryFn: () => getResearchOpsDashboard(filters),
     enabled: Boolean(
       tenantId &&
+      !invalidDateRange &&
       can("analytics.dashboard.view") &&
       can("researchops.projects.view") &&
       (!auth?.requires_mfa || auth?.mfa_verified)
@@ -115,7 +117,7 @@ export default function ResearchOpsDashboardPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button asChild={false} variant="outline" size="sm" onClick={() => void dashboardQuery.refetch()}>
+          <Button variant="outline" size="sm" onClick={() => void dashboardQuery.refetch()}>
             Refresh data
           </Button>
           <Link href="/researchops/projects" className="inline-flex h-9 items-center rounded-[var(--radius-md)] bg-[var(--primary)] px-3 text-[13px] font-medium text-[var(--primary-foreground)]">
@@ -158,7 +160,7 @@ export default function ResearchOpsDashboardPage() {
               <Input value={filters.currency ?? "INR"} maxLength={3} minLength={3} autoCapitalize="characters" onChange={(event) => updateFilter("currency", event.target.value.toUpperCase())} aria-label="Funding currency code" />
             </FilterField>
           </div>
-          {filters.date_from && filters.date_to && filters.date_from > filters.date_to ? (
+          {invalidDateRange ? (
             <p role="alert" className="mt-3 text-[12px] text-[var(--destructive)]">The start date must be on or before the end date.</p>
           ) : null}
           <div className="mt-3 flex justify-end">
@@ -167,6 +169,7 @@ export default function ResearchOpsDashboardPage() {
         </CardContent>
       </Card>
 
+      {invalidDateRange ? <p className="text-[12px] text-[var(--muted-foreground)]">Correct the date range to load dashboard metrics.</p> : null}
       {dashboardQuery.isError ? (
         <ErrorState message={error instanceof Error ? error.message : "The ResearchOps dashboard could not be loaded."} requestId={requestId} onRetry={() => void dashboardQuery.refetch()} />
       ) : null}
