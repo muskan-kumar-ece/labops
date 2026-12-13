@@ -59,38 +59,38 @@ export default function ResearchOpsProjectDetailPage() {
 
   const projectQuery = useQuery({
     queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project", id) : ["idle"],
-    queryFn: () => apiFetch<Project>(\`/researchops/projects/\${id}/\`),
+    queryFn: () => apiFetch<Project>(`/researchops/projects/${id}/`),
     enabled: Boolean(tenantId && id && can("researchops.projects.view")),
   });
   const project = projectQuery.data;
-  const membersQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-members", id) : ["idle"], queryFn: () => apiFetch<MemberList>(\`/researchops/projects/\${id}/members/\`), enabled: Boolean(project && tab === "team") });
-  const guidesQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-guides", id) : ["idle"], queryFn: () => apiFetch<GuideList>(\`/researchops/projects/\${id}/guides/\`), enabled: Boolean(project && tab === "team") });
-  const milestonesQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-milestones", id) : ["idle"], queryFn: () => apiFetch<MilestoneList>(\`/researchops/projects/\${id}/milestones/\`), enabled: Boolean(project && tab === "milestones") });
-  const fundingQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-funding", id) : ["idle"], queryFn: () => apiFetch<FundingList>(\`/researchops/projects/\${id}/funding/\`), enabled: Boolean(project && tab === "funding") });
-  const documentsQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-documents", id) : ["idle"], queryFn: () => apiFetch<DocumentList>(\`/researchops/projects/\${id}/documents/\`), enabled: Boolean(project && tab === "documents") });
-  const publicationsQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-publications", id) : ["idle"], queryFn: () => apiFetch<PublicationList>(\`/researchops/publications/?research_project_id=\${id}\`), enabled: Boolean(project && tab === "outputs") });
-  const patentsQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-patents", id) : ["idle"], queryFn: () => apiFetch<PatentList>(\`/researchops/patents/?research_project_id=\${id}\`), enabled: Boolean(project && tab === "outputs") });
-  const prototypesQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-prototypes", id) : ["idle"], queryFn: () => apiFetch<PrototypeList>(\`/researchops/projects/\${id}/prototypes/\`), enabled: Boolean(project && tab === "innovation" && project.project_type === "INNOVATION") });
-  const innovationQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-innovation", id) : ["idle"], queryFn: () => apiFetch<components["schemas"]["InnovationProject"]>(\`/researchops/projects/\${id}/innovation/\`), enabled: Boolean(project && tab === "innovation" && project.project_type === "INNOVATION") });
+  const membersQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-members", id) : ["idle"], queryFn: () => apiFetch<MemberList>(`/researchops/projects/${id}/members/`), enabled: Boolean(project && tab === "team") });
+  const guidesQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-guides", id) : ["idle"], queryFn: () => apiFetch<GuideList>(`/researchops/projects/${id}/guides/`), enabled: Boolean(project && tab === "team") });
+  const milestonesQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-milestones", id) : ["idle"], queryFn: () => apiFetch<MilestoneList>(`/researchops/projects/${id}/milestones/`), enabled: Boolean(project && tab === "milestones") });
+  const fundingQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-funding", id) : ["idle"], queryFn: () => apiFetch<FundingList>(`/researchops/projects/${id}/funding/`), enabled: Boolean(project && tab === "funding") });
+  const documentsQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-documents", id) : ["idle"], queryFn: () => apiFetch<DocumentList>(`/researchops/projects/${id}/documents/`), enabled: Boolean(project && tab === "documents") });
+  const publicationsQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-publications", id) : ["idle"], queryFn: () => apiFetch<PublicationList>(`/researchops/publications/?research_project_id=${id}`), enabled: Boolean(project && tab === "outputs") });
+  const patentsQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-patents", id) : ["idle"], queryFn: () => apiFetch<PatentList>(`/researchops/patents/?research_project_id=${id}`), enabled: Boolean(project && tab === "outputs") });
+  const prototypesQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-prototypes", id) : ["idle"], queryFn: () => apiFetch<PrototypeList>(`/researchops/projects/${id}/prototypes/`), enabled: Boolean(project && tab === "innovation" && project.project_type === "INNOVATION") });
+  const innovationQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-innovation", id) : ["idle"], queryFn: () => apiFetch<components["schemas"]["InnovationProject"]>(`/researchops/projects/${id}/innovation/`), enabled: Boolean(project && tab === "innovation" && project.project_type === "INNOVATION") });
   const bookingsAllowed = canAny("labops.bookings.request", "labops.bookings.approve", "labops.laboratories.view", "labops.assets.view");
   const stockAllowed = can("labops.inventory.view");
-  const bookingsQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-lab-bookings", id) : ["idle"], queryFn: () => apiFetch<unknown>(\`/labops/bookings/?research_project_id=\${id}\`), enabled: Boolean(project && tab === "lab" && bookingsAllowed) });
-  const stockQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-stock-usage", id) : ["idle"], queryFn: () => apiFetch<unknown>(\`/labops/stock-transactions/?research_project_id=\${id}\`), enabled: Boolean(project && tab === "lab" && stockAllowed) });
+  const bookingsQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-lab-bookings", id) : ["idle"], queryFn: () => apiFetch<unknown>(`/labops/bookings/?research_project_id=${id}`), enabled: Boolean(project && tab === "lab" && bookingsAllowed) });
+  const stockQuery = useQuery({ queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-stock-usage", id) : ["idle"], queryFn: () => apiFetch<unknown>(`/labops/stock-transactions/?research_project_id=${id}`), enabled: Boolean(project && tab === "lab" && stockAllowed) });
 
-  const openTab = (next: string) => router.push(\`/researchops/projects/\${id}?tab=\${next}\`);
+  const openTab = (next: string) => router.push(`/researchops/projects/${id}?tab=${next}`);
   const refreshProject = async () => queryClient.invalidateQueries({ queryKey: tenantQueryKey(tenantId, "researchops", "project", id) });
   const updateProject = async (payload: ProjectUpdate) => {
     if (!project) return;
     setSaving(true);
     try {
-      await apiFetch<Project>(\`/researchops/projects/\${id}/\`, { method: "PATCH", body: { ...payload, expected_updated_at: project.updated_at } });
+      await apiFetch<Project>(`/researchops/projects/${id}/`, { method: "PATCH", body: { ...payload, expected_updated_at: project.updated_at } });
       await refreshProject();
     } finally { setSaving(false); }
   };
   const addMilestone = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const payload: MilestoneCreate = { title: milestoneForm.title.trim(), description: milestoneForm.description.trim(), due_date: milestoneForm.due_date, sort_order: 0, status: "PENDING" };
-    await apiFetch<Milestone>(\`/researchops/projects/\${id}/milestones/\`, { method: "POST", body: payload });
+    await apiFetch<Milestone>(`/researchops/projects/${id}/milestones/`, { method: "POST", body: payload });
     setMilestoneForm({ title: "", description: "", due_date: "" });
     await queryClient.invalidateQueries({ queryKey: tenantQueryKey(tenantId, "researchops", "project-milestones", id) });
     await refreshProject();
@@ -109,7 +109,7 @@ export default function ResearchOpsProjectDetailPage() {
       </header>
 
       <nav aria-label="Project workspace sections" className="flex gap-1 overflow-x-auto border-b border-[var(--border)] pb-2">
-        {tabs.filter(([key]) => key !== "innovation" || project.project_type === "INNOVATION").map(([key, label, Icon]) => <button key={key} type="button" onClick={() => openTab(key)} aria-current={tab === key ? "page" : undefined} className={\`inline-flex shrink-0 items-center gap-2 rounded px-3 py-2 text-[12px] font-medium \${tab === key ? "bg-[var(--primary-subtle)] text-[var(--primary)]" : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]"}\`}><Icon className="size-3.5" aria-hidden="true" />{label}</button>)}
+        {tabs.filter(([key]) => key !== "innovation" || project.project_type === "INNOVATION").map(([key, label, Icon]) => <button key={key} type="button" onClick={() => openTab(key)} aria-current={tab === key ? "page" : undefined} className={`inline-flex shrink-0 items-center gap-2 rounded px-3 py-2 text-[12px] font-medium ${tab === key ? "bg-[var(--primary-subtle)] text-[var(--primary)]" : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]"}`}><Icon className="size-3.5" aria-hidden="true" />{label}</button>)}
       </nav>
 
       {tab === "overview" ? <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
