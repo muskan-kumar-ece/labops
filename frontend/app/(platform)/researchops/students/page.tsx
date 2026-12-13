@@ -47,11 +47,11 @@ export default function ResearchOpsStudentsPage() {
   if (search.trim()) query.set("search", search.trim());
   if (status) query.set("status", status);
   if (graduationYear) query.set("graduation_year", graduationYear);
-  const suffix = query.size ? \`?\${query.toString()}\` : "";
+  const suffix = query.size ? `?${query.toString()}` : "";
 
   const studentsQuery = useQuery({
     queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "students", search, status, graduationYear) : ["idle"],
-    queryFn: () => apiFetch<StudentList>(\`/researchops/student-profiles/\${suffix}\`),
+    queryFn: () => apiFetch<StudentList>(`/researchops/student-profiles/${suffix}`),
     enabled: Boolean(tenantId && can("researchops.students.manage")),
   });
   const campusesQuery = useQuery({
@@ -134,9 +134,9 @@ export default function ResearchOpsStudentsPage() {
           </div>
           {studentsQuery.isError ? <ErrorState message={studentsQuery.error instanceof Error ? studentsQuery.error.message : "Unable to load student records."} requestId={studentsQuery.error instanceof LabOpsClientError ? studentsQuery.error.requestId : undefined} onRetry={() => void studentsQuery.refetch()} /> : null}
           {studentsQuery.isLoading ? <div aria-busy="true" className="h-36 animate-pulse rounded border bg-[var(--muted)]" /> : studentsQuery.data?.results.length ? (
-            <div className="overflow-x-auto"><table className="w-full text-left text-[13px]"><thead className="border-b text-[11px] uppercase text-[var(--muted-foreground)]"><tr><th className="p-3">Student</th><th className="p-3">Roll number</th><th className="p-3">Program</th><th className="p-3">Graduation</th><th className="p-3">Status</th><th className="p-3"><span className="sr-only">Actions</span></th></tr></thead><tbody>{studentsQuery.data.results.map((student) => <tr key={student.id} className="border-b last:border-0"><td className="p-3 font-medium">{student.full_name}</td><td className="p-3 font-mono">{student.roll_number}</td><td className="p-3">{student.program || "—"}</td><td className="p-3">{student.graduation_year ?? "—"}</td><td className="p-3"><Badge variant={student.status === "ACTIVE" ? "success" : "outline"}>{student.status}</Badge></td><td className="p-3 text-right"><Link className="text-[var(--primary)] underline underline-offset-4" href={\`/researchops/students/\${student.id}\`}>View record</Link></td></tr>)}</tbody></table></div>
+            <div className="overflow-x-auto"><table className="w-full text-left text-[13px]"><thead className="border-b text-[11px] uppercase text-[var(--muted-foreground)]"><tr><th className="p-3">Student</th><th className="p-3">Roll number</th><th className="p-3">Program</th><th className="p-3">Graduation</th><th className="p-3">Status</th><th className="p-3"><span className="sr-only">Actions</span></th></tr></thead><tbody>{studentsQuery.data.results.map((student) => <tr key={student.id} className="border-b last:border-0"><td className="p-3 font-medium">{student.full_name}</td><td className="p-3 font-mono">{student.roll_number}</td><td className="p-3">{student.program || "—"}</td><td className="p-3">{student.graduation_year ?? "—"}</td><td className="p-3"><Badge variant={student.status === "ACTIVE" ? "success" : "outline"}>{student.status}</Badge></td><td className="p-3 text-right"><Link className="text-[var(--primary)] underline underline-offset-4" href={`/researchops/students/${student.id}`}>View record</Link></td></tr>)}</tbody></table></div>
           ) : <EmptyState icon={<Users className="size-5" />} title="No student records found" description="Try changing your filters or add the first institution-managed student record." />}
-          <p className="mt-3 text-[11px] text-[var(--muted-foreground)]">{studentsQuery.data ? \`\${studentsQuery.data.count} records in this result set\` : ""}</p>
+          <p className="mt-3 text-[11px] text-[var(--muted-foreground)]">{studentsQuery.data ? `${studentsQuery.data.count} records in this result set` : ""}</p>
         </CardContent>
       </Card>
     </div>
