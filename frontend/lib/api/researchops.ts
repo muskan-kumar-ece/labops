@@ -18,11 +18,11 @@ function toQueryString(params: Record<string, string | undefined>): string {
     if (value) query.set(key, value);
   }
   const serialized = query.toString();
-  return serialized ? \`?\${serialized}\` : "";
+  return serialized ? `?${serialized}` : "";
 }
 
 export function getResearchOpsDashboard(params: ResearchOpsDashboardParams = {}) {
   return apiFetch<ResearchOpsDashboardResponse>(
-    \`/researchops/dashboard/\${toQueryString(params)}\`
+    `/researchops/dashboard/${toQueryString(params)}`
   );
 }
