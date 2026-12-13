@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Search, Users } from "lucide-react";
 import Link from "next/link";
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -17,7 +17,6 @@ import { apiFetch } from "@/lib/api/client";
 import { LabOpsClientError } from "@/lib/api/errors";
 import { useAuth } from "@/lib/auth/context";
 import type { components } from "@/lib/api/generated/v1";
-import type { CampusRecord, DepartmentRecord, PaginatedResponse } from "@/lib/auth/types";
 
 type StudentProfile = components["schemas"]["StudentProfile"];
 type StudentCreate = components["schemas"]["StudentProfileCreateRequest"];
@@ -34,8 +33,8 @@ export default function ResearchOpsStudentsPage() {
   const [graduationYear, setGraduationYear] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({
-    campus_id: "",
-    department_id: "",
+    campus_id: auth?.membership?.primary_campus_id ?? "",
+    department_id: auth?.membership?.primary_department_id ?? "",
     roll_number: "",
     full_name: "",
     program: "",
@@ -54,21 +53,6 @@ export default function ResearchOpsStudentsPage() {
     queryFn: () => apiFetch<StudentList>(`/researchops/student-profiles/${suffix}`),
     enabled: Boolean(tenantId && can("researchops.students.manage")),
   });
-  const campusesQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "student-campus-options") : ["idle"],
-    queryFn: () => apiFetch<PaginatedResponse<CampusRecord>>("/organization/campuses/"),
-    enabled: Boolean(tenantId && showCreate),
-  });
-  const departmentsQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "student-department-options") : ["idle"],
-    queryFn: () => apiFetch<PaginatedResponse<DepartmentRecord>>("/organization/departments/"),
-    enabled: Boolean(tenantId && showCreate),
-  });
-  const departments = useMemo(
-    () => (departmentsQuery.data?.results ?? []).filter((item) => !form.campus_id || item.campus_id === form.campus_id),
-    [departmentsQuery.data?.results, form.campus_id]
-  );
-
   const createStudent = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const payload: StudentCreate = {
@@ -84,7 +68,7 @@ export default function ResearchOpsStudentsPage() {
     await apiFetch<StudentProfile>("/researchops/student-profiles/", { method: "POST", body: payload });
     await queryClient.invalidateQueries({ queryKey: tenantQueryKey(tenantId, "researchops", "students") });
     setShowCreate(false);
-    setForm({ campus_id: "", department_id: "", roll_number: "", full_name: "", program: "", current_semester: "", graduation_year: "", status: "ACTIVE" });
+    setForm({ campus_id: auth?.membership?.primary_campus_id ?? "", department_id: auth?.membership?.primary_department_id ?? "", roll_number: "", full_name: "", program: "", current_semester: "", graduation_year: "", status: "ACTIVE" });
   };
 
   if (!auth?.active_tenant) return <EmptyState title="No active institutional workspace" description="Switch to an active institution to manage student records." />;
@@ -113,8 +97,8 @@ export default function ResearchOpsStudentsPage() {
               <label className="text-[12px] font-medium">Full name<Input required maxLength={180} value={form.full_name} onChange={(event) => setForm({ ...form, full_name: event.target.value })} /></label>
               <label className="text-[12px] font-medium">Roll number<Input required maxLength={64} value={form.roll_number} onChange={(event) => setForm({ ...form, roll_number: event.target.value })} /></label>
               <label className="text-[12px] font-medium">Program<Input value={form.program} onChange={(event) => setForm({ ...form, program: event.target.value })} /></label>
-              <label className="text-[12px] font-medium">Campus<Select required value={form.campus_id} onChange={(event) => setForm({ ...form, campus_id: event.target.value, department_id: "" })}><option value="">Select campus</option>{(campusesQuery.data?.results ?? []).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></label>
-              <label className="text-[12px] font-medium">Department<Select required value={form.department_id} onChange={(event) => setForm({ ...form, department_id: event.target.value })}><option value="">Select department</option>{departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></label>
+              <label className="text-[12px] font-medium">Campus UUID<Input required value={form.campus_id} onChange={(event) => setForm({ ...form, campus_id: event.target.value })} /></label>
+              <label className="text-[12px] font-medium">Department UUID<Input required value={form.department_id} onChange={(event) => setForm({ ...form, department_id: event.target.value })} /></label>
               <label className="text-[12px] font-medium">Current semester<Input type="number" min={1} max={20} value={form.current_semester} onChange={(event) => setForm({ ...form, current_semester: event.target.value })} /></label>
               <label className="text-[12px] font-medium">Graduation year<Input type="number" min={1950} max={2100} value={form.graduation_year} onChange={(event) => setForm({ ...form, graduation_year: event.target.value })} /></label>
               <label className="text-[12px] font-medium">Status<Select value={form.status} onChange={(event) => setForm({ ...form, status: event.target.value as StudentCreate["status"] })}>{statuses.map((value) => <option key={value} value={value}>{value.replace("_", " ")}</option>)}</Select></label>
