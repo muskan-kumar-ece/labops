@@ -1,13 +1,20 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderKanban, Plus, Search } from "lucide-react";
+import { FilterX, FolderKanban, Plus, Search } from "lucide-react";
 import Link from "next/link";
-import { FormEvent, useState } from "react";
+import { useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
+import {
+  ProjectStatusBadge,
+  ProjectTypeBadge,
+  formatResearchOpsDate,
+} from "@/components/researchops/ResearchOpsBadges";
+import { canReadResearchOpsMembers } from "@/components/researchops/ResearchOpsHelpers";
+import { ResearchOpsProjectCreateDialog } from "@/components/researchops/ResearchOpsProjectCreateDialog";
+import { DataTable, DataTableColumn } from "@/components/shared/DataTable";
 import { EmptyState } from "@/components/shared/EmptyState";
-import { ErrorState } from "@/components/shared/ErrorState";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,24 +26,28 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { apiFetch } from "@/lib/api/client";
 import { LabOpsClientError } from "@/lib/api/errors";
+import {
+  listAllOrganizationCampuses,
+  listAllOrganizationDepartments,
+  listAllResearchOpsMembers,
+  listResearchProjects,
+} from "@/lib/api/researchops";
+import type {
+  ResearchProjectStatusEnum,
+  ResearchProjectSummary,
+  ResearchProjectTypeEnum,
+} from "@/lib/api/researchops";
 import { useAuth } from "@/lib/auth/context";
-import type { components } from "@/lib/api/generated/v1";
 
-type Project = components["schemas"]["ResearchProjectSummary"];
-type ProjectCreate = components["schemas"]["ResearchProjectCreateRequest"];
-type ProjectList = components["schemas"]["PaginatedResearchProjectSummaryList"];
-type MemberList = components["schemas"]["PaginatedResearchOpsMemberCandidateList"];
-type ProjectType = ProjectCreate["project_type"];
-
-const types: { value: ProjectType | ""; label: string }[] = [
-  { value: "", label: "All projects" },
-  { value: "FACULTY_RESEARCH", label: "Faculty research" },
-  { value: "STUDENT_PROJECT", label: "Student projects" },
+const TYPE_TABS: { value: "" | ResearchProjectTypeEnum; label: string }[] = [
+  { value: "", label: "All Projects" },
+  { value: "FACULTY_RESEARCH", label: "Faculty Research" },
+  { value: "STUDENT_PROJECT", label: "Student Projects" },
   { value: "INNOVATION", label: "Innovation" },
 ];
-const statuses = [
+
+const PROJECT_STATUSES: ResearchProjectStatusEnum[] = [
   "DRAFT",
   "PROPOSED",
   "UNDER_REVIEW",
@@ -46,418 +57,478 @@ const statuses = [
   "COMPLETED",
   "CANCELLED",
   "REJECTED",
-] as const;
-
-function typeLabel(value: ProjectType): string {
-  return value === "FACULTY_RESEARCH"
-    ? "Faculty research"
-    : value === "STUDENT_PROJECT"
-      ? "Student project"
-      : "Innovation";
-}
+];
 
 export default function ResearchOpsProjectsPage() {
   const { auth, can } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
   const queryClient = useQueryClient();
-  const [projectType, setProjectType] = useState<ProjectType | "">("");
-  const [status, setStatus] = useState("");
+  const canView = can("researchops.projects.view");
+  const canCreate = can("researchops.projects.create");
+  const canMembers = canReadResearchOpsMembers(can);
+
+  const [projectType, setProjectType] = useState<"" | ResearchProjectTypeEnum>("");
+  const [statusFilter, setStatusFilter] = useState<"" | ResearchProjectStatusEnum>("");
+  const [campusId, setCampusId] = useState("");
+  const [departmentId, setDepartmentId] = useState("");
+  const [piId, setPiId] = useState("");
+  const [guideId, setGuideId] = useState("");
   const [search, setSearch] = useState("");
-  const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({
-    project_type: "FACULTY_RESEARCH" as ProjectType,
-    campus_id: auth?.membership?.primary_campus_id ?? "",
-    department_id: auth?.membership?.primary_department_id ?? "",
-    principal_investigator_id: "",
-    project_code: "",
-    title: "",
-    description: "",
-    expected_end_date: "",
+  const [page, setPage] = useState(1);
+  const [createOpen, setCreateOpen] = useState(false);
+
+  const campusesQuery = useQuery({
+    queryKey: tenantId ? tenantQueryKey(tenantId, "org", "campuses", "all") : ["idle"],
+    queryFn: listAllOrganizationCampuses,
+    enabled: Boolean(tenantId && canView),
   });
-  const params = new URLSearchParams();
-  if (projectType) params.set("project_type", projectType);
-  if (status) params.set("status", status);
-  if (search.trim()) params.set("search", search.trim());
-  const suffix = params.size ? `?${params.toString()}` : "";
+
+  const departmentsQuery = useQuery({
+    queryKey: tenantId ? tenantQueryKey(tenantId, "org", "departments", "all") : ["idle"],
+    queryFn: listAllOrganizationDepartments,
+    enabled: Boolean(tenantId && canView),
+  });
+
+  const membersQuery = useQuery({
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "researchops", "members", "all")
+      : ["idle"],
+    queryFn: () => listAllResearchOpsMembers(),
+    enabled: Boolean(tenantId && canView && canMembers),
+  });
+
+  const guideCandidatesQuery = useQuery({
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "researchops", "members", "eligible-guides")
+      : ["idle"],
+    queryFn: () => listAllResearchOpsMembers({ eligible_guide_only: true }),
+    enabled: Boolean(tenantId && canView && canMembers),
+  });
 
   const projectsQuery = useQuery({
     queryKey: tenantId
-      ? tenantQueryKey(tenantId, "researchops", "projects", projectType, status, search)
+      ? [
+          ...tenantQueryKey(tenantId, "researchops", "projects"),
+          projectType,
+          statusFilter,
+          campusId,
+          departmentId,
+          piId,
+          guideId,
+          search.trim(),
+          page,
+        ]
       : ["idle"],
-    queryFn: () => apiFetch<ProjectList>(`/researchops/projects/${suffix}`),
-    enabled: Boolean(tenantId && can("researchops.projects.view")),
+    queryFn: () =>
+      listResearchProjects({
+        project_type: projectType || undefined,
+        status: statusFilter || undefined,
+        campus_id: campusId || undefined,
+        department_id: departmentId || undefined,
+        principal_investigator_id: piId || undefined,
+        guide_id: guideId || undefined,
+        search: search.trim() || undefined,
+        page,
+        page_size: 20,
+      }),
+    enabled: Boolean(tenantId && canView),
   });
-  const membersQuery = useQuery({
-    queryKey: tenantId
-      ? tenantQueryKey(
-          tenantId,
-          "researchops",
-          "project-members",
-          form.campus_id,
-          form.department_id
-        )
-      : ["idle"],
-    queryFn: () => {
-      const query = new URLSearchParams();
-      query.set("page_size", "100");
-      if (form.campus_id) query.set("campus_id", form.campus_id);
-      if (form.department_id) query.set("department_id", form.department_id);
-      return apiFetch<MemberList>(`/researchops/members/?${query.toString()}`);
-    },
-    enabled: Boolean(tenantId && showCreate && can("researchops.projects.create")),
-  });
-  const createProject = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const payload: ProjectCreate = {
-      project_type: form.project_type,
-      department_id: form.department_id,
-      campus_id: form.campus_id || null,
-      project_code: form.project_code.trim(),
-      title: form.title.trim(),
-      description: form.description.trim(),
-      principal_investigator_id: form.principal_investigator_id || null,
-      expected_end_date: form.expected_end_date || null,
-      status: "DRAFT",
-      remarks: "",
-    };
-    await apiFetch<Project>("/researchops/projects/", { method: "POST", body: payload });
-    await queryClient.invalidateQueries({
-      queryKey: tenantQueryKey(tenantId, "researchops", "projects"),
-    });
-    setShowCreate(false);
-    setForm({
-      project_type: "FACULTY_RESEARCH",
-      campus_id: auth?.membership?.primary_campus_id ?? "",
-      department_id: auth?.membership?.primary_department_id ?? "",
-      principal_investigator_id: "",
-      project_code: "",
-      title: "",
-      description: "",
-      expected_end_date: "",
-    });
-  };
 
-  if (!auth?.active_tenant)
+  if (!auth?.active_tenant) {
     return (
       <EmptyState
         title="No active institutional workspace"
-        description="Switch to an active institution to view research projects."
+        description="Switch to an institutional tenant to view ResearchOps projects."
       />
     );
-  if (!can("researchops.projects.view"))
+  }
+
+  if (!canView) {
     return (
       <EmptyState
-        title="Project access required"
-        description="Your role does not have permission to view ResearchOps projects."
+        title="Research project access restricted"
+        description="Your role requires researchops.projects.view to browse research projects."
       />
     );
+  }
 
-  return (
-    <div className="space-y-5">
-      <header className="flex flex-wrap items-start justify-between gap-3">
+  const campuses = campusesQuery.data ?? [];
+  const departments = departmentsQuery.data ?? [];
+  const visibleDepartments = campusId
+    ? departments.filter((d) => d.campus_id === campusId)
+    : departments;
+  const members = membersQuery.data ?? [];
+  const eligibleGuides = guideCandidatesQuery.data ?? [];
+
+  const pageData = projectsQuery.data;
+  const rows = pageData?.results ?? [];
+  const hasFilters = Boolean(
+    projectType ||
+    statusFilter ||
+    campusId ||
+    departmentId ||
+    piId ||
+    guideId ||
+    search.trim()
+  );
+
+  const columns: DataTableColumn<ResearchProjectSummary>[] = [
+    {
+      id: "project",
+      header: "Project",
+      cell: (row) => (
         <div>
-          <Badge variant="researchops">ResearchOps</Badge>
-          <h1 className="mt-2 text-[24px] font-semibold tracking-[-0.02em]">
-            Research projects
-          </h1>
-          <p className="mt-1 text-[13px] text-[var(--muted-foreground)]">
-            One portfolio for faculty research, student projects and innovation.
+          <Link
+            href={`/researchops/projects/${row.id}`}
+            className="font-medium text-[var(--foreground)] underline-offset-2 hover:text-[var(--primary)] hover:underline"
+          >
+            {row.title}
+          </Link>
+          <p className="font-mono text-[11px] text-[var(--muted-foreground)]">
+            {row.project_code}
           </p>
         </div>
-        {can("researchops.projects.create") ? (
-          <Button onClick={() => setShowCreate((value) => !value)}>
-            <Plus className="size-4" aria-hidden="true" /> Create project
+      ),
+    },
+    {
+      id: "type_status",
+      header: "Category & Status",
+      cell: (row) => (
+        <div className="flex flex-wrap gap-1.5">
+          <ProjectTypeBadge type={row.project_type} />
+          <ProjectStatusBadge status={row.status} />
+        </div>
+      ),
+    },
+    {
+      id: "leads",
+      header: "PI & Primary Guide",
+      cell: (row) => (
+        <div className="text-[12px]">
+          <p className="text-[var(--foreground)]">
+            PI: {row.principal_investigator_name || "Unassigned"}
+          </p>
+          <p className="text-[var(--muted-foreground)]">
+            Guide: {row.primary_guide_name || "Unassigned"}
+          </p>
+        </div>
+      ),
+    },
+    {
+      id: "timeline",
+      header: "Timeline",
+      cell: (row) => (
+        <div className="text-[12px] text-[var(--muted-foreground)]">
+          <p>Start: {formatResearchOpsDate(row.start_date)}</p>
+          <p>Target: {formatResearchOpsDate(row.expected_end_date)}</p>
+        </div>
+      ),
+    },
+    {
+      id: "counts",
+      header: "Workspace",
+      cell: (row) => (
+        <span className="tabular-nums text-[12px] text-[var(--muted-foreground)]">
+          {row.active_members_count} members · {row.milestones_count} milestones ·{" "}
+          {row.funding_grants_count} grants
+        </span>
+      ),
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <Badge variant="researchops">ResearchOps Portfolio</Badge>
+          <h1 className="mt-2 text-[24px] font-semibold leading-8 tracking-[-0.02em]">
+            Research Projects Explorer
+          </h1>
+          <p className="mt-1 text-[13px] text-[var(--muted-foreground)]">
+            Manage Faculty Research, Student Projects, and Innovation ventures with scoped
+            access and milestone tracking.
+          </p>
+        </div>
+
+        {canCreate ? (
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus className="size-4" aria-hidden="true" />
+            <span>New Research Project</span>
           </Button>
         ) : null}
       </header>
 
-      {showCreate ? (
-        <Card>
-          <CardHeader>
-            <CardTitle as="h2">Create research project</CardTitle>
-            <CardDescription>
-              New projects start in DRAFT. Governance quota checks are enforced by the API
-              when projects move out of draft.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form
-              className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
-              onSubmit={(event) => void createProject(event)}
+      <div
+        role="tablist"
+        aria-label="Project category tabs"
+        className="flex flex-wrap gap-2 border-b border-[var(--border)] pb-3"
+      >
+        {TYPE_TABS.map((tab) => {
+          const active = projectType === tab.value;
+          return (
+            <Button
+              key={tab.label}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              variant={active ? "primary" : "outline"}
+              size="sm"
+              onClick={() => {
+                setProjectType(tab.value);
+                setPage(1);
+              }}
             >
-              <label className="text-[12px] font-medium">
-                Project type
-                <Select
-                  value={form.project_type}
-                  onChange={(event) =>
-                    setForm({
-                      ...form,
-                      project_type: event.target.value as ProjectType,
-                      principal_investigator_id: "",
-                    })
-                  }
-                >
-                  <option value="FACULTY_RESEARCH">Faculty research</option>
-                  <option value="STUDENT_PROJECT">Student project</option>
-                  <option value="INNOVATION">Innovation</option>
-                </Select>
-              </label>
-              <label className="text-[12px] font-medium">
-                Project code
-                <Input
-                  required
-                  maxLength={64}
-                  value={form.project_code}
-                  onChange={(event) =>
-                    setForm({ ...form, project_code: event.target.value })
-                  }
-                />
-              </label>
-              <label className="text-[12px] font-medium">
-                Project title
-                <Input
-                  required
-                  maxLength={255}
-                  value={form.title}
-                  onChange={(event) => setForm({ ...form, title: event.target.value })}
-                />
-              </label>
-              <label className="text-[12px] font-medium">
-                Campus UUID
-                <Input
-                  value={form.campus_id}
-                  onChange={(event) =>
-                    setForm({ ...form, campus_id: event.target.value })
-                  }
-                />
-              </label>
-              <label className="text-[12px] font-medium">
-                Department UUID
-                <Input
-                  required
-                  value={form.department_id}
-                  onChange={(event) =>
-                    setForm({
-                      ...form,
-                      department_id: event.target.value,
-                      principal_investigator_id: "",
-                    })
-                  }
-                />
-              </label>
-              <label className="text-[12px] font-medium">
-                Principal investigator
-                {form.project_type === "FACULTY_RESEARCH" ? " *" : ""}
-                <Select
-                  required={form.project_type === "FACULTY_RESEARCH"}
-                  value={form.principal_investigator_id}
-                  onChange={(event) => {
-                    const selected = membersQuery.data?.results.find(
-                      (item) => item.id === event.target.value
-                    );
-                    setForm({
-                      ...form,
-                      principal_investigator_id: event.target.value,
-                      department_id:
-                        selected?.primary_department_id ?? form.department_id,
-                      campus_id: selected?.primary_campus_id ?? form.campus_id,
-                    });
-                  }}
-                >
-                  <option value="">Select staff member</option>
-                  {(membersQuery.data?.results ?? []).map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.full_name} · {item.employee_code}
-                    </option>
-                  ))}
-                </Select>
-              </label>
-              <label className="text-[12px] font-medium">
-                Expected end date
-                <Input
-                  type="date"
-                  value={form.expected_end_date}
-                  onChange={(event) =>
-                    setForm({ ...form, expected_end_date: event.target.value })
-                  }
-                />
-              </label>
-              <label className="text-[12px] font-medium sm:col-span-2">
-                Description
-                <Input
-                  value={form.description}
-                  onChange={(event) =>
-                    setForm({ ...form, description: event.target.value })
-                  }
-                />
-              </label>
-              {form.project_type === "INNOVATION" ? (
-                <p className="sm:col-span-2 text-[12px] text-[var(--warning)]">
-                  Innovation projects may be created as DRAFT only. Non-DRAFT transitions
-                  remain blocked until GOV-004 quota governance is resolved.
-                </p>
-              ) : null}
-              <div className="flex items-end gap-2">
-                <Button type="submit">Save draft</Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setShowCreate(false)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </form>
-          </CardContent>
-        </Card>
-      ) : null}
+              {tab.label}
+            </Button>
+          );
+        })}
+      </div>
 
       <Card>
-        <CardHeader>
-          <CardTitle as="h2">Project explorer</CardTitle>
+        <CardHeader className="pb-3">
+          <CardTitle as="h2" className="text-[14px]">
+            Filter Projects
+          </CardTitle>
           <CardDescription>
-            Search and filter scoped project records. Open a project to access its unified
-            workspace.
+            Filter by lifecycle stage, campus, department, investigator, guide, or search
+            terms.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <label className="relative">
-              <span className="sr-only">Search projects</span>
-              <Search
-                className="absolute left-3 top-3 size-4 text-[var(--muted-foreground)]"
-                aria-hidden="true"
-              />
-              <Input
-                className="pl-9"
-                placeholder="Search project code or title"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </label>
-            <label>
-              <span className="sr-only">Filter project type</span>
-              <Select
-                value={projectType}
-                onChange={(event) =>
-                  setProjectType(event.target.value as ProjectType | "")
-                }
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <div>
+              <label
+                htmlFor="proj-filter-status"
+                className="mb-1 block text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--muted-foreground)]"
               >
-                {types.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            <label>
-              <span className="sr-only">Filter project status</span>
-              <Select value={status} onChange={(event) => setStatus(event.target.value)}>
+                Lifecycle Status
+              </label>
+              <Select
+                id="proj-filter-status"
+                value={statusFilter}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as "" | ResearchProjectStatusEnum);
+                  setPage(1);
+                }}
+              >
                 <option value="">All statuses</option>
-                {statuses.map((item) => (
-                  <option key={item} value={item}>
-                    {item.replace("_", " ")}
+                {PROJECT_STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
                   </option>
                 ))}
               </Select>
-            </label>
-          </div>
-          {projectsQuery.isError ? (
-            <ErrorState
-              message={
-                projectsQuery.error instanceof Error
-                  ? projectsQuery.error.message
-                  : "Unable to load research projects."
-              }
-              requestId={
-                projectsQuery.error instanceof LabOpsClientError
-                  ? projectsQuery.error.requestId
-                  : undefined
-              }
-              onRetry={() => void projectsQuery.refetch()}
-            />
-          ) : null}
-          {projectsQuery.isLoading ? (
-            <div
-              aria-busy="true"
-              className="h-36 animate-pulse rounded border bg-[var(--muted)]"
-            />
-          ) : projectsQuery.data?.results.length ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-[13px]">
-                <thead className="border-b text-[11px] uppercase text-[var(--muted-foreground)]">
-                  <tr>
-                    <th className="p-3">Project</th>
-                    <th className="p-3">Type</th>
-                    <th className="p-3">Principal investigator</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3">Team</th>
-                    <th className="p-3">
-                      <span className="sr-only">Actions</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {projectsQuery.data.results.map((project) => (
-                    <tr key={project.id} className="border-b last:border-0">
-                      <td className="p-3">
-                        <p className="font-mono text-[11px] text-[var(--muted-foreground)]">
-                          {project.project_code}
-                        </p>
-                        <p className="mt-0.5 font-medium">{project.title}</p>
-                      </td>
-                      <td className="p-3">
-                        <Badge variant="researchops">
-                          {typeLabel(project.project_type)}
-                        </Badge>
-                      </td>
-                      <td className="p-3">
-                        {project.principal_investigator_name ?? "—"}
-                      </td>
-                      <td className="p-3">
-                        <Badge
-                          variant={
-                            project.status === "COMPLETED"
-                              ? "success"
-                              : project.status === "ON_HOLD"
-                                ? "warning"
-                                : "outline"
-                          }
-                        >
-                          {project.status.replace("_", " ")}
-                        </Badge>
-                      </td>
-                      <td className="p-3">
-                        {project.active_members_count} members ·{" "}
-                        {project.active_guides_count} guides
-                      </td>
-                      <td className="p-3 text-right">
-                        <Link
-                          className="text-[var(--primary)] underline underline-offset-4"
-                          href={`/researchops/projects/${project.id}`}
-                        >
-                          Open workspace
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
             </div>
-          ) : (
-            <EmptyState
-              icon={<FolderKanban className="size-5" />}
-              title="No research projects found"
-              description="Change the filters or create a draft project to get started."
-            />
-          )}
-          <p className="mt-3 text-[11px] text-[var(--muted-foreground)]">
-            {projectsQuery.data
-              ? `${projectsQuery.data.count} projects in this result set`
-              : ""}
-          </p>
+
+            <div>
+              <label
+                htmlFor="proj-filter-campus"
+                className="mb-1 block text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--muted-foreground)]"
+              >
+                Campus
+              </label>
+              <Select
+                id="proj-filter-campus"
+                value={campusId}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setCampusId(next);
+                  if (
+                    departmentId &&
+                    next &&
+                    !departments.some(
+                      (d) => d.id === departmentId && d.campus_id === next
+                    )
+                  ) {
+                    setDepartmentId("");
+                  }
+                  setPage(1);
+                }}
+              >
+                <option value="">All accessible campuses</option>
+                {campuses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.code})
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="proj-filter-dept"
+                className="mb-1 block text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--muted-foreground)]"
+              >
+                Department
+              </label>
+              <Select
+                id="proj-filter-dept"
+                value={departmentId}
+                onChange={(e) => {
+                  setDepartmentId(e.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="">All accessible departments</option>
+                {visibleDepartments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({d.code})
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            {canMembers ? (
+              <>
+                <div>
+                  <label
+                    htmlFor="proj-filter-pi"
+                    className="mb-1 block text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--muted-foreground)]"
+                  >
+                    Principal Investigator
+                  </label>
+                  <Select
+                    id="proj-filter-pi"
+                    value={piId}
+                    onChange={(e) => {
+                      setPiId(e.target.value);
+                      setPage(1);
+                    }}
+                  >
+                    <option value="">All investigators</option>
+                    {members.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.full_name}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="proj-filter-guide"
+                    className="mb-1 block text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--muted-foreground)]"
+                  >
+                    Faculty Guide
+                  </label>
+                  <Select
+                    id="proj-filter-guide"
+                    value={guideId}
+                    onChange={(e) => {
+                      setGuideId(e.target.value);
+                      setPage(1);
+                    }}
+                  >
+                    <option value="">All faculty guides</option>
+                    {eligibleGuides.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.full_name}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              </>
+            ) : null}
+
+            <div>
+              <label
+                htmlFor="proj-filter-search"
+                className="mb-1 block text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--muted-foreground)]"
+              >
+                Search Projects
+              </label>
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted-foreground)]"
+                  aria-hidden="true"
+                />
+                <Input
+                  id="proj-filter-search"
+                  className="pl-9"
+                  placeholder="Code, title, description"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          {hasFilters ? (
+            <div className="mt-3 flex justify-end">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setProjectType("");
+                  setStatusFilter("");
+                  setCampusId("");
+                  setDepartmentId("");
+                  setPiId("");
+                  setGuideId("");
+                  setSearch("");
+                  setPage(1);
+                }}
+              >
+                <FilterX className="size-3.5" aria-hidden="true" />
+                <span>Reset filters</span>
+              </Button>
+            </div>
+          ) : null}
         </CardContent>
       </Card>
+
+      <DataTable
+        columns={columns}
+        rows={rows}
+        getRowKey={(r) => r.id}
+        isLoading={projectsQuery.isLoading}
+        error={
+          projectsQuery.isError
+            ? {
+                message:
+                  projectsQuery.error instanceof Error
+                    ? projectsQuery.error.message
+                    : "Unable to load research projects.",
+                requestId:
+                  projectsQuery.error instanceof LabOpsClientError
+                    ? projectsQuery.error.requestId
+                    : undefined,
+              }
+            : null
+        }
+        onRetry={() => void projectsQuery.refetch()}
+        emptyIcon={<FolderKanban className="size-5" aria-hidden="true" />}
+        emptyTitle="No research projects found"
+        emptyDescription="Create a ResearchOps project or adjust your category and scope filters."
+        pagination={
+          pageData
+            ? {
+                page,
+                pageSize: 20,
+                totalCount: pageData.count ?? rows.length,
+                onPageChange: setPage,
+              }
+            : undefined
+        }
+      />
+
+      <ResearchOpsProjectCreateDialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        defaultProjectType={projectType || undefined}
+        onSuccess={() => {
+          void queryClient.invalidateQueries({
+            queryKey: tenantQueryKey(tenantId, "researchops", "projects"),
+          });
+          void queryClient.invalidateQueries({
+            queryKey: tenantQueryKey(tenantId, "researchops", "dashboard"),
+          });
+        }}
+      />
     </div>
   );
 }

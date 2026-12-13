@@ -4,9 +4,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, GraduationCap } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useState } from "react";
+import { FormEvent, useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
+import {
+  ProjectStatusBadge,
+  ProjectTypeBadge,
+  StudentStatusBadge,
+} from "@/components/researchops/ResearchOpsBadges";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { Badge } from "@/components/ui/badge";
@@ -20,41 +25,80 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
-import { apiFetch } from "@/lib/api/client";
+import { Skeleton } from "@/components/ui/skeleton";
 import { LabOpsClientError } from "@/lib/api/errors";
+import {
+  getStudentProfile,
+  listAllOrganizationCampuses,
+  listAllOrganizationDepartments,
+  toResearchOpsFormError,
+  updateStudentProfile,
+} from "@/lib/api/researchops";
+import type {
+  ResearchOpsFormError,
+  StudentProfileDetail,
+  StudentProfileStatusEnum,
+  StudentProfileUpdateRequest,
+} from "@/lib/api/researchops";
 import { useAuth } from "@/lib/auth/context";
-import type { components } from "@/lib/api/generated/v1";
 
-type StudentDetail = components["schemas"]["StudentProfileDetail"];
-type StudentUpdate = components["schemas"]["PatchedStudentProfileUpdateRequest"];
-const statuses = ["ACTIVE", "GRADUATED", "WITHDRAWN", "ALUMNI"] as const;
+const STUDENT_STATUSES: StudentProfileStatusEnum[] = [
+  "ACTIVE",
+  "GRADUATED",
+  "WITHDRAWN",
+  "ALUMNI",
+];
 
 function StudentAcademicForm({
   student,
+  campuses,
+  departments,
   onSave,
   saving,
   saveError,
+  saveNotice,
+  onRefreshStale,
 }: {
-  student: StudentDetail;
-  onSave: (payload: StudentUpdate) => Promise<void>;
+  student: StudentProfileDetail;
+  campuses: { id: string; name: string; code: string }[];
+  departments: { id: string; campus_id: string; name: string; code: string }[];
+  onSave: (payload: StudentProfileUpdateRequest) => Promise<void>;
   saving: boolean;
-  saveError: string | null;
+  saveError: ResearchOpsFormError | null;
+  saveNotice: string | null;
+  onRefreshStale: () => void;
 }) {
-  const [form, setForm] = useState<{
-    full_name: string;
-    roll_number: string;
-    program: string;
-    current_semester: string;
-    graduation_year: string;
-    status: StudentUpdate["status"];
-  }>({
-    full_name: student.full_name,
-    roll_number: student.roll_number,
-    program: student.program,
-    current_semester: student.current_semester?.toString() ?? "",
-    graduation_year: student.graduation_year?.toString() ?? "",
-    status: student.status,
-  });
+  const [campusId, setCampusId] = useState(student.campus_id);
+  const [departmentId, setDepartmentId] = useState(student.department_id);
+  const [fullName, setFullName] = useState(student.full_name);
+  const [rollNumber, setRollNumber] = useState(student.roll_number);
+  const [program, setProgram] = useState(student.program);
+  const [currentSemester, setCurrentSemester] = useState(
+    student.current_semester?.toString() ?? ""
+  );
+  const [graduationYear, setGraduationYear] = useState(
+    student.graduation_year?.toString() ?? ""
+  );
+  const [status, setStatus] = useState<StudentProfileStatusEnum>(student.status);
+
+  const visibleDepartments = campusId
+    ? departments.filter((d) => d.campus_id === campusId)
+    : departments;
+
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    void onSave({
+      campus_id: campusId || null,
+      department_id: departmentId,
+      full_name: fullName.trim(),
+      roll_number: rollNumber.trim(),
+      program: program.trim(),
+      current_semester: currentSemester ? Number(currentSemester) : null,
+      graduation_year: graduationYear ? Number(graduationYear) : null,
+      status,
+      expected_updated_at: student.updated_at,
+    });
+  }
 
   return (
     <Card>
@@ -62,105 +106,190 @@ function StudentAcademicForm({
         <CardTitle as="h2">Academic record</CardTitle>
         <CardDescription>
           Update the institution-managed student profile. Historical project participation
-          is retained.
+          is retained without contact PII.
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {saveError ? (
-          <p
-            role="alert"
-            className="mb-3 rounded border border-[var(--destructive)] bg-[var(--destructive-subtle)] px-3 py-2 text-[12px] text-[var(--destructive)]"
-          >
-            {saveError}
-          </p>
-        ) : null}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <label className="text-[12px] font-medium">
-            Full name
-            <Input
-              value={form.full_name}
-              onChange={(event) => setForm({ ...form, full_name: event.target.value })}
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {saveError ? (
+            <ErrorState
+              message={saveError.message}
+              requestId={saveError.requestId}
+              onRetry={saveError.status === 409 ? onRefreshStale : undefined}
             />
-          </label>
-          <label className="text-[12px] font-medium">
-            Roll number
-            <Input
-              value={form.roll_number}
-              onChange={(event) => setForm({ ...form, roll_number: event.target.value })}
-            />
-          </label>
-          <label className="text-[12px] font-medium">
-            Program
-            <Input
-              value={form.program}
-              onChange={(event) => setForm({ ...form, program: event.target.value })}
-            />
-          </label>
-          <label className="text-[12px] font-medium">
-            Current semester
-            <Input
-              type="number"
-              min={1}
-              max={20}
-              value={form.current_semester}
-              onChange={(event) =>
-                setForm({ ...form, current_semester: event.target.value })
-              }
-            />
-          </label>
-          <label className="text-[12px] font-medium">
-            Graduation year
-            <Input
-              type="number"
-              min={1950}
-              max={2100}
-              value={form.graduation_year}
-              onChange={(event) =>
-                setForm({ ...form, graduation_year: event.target.value })
-              }
-            />
-          </label>
-          <label className="text-[12px] font-medium">
-            Status
-            <Select
-              value={form.status}
-              onChange={(event) =>
-                setForm({
-                  ...form,
-                  status: event.target.value as StudentUpdate["status"],
-                })
-              }
+          ) : null}
+
+          {saveNotice ? (
+            <p
+              role="status"
+              className="rounded-[var(--radius-md)] border border-[var(--success)] bg-[var(--success-subtle)] px-3 py-2 text-[12px] text-[var(--foreground)]"
             >
-              {statuses.map((value) => (
-                <option key={value} value={value}>
-                  {value}
-                </option>
-              ))}
-            </Select>
-          </label>
-        </div>
-        <div className="mt-4 flex justify-end">
-          <Button
-            onClick={() =>
-              void onSave({
-                full_name: form.full_name.trim(),
-                roll_number: form.roll_number.trim(),
-                program: form.program.trim(),
-                current_semester: form.current_semester
-                  ? Number(form.current_semester)
-                  : null,
-                graduation_year: form.graduation_year
-                  ? Number(form.graduation_year)
-                  : null,
-                status: form.status,
-                expected_updated_at: student.updated_at,
-              })
-            }
-            isLoading={saving}
-          >
-            Save changes
-          </Button>
-        </div>
+              {saveNotice}
+            </p>
+          ) : null}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label
+                htmlFor="stu-edit-campus"
+                className="mb-1 block text-[12px] font-medium"
+              >
+                Campus
+              </label>
+              <Select
+                id="stu-edit-campus"
+                value={campusId}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setCampusId(next);
+                  if (
+                    departmentId &&
+                    next &&
+                    !departments.some(
+                      (d) => d.id === departmentId && d.campus_id === next
+                    )
+                  ) {
+                    setDepartmentId("");
+                  }
+                }}
+              >
+                <option value="">Select campus</option>
+                {campuses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.code})
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="stu-edit-dept"
+                className="mb-1 block text-[12px] font-medium"
+              >
+                Department
+              </label>
+              <Select
+                id="stu-edit-dept"
+                value={departmentId}
+                required
+                onChange={(e) => setDepartmentId(e.target.value)}
+              >
+                <option value="">Select department</option>
+                {visibleDepartments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({d.code})
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="stu-edit-name"
+                className="mb-1 block text-[12px] font-medium"
+              >
+                Full name
+              </label>
+              <Input
+                id="stu-edit-name"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="stu-edit-roll"
+                className="mb-1 block text-[12px] font-medium"
+              >
+                Roll number
+              </label>
+              <Input
+                id="stu-edit-roll"
+                variant="monospace"
+                required
+                value={rollNumber}
+                onChange={(e) => setRollNumber(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="stu-edit-program"
+                className="mb-1 block text-[12px] font-medium"
+              >
+                Program
+              </label>
+              <Input
+                id="stu-edit-program"
+                value={program}
+                onChange={(e) => setProgram(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="stu-edit-sem"
+                className="mb-1 block text-[12px] font-medium"
+              >
+                Current semester
+              </label>
+              <Input
+                id="stu-edit-sem"
+                type="number"
+                min={1}
+                max={20}
+                value={currentSemester}
+                onChange={(e) => setCurrentSemester(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="stu-edit-grad"
+                className="mb-1 block text-[12px] font-medium"
+              >
+                Graduation year
+              </label>
+              <Input
+                id="stu-edit-grad"
+                type="number"
+                min={1950}
+                max={2100}
+                value={graduationYear}
+                onChange={(e) => setGraduationYear(e.target.value)}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="stu-edit-status"
+                className="mb-1 block text-[12px] font-medium"
+              >
+                Status
+              </label>
+              <Select
+                id="stu-edit-status"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as StudentProfileStatusEnum)}
+              >
+                {STUDENT_STATUSES.map((value) => (
+                  <option key={value} value={value}>
+                    {value}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <Button type="submit" isLoading={saving}>
+              Save changes
+            </Button>
+          </div>
+        </form>
       </CardContent>
     </Card>
   );
@@ -172,56 +301,71 @@ export default function ResearchOpsStudentDetailPage() {
   const { auth, can } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
   const queryClient = useQueryClient();
+  const allowed = can("researchops.students.manage");
+
   const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<ResearchOpsFormError | null>(null);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   const detailQuery = useQuery({
     queryKey: tenantId
       ? tenantQueryKey(tenantId, "researchops", "student", id)
       : ["idle"],
-    queryFn: () => apiFetch<StudentDetail>(`/researchops/student-profiles/${id}/`),
-    enabled: Boolean(tenantId && id && can("researchops.students.manage")),
+    queryFn: () => getStudentProfile(id),
+    enabled: Boolean(tenantId && id && allowed),
   });
+
+  const campusesQuery = useQuery({
+    queryKey: tenantId ? tenantQueryKey(tenantId, "org", "campuses", "all") : ["idle"],
+    queryFn: listAllOrganizationCampuses,
+    enabled: Boolean(tenantId && allowed),
+  });
+
+  const departmentsQuery = useQuery({
+    queryKey: tenantId ? tenantQueryKey(tenantId, "org", "departments", "all") : ["idle"],
+    queryFn: listAllOrganizationDepartments,
+    enabled: Boolean(tenantId && allowed),
+  });
+
   const student = detailQuery.data;
 
-  const save = async (payload: StudentUpdate) => {
+  const save = async (payload: StudentProfileUpdateRequest) => {
     if (!student) return;
     setSaving(true);
     setSaveError(null);
+    setSaveNotice(null);
     try {
-      await apiFetch<StudentDetail>(`/researchops/student-profiles/${id}/`, {
-        method: "PATCH",
-        body: payload,
-      });
+      await updateStudentProfile(id, payload);
       await queryClient.invalidateQueries({
         queryKey: tenantQueryKey(tenantId, "researchops", "student", id),
       });
       await queryClient.invalidateQueries({
         queryKey: tenantQueryKey(tenantId, "researchops", "students"),
       });
+      setSaveNotice("Student academic record saved.");
     } catch (error) {
-      setSaveError(
-        error instanceof Error ? error.message : "Unable to update student profile."
-      );
+      setSaveError(toResearchOpsFormError(error, "Unable to update student profile."));
     } finally {
       setSaving(false);
     }
   };
 
-  if (!auth?.active_tenant)
+  if (!auth?.active_tenant) {
     return (
       <EmptyState
         title="No active institutional workspace"
         description="Switch to an active institution to view this student record."
       />
     );
-  if (!can("researchops.students.manage"))
+  }
+  if (!allowed) {
     return (
       <EmptyState
         title="Student record access required"
-        description="Your role cannot view institution-managed student records."
+        description="Your role requires researchops.students.manage to view student records."
       />
     );
+  }
 
   return (
     <div className="space-y-5">
@@ -229,8 +373,10 @@ export default function ResearchOpsStudentDetailPage() {
         href="/researchops/students"
         className="inline-flex items-center gap-2 text-[13px] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
       >
-        <ArrowLeft className="size-4" aria-hidden="true" /> Student directory
+        <ArrowLeft className="size-4" aria-hidden="true" />
+        <span>Student directory</span>
       </Link>
+
       {detailQuery.isError ? (
         <ErrorState
           message={
@@ -246,11 +392,12 @@ export default function ResearchOpsStudentDetailPage() {
           onRetry={() => void detailQuery.refetch()}
         />
       ) : null}
+
       {detailQuery.isLoading ? (
-        <div
-          aria-busy="true"
-          className="h-64 animate-pulse rounded border bg-[var(--muted)]"
-        />
+        <div aria-busy="true" className="space-y-4">
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-60 w-full" />
+        </div>
       ) : student ? (
         <>
           <header className="flex flex-wrap items-start justify-between gap-3">
@@ -261,21 +408,30 @@ export default function ResearchOpsStudentDetailPage() {
                 {student.roll_number}
               </p>
             </div>
-            <Badge variant={student.status === "ACTIVE" ? "success" : "outline"}>
-              {student.status}
-            </Badge>
+            <StudentStatusBadge status={student.status} />
           </header>
+
           <div className="rounded-[var(--radius-lg)] border border-[var(--info)] bg-[var(--info-subtle)] p-3 text-[13px]">
-            No student login required in MVP · Staff-managed participant record (ADR-003).
-            Contact details are not collected or displayed.
+            No student login required in MVP · Staff-managed participant record (ADR-003,
+            GOV-024). Email and phone details are intentionally not collected or
+            displayed.
           </div>
+
           <StudentAcademicForm
             key={`${student.id}:${student.updated_at}`}
             student={student}
+            campuses={campusesQuery.data ?? []}
+            departments={departmentsQuery.data ?? []}
             onSave={save}
             saving={saving}
             saveError={saveError}
+            saveNotice={saveNotice}
+            onRefreshStale={() => {
+              setSaveError(null);
+              void detailQuery.refetch();
+            }}
           />
+
           <Card>
             <CardHeader>
               <CardTitle as="h2">Research project participation</CardTitle>
@@ -287,28 +443,33 @@ export default function ResearchOpsStudentDetailPage() {
               {student.project_participations.length ? (
                 <div className="space-y-2">
                   {student.project_participations.map((item) => (
-                    <div
+                    <Link
                       key={item.project_id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border)] p-3"
+                      href={`/researchops/projects/${item.project_id}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] p-3 transition-colors hover:bg-[var(--muted)]/40"
                     >
                       <div>
-                        <p className="font-medium text-[13px]">{item.title}</p>
+                        <p className="text-[13px] font-medium">{item.title}</p>
                         <p className="font-mono text-[11px] text-[var(--muted-foreground)]">
                           {item.project_code} · {item.member_role}
+                          {item.primary_guide_name
+                            ? ` · Guide: ${item.primary_guide_name}`
+                            : ""}
                         </p>
                       </div>
-                      <div className="flex gap-2">
-                        <Badge variant="outline">{item.project_type}</Badge>
-                        <Badge variant={item.is_active ? "success" : "neutral"}>
-                          {item.project_status}
-                        </Badge>
+                      <div className="flex flex-wrap gap-2">
+                        <ProjectTypeBadge type={item.project_type} />
+                        <ProjectStatusBadge status={item.project_status} />
+                        {!item.is_active ? (
+                          <Badge variant="outline">Inactive Member</Badge>
+                        ) : null}
                       </div>
-                    </div>
+                    </Link>
                   ))}
                 </div>
               ) : (
                 <EmptyState
-                  icon={<GraduationCap className="size-5" />}
+                  icon={<GraduationCap className="size-5" aria-hidden="true" />}
                   title="No project participation"
                   description="No scoped ResearchOps project participation is currently linked to this record."
                 />

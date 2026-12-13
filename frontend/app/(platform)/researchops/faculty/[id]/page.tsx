@@ -1,21 +1,22 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  BookOpen,
-  ExternalLink,
-  FileCheck2,
-  FlaskConical,
-  GraduationCap,
-} from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Edit3, FolderKanban } from "lucide-react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
+import {
+  ProjectStatusBadge,
+  ProjectTypeBadge,
+} from "@/components/researchops/ResearchOpsBadges";
+import { ResearchOpsFacultyEditDialog } from "@/components/researchops/ResearchOpsFacultyDialogs";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
+import { StatCard } from "@/components/shared/StatCard";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -23,271 +24,279 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { apiFetch } from "@/lib/api/client";
+import { Skeleton } from "@/components/ui/skeleton";
 import { LabOpsClientError } from "@/lib/api/errors";
+import {
+  getFacultyProfile,
+  listAllOrganizationCampuses,
+  listAllOrganizationDepartments,
+} from "@/lib/api/researchops";
 import { useAuth } from "@/lib/auth/context";
-import type { components } from "@/lib/api/generated/v1";
-
-type FacultyDetail = components["schemas"]["FacultyProfileAggregated"];
 
 export default function ResearchOpsFacultyDetailPage() {
   const params = useParams<{ id: string }>();
   const id = params.id;
-  const { auth, canAny } = useAuth();
+  const { auth, can } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
-  const query = useQuery({
+  const queryClient = useQueryClient();
+
+  const canView = can("researchops.projects.view") || can("researchops.profiles.manage");
+  const canEdit = can("researchops.profiles.manage");
+  const [editOpen, setEditOpen] = useState(false);
+
+  const detailQuery = useQuery({
     queryKey: tenantId
-      ? tenantQueryKey(tenantId, "researchops", "faculty-profile", id)
+      ? tenantQueryKey(tenantId, "researchops", "faculty", id)
       : ["idle"],
-    queryFn: () => apiFetch<FacultyDetail>(`/researchops/faculty-profiles/${id}/`),
-    enabled: Boolean(
-      tenantId && id && canAny("researchops.projects.view", "researchops.profiles.manage")
-    ),
+    queryFn: () => getFacultyProfile(id),
+    enabled: Boolean(tenantId && id && canView),
   });
 
-  if (!auth?.active_tenant)
+  const campusesQuery = useQuery({
+    queryKey: tenantId ? tenantQueryKey(tenantId, "org", "campuses", "all") : ["idle"],
+    queryFn: listAllOrganizationCampuses,
+    enabled: Boolean(tenantId && canView),
+  });
+
+  const departmentsQuery = useQuery({
+    queryKey: tenantId ? tenantQueryKey(tenantId, "org", "departments", "all") : ["idle"],
+    queryFn: listAllOrganizationDepartments,
+    enabled: Boolean(tenantId && canView),
+  });
+
+  if (!auth?.active_tenant) {
     return (
       <EmptyState
         title="No active institutional workspace"
-        description="Switch to an active institution to view this faculty profile."
+        description="Switch to an active institutional tenant to view this faculty profile."
       />
     );
-  if (!canAny("researchops.projects.view", "researchops.profiles.manage"))
+  }
+
+  if (!canView) {
     return (
       <EmptyState
         title="Faculty profile access required"
-        description="Your role does not have permission to view faculty profiles."
+        description="Your role cannot view scoped faculty research profiles."
       />
     );
+  }
+
+  const profile = detailQuery.data;
+  const campusName = campusesQuery.data?.find((c) => c.id === profile?.campus_id)?.name;
+  const deptName = departmentsQuery.data?.find(
+    (d) => d.id === profile?.department_id
+  )?.name;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       <Link
         href="/researchops/faculty"
         className="inline-flex items-center gap-2 text-[13px] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
       >
-        <ArrowLeft className="size-4" aria-hidden="true" /> Faculty directory
+        <ArrowLeft className="size-4" aria-hidden="true" />
+        <span>Faculty directory</span>
       </Link>
-      {query.isError ? (
+
+      {detailQuery.isError ? (
         <ErrorState
           message={
-            query.error instanceof Error
-              ? query.error.message
+            detailQuery.error instanceof Error
+              ? detailQuery.error.message
               : "Unable to load faculty profile."
           }
           requestId={
-            query.error instanceof LabOpsClientError ? query.error.requestId : undefined
+            detailQuery.error instanceof LabOpsClientError
+              ? detailQuery.error.requestId
+              : undefined
           }
-          onRetry={() => void query.refetch()}
+          onRetry={() => void detailQuery.refetch()}
         />
       ) : null}
-      {query.isLoading ? (
-        <div
-          aria-busy="true"
-          className="h-64 animate-pulse rounded border bg-[var(--muted)]"
-        />
-      ) : query.data ? (
+
+      {detailQuery.isLoading ? (
+        <div role="status" aria-busy="true" className="space-y-4">
+          <Skeleton className="h-24 w-full" />
+          <Skeleton className="h-44 w-full" />
+        </div>
+      ) : profile ? (
         <>
-          <header>
-            <Badge variant="researchops">Faculty profile</Badge>
-            <h1 className="mt-2 text-[24px] font-semibold">{query.data.full_name}</h1>
-            <p className="mt-1 text-[13px] text-[var(--muted-foreground)]">
-              {query.data.designation || "Faculty member"} ·{" "}
-              {query.data.highest_qualification || "Qualification not specified"}
-            </p>
+          <header className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <Badge variant="researchops">Faculty Researcher</Badge>
+              <h1 className="mt-2 text-[24px] font-semibold leading-8 tracking-[-0.02em]">
+                {profile.full_name}
+              </h1>
+              <p className="mt-1 text-[13px] text-[var(--muted-foreground)]">
+                {[
+                  profile.designation,
+                  profile.highest_qualification,
+                  deptName,
+                  campusName,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "Academic member"}
+              </p>
+            </div>
+            {canEdit ? (
+              <Button variant="outline" onClick={() => setEditOpen(true)}>
+                <Edit3 className="size-4" aria-hidden="true" />
+                <span>Edit Profile</span>
+              </Button>
+            ) : null}
           </header>
-          <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle>Active projects</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-[24px] font-semibold tabular-nums">
-                  {query.data.active_projects_count}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle>Completed projects</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-[24px] font-semibold tabular-nums">
-                  {query.data.completed_projects_count}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle>Verified publications</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-[24px] font-semibold tabular-nums">
-                  {query.data.verified_publications_count}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle>Verified patents</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-[24px] font-semibold tabular-nums">
-                  {query.data.verified_patents_count}
-                </p>
-              </CardContent>
-            </Card>
-          </section>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <StatCard label="Active Projects" value={profile.active_projects_count} />
+            <StatCard
+              label="Completed Projects"
+              value={profile.completed_projects_count}
+            />
+            <StatCard
+              label="Verified Publications"
+              value={profile.verified_publications_count}
+              helperText={`${profile.submitted_publications_count} submitted pending`}
+            />
+            <StatCard
+              label="Verified Patents"
+              value={profile.verified_patents_count}
+              helperText={`${profile.granted_patents_count} granted`}
+            />
+          </div>
+
           <Card>
             <CardHeader>
-              <CardTitle as="h2">Research profile</CardTitle>
+              <CardTitle as="h2">Identifiers &amp; Research Focus</CardTitle>
               <CardDescription>
-                Institutional academic identifiers and research interests.
+                Scoped research areas, ORCID/Scopus references, and academic bio.
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="space-y-4 text-[13px]">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.04em] text-[var(--muted-foreground)]">
+                    Employee Code
+                  </p>
+                  <p className="mt-1 font-mono">{profile.employee_code || "—"}</p>
+                </div>
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.04em] text-[var(--muted-foreground)]">
+                    ORCID iD
+                  </p>
+                  <p className="mt-1 font-mono">{profile.orcid_id || "—"}</p>
+                </div>
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.04em] text-[var(--muted-foreground)]">
+                    Scopus ID
+                  </p>
+                  <p className="mt-1 font-mono">{profile.scopus_id || "—"}</p>
+                </div>
+              </div>
+
+              {profile.google_scholar_url ? (
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.04em] text-[var(--muted-foreground)]">
+                    Google Scholar Profile
+                  </p>
+                  <a
+                    href={profile.google_scholar_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-1 inline-block text-[var(--primary)] underline underline-offset-2"
+                  >
+                    {profile.google_scholar_url}
+                  </a>
+                </div>
+              ) : null}
+
               <div>
-                <p className="text-[11px] font-semibold uppercase text-[var(--muted-foreground)]">
-                  Research areas
+                <p className="mb-1.5 text-[11px] uppercase tracking-[0.04em] text-[var(--muted-foreground)]">
+                  Research Areas
                 </p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {query.data.research_areas.length ? (
-                    query.data.research_areas.map((area) => (
+                {profile.research_areas.length ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {profile.research_areas.map((area) => (
                       <Badge key={area} variant="outline">
                         {area}
                       </Badge>
-                    ))
-                  ) : (
-                    <span className="text-[13px]">Not specified</span>
-                  )}
-                </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[var(--muted-foreground)]">
+                    No research areas recorded.
+                  </p>
+                )}
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <p className="text-[13px]">
-                  <span className="block text-[11px] text-[var(--muted-foreground)]">
-                    ORCID
-                  </span>
-                  {query.data.orcid_id || "—"}
-                </p>
-                <p className="text-[13px]">
-                  <span className="block text-[11px] text-[var(--muted-foreground)]">
-                    Scopus ID
-                  </span>
-                  {query.data.scopus_id || "—"}
-                </p>
-                <div className="text-[13px]">
-                  <span className="block text-[11px] text-[var(--muted-foreground)]">
-                    Google Scholar
-                  </span>
-                  {query.data.google_scholar_url ? (
-                    <a
-                      className="inline-flex items-center gap-1 text-[var(--primary)] underline"
-                      href={query.data.google_scholar_url}
-                      target="_blank"
-                      rel="noreferrer"
-                    >
-                      Open profile <ExternalLink className="size-3" aria-hidden="true" />
-                    </a>
-                  ) : (
-                    "—"
-                  )}
+
+              {profile.bio ? (
+                <div>
+                  <p className="mb-1 text-[11px] uppercase tracking-[0.04em] text-[var(--muted-foreground)]">
+                    Bio
+                  </p>
+                  <p className="whitespace-pre-wrap text-[var(--foreground)]">
+                    {profile.bio}
+                  </p>
                 </div>
-              </div>
-              {query.data.bio ? (
-                <p className="text-[13px] leading-6">{query.data.bio}</p>
               ) : null}
             </CardContent>
           </Card>
+
           <Card>
             <CardHeader>
-              <div className="flex items-center gap-2">
-                <FlaskConical
-                  className="size-4 text-[var(--module-researchops)]"
-                  aria-hidden="true"
-                />
-                <CardTitle as="h2">Research projects</CardTitle>
-              </div>
+              <CardTitle as="h2">Associated Research Projects</CardTitle>
               <CardDescription>
-                Scoped projects associated with this faculty member.
+                Scoped projects led as PI or supervised as Primary/Co-Guide.
               </CardDescription>
             </CardHeader>
             <CardContent>
-              {query.data.projects.length ? (
+              {profile.projects.length ? (
                 <div className="space-y-2">
-                  {query.data.projects.map((project) => (
-                    <div
-                      key={project.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border)] p-3"
+                  {profile.projects.map((proj) => (
+                    <Link
+                      key={proj.id}
+                      href={`/researchops/projects/${proj.id}`}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--border)] p-3 transition-colors hover:bg-[var(--muted)]/40"
                     >
                       <div>
-                        <p className="font-medium text-[13px]">{project.title}</p>
+                        <p className="text-[14px] font-medium text-[var(--foreground)]">
+                          {proj.title}
+                        </p>
                         <p className="font-mono text-[11px] text-[var(--muted-foreground)]">
-                          {project.project_code} · {project.roles.join(", ")}
+                          {proj.project_code} ·{" "}
+                          {proj.roles.length ? proj.roles.join(", ") : "Participant"}
                         </p>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline">{project.status}</Badge>
-                        <Link
-                          className="text-[12px] text-[var(--primary)] underline"
-                          href={`/researchops/projects/${project.id}`}
-                        >
-                          Open
-                        </Link>
+                      <div className="flex flex-wrap gap-2">
+                        <ProjectTypeBadge type={proj.project_type} />
+                        <ProjectStatusBadge status={proj.status} />
                       </div>
-                    </div>
+                    </Link>
                   ))}
                 </div>
               ) : (
                 <EmptyState
-                  icon={<GraduationCap className="size-5" />}
-                  title="No linked projects"
-                  description="No scoped research projects are currently linked to this faculty profile."
+                  icon={<FolderKanban className="size-5" aria-hidden="true" />}
+                  title="No scoped projects"
+                  description="No ResearchOps projects within your scope are linked to this faculty researcher."
                 />
               )}
             </CardContent>
           </Card>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-2">
-                  <BookOpen className="size-4" aria-hidden="true" />
-                  <CardTitle>Publications</CardTitle>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <p className="text-[13px]">
-                  {query.data.verified_publications_count} verified ·{" "}
-                  {query.data.submitted_publications_count} pending
-                </p>
-                <Link
-                  href="/researchops/publications"
-                  className="mt-2 inline-block text-[12px] text-[var(--primary)] underline"
-                >
-                  Open publications
-                </Link>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-2">
-                  <FileCheck2 className="size-4" aria-hidden="true" />
-                  <CardTitle>Patents</CardTitle>
-                </div>
-              </CardHeader>
-              <CardContent>
-                <p className="text-[13px]">
-                  {query.data.verified_patents_count} verified ·{" "}
-                  {query.data.granted_patents_count} granted
-                </p>
-                <Link
-                  href="/researchops/patents"
-                  className="mt-2 inline-block text-[12px] text-[var(--primary)] underline"
-                >
-                  Open patents
-                </Link>
-              </CardContent>
-            </Card>
-          </div>
+
+          <ResearchOpsFacultyEditDialog
+            open={editOpen}
+            onClose={() => setEditOpen(false)}
+            profile={profile}
+            onRefreshStale={() => void detailQuery.refetch()}
+            onSuccess={() => {
+              void queryClient.invalidateQueries({
+                queryKey: tenantQueryKey(tenantId, "researchops", "faculty", id),
+              });
+              void queryClient.invalidateQueries({
+                queryKey: tenantQueryKey(tenantId, "researchops", "faculty"),
+              });
+            }}
+          />
         </>
       ) : null}
     </div>

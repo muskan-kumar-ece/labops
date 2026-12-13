@@ -1,11 +1,21 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Activity, BookOpen, FileCheck2, FlaskConical } from "lucide-react";
+import {
+  Award,
+  BookOpen,
+  FileSpreadsheet,
+  FilterX,
+  FolderKanban,
+  GraduationCap,
+  Users,
+} from "lucide-react";
 import Link from "next/link";
-import { ReactNode, useState } from "react";
+import { useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
+import { canAccessResearchOpsDashboard } from "@/components/researchops/ResearchOpsHelpers";
+import { DateRangePicker, DateRangeValue } from "@/components/shared/DateRangePicker";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { StatCard } from "@/components/shared/StatCard";
@@ -18,449 +28,568 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { LabOpsClientError } from "@/lib/api/errors";
 import {
+  formatPaiseToCurrency,
   getResearchOpsDashboard,
-  ResearchOpsDashboardParams,
+  listAllOrganizationCampuses,
+  listAllOrganizationDepartments,
 } from "@/lib/api/researchops";
+import type { ResearchProjectTypeEnum } from "@/lib/api/researchops";
 import { useAuth } from "@/lib/auth/context";
 
-const projectTypeOptions = [
-  { value: "", label: "All project types" },
-  { value: "FACULTY_RESEARCH", label: "Faculty research" },
-  { value: "STUDENT_PROJECT", label: "Student projects" },
-  { value: "INNOVATION", label: "Innovation" },
-] as const;
-
-function formatMoney(paise: number, currency: string): string {
-  return new Intl.NumberFormat("en-IN", {
-    style: "currency",
-    currency,
-    maximumFractionDigits: 0,
-  }).format(paise / 100);
-}
-
-function formatCount(value: number): string {
-  return new Intl.NumberFormat("en-IN").format(value);
-}
-
-function FilterField({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="flex min-w-0 flex-col gap-1.5 text-[12px] font-medium text-[var(--muted-foreground)]">
-      <span>{label}</span>
-      {children}
-    </label>
-  );
-}
+const CURRENCIES = ["INR", "USD", "EUR", "GBP"] as const;
 
 export default function ResearchOpsDashboardPage() {
   const { auth, can } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
-  const [filters, setFilters] = useState<ResearchOpsDashboardParams>({ currency: "INR" });
+  const allowed = canAccessResearchOpsDashboard(can);
 
-  const invalidDateRange = Boolean(
-    filters.date_from && filters.date_to && filters.date_from > filters.date_to
+  const [campusId, setCampusId] = useState("");
+  const [departmentId, setDepartmentId] = useState("");
+  const [projectType, setProjectType] = useState<"" | ResearchProjectTypeEnum>("");
+  const [dateRange, setDateRange] = useState<DateRangeValue>({ from: "", to: "" });
+  const [currency, setCurrency] = useState("INR");
+
+  const invalidDates = Boolean(
+    dateRange.from && dateRange.to && dateRange.from > dateRange.to
   );
-  const dashboardQuery = useQuery({
-    queryKey: tenantId
-      ? tenantQueryKey(tenantId, "researchops", "dashboard", filters)
-      : ["idle"],
-    queryFn: () => getResearchOpsDashboard(filters),
-    enabled: Boolean(
-      tenantId &&
-      !invalidDateRange &&
-      can("analytics.dashboard.view") &&
-      can("researchops.projects.view") &&
-      (!auth?.requires_mfa || auth?.mfa_verified)
-    ),
+
+  const campusesQuery = useQuery({
+    queryKey: tenantId ? tenantQueryKey(tenantId, "org", "campuses", "all") : ["idle"],
+    queryFn: listAllOrganizationCampuses,
+    enabled: Boolean(tenantId && allowed),
   });
 
-  const metrics = dashboardQuery.data?.metrics;
-  const updateFilter = (key: keyof ResearchOpsDashboardParams, value: string) => {
-    setFilters((current) => {
-      const next = { ...current, [key]: value || undefined };
-      if (key === "campus_id") next.department_id = undefined;
-      return next;
-    });
-  };
+  const departmentsQuery = useQuery({
+    queryKey: tenantId ? tenantQueryKey(tenantId, "org", "departments", "all") : ["idle"],
+    queryFn: listAllOrganizationDepartments,
+    enabled: Boolean(tenantId && allowed),
+  });
+
+  const dashboardQuery = useQuery({
+    queryKey: tenantId
+      ? [
+          ...tenantQueryKey(tenantId, "researchops", "dashboard"),
+          campusId,
+          departmentId,
+          projectType,
+          dateRange.from,
+          dateRange.to,
+          currency,
+        ]
+      : ["idle"],
+    queryFn: () =>
+      getResearchOpsDashboard({
+        campus_id: campusId || undefined,
+        department_id: departmentId || undefined,
+        project_type: projectType || undefined,
+        date_from: dateRange.from || undefined,
+        date_to: dateRange.to || undefined,
+        currency,
+      }),
+    enabled: Boolean(tenantId && allowed && !invalidDates),
+  });
 
   if (!auth?.active_tenant) {
     return (
       <EmptyState
         title="No active institutional workspace"
-        description="Switch to an active institution to view ResearchOps."
+        description="Switch to an institutional tenant to view the ResearchOps dashboard."
       />
     );
   }
 
-  if (!can("analytics.dashboard.view") || !can("researchops.projects.view")) {
+  if (!allowed) {
     return (
       <EmptyState
-        title="ResearchOps dashboard access required"
-        description="This dashboard requires both analytics dashboard access and ResearchOps project viewing permission."
+        title="ResearchOps dashboard access restricted"
+        description="Both analytics.dashboard.view and researchops.projects.view permissions are required to view institutional ResearchOps KPIs."
       />
     );
   }
 
-  const error = dashboardQuery.error;
-  const requestId = error instanceof LabOpsClientError ? error.requestId : undefined;
+  const campuses = campusesQuery.data ?? [];
+  const departments = departmentsQuery.data ?? [];
+  const visibleDepartments = campusId
+    ? departments.filter((dept) => dept.campus_id === campusId)
+    : departments;
+
+  const data = dashboardQuery.data;
+  const metrics = data?.metrics;
+  const effectiveCurrency = data?.filters.currency ?? currency;
+  const hasFilters = Boolean(
+    campusId ||
+    departmentId ||
+    projectType ||
+    dateRange.from ||
+    dateRange.to ||
+    currency !== "INR"
+  );
+
+  const canFaculty =
+    can("researchops.projects.view") || can("researchops.profiles.manage");
+  const canStudents = can("researchops.students.manage");
+  const canPublications =
+    can("researchops.projects.view") ||
+    can("researchops.publications.manage") ||
+    can("researchops.publications.verify");
+  const canPatents =
+    can("researchops.projects.view") ||
+    can("researchops.patents.manage") ||
+    can("researchops.patents.verify");
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <Badge variant="researchops">ResearchOps</Badge>
-            <span className="text-[12px] text-[var(--muted-foreground)]">
-              Institutional research workspace
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="researchops">ResearchOps Executive View</Badge>
+            {data?.filters.scope_level ? (
+              <Badge variant="outline">Scope: {data.filters.scope_level}</Badge>
+            ) : null}
           </div>
-          <h1 className="mt-2 text-[24px] font-semibold tracking-[-0.02em]">
-            Research dashboard
+          <h1 className="mt-2 text-[24px] font-semibold leading-8 tracking-[-0.02em] text-[var(--foreground)]">
+            ResearchOps Portfolio &amp; Grant KPIs
           </h1>
           <p className="mt-1 text-[13px] text-[var(--muted-foreground)]">
-            Scoped research portfolio, academic outputs and funding utilization.
-            {dashboardQuery.data ? ` As of ${dashboardQuery.data.as_of_date}.` : ""}
+            Scoped non-draft research projects, milestone delivery, grant utilization, and
+            verified intellectual output as of {data?.as_of_date ?? "today"}.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void dashboardQuery.refetch()}
-          >
-            Refresh data
-          </Button>
-          <Link
-            href="/researchops/projects"
-            className="inline-flex h-9 items-center rounded-[var(--radius-md)] bg-[var(--primary)] px-3 text-[13px] font-medium text-[var(--primary-foreground)]"
-          >
-            View projects
+
+        <nav aria-label="ResearchOps quick navigation" className="flex flex-wrap gap-2">
+          <Link href="/researchops/projects">
+            <Button variant="outline" size="sm">
+              <FolderKanban className="size-3.5" aria-hidden="true" />
+              <span>Projects</span>
+            </Button>
           </Link>
-        </div>
-      </div>
+          {canFaculty ? (
+            <Link href="/researchops/faculty">
+              <Button variant="outline" size="sm">
+                <Users className="size-3.5" aria-hidden="true" />
+                <span>Faculty</span>
+              </Button>
+            </Link>
+          ) : null}
+          {canStudents ? (
+            <Link href="/researchops/students">
+              <Button variant="outline" size="sm">
+                <GraduationCap className="size-3.5" aria-hidden="true" />
+                <span>Students</span>
+              </Button>
+            </Link>
+          ) : null}
+          {canPublications ? (
+            <Link href="/researchops/publications">
+              <Button variant="outline" size="sm">
+                <BookOpen className="size-3.5" aria-hidden="true" />
+                <span>Publications</span>
+              </Button>
+            </Link>
+          ) : null}
+          {canPatents ? (
+            <Link href="/researchops/patents">
+              <Button variant="outline" size="sm">
+                <Award className="size-3.5" aria-hidden="true" />
+                <span>Patents</span>
+              </Button>
+            </Link>
+          ) : null}
+        </nav>
+      </header>
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle as="h2">Portfolio filters</CardTitle>
+          <CardTitle as="h2" className="text-[14px]">
+            Portfolio &amp; Grant Filters
+          </CardTitle>
           <CardDescription>
-            Filters are applied by the server within your institutional scope.
+            Filter ResearchOps metrics across authorized campuses, departments, project
+            categories, date bounds, and grant currency.
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-            <FilterField label="Campus UUID">
-              <Input
-                value={filters.campus_id ?? ""}
-                placeholder="Accessible campus UUID"
-                onChange={(event) => updateFilter("campus_id", event.target.value.trim())}
-              />
-            </FilterField>
-            <FilterField label="Department UUID">
-              <Input
-                value={filters.department_id ?? ""}
-                placeholder="Accessible department UUID"
-                onChange={(event) =>
-                  updateFilter("department_id", event.target.value.trim())
-                }
-              />
-            </FilterField>
-            <FilterField label="Project type">
-              <Select
-                value={filters.project_type ?? ""}
-                onChange={(event) => updateFilter("project_type", event.target.value)}
+        <CardContent className="space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <label
+                htmlFor="ro-dash-campus"
+                className="mb-1 block text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--muted-foreground)]"
               >
-                {projectTypeOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
+                Campus
+              </label>
+              <Select
+                id="ro-dash-campus"
+                value={campusId}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setCampusId(next);
+                  if (
+                    departmentId &&
+                    next &&
+                    !departments.some(
+                      (d) => d.id === departmentId && d.campus_id === next
+                    )
+                  ) {
+                    setDepartmentId("");
+                  }
+                }}
+              >
+                <option value="">All accessible campuses</option>
+                {campuses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.code})
                   </option>
                 ))}
               </Select>
-            </FilterField>
-            <FilterField label="From date">
-              <Input
-                type="date"
-                value={filters.date_from ?? ""}
-                onChange={(event) => updateFilter("date_from", event.target.value)}
-              />
-            </FilterField>
-            <FilterField label="To date">
-              <Input
-                type="date"
-                value={filters.date_to ?? ""}
-                min={filters.date_from}
-                onChange={(event) => updateFilter("date_to", event.target.value)}
-              />
-            </FilterField>
-            <FilterField label="Currency">
-              <Input
-                value={filters.currency ?? "INR"}
-                maxLength={3}
-                minLength={3}
-                autoCapitalize="characters"
-                onChange={(event) =>
-                  updateFilter("currency", event.target.value.toUpperCase())
+            </div>
+
+            <div>
+              <label
+                htmlFor="ro-dash-department"
+                className="mb-1 block text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--muted-foreground)]"
+              >
+                Department
+              </label>
+              <Select
+                id="ro-dash-department"
+                value={departmentId}
+                onChange={(e) => setDepartmentId(e.target.value)}
+              >
+                <option value="">All accessible departments</option>
+                {visibleDepartments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name} ({d.code})
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="ro-dash-type"
+                className="mb-1 block text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--muted-foreground)]"
+              >
+                Project Type
+              </label>
+              <Select
+                id="ro-dash-type"
+                value={projectType}
+                onChange={(e) =>
+                  setProjectType(e.target.value as "" | ResearchProjectTypeEnum)
                 }
-                aria-label="Funding currency code"
-              />
-            </FilterField>
+              >
+                <option value="">All project types</option>
+                <option value="FACULTY_RESEARCH">Faculty Research</option>
+                <option value="STUDENT_PROJECT">Student Project</option>
+                <option value="INNOVATION">Innovation</option>
+              </Select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="ro-dash-currency"
+                className="mb-1 block text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--muted-foreground)]"
+              >
+                Grant Currency
+              </label>
+              <Select
+                id="ro-dash-currency"
+                value={currency}
+                onChange={(e) => setCurrency(e.target.value)}
+              >
+                {CURRENCIES.map((cur) => (
+                  <option key={cur} value={cur}>
+                    {cur}
+                  </option>
+                ))}
+              </Select>
+            </div>
           </div>
-          {invalidDateRange ? (
-            <p role="alert" className="mt-3 text-[12px] text-[var(--destructive)]">
-              The start date must be on or before the end date.
-            </p>
-          ) : null}
-          <div className="mt-3 flex justify-end">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => setFilters({ currency: "INR" })}
-            >
-              Clear filters
-            </Button>
+
+          <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
+            <DateRangePicker value={dateRange} onChange={setDateRange} />
+            {hasFilters ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setCampusId("");
+                  setDepartmentId("");
+                  setProjectType("");
+                  setDateRange({ from: "", to: "" });
+                  setCurrency("INR");
+                }}
+              >
+                <FilterX className="size-3.5" aria-hidden="true" />
+                <span>Reset filters</span>
+              </Button>
+            ) : null}
           </div>
         </CardContent>
       </Card>
 
-      {invalidDateRange ? (
-        <p className="text-[12px] text-[var(--muted-foreground)]">
-          Correct the date range to load dashboard metrics.
-        </p>
-      ) : null}
       {dashboardQuery.isError ? (
         <ErrorState
           message={
-            error instanceof Error
-              ? error.message
-              : "The ResearchOps dashboard could not be loaded."
+            dashboardQuery.error instanceof Error
+              ? dashboardQuery.error.message
+              : "Unable to load ResearchOps dashboard."
           }
-          requestId={requestId}
+          requestId={
+            dashboardQuery.error instanceof LabOpsClientError
+              ? dashboardQuery.error.requestId
+              : undefined
+          }
           onRetry={() => void dashboardQuery.refetch()}
         />
       ) : null}
 
-      {metrics ? (
-        <>
-          {metrics.overdue_milestones_count > 0 ? (
-            <div
-              role="status"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-[var(--destructive)] bg-[var(--destructive-subtle)] p-4"
-            >
-              <div className="flex items-start gap-3">
-                <Activity
-                  className="mt-0.5 size-4 text-[var(--destructive)]"
-                  aria-hidden="true"
-                />
-                <div>
-                  <p className="text-[13px] font-semibold text-[var(--foreground)]">
-                    {formatCount(metrics.overdue_milestones_count)} overdue milestones
-                    need attention
-                  </p>
-                  <p className="mt-0.5 text-[12px] text-[var(--muted-foreground)]">
-                    {formatCount(metrics.open_pending_milestones_count)} milestones remain
-                    in the open queue.
-                  </p>
-                </div>
-              </div>
-              <Link
-                href="/researchops/projects"
-                className="text-[13px] font-semibold text-[var(--destructive)] underline underline-offset-4"
-              >
-                Review projects
-              </Link>
+      <section aria-label="Primary portfolio and delivery KPIs">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div data-testid="ro-kpi-total-projects">
+            <StatCard
+              label="Total Non-Draft Projects"
+              value={metrics?.total_non_draft_projects ?? 0}
+              helperText="Excludes DRAFT, CANCELLED & REJECTED"
+              isLoading={dashboardQuery.isLoading}
+            />
+          </div>
+          <div data-testid="ro-kpi-active-projects">
+            <StatCard
+              label="Active Projects"
+              value={metrics?.active_projects_count ?? 0}
+              helperText="APPROVED, IN_PROGRESS & ON_HOLD"
+              isLoading={dashboardQuery.isLoading}
+            />
+          </div>
+          <div data-testid="ro-kpi-completed-projects">
+            <StatCard
+              label="Completed Projects"
+              value={metrics?.completed_projects_count ?? 0}
+              helperText={
+                metrics
+                  ? `${metrics.project_completion_rate_percent}% completion rate`
+                  : undefined
+              }
+              isLoading={dashboardQuery.isLoading}
+            />
+          </div>
+          <div data-testid="ro-kpi-delayed-projects">
+            <StatCard
+              label="Delayed Projects"
+              value={metrics?.delayed_projects_count ?? 0}
+              helperText="Active past expected end date or overdue milestone"
+              isLoading={dashboardQuery.isLoading}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Milestones and participation KPIs">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div data-testid="ro-kpi-overdue-milestones">
+            <StatCard
+              label="Overdue Milestones"
+              value={metrics?.overdue_milestones_count ?? 0}
+              helperText="Open deliverables past due date"
+              isLoading={dashboardQuery.isLoading}
+            />
+          </div>
+          <div data-testid="ro-kpi-open-milestones">
+            <StatCard
+              label="Open Milestones"
+              value={metrics?.open_pending_milestones_count ?? 0}
+              helperText="PENDING or IN_PROGRESS items"
+              isLoading={dashboardQuery.isLoading}
+            />
+          </div>
+          <div data-testid="ro-kpi-faculty-participation">
+            <StatCard
+              label="Faculty Participation"
+              value={metrics?.faculty_participation_count ?? 0}
+              helperText="Distinct active guides & PIs in scope"
+              isLoading={dashboardQuery.isLoading}
+            />
+          </div>
+          <div data-testid="ro-kpi-student-participation">
+            <StatCard
+              label="Student Participation"
+              value={metrics?.student_participation_count ?? 0}
+              helperText="Active project student participants (0 PII)"
+              isLoading={dashboardQuery.isLoading}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section aria-label="Funding allocations and expenditure KPIs">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div data-testid="ro-kpi-funding-allocated">
+            <StatCard
+              label={`Grant Allocated (${effectiveCurrency})`}
+              value={
+                metrics
+                  ? formatPaiseToCurrency(
+                      metrics.funding.allocated_amount_paise,
+                      effectiveCurrency
+                    )
+                  : "—"
+              }
+              helperText={
+                metrics
+                  ? `${metrics.funding.utilization_percent}% utilization across ledger`
+                  : undefined
+              }
+              isLoading={dashboardQuery.isLoading}
+            />
+          </div>
+          <div data-testid="ro-kpi-funding-disbursed">
+            <StatCard
+              label={`Disbursed (${effectiveCurrency})`}
+              value={
+                metrics
+                  ? formatPaiseToCurrency(
+                      metrics.funding.disbursed_paise,
+                      effectiveCurrency
+                    )
+                  : "—"
+              }
+              helperText={
+                metrics
+                  ? `Cash in hand: ${formatPaiseToCurrency(metrics.funding.cash_in_hand_paise, effectiveCurrency)}`
+                  : undefined
+              }
+              isLoading={dashboardQuery.isLoading}
+            />
+          </div>
+          <div data-testid="ro-kpi-funding-spent">
+            <StatCard
+              label={`Expenditure Spent (${effectiveCurrency})`}
+              value={
+                metrics
+                  ? formatPaiseToCurrency(metrics.funding.spent_paise, effectiveCurrency)
+                  : "—"
+              }
+              helperText={
+                metrics
+                  ? `Remaining allocation: ${formatPaiseToCurrency(metrics.funding.remaining_allocated_paise, effectiveCurrency)}`
+                  : undefined
+              }
+              isLoading={dashboardQuery.isLoading}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section
+        aria-label="Portfolio breakdown and research outputs"
+        className="grid grid-cols-1 gap-4 lg:grid-cols-2"
+      >
+        <Card data-testid="ro-kpi-projects-by-type">
+          <CardHeader>
+            <CardTitle as="h2">Portfolio by Category &amp; Outcomes</CardTitle>
+            <CardDescription>
+              Non-draft project distribution (GOV-004 quotas) and completed outcomes
+              recorded.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid grid-cols-2 gap-3 text-[13px]">
+            <div className="rounded-[var(--radius-md)] border border-[var(--border)] p-3">
+              <p className="text-[12px] text-[var(--muted-foreground)]">
+                Faculty Research
+              </p>
+              <p className="mt-1 tabular-nums text-[20px] font-semibold">
+                {metrics?.projects_by_type.faculty_research ?? 0}
+              </p>
             </div>
-          ) : null}
+            <div className="rounded-[var(--radius-md)] border border-[var(--border)] p-3">
+              <p className="text-[12px] text-[var(--muted-foreground)]">
+                Student Projects
+              </p>
+              <p className="mt-1 tabular-nums text-[20px] font-semibold">
+                {metrics?.projects_by_type.student_project ?? 0}
+              </p>
+            </div>
+            <div className="rounded-[var(--radius-md)] border border-[var(--border)] p-3">
+              <p className="text-[12px] text-[var(--muted-foreground)]">
+                Innovation Portfolio
+              </p>
+              <p className="mt-1 tabular-nums text-[20px] font-semibold">
+                {metrics?.projects_by_type.innovation ?? 0}
+              </p>
+            </div>
+            <div className="rounded-[var(--radius-md)] border border-[var(--border)] p-3">
+              <p className="text-[12px] text-[var(--muted-foreground)]">
+                Completed Outcomes Logged
+              </p>
+              <p className="mt-1 tabular-nums text-[20px] font-semibold">
+                {metrics?.completed_project_outcomes_count ?? 0}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
 
-          <section
-            aria-label="Research portfolio metrics"
-            className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
-          >
-            <StatCard
-              label="Total non-draft projects"
-              value={formatCount(metrics.total_non_draft_projects)}
-              helperText="Approved portfolio excluding draft and terminal rejected/cancelled records"
-            />
-            <StatCard
-              label="Active projects"
-              value={formatCount(metrics.active_projects_count)}
-              helperText="Approved, in progress or on hold"
-            />
-            <StatCard
-              label="Completed projects"
-              value={formatCount(metrics.completed_projects_count)}
-              helperText={`Completion rate ${metrics.project_completion_rate_percent}%`}
-            />
-            <StatCard
-              label="Faculty research projects"
-              value={formatCount(metrics.projects_by_type.faculty_research)}
-              helperText={`${formatCount(metrics.faculty_participation_count)} active faculty participants`}
-            />
-            <StatCard
-              label="Student projects"
-              value={formatCount(metrics.projects_by_type.student_project)}
-              helperText={`${formatCount(metrics.student_participation_count)} active student participants`}
-            />
-            <StatCard
-              label="Innovation projects"
-              value={formatCount(metrics.projects_by_type.innovation)}
-              helperText="Non-draft innovation portfolio"
-            />
-            <StatCard
-              label="Milestones overdue"
-              value={formatCount(metrics.overdue_milestones_count)}
-              helperText={`${formatCount(metrics.open_pending_milestones_count)} pending / in progress`}
-            />
-            <StatCard
-              label="Delayed projects"
-              value={formatCount(metrics.delayed_projects_count)}
-              helperText="Past expected end date or containing overdue milestones"
-            />
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle>Research funding</CardTitle>
-                <CardDescription>
-                  {metrics.funding.currency} · sanctioned allocation and ledger spend
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <p className="tabular-nums text-[22px] font-semibold">
-                  {formatMoney(
-                    metrics.funding.allocated_amount_paise,
-                    metrics.funding.currency
-                  )}
+        <Card data-testid="ro-kpi-outputs-summary">
+          <CardHeader>
+            <CardTitle as="h2">Verified Outputs &amp; Innovation Pipeline</CardTitle>
+            <CardDescription>
+              Scoped publications, institutional patent filings, and prototype readiness.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-[13px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] p-3">
+              <div>
+                <p className="font-medium text-[var(--foreground)]">Publications</p>
+                <p className="text-[12px] text-[var(--muted-foreground)]">
+                  {metrics?.publications.submitted_pending_count ?? 0} pending
+                  verification
                 </p>
-                <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">
-                  Spent{" "}
-                  {formatMoney(metrics.funding.spent_paise, metrics.funding.currency)} ·
-                  Remaining{" "}
-                  {formatMoney(
-                    metrics.funding.remaining_allocated_paise,
-                    metrics.funding.currency
-                  )}
-                </p>
-                <div
-                  className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--muted)]"
-                  role="progressbar"
-                  aria-label="Funding utilization"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.min(
-                    100,
-                    Math.max(0, Number(metrics.funding.utilization_percent) || 0)
-                  )}
-                >
-                  <div
-                    className="h-full rounded-full bg-[var(--module-researchops)]"
-                    style={{
-                      width: `${Math.min(100, Math.max(0, Number(metrics.funding.utilization_percent) || 0))}%`,
-                    }}
-                  />
-                </div>
-                <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">
-                  {metrics.funding.utilization_percent}% utilized
-                </p>
-              </CardContent>
-            </Card>
-            <StatCard
-              label="Verified publications"
-              value={formatCount(metrics.publications.verified_count)}
-              helperText={`${formatCount(metrics.publications.submitted_pending_count)} awaiting verification`}
-            />
-            <StatCard
-              label="Verified patents"
-              value={formatCount(metrics.patents.verified_total_count)}
-              helperText={`${formatCount(metrics.patents.verified_by_status.GRANTED)} granted · ${formatCount(metrics.patents.submitted_pending_count)} pending verification`}
-            />
-            <StatCard
-              label="Prototypes"
-              value={formatCount(metrics.prototypes.total)}
-              helperText={`${formatCount(metrics.prototypes.in_build)} in build · ${formatCount(metrics.prototypes.tested)} tested · ${formatCount(metrics.prototypes.demonstrated)} demonstrated`}
-            />
-            <StatCard
-              label="Completed project outcomes"
-              value={formatCount(metrics.completed_project_outcomes_count)}
-              helperText="ResearchOps-owned completed projects with recorded outcomes"
-            />
-          </section>
+              </div>
+              <Badge variant="success">
+                {metrics?.publications.verified_count ?? 0} Verified
+              </Badge>
+            </div>
 
-          <section
-            className="grid grid-cols-1 gap-3 md:grid-cols-3"
-            aria-label="ResearchOps shortcuts"
-          >
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-2 text-[var(--module-researchops)]">
-                  <FlaskConical className="size-4" aria-hidden="true" />
-                  <CardTitle>Project portfolio</CardTitle>
-                </div>
-                <CardDescription>
-                  Explore faculty research, student projects and innovation.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Link
-                  className="text-[13px] font-semibold text-[var(--primary)] underline underline-offset-4"
-                  href="/researchops/projects"
-                >
-                  Open project explorer
-                </Link>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-2 text-[var(--module-researchops)]">
-                  <BookOpen className="size-4" aria-hidden="true" />
-                  <CardTitle>Publication queue</CardTitle>
-                </div>
-                <CardDescription>
-                  Review submitted institutional research outputs.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Link
-                  className="text-[13px] font-semibold text-[var(--primary)] underline underline-offset-4"
-                  href="/researchops/publications?verification_status=SUBMITTED"
-                >
-                  View pending publications
-                </Link>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader>
-                <div className="flex items-center gap-2 text-[var(--module-researchops)]">
-                  <FileCheck2 className="size-4" aria-hidden="true" />
-                  <CardTitle>Patent queue</CardTitle>
-                </div>
-                <CardDescription>
-                  Track institutional patent filings and verification.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Link
-                  className="text-[13px] font-semibold text-[var(--primary)] underline underline-offset-4"
-                  href="/researchops/patents?verification_status=SUBMITTED"
-                >
-                  View pending patents
-                </Link>
-              </CardContent>
-            </Card>
-          </section>
-        </>
-      ) : dashboardQuery.isLoading ? (
-        <section
-          aria-label="Loading ResearchOps metrics"
-          aria-busy="true"
-          className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
-        >
-          {Array.from({ length: 13 }, (_, index) => (
-            <div
-              key={index}
-              className="h-32 animate-pulse rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--muted)]"
-            />
-          ))}
-        </section>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] p-3">
+              <div>
+                <p className="font-medium text-[var(--foreground)]">Patents</p>
+                <p className="text-[12px] text-[var(--muted-foreground)]">
+                  {metrics?.patents.verified_by_status.GRANTED ?? 0} granted ·{" "}
+                  {metrics?.patents.submitted_pending_count ?? 0} pending review
+                </p>
+              </div>
+              <Badge variant="success">
+                {metrics?.patents.verified_total_count ?? 0} Verified
+              </Badge>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-[var(--border)] p-3">
+              <div>
+                <p className="font-medium text-[var(--foreground)]">Prototype Pipeline</p>
+                <p className="text-[12px] text-[var(--muted-foreground)]">
+                  In build: {metrics?.prototypes.in_build ?? 0} · Tested:{" "}
+                  {metrics?.prototypes.tested ?? 0} · Demonstrated:{" "}
+                  {metrics?.prototypes.demonstrated ?? 0}
+                </p>
+              </div>
+              <Badge variant="info">{metrics?.prototypes.total ?? 0} Total</Badge>
+            </div>
+          </CardContent>
+        </Card>
+      </section>
+
+      {metrics && metrics.total_non_draft_projects === 0 ? (
+        <div className="flex items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--muted)]/40 px-4 py-3 text-[13px] text-[var(--muted-foreground)]">
+          <FileSpreadsheet className="size-4 shrink-0" aria-hidden="true" />
+          <span>
+            No non-draft ResearchOps projects match your active filters. Advance a draft
+            project to PROPOSED or IN_PROGRESS to record portfolio utilization metrics.
+          </span>
+        </div>
       ) : null}
     </div>
   );
