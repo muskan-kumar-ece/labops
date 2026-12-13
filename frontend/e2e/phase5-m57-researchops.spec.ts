@@ -256,7 +256,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
       .filter({ hasText: /Allocate Grant/i })
       .click();
     await expect(page.getByRole("dialog")).toBeHidden();
-    await expect(page.getByText(`SERB E2E ${tag}`)).toBeVisible();
+    await expect(page.getByText(`SERB E2E ${tag}`, { exact: true })).toBeVisible();
     await page.getByRole("button", { name: /Record Ledger Entry/i }).click();
     await page.locator("#tx-form-type").selectOption("DISBURSEMENT");
     await page.locator("#tx-form-head").fill("Equipment");
@@ -275,7 +275,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     await page.getByRole("button", { name: /Apply Status Change/i }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
     await expect(
-      page.locator("header").getByText("IN PROGRESS", { exact: true })
+      page.locator("main header").getByText("IN PROGRESS", { exact: true })
     ).toBeVisible();
 
     await page.getByRole("button", { name: /Transition Status/i }).click();
@@ -284,7 +284,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     await page.getByRole("button", { name: /Apply Status Change/i }).click();
     await expect(page.getByRole("dialog")).toBeHidden();
     await expect(
-      page.locator("header").getByText("COMPLETED", { exact: true })
+      page.locator("main header").getByText("COMPLETED", { exact: true })
     ).toBeVisible();
     await expect(page.getByRole("button", { name: /Edit Metadata/i })).toHaveCount(0);
     await assertAccessible(page);
@@ -336,7 +336,8 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
 
     await page.locator("#pub-filter-search").fill(tag);
     const pubRow = page.locator("tr", { hasText: `E2E Paper ${tag}` });
-    await expect(pubRow.getByText(/Self-verify blocked/i)).toBeVisible();
+    await expect(pubRow).toBeVisible();
+    await expect(pubRow.getByRole("button", { name: /^Verify$/i })).toHaveCount(0);
     await assertAccessible(page);
 
     await navigateViaAppShell(page, /Patents Queue/i);
@@ -358,17 +359,43 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
 
     await page.locator("#pat-filter-search").fill(tag);
     const patRow = page.locator("tr", { hasText: `E2E Patent ${tag}` });
-    await expect(patRow.getByText(/Self-verify blocked/i)).toBeVisible();
+    await expect(patRow).toBeVisible();
+    await expect(patRow.getByRole("button", { name: /^Verify$/i })).toHaveCount(0);
 
     await signOutAndAssertRedirect(page);
 
-    // 2. Independent Research Coordinator verifies publication and patent
+    // 2. Independent Research Coordinator verifies faculty outputs & sees self-verify block on own submission
     await completePasswordAndMfaSignIn(page, coordinatorCreds, {
       expectedUrl: /\/dashboard/,
     });
     await navigateViaAppShell(page, /Publications Queue/i);
     await page.waitForURL(/\/researchops\/publications$/);
+    await page.getByRole("button", { name: /Submit Publication/i }).click();
+    const coordPubDialog = page.getByRole("dialog");
+    await expect(
+      coordPubDialog.locator(
+        `#pub-author-val-0 option[value="${coordinatorCreds.membershipId}"]`
+      )
+    ).toBeAttached({ timeout: 15_000 });
+    await coordPubDialog.locator("#pub-form-title").fill(`E2E Coord Paper ${tag}`);
+    await coordPubDialog.locator("#pub-form-venue").fill("IEEE Nano");
+    await coordPubDialog
+      .locator("#pub-form-doi")
+      .fill(`10.9999/coord-${tag.toLowerCase()}`);
+    await coordPubDialog
+      .locator("#pub-author-val-0")
+      .selectOption(coordinatorCreds.membershipId!);
+    await coordPubDialog
+      .locator("button[type='submit']")
+      .filter({ hasText: /Submit Publication/i })
+      .click();
+    await expect(coordPubDialog).toBeHidden();
+
     await page.locator("#pub-filter-search").fill(tag);
+    const coordPubRow = page.locator("tr", { hasText: `E2E Coord Paper ${tag}` });
+    await expect(coordPubRow.getByText(/Self-verify blocked/i)).toBeVisible();
+    await expect(coordPubRow.getByRole("button", { name: /^Verify$/i })).toHaveCount(0);
+
     await page
       .locator("tr", { hasText: `E2E Paper ${tag}` })
       .getByRole("button", { name: /^Verify$/i })
