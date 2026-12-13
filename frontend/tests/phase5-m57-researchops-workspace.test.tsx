@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { ReactNode } from "react";
+import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockNavState } = vi.hoisted(() => ({
@@ -41,7 +42,9 @@ import ResearchOpsProjectsPage from "@/app/(platform)/researchops/projects/page"
 import ResearchOpsPublicationsPage from "@/app/(platform)/researchops/publications/page";
 import ResearchOpsStudentDetailPage from "@/app/(platform)/researchops/students/[id]/page";
 import ResearchOpsStudentsPage from "@/app/(platform)/researchops/students/page";
+import { SessionRefreshGate } from "@/components/auth/SessionRefreshGate";
 import * as researchopsApi from "@/lib/api/researchops";
+import { proxy } from "@/proxy";
 import { AuthProvider } from "@/lib/auth/context";
 import { AuthContextPayload, CampusRecord, DepartmentRecord } from "@/lib/auth/types";
 
@@ -926,5 +929,40 @@ describe("M5.7 ResearchOps Stage 2 Complete Workspace Suite", () => {
       expect(screen.getByText("VLSI Cleanroom")).toBeInTheDocument();
     });
     expect(stockSpy).not.toHaveBeenCalled();
+  });
+
+  it("proxy and SessionRefreshGate preserve ?next= across /researchops and /researchops/* while keeping /dashboard unchanged", async () => {
+    const rootReq = new NextRequest("https://app.labops.local/researchops");
+    const rootRes = proxy(rootReq);
+    expect(rootRes.headers.get("x-middleware-request-x-labops-pathname")).toBe(
+      "/researchops"
+    );
+
+    const nestedReq = new NextRequest(
+      "https://app.labops.local/researchops/projects?status=DRAFT"
+    );
+    const nestedRes = proxy(nestedReq);
+    expect(nestedRes.headers.get("x-middleware-request-x-labops-pathname")).toBe(
+      "/researchops/projects?status=DRAFT"
+    );
+
+    const dashReq = new NextRequest("https://app.labops.local/dashboard");
+    const dashRes = proxy(dashReq);
+    expect(dashRes.headers.get("x-middleware-request-x-labops-pathname")).toBeNull();
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async () => new Response(null, { status: 401 }))
+    );
+
+    window.history.pushState({}, "", "/researchops/patents?stage=GRANTED");
+    mockNavState.pathname = "/researchops/patents";
+    const gate = render(<SessionRefreshGate />);
+    await waitFor(() => {
+      expect(mockNavState.routerReplace).toHaveBeenCalledWith(
+        "/login?next=%2Fresearchops%2Fpatents%3Fstage%3DGRANTED"
+      );
+    });
+    gate.unmount();
   });
 });

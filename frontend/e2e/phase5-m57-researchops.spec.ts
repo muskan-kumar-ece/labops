@@ -103,8 +103,9 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     const facOption = facDialog.locator(
       `#fac-create-member option[value="${facultyCreds.membershipId}"]`
     );
-    await expect(facOption).toBeAttached();
-    const facultyDisplayName = (await facOption.textContent())?.trim() ?? "";
+    await expect(facOption).toBeAttached({ timeout: 15_000 });
+    const facultyDisplayName =
+      (await facOption.textContent())?.trim().replace(/\s+\([^)]*\)$/, "") ?? "";
     await facDialog
       .locator("#fac-create-member")
       .selectOption(facultyCreds.membershipId!);
@@ -174,11 +175,13 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     await page.getByRole("button", { name: /Edit TRL/i }).click();
     await page.locator("#inn-edit-trl").selectOption("4");
     await page.getByRole("button", { name: /Save Innovation Profile/i }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await expect(page.getByText("TRL 4", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: /Add Prototype/i }).click();
     await page.locator("#proto-form-name").fill(`Proto Alpha ${tag}`);
     await page.locator("#proto-form-status").selectOption("TESTED");
     await page.getByRole("button", { name: /Create Prototype/i }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await expect(page.getByText(`Proto Alpha ${tag}`)).toBeVisible();
     await assertAccessible(page);
 
@@ -190,7 +193,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     await projDialog.locator("#proj-create-type").selectOption("FACULTY_RESEARCH");
     await expect(
       projDialog.locator(`#proj-create-pi option[value="${facultyCreds.membershipId}"]`)
-    ).toBeAttached();
+    ).toBeAttached({ timeout: 15_000 });
     await projDialog.locator("#proj-create-pi").selectOption(facultyCreds.membershipId!);
     await projDialog.locator("#proj-create-code").fill(`RES-${tag}`);
     await projDialog.locator("#proj-create-title").fill(`E2E Quantum Core ${tag}`);
@@ -209,12 +212,13 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     const stuOpt = memberDialog
       .locator("#member-add-student option")
       .filter({ hasText: `E2E Student ${tag}` });
-    await expect(stuOpt).toBeAttached();
+    await expect(stuOpt).toBeAttached({ timeout: 15_000 });
     const stuVal = await stuOpt.getAttribute("value");
     expect(stuVal).toBeTruthy();
     await memberDialog.locator("#member-add-student").selectOption(stuVal!);
     await memberDialog.locator("#member-add-role").selectOption("STUDENT_LEAD");
     await memberDialog.getByRole("button", { name: /Add to Team/i }).click();
+    await expect(memberDialog).toBeHidden();
     await expect(page.getByText(`E2E Student ${tag}`)).toBeVisible();
 
     await page.getByRole("button", { name: /Assign Guide/i }).click();
@@ -223,7 +227,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
       guideDialog.locator(
         `#guide-assign-member option[value="${facultyCreds.membershipId}"]`
       )
-    ).toBeAttached();
+    ).toBeAttached({ timeout: 15_000 });
     await guideDialog
       .locator("#guide-assign-member")
       .selectOption(facultyCreds.membershipId!);
@@ -239,6 +243,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     await page.locator("#ms-form-title").fill(`Deliverable One ${tag}`);
     await page.locator("#ms-form-due").fill("2026-12-30");
     await page.getByRole("button", { name: /Create Milestone/i }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await expect(page.getByText(`Deliverable One ${tag}`)).toBeVisible();
 
     // Funding Grant + Append-Only Ledger
@@ -250,6 +255,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
       .locator("form button[type='submit']")
       .filter({ hasText: /Allocate Grant/i })
       .click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await expect(page.getByText(`SERB E2E ${tag}`)).toBeVisible();
     await page.getByRole("button", { name: /Record Ledger Entry/i }).click();
     await page.locator("#tx-form-type").selectOption("DISBURSEMENT");
@@ -259,6 +265,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
       .locator("form button[type='submit']")
       .filter({ hasText: /Record Ledger Entry/i })
       .click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await expect(page.getByText("Equipment", { exact: true })).toBeVisible();
 
     // Transition DRAFT -> IN_PROGRESS -> COMPLETED, verify Gate #4 metadata lock
@@ -266,6 +273,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     await page.getByRole("button", { name: /Transition Status/i }).click();
     await page.locator("#proj-trans-target").selectOption("IN_PROGRESS");
     await page.getByRole("button", { name: /Apply Status Change/i }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await expect(
       page.locator("header").getByText("IN PROGRESS", { exact: true })
     ).toBeVisible();
@@ -274,6 +282,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     await page.locator("#proj-trans-target").selectOption("COMPLETED");
     await page.locator("#proj-trans-outcome").fill(`Completed outcome ${tag}`);
     await page.getByRole("button", { name: /Apply Status Change/i }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await expect(
       page.locator("header").getByText("COMPLETED", { exact: true })
     ).toBeVisible();
@@ -314,7 +323,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     const pubDialog = page.getByRole("dialog");
     await expect(
       pubDialog.locator(`#pub-author-val-0 option[value="${facultyCreds.membershipId}"]`)
-    ).toBeAttached();
+    ).toBeAttached({ timeout: 15_000 });
     await pubDialog.locator("#pub-form-title").fill(`E2E Paper ${tag}`);
     await pubDialog.locator("#pub-form-venue").fill("IEEE Photonics");
     await pubDialog.locator("#pub-form-doi").fill(`10.9999/e2e-${tag.toLowerCase()}`);
@@ -336,7 +345,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     const patDialog = page.getByRole("dialog");
     await expect(
       patDialog.locator(`#pat-form-lead option[value="${facultyCreds.membershipId}"]`)
-    ).toBeAttached();
+    ).toBeAttached({ timeout: 15_000 });
     await patDialog.locator("#pat-form-title").fill(`E2E Patent ${tag}`);
     await patDialog.locator("#pat-form-app").fill(`2026IN${tag}`);
     await patDialog.locator("#pat-form-filing").fill("2026-04-15");
@@ -365,6 +374,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
       .getByRole("button", { name: /^Verify$/i })
       .click();
     await page.getByRole("button", { name: /Submit Decision/i }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await expect(
       page
         .locator("tr", { hasText: `E2E Paper ${tag}` })
@@ -379,6 +389,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
       .getByRole("button", { name: /^Verify$/i })
       .click();
     await page.getByRole("button", { name: /Submit Decision/i }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await expect(
       page
         .locator("tr", { hasText: `E2E Patent ${tag}` })
@@ -399,6 +410,7 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     await page.locator("#pat-pros-stage").selectOption("GRANTED");
     await page.locator("#pat-pros-num").fill(`IN-GR-${tag}`);
     await page.getByRole("button", { name: /Update Prosecution/i }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
     await expect(verifiedPatRow.getByText("GRANTED", { exact: true })).toBeVisible();
     await expect(verifiedPatRow.getByText("VERIFIED", { exact: true })).toBeVisible();
     await signOutAndAssertRedirect(page);

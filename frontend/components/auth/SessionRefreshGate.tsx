@@ -16,7 +16,7 @@ function resolveFailRedirect(redirectOnFail: string): string {
     return redirectOnFail;
   }
   const current = `${window.location.pathname}${window.location.search}`;
-  if (!current.startsWith("/labops")) {
+  if (!current.startsWith("/labops") && !current.startsWith("/researchops")) {
     return redirectOnFail;
   }
   return appendNextParam(redirectOnFail, sanitizeNextPath(current));
