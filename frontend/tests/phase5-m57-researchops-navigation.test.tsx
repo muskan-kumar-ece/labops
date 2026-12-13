@@ -1,7 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
-import { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { navState } = vi.hoisted(() => ({
   navState: { pathname: "/dashboard" },
@@ -73,9 +72,14 @@ function renderShell(permissions: string[]) {
   );
 }
 
+beforeEach(() => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ count: 0, results: [], unread_count: 0 }), { status: 200, headers: { "Content-Type": "application/json" } })));
+});
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("M5.7 ResearchOps navigation governance", () => {
