@@ -59,11 +59,11 @@ export default function ResearchOpsProjectsPage() {
   if (projectType) params.set("project_type", projectType);
   if (status) params.set("status", status);
   if (search.trim()) params.set("search", search.trim());
-  const suffix = params.size ? \`?\${params.toString()}\` : "";
+  const suffix = params.size ? `?${params.toString()}` : "";
 
   const projectsQuery = useQuery({
     queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "projects", projectType, status, search) : ["idle"],
-    queryFn: () => apiFetch<ProjectList>(\`/researchops/projects/\${suffix}\`),
+    queryFn: () => apiFetch<ProjectList>(`/researchops/projects/${suffix}`),
     enabled: Boolean(tenantId && can("researchops.projects.view")),
   });
   const campusesQuery = useQuery({
@@ -83,7 +83,7 @@ export default function ResearchOpsProjectsPage() {
       query.set("page_size", "100");
       if (form.campus_id) query.set("campus_id", form.campus_id);
       if (form.department_id) query.set("department_id", form.department_id);
-      return apiFetch<MemberList>(\`/researchops/members/?\${query.toString()}\`);
+      return apiFetch<MemberList>(`/researchops/members/?${query.toString()}`);
     },
     enabled: Boolean(tenantId && showCreate && can("researchops.projects.create")),
   });
@@ -147,9 +147,9 @@ export default function ResearchOpsProjectsPage() {
         </div>
         {projectsQuery.isError ? <ErrorState message={projectsQuery.error instanceof Error ? projectsQuery.error.message : "Unable to load research projects."} requestId={projectsQuery.error instanceof LabOpsClientError ? projectsQuery.error.requestId : undefined} onRetry={() => void projectsQuery.refetch()} /> : null}
         {projectsQuery.isLoading ? <div aria-busy="true" className="h-36 animate-pulse rounded border bg-[var(--muted)]" /> : projectsQuery.data?.results.length ? (
-          <div className="overflow-x-auto"><table className="w-full text-left text-[13px]"><thead className="border-b text-[11px] uppercase text-[var(--muted-foreground)]"><tr><th className="p-3">Project</th><th className="p-3">Type</th><th className="p-3">Principal investigator</th><th className="p-3">Status</th><th className="p-3">Team</th><th className="p-3"><span className="sr-only">Actions</span></th></tr></thead><tbody>{projectsQuery.data.results.map((project) => <tr key={project.id} className="border-b last:border-0"><td className="p-3"><p className="font-mono text-[11px] text-[var(--muted-foreground)]">{project.project_code}</p><p className="mt-0.5 font-medium">{project.title}</p></td><td className="p-3"><Badge variant="researchops">{typeLabel(project.project_type)}</Badge></td><td className="p-3">{project.principal_investigator_name ?? "—"}</td><td className="p-3"><Badge variant={project.status === "COMPLETED" ? "success" : project.status === "ON_HOLD" ? "warning" : "outline"}>{project.status.replace("_", " ")}</Badge></td><td className="p-3">{project.active_members_count} members · {project.active_guides_count} guides</td><td className="p-3 text-right"><Link className="text-[var(--primary)] underline underline-offset-4" href={\`/researchops/projects/\${project.id}\`}>Open workspace</Link></td></tr>)}</tbody></table></div>
+          <div className="overflow-x-auto"><table className="w-full text-left text-[13px]"><thead className="border-b text-[11px] uppercase text-[var(--muted-foreground)]"><tr><th className="p-3">Project</th><th className="p-3">Type</th><th className="p-3">Principal investigator</th><th className="p-3">Status</th><th className="p-3">Team</th><th className="p-3"><span className="sr-only">Actions</span></th></tr></thead><tbody>{projectsQuery.data.results.map((project) => <tr key={project.id} className="border-b last:border-0"><td className="p-3"><p className="font-mono text-[11px] text-[var(--muted-foreground)]">{project.project_code}</p><p className="mt-0.5 font-medium">{project.title}</p></td><td className="p-3"><Badge variant="researchops">{typeLabel(project.project_type)}</Badge></td><td className="p-3">{project.principal_investigator_name ?? "—"}</td><td className="p-3"><Badge variant={project.status === "COMPLETED" ? "success" : project.status === "ON_HOLD" ? "warning" : "outline"}>{project.status.replace("_", " ")}</Badge></td><td className="p-3">{project.active_members_count} members · {project.active_guides_count} guides</td><td className="p-3 text-right"><Link className="text-[var(--primary)] underline underline-offset-4" href={`/researchops/projects/${project.id}`}>Open workspace</Link></td></tr>)}</tbody></table></div>
         ) : <EmptyState icon={<FolderKanban className="size-5" />} title="No research projects found" description="Change the filters or create a draft project to get started." />}
-        <p className="mt-3 text-[11px] text-[var(--muted-foreground)]">{projectsQuery.data ? \`\${projectsQuery.data.count} projects in this result set\` : ""}</p>
+        <p className="mt-3 text-[11px] text-[var(--muted-foreground)]">{projectsQuery.data ? `${projectsQuery.data.count} projects in this result set` : ""}</p>
       </CardContent></Card>
     </div>
   );
