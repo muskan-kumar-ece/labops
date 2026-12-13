@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderKanban, Plus, Search } from "lucide-react";
 import Link from "next/link";
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -17,7 +17,6 @@ import { apiFetch } from "@/lib/api/client";
 import { LabOpsClientError } from "@/lib/api/errors";
 import { useAuth } from "@/lib/auth/context";
 import type { components } from "@/lib/api/generated/v1";
-import type { CampusRecord, DepartmentRecord, PaginatedResponse } from "@/lib/auth/types";
 
 type Project = components["schemas"]["ResearchProjectSummary"];
 type ProjectCreate = components["schemas"]["ResearchProjectCreateRequest"];
@@ -47,8 +46,8 @@ export default function ResearchOpsProjectsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [form, setForm] = useState({
     project_type: "FACULTY_RESEARCH" as ProjectType,
-    campus_id: "",
-    department_id: "",
+    campus_id: auth?.membership?.primary_campus_id ?? "",
+    department_id: auth?.membership?.primary_department_id ?? "",
     principal_investigator_id: "",
     project_code: "",
     title: "",
@@ -66,16 +65,6 @@ export default function ResearchOpsProjectsPage() {
     queryFn: () => apiFetch<ProjectList>(`/researchops/projects/${suffix}`),
     enabled: Boolean(tenantId && can("researchops.projects.view")),
   });
-  const campusesQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-campuses") : ["idle"],
-    queryFn: () => apiFetch<PaginatedResponse<CampusRecord>>("/organization/campuses/"),
-    enabled: Boolean(tenantId && showCreate),
-  });
-  const departmentsQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-departments") : ["idle"],
-    queryFn: () => apiFetch<PaginatedResponse<DepartmentRecord>>("/organization/departments/"),
-    enabled: Boolean(tenantId && showCreate),
-  });
   const membersQuery = useQuery({
     queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "project-members", form.campus_id, form.department_id) : ["idle"],
     queryFn: () => {
@@ -87,11 +76,6 @@ export default function ResearchOpsProjectsPage() {
     },
     enabled: Boolean(tenantId && showCreate && can("researchops.projects.create")),
   });
-  const departments = useMemo(
-    () => (departmentsQuery.data?.results ?? []).filter((item) => !form.campus_id || item.campus_id === form.campus_id),
-    [departmentsQuery.data?.results, form.campus_id]
-  );
-
   const createProject = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const payload: ProjectCreate = {
@@ -109,7 +93,7 @@ export default function ResearchOpsProjectsPage() {
     await apiFetch<Project>("/researchops/projects/", { method: "POST", body: payload });
     await queryClient.invalidateQueries({ queryKey: tenantQueryKey(tenantId, "researchops", "projects") });
     setShowCreate(false);
-    setForm({ project_type: "FACULTY_RESEARCH", campus_id: "", department_id: "", principal_investigator_id: "", project_code: "", title: "", description: "", expected_end_date: "" });
+    setForm({ project_type: "FACULTY_RESEARCH", campus_id: auth?.membership?.primary_campus_id ?? "", department_id: auth?.membership?.primary_department_id ?? "", principal_investigator_id: "", project_code: "", title: "", description: "", expected_end_date: "" });
   };
 
   if (!auth?.active_tenant) return <EmptyState title="No active institutional workspace" description="Switch to an active institution to view research projects." />;
@@ -128,9 +112,9 @@ export default function ResearchOpsProjectsPage() {
             <label className="text-[12px] font-medium">Project type<Select value={form.project_type} onChange={(event) => setForm({ ...form, project_type: event.target.value as ProjectType, principal_investigator_id: "" })}><option value="FACULTY_RESEARCH">Faculty research</option><option value="STUDENT_PROJECT">Student project</option><option value="INNOVATION">Innovation</option></Select></label>
             <label className="text-[12px] font-medium">Project code<Input required maxLength={64} value={form.project_code} onChange={(event) => setForm({ ...form, project_code: event.target.value })} /></label>
             <label className="text-[12px] font-medium">Project title<Input required maxLength={255} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /></label>
-            <label className="text-[12px] font-medium">Campus<Select required value={form.campus_id} onChange={(event) => setForm({ ...form, campus_id: event.target.value, department_id: "", principal_investigator_id: "" })}><option value="">Select campus</option>{(campusesQuery.data?.results ?? []).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></label>
-            <label className="text-[12px] font-medium">Department<Select required value={form.department_id} onChange={(event) => setForm({ ...form, department_id: event.target.value, principal_investigator_id: "" })}><option value="">Select department</option>{departments.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></label>
-            <label className="text-[12px] font-medium">Principal investigator{form.project_type === "FACULTY_RESEARCH" ? " *" : ""}<Select required={form.project_type === "FACULTY_RESEARCH"} value={form.principal_investigator_id} onChange={(event) => setForm({ ...form, principal_investigator_id: event.target.value })}><option value="">Select staff member</option>{(membersQuery.data?.results ?? []).map((item) => <option key={item.id} value={item.id}>{item.full_name} · {item.employee_code}</option>)}</Select></label>
+            <label className="text-[12px] font-medium">Campus UUID<Input value={form.campus_id} onChange={(event) => setForm({ ...form, campus_id: event.target.value })} /></label>
+            <label className="text-[12px] font-medium">Department UUID<Input required value={form.department_id} onChange={(event) => setForm({ ...form, department_id: event.target.value, principal_investigator_id: "" })} /></label>
+            <label className="text-[12px] font-medium">Principal investigator{form.project_type === "FACULTY_RESEARCH" ? " *" : ""}<Select required={form.project_type === "FACULTY_RESEARCH"} value={form.principal_investigator_id} onChange={(event) => { const selected = membersQuery.data?.results.find((item) => item.id === event.target.value); setForm({ ...form, principal_investigator_id: event.target.value, department_id: selected?.primary_department_id ?? form.department_id, campus_id: selected?.primary_campus_id ?? form.campus_id }); }}><option value="">Select staff member</option>{(membersQuery.data?.results ?? []).map((item) => <option key={item.id} value={item.id}>{item.full_name} · {item.employee_code}</option>)}</Select></label>
             <label className="text-[12px] font-medium">Expected end date<Input type="date" value={form.expected_end_date} onChange={(event) => setForm({ ...form, expected_end_date: event.target.value })} /></label>
             <label className="text-[12px] font-medium sm:col-span-2">Description<Input value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
             {form.project_type === "INNOVATION" ? <p className="sm:col-span-2 text-[12px] text-[var(--warning)]">Innovation projects may be created as DRAFT only. Non-DRAFT transitions remain blocked until GOV-004 quota governance is resolved.</p> : null}
