@@ -25,10 +25,10 @@ const projectTypeOptions = [
   { value: "INNOVATION", label: "Innovation" },
 ] as const;
 
-function formatINR(paise: number): string {
+function formatMoney(paise: number, currency: string): string {
   return new Intl.NumberFormat("en-IN", {
     style: "currency",
-    currency: "INR",
+    currency,
     maximumFractionDigits: 0,
   }).format(paise / 100);
 }
@@ -180,8 +180,8 @@ export default function ResearchOpsDashboardPage() {
                 <CardDescription>{metrics.funding.currency} · sanctioned allocation and ledger spend</CardDescription>
               </CardHeader>
               <CardContent>
-                <p className="tabular-nums text-[22px] font-semibold">{formatINR(metrics.funding.allocated_amount_paise)}</p>
-                <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">Spent {formatINR(metrics.funding.spent_paise)} · Remaining {formatINR(metrics.funding.remaining_allocated_paise)}</p>
+                <p className="tabular-nums text-[22px] font-semibold">{formatMoney(metrics.funding.allocated_amount_paise, metrics.funding.currency)}</p>
+                <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">Spent {formatMoney(metrics.funding.spent_paise, metrics.funding.currency)} · Remaining {formatMoney(metrics.funding.remaining_allocated_paise, metrics.funding.currency)}</p>
                 <div className="mt-3 h-2 overflow-hidden rounded-full bg-[var(--muted)]" role="progressbar" aria-label="Funding utilization" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.max(0, Number(metrics.funding.utilization_percent) || 0))}>
                   <div className="h-full rounded-full bg-[var(--module-researchops)]" style={{ width: `${Math.min(100, Math.max(0, Number(metrics.funding.utilization_percent) || 0))}%` }} />
                 </div>
