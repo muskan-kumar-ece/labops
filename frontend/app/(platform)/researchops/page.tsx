@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Activity, BookOpen, FileCheck2, FlaskConical } from "lucide-react";
 import Link from "next/link";
-import { ReactNode, useMemo, useState } from "react";
+import { ReactNode, useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
 import { EmptyState } from "@/components/shared/EmptyState";
@@ -18,7 +18,6 @@ import { apiFetch } from "@/lib/api/client";
 import { LabOpsClientError } from "@/lib/api/errors";
 import { getResearchOpsDashboard, ResearchOpsDashboardParams } from "@/lib/api/researchops";
 import { useAuth } from "@/lib/auth/context";
-import { CampusRecord, DepartmentRecord, PaginatedResponse } from "@/lib/auth/types";
 
 const projectTypeOptions = [
   { value: "", label: "All project types" },
@@ -53,16 +52,6 @@ export default function ResearchOpsDashboardPage() {
   const tenantId = auth?.active_tenant?.id ?? "";
   const [filters, setFilters] = useState<ResearchOpsDashboardParams>({ currency: "INR" });
 
-  const campusesQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "dashboard-campuses") : ["idle"],
-    queryFn: () => apiFetch<PaginatedResponse<CampusRecord>>("/organization/campuses/"),
-    enabled: Boolean(tenantId),
-  });
-  const departmentsQuery = useQuery({
-    queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "dashboard-departments") : ["idle"],
-    queryFn: () => apiFetch<PaginatedResponse<DepartmentRecord>>("/organization/departments/"),
-    enabled: Boolean(tenantId),
-  });
   const invalidDateRange = Boolean(filters.date_from && filters.date_to && filters.date_from > filters.date_to);
   const dashboardQuery = useQuery({
     queryKey: tenantId ? tenantQueryKey(tenantId, "researchops", "dashboard", filters) : ["idle"],
@@ -77,12 +66,6 @@ export default function ResearchOpsDashboardPage() {
   });
 
   const metrics = dashboardQuery.data?.metrics;
-  const campusOptions = campusesQuery.data?.results ?? [];
-  const departmentOptions = useMemo(() => {
-    const all = departmentsQuery.data?.results ?? [];
-    return filters.campus_id ? all.filter((item) => item.campus_id === filters.campus_id) : all;
-  }, [departmentsQuery.data?.results, filters.campus_id]);
-
   const updateFilter = (key: keyof ResearchOpsDashboardParams, value: string) => {
     setFilters((current) => {
       const next = { ...current, [key]: value || undefined };
@@ -133,17 +116,11 @@ export default function ResearchOpsDashboardPage() {
         </CardHeader>
         <CardContent>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-            <FilterField label="Campus">
-              <Select value={filters.campus_id ?? ""} onChange={(event) => updateFilter("campus_id", event.target.value)}>
-                <option value="">All accessible campuses</option>
-                {campusOptions.map((campus) => <option key={campus.id} value={campus.id}>{campus.name}</option>)}
-              </Select>
+            <FilterField label="Campus UUID">
+              <Input value={filters.campus_id ?? ""} placeholder="Accessible campus UUID" onChange={(event) => updateFilter("campus_id", event.target.value.trim())} />
             </FilterField>
-            <FilterField label="Department">
-              <Select value={filters.department_id ?? ""} onChange={(event) => updateFilter("department_id", event.target.value)}>
-                <option value="">All accessible departments</option>
-                {departmentOptions.map((department) => <option key={department.id} value={department.id}>{department.name}</option>)}
-              </Select>
+            <FilterField label="Department UUID">
+              <Input value={filters.department_id ?? ""} placeholder="Accessible department UUID" onChange={(event) => updateFilter("department_id", event.target.value.trim())} />
             </FilterField>
             <FilterField label="Project type">
               <Select value={filters.project_type ?? ""} onChange={(event) => updateFilter("project_type", event.target.value)}>
