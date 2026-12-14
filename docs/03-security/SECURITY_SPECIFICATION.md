@@ -42,8 +42,8 @@ LabOps operates a multi-tenant higher-education SaaS handling institutional phys
 
 ## 4. Authorization Security
 
-- Default-deny DRF permission posture (`IsAuthenticated` + explicit endpoint permission class + `SubscriptionActiveOrReadOnlyGuard`).
-- Every write and read endpoint filters through `TenantScopedManager` + `ScopeResolver` (`TENANT`, `CAMPUS`, `DEPARTMENT`, `OWNED_ONLY`) before returning records.
+- Default-deny DRF permission posture (`IsAuthenticated` + explicit endpoint permission class + `SubscriptionActiveOrReadOnlyGuard`). ResearchOps endpoints enforce composite module + analytics checks where required (`GET /api/v1/researchops/dashboard/` mandates **both** `analytics.dashboard.view` **AND** `researchops.projects.view` while keeping `GOV-015` disabled), restrict `GET /api/v1/researchops/members/` to active workspace ResearchOps callers returning minimum fields without admin organization permissions, and block unauthorized peer PI reassignment or structural mutation of `COMPLETED` projects.
+- Every write and read endpoint filters through `TenantScopedManager` + `ScopeResolver` (`TENANT`, `CAMPUS`, `DEPARTMENT`, `OWNED_ONLY`) before returning records; `OWNED_ONLY` profile creation and movement also validate `scope.campus_ids` / `scope.department_ids` (`evaluator.py`).
 - Privilege mutations (`roles`, `role_permissions`, `membership_roles`, `membership_permissions`) bump `memberships.permission_version` immediately and write `audit_logs`.
 
 ---
@@ -170,7 +170,7 @@ Enforced symmetrically across **6 layers**: signed server token claim → Django
 
 ## 20. API Security
 
-- Strict DRF serializer explicit `fields` allowlists (never `__all__` on writable endpoints).
+- Strict DRF serializer explicit `fields` allowlists (never `__all__` on writable endpoints); M5.7 `student_profiles` serializers strictly reject `email` and `phone` inputs (`400 VALIDATION_ERROR`) until `GOV-024` legal review completes.
 - Read-only `tenant_id`, `id`, `created_at` fields ignored/rejected if supplied in input payloads.
 - Global exception handler scrubs stack traces, SQL errors, and secrets in staging/production.
 - **CSV / Excel Formula Injection Protection:** Exported CSV/Excel cells beginning with `=`, `+`, `-`, `@`, `\t`, or `\r` are prefixed with `'` on export (`CWE-1236`).
@@ -217,7 +217,7 @@ Enforced symmetrically across **6 layers**: signed server token claim → Django
 ## 26. Audit Logging
 
 - Immutable append-only `audit_logs` (tenant-scoped) and `platform_audit_logs` (global control plane).
-- **Redaction Rule:** Password fields, tokens, CSRF secrets, MFA secrets, and raw file contents are **never** written to `audit_logs.changes` or stdout logs.
+- **Redaction Rule:** Password fields, tokens, CSRF secrets, MFA secrets, raw file contents, and disallowed student contact values (`email`, `phone` under `PO-M57-03`) are **never** written to `audit_logs.changes`, notifications, or stdout logs.
 
 ---
 
