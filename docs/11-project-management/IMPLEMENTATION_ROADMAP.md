@@ -209,7 +209,7 @@ No engineering phase may ship unapproved defaults silently into production. Unre
 | Field | Specification |
 |---|---|
 | **Phase ID** | `PHASE-6` |
-| **Execution Status** | **`PLANNED — NOT STARTED — IMPLEMENTATION NOT AUTHORIZED`** *(Awaits `PHASE-5` completion & explicit Product Owner authorization)* |
+| **Execution Status** | **`M6.0 READINESS AUDIT COMPLETE — PLANNING / PO RECONCILIATION IN PROGRESS; IMPLEMENTATION NOT AUTHORIZED`** *(Phase 5 closed; M6.1+ implementation awaits explicit Product Owner authorization and resolution of M6-PO-01–06.)* |
 | **Objective** | Deliver complete P0 Industry Collaboration Management: companies, business contacts, interactions, MoU lifecycle + expiry alerts, officer-managed internships, industrial visits, expert sessions, sponsored collaborations, and outcomes. |
 | **Scope** | All 13 IndustryOps tables (`INDUSTRYOPS_SPECIFICATION.md` `P0`), `/api/v1/industryops/*` endpoints, IndustryOps UI routes, Beat MoU expiry & internship deadline sweeps. *(Defers `PSC-06`, `PSC-07`, `PSC-08`, and future external partner portal to `P1`/`P2`.)* |
 | **Dependencies** | `PHASE-3`, `PHASE-5` (needs `student_profiles` for internships and `researchops.services` for sponsored projects & outcomes). |
