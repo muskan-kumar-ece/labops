@@ -50,10 +50,11 @@
 - **Registration (`industryops.mous.manage`):** Creates `mou_agreements` linked to `company_id`, optional `campus_id`/`department_id`, unique `(tenant_id, reference_number)`, `title`, `scope_summary`, `start_date`, `end_date` (`>= start_date`), `renewal_status` (`NOT_STARTED`, `IN_RENEWAL`, `RENEWED`, `DECLINED`), and optional `signed_document_id` (`file_records`).
 - **Lifecycle Statuses & History (`mou_status_history`):**
   - `DRAFT → ACTIVE` (requires `signed_document_id` recommended or officer confirmation)
-  - `ACTIVE → EXPIRING_SOON` (automated Celery Beat transition when `end_date` within configurable window, e.g., 30 days)
+  - `ACTIVE → EXPIRING_SOON` (automated daily Celery Beat transition when `end_date` is within 60 calendar days, inclusive)
   - `EXPIRING_SOON → EXPIRED` (automated when `end_date < CURRENT_DATE`) | `RENEWED` (linked/replaced by successor MoU) | `TERMINATED`
   - `ACTIVE → TERMINATED`
-  - Every transition writes an immutable `mou_status_history` row (`changed_by_membership_id = NULL` for Beat automation) and emits `industryops.mou.expiring` / status alerts.
+  - Emit deduplicated `industryops.mou.expiring` notifications at 60, 30 and 7 calendar days before `end_date`, plus one `EXPIRED` notification after expiry. The 60-day status transition and each notification threshold are independently idempotent; a daily sweep must not duplicate a threshold alert.
+  - Every transition writes an immutable `mou_status_history` row (`changed_by_membership_id = NULL` for Beat automation) and emits the corresponding status alert.
 
 ```mermaid
 stateDiagram-v2
