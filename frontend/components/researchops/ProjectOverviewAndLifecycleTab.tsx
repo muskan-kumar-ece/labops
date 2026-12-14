@@ -396,22 +396,61 @@ export function ProjectOverviewAndLifecycleTab({
   project: ResearchProjectDetail;
   onMutated: () => void;
 }) {
-  const { can } = useAuth();
+  const { auth, can } = useAuth();
+  const membershipId = auth?.membership?.id ?? "";
   const [editOpen, setEditOpen] = useState(false);
   const [transitionOpen, setTransitionOpen] = useState(false);
   const [outcomeDraft, setOutcomeDraft] = useState(project.outcome_summary);
+  const [trackedProjectId, setTrackedProjectId] = useState(project.id);
+  const [trackedServerOutcome, setTrackedServerOutcome] = useState(
+    project.outcome_summary
+  );
   const [outcomeError, setOutcomeError] = useState<ResearchOpsFormError | null>(null);
   const [outcomeSaved, setOutcomeSaved] = useState(false);
 
-  const canWrite =
-    can("researchops.projects.update") || can("researchops.projects.approve");
+  if (trackedProjectId !== project.id) {
+    setTrackedProjectId(project.id);
+    setTrackedServerOutcome(project.outcome_summary);
+    setOutcomeDraft(project.outcome_summary);
+    setOutcomeError(null);
+    setOutcomeSaved(false);
+  } else if (trackedServerOutcome !== project.outcome_summary) {
+    setTrackedServerOutcome(project.outcome_summary);
+    setOutcomeDraft(project.outcome_summary);
+    setOutcomeError(null);
+  }
+
   const canApprove = can("researchops.projects.approve");
+  const canUpdate = can("researchops.projects.update");
+  const canWriteStatus = canUpdate || canApprove;
+  const isCreator = Boolean(
+    membershipId && project.created_by_membership_id === membershipId
+  );
+  const isPi = Boolean(
+    membershipId && project.principal_investigator_id === membershipId
+  );
+  const isOwner = isCreator || isPi;
+  // Matches backend _assert_project_metadata_edit_authorized() & _assert_direct_start_authorized().
+  const canEditProject = canApprove || (canUpdate && isOwner);
   const isTerminalReadonly =
     project.status === "CANCELLED" || project.status === "REJECTED";
   const isCompleted = project.status === "COMPLETED";
 
+  const canTransitionTarget = (target: ResearchProjectStatusEnum): boolean => {
+    if (REVIEW_TARGET_STATUSES.has(target)) {
+      return canApprove;
+    }
+    if (project.status === "DRAFT" && target === "IN_PROGRESS") {
+      return canApprove || (canUpdate && isPi);
+    }
+    if (project.status === "APPROVED" && target === "IN_PROGRESS") {
+      return canWriteStatus;
+    }
+    return canEditProject;
+  };
+
   const candidateTransitions = (PROJECT_STATUS_TRANSITIONS[project.status] ?? []).filter(
-    (target) => (REVIEW_TARGET_STATUSES.has(target) ? canApprove : canWrite)
+    canTransitionTarget
   );
 
   const outcomeMutation = useMutation({
@@ -442,7 +481,7 @@ export function ProjectOverviewAndLifecycleTab({
             </CardDescription>
           </div>
           <div className="flex flex-wrap gap-2">
-            {canWrite && !isCompleted && !isTerminalReadonly ? (
+            {canEditProject && !isCompleted && !isTerminalReadonly ? (
               <Button variant="outline" size="sm" onClick={() => setEditOpen(true)}>
                 <Edit3 className="size-3.5" aria-hidden="true" />
                 <span>Edit Metadata</span>
@@ -533,7 +572,14 @@ export function ProjectOverviewAndLifecycleTab({
             <ErrorState
               message={outcomeError.message}
               requestId={outcomeError.requestId}
-              onRetry={outcomeError.status === 409 ? onMutated : undefined}
+              onRetry={
+                outcomeError.status === 409
+                  ? () => {
+                      setOutcomeError(null);
+                      onMutated();
+                    }
+                  : undefined
+              }
             />
           ) : null}
           {outcomeSaved ? (
@@ -554,14 +600,14 @@ export function ProjectOverviewAndLifecycleTab({
           <textarea
             id="proj-outcome-input"
             className={RESEARCHOPS_TEXTAREA_CLASS}
-            disabled={!canWrite || isTerminalReadonly}
+            disabled={!canEditProject || isTerminalReadonly}
             value={outcomeDraft}
             onChange={(e) => {
               setOutcomeDraft(e.target.value);
               setOutcomeSaved(false);
             }}
           />
-          {canWrite && !isTerminalReadonly ? (
+          {canEditProject && !isTerminalReadonly ? (
             <div className="flex justify-end">
               <Button
                 type="button"

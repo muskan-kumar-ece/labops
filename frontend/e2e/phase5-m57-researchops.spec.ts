@@ -287,6 +287,17 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
       page.locator("main header").getByText("COMPLETED", { exact: true })
     ).toBeVisible();
     await expect(page.getByRole("button", { name: /Edit Metadata/i })).toHaveCount(0);
+    // Regression check (Finding 2): outcome input must sync cleanly after COMPLETED transition
+    await expect(page.locator("#proj-outcome-input")).toHaveValue(
+      `Completed outcome ${tag}`
+    );
+    await page.locator("#proj-outcome-input").fill(`Completed outcome ${tag} — Audited`);
+    await page.getByRole("button", { name: /Save Outcome Summary/i }).click();
+    await expect(page.getByText(/Outcome summary saved/i)).toBeVisible();
+    await page.reload({ waitUntil: "networkidle" });
+    await expect(page.locator("#proj-outcome-input")).toHaveValue(
+      `Completed outcome ${tag} — Audited`
+    );
     await assertAccessible(page);
 
     expect(failures).toEqual([]);
@@ -314,12 +325,33 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
       prefix: `ro-crd-${tag.toLowerCase()}`,
     });
 
-    // 1. Author submits publication & patent -> cannot self-verify
+    // 1. Author submits publication (+ second paper for REJECTED -> SUBMITTED proof) & patent -> cannot self-verify
     await completePasswordAndMfaSignIn(page, facultyCreds, {
       startPath: "/researchops/publications",
       expectedMfaUrl: /\/mfa\?next=%2Fresearchops%2Fpublications/,
       expectedUrl: /\/researchops\/publications$/,
     });
+
+    // Regression check (Finding 1): non-approver faculty only sees self candidate in Add Faculty Profile
+    await navigateViaAppShell(page, /Faculty Profiles/i);
+    await page.waitForURL(/\/researchops\/faculty$/);
+    await page.getByRole("button", { name: /Add Faculty Profile/i }).click();
+    const facSelfDlg = page.getByRole("dialog");
+    await expect(
+      facSelfDlg.locator(
+        `#fac-create-member option[value="${facultyCreds.membershipId}"]`
+      )
+    ).toBeAttached({ timeout: 15_000 });
+    await expect(
+      facSelfDlg.locator(
+        `#fac-create-member option[value="${coordinatorCreds.membershipId}"]`
+      )
+    ).toHaveCount(0);
+    await facSelfDlg.getByRole("button", { name: /Cancel/i }).click();
+    await expect(facSelfDlg).toBeHidden();
+
+    await navigateViaAppShell(page, /Publications Queue/i);
+    await page.waitForURL(/\/researchops\/publications$/);
     await page.getByRole("button", { name: /Submit Publication/i }).click();
     const pubDialog = page.getByRole("dialog");
     await expect(
@@ -334,6 +366,24 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
       .filter({ hasText: /Submit Publication/i })
       .click();
     await expect(pubDialog).toBeHidden();
+
+    await page.getByRole("button", { name: /Submit Publication/i }).click();
+    const pubRejDialog = page.getByRole("dialog");
+    await expect(
+      pubRejDialog.locator(
+        `#pub-author-val-0 option[value="${facultyCreds.membershipId}"]`
+      )
+    ).toBeAttached({ timeout: 15_000 });
+    await pubRejDialog.locator("#pub-form-title").fill(`E2E Resub ${tag}`);
+    await pubRejDialog.locator("#pub-form-venue").fill("IEEE Sensors");
+    await pubRejDialog
+      .locator("#pub-author-val-0")
+      .selectOption(facultyCreds.membershipId!);
+    await pubRejDialog
+      .locator("button[type='submit']")
+      .filter({ hasText: /Submit Publication/i })
+      .click();
+    await expect(pubRejDialog).toBeHidden();
 
     await page.locator("#pub-filter-search").fill(tag);
     const pubRow = page.locator("tr", { hasText: `E2E Paper ${tag}` });
@@ -411,6 +461,19 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
           .getByText("VERIFIED", { exact: true })
       ).toBeVisible();
 
+      await coordPage
+        .locator("tr", { hasText: `E2E Resub ${tag}` })
+        .getByRole("button", { name: /^Reject$/i })
+        .click();
+      await coordPage.locator("#pub-verify-remarks").fill("Missing DOI proof");
+      await coordPage.getByRole("button", { name: /Submit Decision/i }).click();
+      await expect(coordPage.getByRole("dialog")).toBeHidden();
+      await expect(
+        coordPage
+          .locator("tr", { hasText: `E2E Resub ${tag}` })
+          .getByText("REJECTED", { exact: true })
+      ).toBeVisible();
+
       await navigateViaAppShell(coordPage, /Patents Queue/i);
       await coordPage.waitForURL(/\/researchops\/patents$/);
       await coordPage.locator("#pat-filter-search").fill(tag);
@@ -430,8 +493,20 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
       await coordCtx.close();
     }
 
-    // 3. Author performs PO-M56-03 prosecution-only update on VERIFIED patent (still signed in as facultyCreds)
-    await page.reload({ waitUntil: "networkidle" });
+    // 3. Author performs REJECTED -> SUBMITTED publication resubmission & PO-M56-03 prosecution update (still signed in as facultyCreds)
+    await navigateViaAppShell(page, /Publications Queue/i);
+    await page.waitForURL(/\/researchops\/publications$/);
+    await page.locator("#pub-filter-search").fill(tag);
+    const rejPubRow = page.locator("tr", { hasText: `E2E Resub ${tag}` });
+    await expect(rejPubRow.getByText("REJECTED", { exact: true })).toBeVisible();
+    await rejPubRow.getByRole("button", { name: /^Resubmit$/i }).click();
+    await page.locator("#pub-resubmit-remarks").fill("Added publisher verification note");
+    await page.getByRole("button", { name: /Resubmit for Verification/i }).click();
+    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(rejPubRow.getByText("SUBMITTED", { exact: true })).toBeVisible();
+
+    await navigateViaAppShell(page, /Patents Queue/i);
+    await page.waitForURL(/\/researchops\/patents$/);
     await page.locator("#pat-filter-search").fill(tag);
     const verifiedPatRow = page.locator("tr", { hasText: `E2E Patent ${tag}` });
     await expect(verifiedPatRow.getByRole("button", { name: /^Edit$/i })).toHaveCount(0);

@@ -40,6 +40,7 @@ function FacultyCreateForm({
   const { auth, can } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
   const membership = auth?.membership;
+  const canApproveProjects = can("researchops.projects.approve");
 
   const campusesQuery = useQuery({
     queryKey: tenantId ? tenantQueryKey(tenantId, "org", "campuses", "all") : ["idle"],
@@ -61,7 +62,11 @@ function FacultyCreateForm({
 
   const campuses = campusesQuery.data ?? [];
   const departments = departmentsQuery.data ?? [];
-  const candidates = candidatesQuery.data ?? [];
+  const allCandidates = candidatesQuery.data ?? [];
+  // Backend requires researchops.projects.approve to create colleague faculty profiles.
+  const candidates = canApproveProjects
+    ? allCandidates
+    : allCandidates.filter((c) => c.id === membership?.id);
 
   const [memberId, setMemberId] = useState("");
   const [campusId, setCampusId] = useState(membership?.primary_campus_id ?? "");
@@ -120,6 +125,16 @@ function FacultyCreateForm({
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       {error ? <ErrorState message={error.message} requestId={error.requestId} /> : null}
+      {!canApproveProjects && candidatesQuery.isSuccess && candidates.length === 0 ? (
+        <div
+          role="status"
+          className="rounded-[var(--radius-md)] border border-[var(--info)] bg-[var(--info-subtle)] px-3 py-2 text-[12px]"
+        >
+          Your membership is unavailable for new self-registration (you may already have a
+          faculty profile). Creating colleague profiles requires{" "}
+          <span className="font-mono">researchops.projects.approve</span> permission.
+        </div>
+      ) : null}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="sm:col-span-2">
           <label
@@ -326,7 +341,13 @@ function FacultyCreateForm({
         >
           Cancel
         </Button>
-        <Button type="submit" isLoading={mutation.isPending}>
+        <Button
+          type="submit"
+          isLoading={mutation.isPending}
+          disabled={
+            !canApproveProjects && candidatesQuery.isSuccess && candidates.length === 0
+          }
+        >
           Create Faculty Profile
         </Button>
       </div>
@@ -384,7 +405,7 @@ function FacultyEditForm({
   const campuses = campusesQuery.data ?? [];
   const departments = departmentsQuery.data ?? [];
 
-  const [campusId, setCampusId] = useState(profile.campus_id);
+  const [campusId, setCampusId] = useState(profile.campus_id ?? "");
   const [departmentId, setDepartmentId] = useState(profile.department_id);
   const [designation, setDesignation] = useState(profile.designation);
   const [highestQualification, setHighestQualification] = useState(
@@ -406,7 +427,7 @@ function FacultyEditForm({
   const mutation = useMutation({
     mutationFn: () =>
       updateFacultyProfile(profile.id, {
-        campus_id: campusId,
+        campus_id: campusId || null,
         department_id: departmentId,
         designation: designation.trim(),
         highest_qualification: highestQualification.trim(),

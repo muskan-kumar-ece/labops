@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Award, BookOpen, CalendarClock, FlaskConical, Package } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
 import {
@@ -49,19 +50,36 @@ export function ProjectOutputsTab({ projectId }: { projectId: string }) {
     can("researchops.patents.manage") ||
     can("researchops.patents.verify");
 
+  const [pubsPage, setPubsPage] = useState(1);
+  const [patentsPage, setPatentsPage] = useState(1);
+
   const pubsQuery = useQuery({
     queryKey: tenantId
-      ? tenantQueryKey(tenantId, "researchops", "project", projectId, "publications")
+      ? [
+          ...tenantQueryKey(
+            tenantId,
+            "researchops",
+            "project",
+            projectId,
+            "publications"
+          ),
+          pubsPage,
+        ]
       : ["idle"],
-    queryFn: () => listPublications({ research_project_id: projectId, page_size: 25 }),
+    queryFn: () =>
+      listPublications({ research_project_id: projectId, page: pubsPage, page_size: 20 }),
     enabled: Boolean(tenantId && canPubs),
   });
 
   const patentsQuery = useQuery({
     queryKey: tenantId
-      ? tenantQueryKey(tenantId, "researchops", "project", projectId, "patents")
+      ? [
+          ...tenantQueryKey(tenantId, "researchops", "project", projectId, "patents"),
+          patentsPage,
+        ]
       : ["idle"],
-    queryFn: () => listPatents({ research_project_id: projectId, page_size: 25 }),
+    queryFn: () =>
+      listPatents({ research_project_id: projectId, page: patentsPage, page_size: 20 }),
     enabled: Boolean(tenantId && canPatents),
   });
 
@@ -163,6 +181,17 @@ export function ProjectOutputsTab({ projectId }: { projectId: string }) {
             emptyIcon={<BookOpen className="size-5" aria-hidden="true" />}
             emptyTitle="No linked publications"
             emptyDescription="Publications linking this project appear here automatically."
+            pagination={
+              pubsQuery.data
+                ? {
+                    page: pubsPage,
+                    pageSize: 20,
+                    totalCount:
+                      pubsQuery.data.count ?? (pubsQuery.data.results ?? []).length,
+                    onPageChange: setPubsPage,
+                  }
+                : undefined
+            }
           />
         </CardContent>
       </Card>
@@ -208,6 +237,17 @@ export function ProjectOutputsTab({ projectId }: { projectId: string }) {
             emptyIcon={<Award className="size-5" aria-hidden="true" />}
             emptyTitle="No linked patents"
             emptyDescription="Institutional patent filings associated with this project appear here."
+            pagination={
+              patentsQuery.data
+                ? {
+                    page: patentsPage,
+                    pageSize: 20,
+                    totalCount:
+                      patentsQuery.data.count ?? (patentsQuery.data.results ?? []).length,
+                    onPageChange: setPatentsPage,
+                  }
+                : undefined
+            }
           />
         </CardContent>
       </Card>
@@ -221,20 +261,36 @@ export function ProjectLabResourcesTab({ projectId }: { projectId: string }) {
 
   const allowBookings = canViewLabOpsBookings(can);
   const allowInventory = canViewLabOpsInventory(can);
+  const [bookingsPage, setBookingsPage] = useState(1);
+  const [stockPage, setStockPage] = useState(1);
 
   const bookingsQuery = useQuery({
     queryKey: tenantId
-      ? tenantQueryKey(tenantId, "labops", "bookings", "project", projectId)
+      ? [
+          ...tenantQueryKey(tenantId, "labops", "bookings", "project", projectId),
+          bookingsPage,
+        ]
       : ["idle"],
-    queryFn: () => listProjectLabBookings(projectId),
+    queryFn: () =>
+      listProjectLabBookings(projectId, { page: bookingsPage, page_size: 20 }),
     enabled: Boolean(tenantId && allowBookings),
   });
 
   const stockQuery = useQuery({
     queryKey: tenantId
-      ? tenantQueryKey(tenantId, "labops", "stock-transactions", "project", projectId)
+      ? [
+          ...tenantQueryKey(
+            tenantId,
+            "labops",
+            "stock-transactions",
+            "project",
+            projectId
+          ),
+          stockPage,
+        ]
       : ["idle"],
-    queryFn: () => listProjectStockTransactions(projectId),
+    queryFn: () =>
+      listProjectStockTransactions(projectId, { page: stockPage, page_size: 20 }),
     enabled: Boolean(tenantId && allowInventory),
   });
 
@@ -377,6 +433,18 @@ export function ProjectLabResourcesTab({ projectId }: { projectId: string }) {
               emptyIcon={<FlaskConical className="size-5" aria-hidden="true" />}
               emptyTitle="No linked lab bookings"
               emptyDescription="Equipment and laboratory bookings linked to this project appear here."
+              pagination={
+                bookingsQuery.data
+                  ? {
+                      page: bookingsPage,
+                      pageSize: 20,
+                      totalCount:
+                        bookingsQuery.data.count ??
+                        (bookingsQuery.data.results ?? []).length,
+                      onPageChange: setBookingsPage,
+                    }
+                  : undefined
+              }
             />
           </CardContent>
         </Card>
@@ -422,6 +490,17 @@ export function ProjectLabResourcesTab({ projectId }: { projectId: string }) {
               emptyIcon={<Package className="size-5" aria-hidden="true" />}
               emptyTitle="No linked consumable issues"
               emptyDescription="Laboratory consumable issues tagged to this project appear here."
+              pagination={
+                stockQuery.data
+                  ? {
+                      page: stockPage,
+                      pageSize: 20,
+                      totalCount:
+                        stockQuery.data.count ?? (stockQuery.data.results ?? []).length,
+                      onPageChange: setStockPage,
+                    }
+                  : undefined
+              }
             />
           </CardContent>
         </Card>

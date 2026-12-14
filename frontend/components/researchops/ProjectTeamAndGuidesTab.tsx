@@ -366,6 +366,8 @@ export function ProjectTeamAndGuidesTab({
 
   const [includeInactiveMembers, setIncludeInactiveMembers] = useState(false);
   const [includeInactiveGuides, setIncludeInactiveGuides] = useState(false);
+  const [membersPage, setMembersPage] = useState(1);
+  const [guidesPage, setGuidesPage] = useState(1);
   const [addMemberOpen, setAddMemberOpen] = useState(false);
   const [assignGuideOpen, setAssignGuideOpen] = useState(false);
   const [memberToDeactivate, setMemberToDeactivate] = useState<ProjectMember | null>(
@@ -379,12 +381,14 @@ export function ProjectTeamAndGuidesTab({
       ? [
           ...tenantQueryKey(tenantId, "researchops", "project", project.id, "members"),
           includeInactiveMembers,
+          membersPage,
         ]
       : ["idle"],
     queryFn: () =>
       listProjectMembers(project.id, {
         include_inactive: includeInactiveMembers,
-        page_size: 50,
+        page: membersPage,
+        page_size: 20,
       }),
     enabled: Boolean(tenantId),
   });
@@ -394,12 +398,14 @@ export function ProjectTeamAndGuidesTab({
       ? [
           ...tenantQueryKey(tenantId, "researchops", "project", project.id, "guides"),
           includeInactiveGuides,
+          guidesPage,
         ]
       : ["idle"],
     queryFn: () =>
       listProjectGuides(project.id, {
         include_inactive: includeInactiveGuides,
-        page_size: 50,
+        page: guidesPage,
+        page_size: 20,
       }),
     enabled: Boolean(tenantId),
   });
@@ -552,7 +558,10 @@ export function ProjectTeamAndGuidesTab({
               <input
                 type="checkbox"
                 checked={includeInactiveMembers}
-                onChange={(e) => setIncludeInactiveMembers(e.target.checked)}
+                onChange={(e) => {
+                  setIncludeInactiveMembers(e.target.checked);
+                  setMembersPage(1);
+                }}
               />
               <span>Show inactive history</span>
             </label>
@@ -588,6 +597,17 @@ export function ProjectTeamAndGuidesTab({
             emptyIcon={<Users className="size-5" aria-hidden="true" />}
             emptyTitle="No project members"
             emptyDescription="Add staff investigators or institution-managed student participants to this project team."
+            pagination={
+              membersQuery.data
+                ? {
+                    page: membersPage,
+                    pageSize: 20,
+                    totalCount:
+                      membersQuery.data.count ?? (membersQuery.data.results ?? []).length,
+                    onPageChange: setMembersPage,
+                  }
+                : undefined
+            }
           />
         </CardContent>
       </Card>
@@ -605,7 +625,10 @@ export function ProjectTeamAndGuidesTab({
               <input
                 type="checkbox"
                 checked={includeInactiveGuides}
-                onChange={(e) => setIncludeInactiveGuides(e.target.checked)}
+                onChange={(e) => {
+                  setIncludeInactiveGuides(e.target.checked);
+                  setGuidesPage(1);
+                }}
               />
               <span>Show historical guides</span>
             </label>
@@ -641,6 +664,17 @@ export function ProjectTeamAndGuidesTab({
             emptyIcon={<UserCheck className="size-5" aria-hidden="true" />}
             emptyTitle="No faculty guides assigned"
             emptyDescription="Eligible faculty supervisors assigned by department heads appear here."
+            pagination={
+              guidesQuery.data
+                ? {
+                    page: guidesPage,
+                    pageSize: 20,
+                    totalCount:
+                      guidesQuery.data.count ?? (guidesQuery.data.results ?? []).length,
+                    onPageChange: setGuidesPage,
+                  }
+                : undefined
+            }
           />
         </CardContent>
       </Card>

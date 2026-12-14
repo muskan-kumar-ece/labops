@@ -33,9 +33,11 @@ import { useAuth } from "@/lib/auth/context";
 export default function ResearchOpsFacultyPage() {
   const { auth, can } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
+  const membershipId = auth?.membership?.id ?? "";
   const queryClient = useQueryClient();
 
   const canView = can("researchops.projects.view") || can("researchops.profiles.manage");
+  const canApproveProjects = can("researchops.projects.approve");
   const canManage = can("researchops.profiles.manage") && canReadResearchOpsMembers(can);
 
   const [campusId, setCampusId] = useState("");
@@ -181,6 +183,11 @@ export default function ResearchOpsFacultyPage() {
   ];
 
   const hasFilters = Boolean(campusId || departmentId || search.trim());
+  const selfProfileVisibleInDirectory = Boolean(
+    membershipId && rows.some((r) => r.membership_id === membershipId)
+  );
+  const showAddFacultyButton =
+    canManage && (canApproveProjects || !selfProfileVisibleInDirectory);
 
   return (
     <div className="space-y-6">
@@ -196,7 +203,7 @@ export default function ResearchOpsFacultyPage() {
           </p>
         </div>
 
-        {canManage ? (
+        {showAddFacultyButton ? (
           <Button onClick={() => setCreateOpen(true)}>
             <Plus className="size-4" aria-hidden="true" />
             <span>Add Faculty Profile</span>

@@ -41,7 +41,7 @@ export default function ResearchOpsFacultyDetailPage() {
   const queryClient = useQueryClient();
 
   const canView = can("researchops.projects.view") || can("researchops.profiles.manage");
-  const canEdit = can("researchops.profiles.manage");
+  const canApproveProjects = can("researchops.projects.approve");
   const [editOpen, setEditOpen] = useState(false);
 
   const detailQuery = useQuery({
@@ -83,6 +83,12 @@ export default function ResearchOpsFacultyDetailPage() {
   }
 
   const profile = detailQuery.data;
+  const isSelfProfile = Boolean(
+    auth?.membership?.id && profile?.membership_id === auth.membership.id
+  );
+  // Backend requires researchops.projects.approve to update colleague faculty profiles.
+  const canEdit =
+    can("researchops.profiles.manage") && (canApproveProjects || isSelfProfile);
   const campusName = campusesQuery.data?.find((c) => c.id === profile?.campus_id)?.name;
   const deptName = departmentsQuery.data?.find(
     (d) => d.id === profile?.department_id

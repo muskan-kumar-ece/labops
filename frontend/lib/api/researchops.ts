@@ -878,14 +878,28 @@ export function resubmitPatent(
 // Read-only Linked LabOps Resource Summary (Permission-Gated in Caller UI)
 // ---------------------------------------------------------------------------
 
-export function listProjectLabBookings(projectId: string) {
+export function listProjectLabBookings(
+  projectId: string,
+  params?: { page?: number; page_size?: number }
+) {
   return apiFetch<PaginatedResponse<BookingRecord>>(
-    `/labops/bookings/${buildQuery({ research_project_id: projectId, page_size: 25 })}`
+    `/labops/bookings/${buildQuery({
+      research_project_id: projectId,
+      page: params?.page,
+      page_size: params?.page_size ?? 25,
+    })}`
   );
 }
 
-export function listProjectStockTransactions(projectId: string) {
+export function listProjectStockTransactions(
+  projectId: string,
+  params?: { page?: number; page_size?: number }
+) {
   return apiFetch<PaginatedResponse<StockTransactionRecord>>(
-    `/labops/stock-transactions/${buildQuery({ research_project_id: projectId, page_size: 25 })}`
+    `/labops/stock-transactions/${buildQuery({
+      research_project_id: projectId,
+      page: params?.page,
+      page_size: params?.page_size ?? 25,
+    })}`
   );
 }

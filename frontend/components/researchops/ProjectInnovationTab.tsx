@@ -391,6 +391,7 @@ export function ProjectInnovationTab({
   const [protoModalOpen, setProtoModalOpen] = useState(false);
   const [editingProto, setEditingProto] = useState<PrototypeRecord | null>(null);
   const [downloadError, setDownloadError] = useState<ResearchOpsFormError | null>(null);
+  const [protoPage, setProtoPage] = useState(1);
 
   const innovationQuery = useQuery({
     queryKey: tenantId
@@ -402,9 +403,12 @@ export function ProjectInnovationTab({
 
   const prototypesQuery = useQuery({
     queryKey: tenantId
-      ? tenantQueryKey(tenantId, "researchops", "project", project.id, "prototypes")
+      ? [
+          ...tenantQueryKey(tenantId, "researchops", "project", project.id, "prototypes"),
+          protoPage,
+        ]
       : ["idle"],
-    queryFn: () => listProjectPrototypes(project.id, { page_size: 50 }),
+    queryFn: () => listProjectPrototypes(project.id, { page: protoPage, page_size: 20 }),
     enabled: Boolean(tenantId && isInnovation),
   });
 
@@ -636,6 +640,18 @@ export function ProjectInnovationTab({
             emptyIcon={<Lightbulb className="size-5" aria-hidden="true" />}
             emptyTitle="No prototype builds logged"
             emptyDescription="Record prototype versions, test outcomes, and demonstration photos."
+            pagination={
+              prototypesQuery.data
+                ? {
+                    page: protoPage,
+                    pageSize: 20,
+                    totalCount:
+                      prototypesQuery.data.count ??
+                      (prototypesQuery.data.results ?? []).length,
+                    onPageChange: setProtoPage,
+                  }
+                : undefined
+            }
           />
         </CardContent>
       </Card>

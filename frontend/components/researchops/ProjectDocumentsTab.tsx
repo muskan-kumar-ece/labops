@@ -69,6 +69,7 @@ function UploadAttachForm({
   });
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [uploadedRecordId, setUploadedRecordId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [documentType, setDocumentType] =
     useState<ProjectDocumentTypeEnum>("DELIVERABLE");
@@ -87,13 +88,18 @@ function UploadAttachForm({
       if (cleanTitle.length > 160) {
         throw new Error("Document title must not exceed 160 characters.");
       }
-      const record = await uploadProjectDocumentFile({
-        projectId,
-        file: selectedFile,
-        milestoneId: milestoneId || null,
-      });
+      let recordId = uploadedRecordId;
+      if (!recordId) {
+        const record = await uploadProjectDocumentFile({
+          projectId,
+          file: selectedFile,
+          milestoneId: milestoneId || null,
+        });
+        recordId = record.id;
+        setUploadedRecordId(record.id);
+      }
       return attachProjectDocument(projectId, {
-        file_record_id: record.id,
+        file_record_id: recordId,
         milestone_id: milestoneId || null,
         document_type: documentType,
         title: cleanTitle,
@@ -110,6 +116,7 @@ function UploadAttachForm({
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0] ?? null;
     setSelectedFile(file);
+    setUploadedRecordId(null);
     if (file && !title.trim()) {
       setTitle(file.name.slice(0, 160));
     }
@@ -182,7 +189,10 @@ function UploadAttachForm({
           <Select
             id="doc-upload-milestone"
             value={milestoneId}
-            onChange={(e) => setMilestoneId(e.target.value)}
+            onChange={(e) => {
+              setMilestoneId(e.target.value);
+              setUploadedRecordId(null);
+            }}
           >
             <option value="">Project-level document</option>
             {(milestonesQuery.data?.results ?? []).map((ms) => (
@@ -234,6 +244,7 @@ export function ProjectDocumentsTab({
     !isLockedTerminal;
 
   const [typeFilter, setTypeFilter] = useState<"" | ProjectDocumentTypeEnum>("");
+  const [page, setPage] = useState(1);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [docToUnlink, setDocToUnlink] = useState<ProjectDocument | null>(null);
   const [actionError, setActionError] = useState<ResearchOpsFormError | null>(null);
@@ -243,12 +254,14 @@ export function ProjectDocumentsTab({
       ? [
           ...tenantQueryKey(tenantId, "researchops", "project", project.id, "documents"),
           typeFilter,
+          page,
         ]
       : ["idle"],
     queryFn: () =>
       listProjectDocuments(project.id, {
         document_type: typeFilter || undefined,
-        page_size: 50,
+        page,
+        page_size: 20,
       }),
     enabled: Boolean(tenantId),
   });
@@ -354,9 +367,10 @@ export function ProjectDocumentsTab({
           <Select
             aria-label="Filter documents by classification"
             value={typeFilter}
-            onChange={(e) =>
-              setTypeFilter(e.target.value as "" | ProjectDocumentTypeEnum)
-            }
+            onChange={(e) => {
+              setTypeFilter(e.target.value as "" | ProjectDocumentTypeEnum);
+              setPage(1);
+            }}
             className="w-44"
           >
             <option value="">All document types</option>
@@ -404,6 +418,17 @@ export function ProjectDocumentsTab({
           emptyIcon={<FileText className="size-5" aria-hidden="true" />}
           emptyTitle="No attached documents"
           emptyDescription="Upload proposals, ethics clearances, reports, or deliverables to attach them to this project."
+          pagination={
+            docsQuery.data
+              ? {
+                  page,
+                  pageSize: 20,
+                  totalCount:
+                    docsQuery.data.count ?? (docsQuery.data.results ?? []).length,
+                  onPageChange: setPage,
+                }
+              : undefined
+          }
         />
       </CardContent>
 

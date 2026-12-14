@@ -857,8 +857,14 @@ function PublicationVerifyForm({
 }) {
   const [decision, setDecision] = useState<"VERIFIED" | "REJECTED">(initialDecision);
   const [remarks, setRemarks] = useState("");
-  const [idempotencyKey] = useState(() => createSubmissionIdempotencyKey());
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    createSubmissionIdempotencyKey()
+  );
   const [error, setError] = useState<ResearchOpsFormError | null>(null);
+
+  const rotateKey = () => {
+    setIdempotencyKey(createSubmissionIdempotencyKey());
+  };
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -916,7 +922,10 @@ function PublicationVerifyForm({
         <Select
           id="pub-verify-decision"
           value={decision}
-          onChange={(e) => setDecision(e.target.value as "VERIFIED" | "REJECTED")}
+          onChange={(e) => {
+            setDecision(e.target.value as "VERIFIED" | "REJECTED");
+            rotateKey();
+          }}
         >
           <option value="VERIFIED">VERIFIED</option>
           <option value="REJECTED">REJECTED</option>
@@ -935,7 +944,10 @@ function PublicationVerifyForm({
           required={decision === "REJECTED"}
           placeholder="Document verification check or rejection feedback"
           value={remarks}
-          onChange={(e) => setRemarks(e.target.value)}
+          onChange={(e) => {
+            setRemarks(e.target.value);
+            rotateKey();
+          }}
         />
       </div>
 
@@ -1000,8 +1012,14 @@ function PublicationResubmitForm({
   onRefreshStale: () => void;
 }) {
   const [remarks, setRemarks] = useState("");
-  const [idempotencyKey] = useState(() => createSubmissionIdempotencyKey());
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    createSubmissionIdempotencyKey()
+  );
   const [error, setError] = useState<ResearchOpsFormError | null>(null);
+
+  const rotateKey = () => {
+    setIdempotencyKey(createSubmissionIdempotencyKey());
+  };
 
   const mutation = useMutation({
     mutationFn: () =>
@@ -1055,7 +1073,10 @@ function PublicationResubmitForm({
           id="pub-resubmit-remarks"
           placeholder="Describe corrections made since rejection"
           value={remarks}
-          onChange={(e) => setRemarks(e.target.value)}
+          onChange={(e) => {
+            setRemarks(e.target.value);
+            rotateKey();
+          }}
         />
       </div>
 

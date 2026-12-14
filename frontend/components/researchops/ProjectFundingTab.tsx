@@ -10,7 +10,11 @@ import {
   formatResearchOpsDate,
 } from "@/components/researchops/ResearchOpsBadges";
 import { RESEARCHOPS_TEXTAREA_CLASS } from "@/components/researchops/ResearchOpsHelpers";
-import { DataTable, DataTableColumn } from "@/components/shared/DataTable";
+import {
+  DataTable,
+  DataTableColumn,
+  ServerPagination,
+} from "@/components/shared/DataTable";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { ErrorState } from "@/components/shared/ErrorState";
 import { Badge } from "@/components/ui/badge";
@@ -475,16 +479,22 @@ export function ProjectFundingTab({
   const [grantCreateOpen, setGrantCreateOpen] = useState(false);
   const [txModalOpen, setTxModalOpen] = useState(false);
   const [txTypeFilter, setTxTypeFilter] = useState<"" | FundingTransactionTypeEnum>("");
+  const [grantsPage, setGrantsPage] = useState(1);
+  const [txPage, setTxPage] = useState(1);
 
   const grantsQuery = useQuery({
     queryKey: tenantId
-      ? tenantQueryKey(tenantId, "researchops", "project", project.id, "funding")
+      ? [
+          ...tenantQueryKey(tenantId, "researchops", "project", project.id, "funding"),
+          grantsPage,
+        ]
       : ["idle"],
-    queryFn: () => listProjectFundings(project.id, { page_size: 50 }),
+    queryFn: () => listProjectFundings(project.id, { page: grantsPage, page_size: 20 }),
     enabled: Boolean(tenantId),
   });
 
   const grants = grantsQuery.data?.results ?? [];
+  const grantsTotal = grantsQuery.data?.count ?? grants.length;
   const activeGrant = grants.find((g) => g.id === selectedGrantId) ?? grants[0] ?? null;
 
   const txQuery = useQuery({
@@ -499,12 +509,14 @@ export function ProjectFundingTab({
               "transactions"
             ),
             txTypeFilter,
+            txPage,
           ]
         : ["idle"],
     queryFn: () =>
       listFundingTransactions(activeGrant!.id, {
         transaction_type: txTypeFilter || undefined,
-        page_size: 50,
+        page: txPage,
+        page_size: 20,
       }),
     enabled: Boolean(tenantId && activeGrant),
   });
@@ -598,71 +610,88 @@ export function ProjectFundingTab({
           ) : null}
 
           {grants.length ? (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {grants.map((grant) => {
-                const selected = activeGrant?.id === grant.id;
-                return (
-                  <button
-                    key={grant.id}
-                    type="button"
-                    onClick={() => setSelectedGrantId(grant.id)}
-                    className={`rounded-[var(--radius-md)] border p-4 text-left transition-colors ${
-                      selected
-                        ? "border-[var(--primary)] bg-[var(--primary)]/5"
-                        : "border-[var(--border)] hover:bg-[var(--muted)]/40"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <p className="font-semibold text-[var(--foreground)]">
-                          {grant.funding_agency}
-                        </p>
-                        <p className="font-mono text-[11px] text-[var(--muted-foreground)]">
-                          {grant.source_type}
-                          {grant.sanction_reference
-                            ? ` · ${grant.sanction_reference}`
-                            : ""}
-                        </p>
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {grants.map((grant) => {
+                  const selected = activeGrant?.id === grant.id;
+                  return (
+                    <button
+                      key={grant.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedGrantId(grant.id);
+                        setTxPage(1);
+                      }}
+                      className={`rounded-[var(--radius-md)] border p-4 text-left transition-colors ${
+                        selected
+                          ? "border-[var(--primary)] bg-[var(--primary)]/5"
+                          : "border-[var(--border)] hover:bg-[var(--muted)]/40"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-[var(--foreground)]">
+                            {grant.funding_agency}
+                          </p>
+                          <p className="font-mono text-[11px] text-[var(--muted-foreground)]">
+                            {grant.source_type}
+                            {grant.sanction_reference
+                              ? ` · ${grant.sanction_reference}`
+                              : ""}
+                          </p>
+                        </div>
+                        <FundingStatusBadge status={grant.status} />
                       </div>
-                      <FundingStatusBadge status={grant.status} />
-                    </div>
-                    <div className="mt-3 grid grid-cols-2 gap-2 text-[12px]">
-                      <div>
-                        <span className="text-[var(--muted-foreground)]">Allocated</span>
-                        <p className="font-semibold tabular-nums">
-                          {formatPaiseToCurrency(
-                            grant.allocated_amount_paise,
-                            grant.currency
-                          )}
-                        </p>
+                      <div className="mt-3 grid grid-cols-2 gap-2 text-[12px]">
+                        <div>
+                          <span className="text-[var(--muted-foreground)]">
+                            Allocated
+                          </span>
+                          <p className="font-semibold tabular-nums">
+                            {formatPaiseToCurrency(
+                              grant.allocated_amount_paise,
+                              grant.currency
+                            )}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="text-[var(--muted-foreground)]">
+                            Disbursed
+                          </span>
+                          <p className="font-semibold tabular-nums">
+                            {formatPaiseToCurrency(grant.disbursed_paise, grant.currency)}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="text-[var(--muted-foreground)]">Spent</span>
+                          <p className="font-semibold tabular-nums">
+                            {formatPaiseToCurrency(grant.spent_paise, grant.currency)}
+                          </p>
+                        </div>
+                        <div>
+                          <span className="text-[var(--muted-foreground)]">
+                            Cash in Hand
+                          </span>
+                          <p className="font-semibold tabular-nums text-[var(--success)]">
+                            {formatPaiseToCurrency(
+                              grant.cash_in_hand_paise,
+                              grant.currency
+                            )}
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <span className="text-[var(--muted-foreground)]">Disbursed</span>
-                        <p className="font-semibold tabular-nums">
-                          {formatPaiseToCurrency(grant.disbursed_paise, grant.currency)}
-                        </p>
-                      </div>
-                      <div>
-                        <span className="text-[var(--muted-foreground)]">Spent</span>
-                        <p className="font-semibold tabular-nums">
-                          {formatPaiseToCurrency(grant.spent_paise, grant.currency)}
-                        </p>
-                      </div>
-                      <div>
-                        <span className="text-[var(--muted-foreground)]">
-                          Cash in Hand
-                        </span>
-                        <p className="font-semibold tabular-nums text-[var(--success)]">
-                          {formatPaiseToCurrency(
-                            grant.cash_in_hand_paise,
-                            grant.currency
-                          )}
-                        </p>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
+              {grantsTotal > 20 || grantsPage > 1 ? (
+                <ServerPagination
+                  page={grantsPage}
+                  pageSize={20}
+                  totalCount={grantsTotal}
+                  onPageChange={setGrantsPage}
+                />
+              ) : null}
             </div>
           ) : !grantsQuery.isLoading ? (
             <EmptyState
@@ -705,9 +734,10 @@ export function ProjectFundingTab({
               <Select
                 aria-label="Filter ledger by transaction type"
                 value={txTypeFilter}
-                onChange={(e) =>
-                  setTxTypeFilter(e.target.value as "" | FundingTransactionTypeEnum)
-                }
+                onChange={(e) => {
+                  setTxTypeFilter(e.target.value as "" | FundingTransactionTypeEnum);
+                  setTxPage(1);
+                }}
                 className="w-44"
               >
                 <option value="">All movements</option>
@@ -750,6 +780,17 @@ export function ProjectFundingTab({
               emptyIcon={<ReceiptText className="size-5" aria-hidden="true" />}
               emptyTitle="No ledger entries yet"
               emptyDescription="Record a disbursement or expenditure with an Idempotency-Key."
+              pagination={
+                txQuery.data
+                  ? {
+                      page: txPage,
+                      pageSize: 20,
+                      totalCount:
+                        txQuery.data.count ?? (txQuery.data.results ?? []).length,
+                      onPageChange: setTxPage,
+                    }
+                  : undefined
+              }
             />
           </CardContent>
         </Card>
