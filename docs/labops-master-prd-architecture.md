@@ -1417,7 +1417,7 @@ The current dependency-ordered engineering sequence is maintained in [docs/11-pr
 
 Phases are dependency-ordered engineering work, not a change to the commercial goal of launching one unified platform with useful LabOps, ResearchOps and IndustryOps capabilities together.
 
-**Delivery status (2026-12-12):** ResearchOps milestones M5.1–M5.6 are merged to `main`. M5.7 (profile/member/project APIs, ResearchOps dashboard and workspace integration) documentation and Product Owner confirmation gates (#1–#4) are finalized and architecture-reviewed ([M5_7_IMPLEMENTATION_PLAN.md](11-project-management/M5_7_IMPLEMENTATION_PLAN.md)); code implementation awaits explicit implementation authorization. Phase 6 and later work remain subject to separate authorization and their stated gates. No production deployment has been performed.
+**Delivery status (2026-12-14):** ResearchOps milestones M5.1–M5.7 are implemented and merged to `main`. M5.7 backend PR #15 and frontend PR #16 are merged; M5.8 audited `AC-RES-01`–`07` as PASS for Phase-5 engineering scope ([M5_8_PHASE_5_FORMAL_CLOSURE_REPORT.md](11-project-management/M5_8_PHASE_5_FORMAL_CLOSURE_REPORT.md)). Phase 6 IndustryOps remains the next separately planned engineering phase and requires its own implementation plan and explicit authorization. Legal/specialist, pilot and production gates remain open; no production deployment has been performed.
 
 # 18. Progressive Product Expansion
 
