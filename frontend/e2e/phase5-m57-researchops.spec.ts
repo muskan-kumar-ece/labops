@@ -496,6 +496,8 @@ test.describe("M5.7 ResearchOps Full-Stack Workspace, Governance & Accessibility
     // 3. Author performs REJECTED -> SUBMITTED publication resubmission & PO-M56-03 prosecution update (still signed in as facultyCreds)
     await navigateViaAppShell(page, /Publications Queue/i);
     await page.waitForURL(/\/researchops\/publications$/);
+    // Clear the 30s staleTime SPA query cache to observe cross-session reviewer updates immediately.
+    await page.reload({ waitUntil: "networkidle" });
     await page.locator("#pub-filter-search").fill(tag);
     const rejPubRow = page.locator("tr", { hasText: `E2E Resub ${tag}` });
     await expect(rejPubRow.getByText("REJECTED", { exact: true })).toBeVisible();
