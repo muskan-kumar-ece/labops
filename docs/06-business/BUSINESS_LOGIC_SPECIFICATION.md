@@ -189,7 +189,7 @@ stateDiagram-v2
 - **Actor:** `faculty_member`, `research_coordinator`, `research_director`, `department_head`, `institution_admin`, `institution_owner`.
 - **Preconditions:** Valid `department_id` & `campus_id` in tenant; quota checked on non-`DRAFT` creation/transition using separated keys per `GOV-004` (`FACULTY_RESEARCH` → `max_research_projects`, `STUDENT_PROJECT` → `max_student_projects`, `INNOVATION` → separate configurable quota rule).
 - **Input:** `project_type` (`FACULTY_RESEARCH`, `STUDENT_PROJECT`, `INNOVATION`), `title`, `description`, `project_code`, `department_id`, `principal_investigator_id`, optional `innovation_projects` fields, `research_project_members`, `project_guides`.
-- **Business Rules:** Unified table serves all 3 project types (`ADR-008`). Student teams require no student login (`student_profiles`). `INNOVATION` projects pair 1:1 with `innovation_projects` (TRL 1–9). Every status transition appends `project_status_history`.
+- **Business Rules:** Unified table serves all 3 project types (`ADR-008`). Student teams require no student login (`student_profiles`). `INNOVATION` projects pair 1:1 with `innovation_projects` (TRL 1–9). Every status transition appends `project_status_history`. Unauthorized peer PI reassignment and peer edits are blocked (`403`); structural fields (`title`, `description`, `principal_investigator_id`, `start_date`, `expected_end_date`) are immutable once `COMPLETED` (`409`), while authorized audited `outcome_summary` updates remain permitted (`Gate #4`).
 - **Validation:** Unique `(tenant_id, project_code)`; `expected_end_date >= start_date`; valid `memberships` / `student_profiles` in tenant.
 - **Database Transaction Requirements:** `@transaction.atomic()` inserting/updating `research_projects`, `project_status_history`, `project_guides`, `research_project_members`, and `outbox_events`.
 - **Result:** Tracked project record connectable to `LabOps` bookings and `IndustryOps` sponsorships/outcomes.
@@ -290,7 +290,7 @@ stateDiagram-v2
 - **Status Transitions:** Immutable (`[*] → COMMITTED`).
 
 ### 2.21 Analytics Lifecycle (`P0`)
-- **Actor:** All authorized dashboard viewers (`analytics.dashboard.view`) and report exporters (`analytics.reports.export`).
+- **Actor:** All authorized dashboard viewers (`analytics.dashboard.view`; **`GET /api/v1/researchops/dashboard/` additionally requires `researchops.projects.view` per Gate #3**) and report exporters (`analytics.reports.export`).
 - **Preconditions:** Authenticated tenant membership + active/grace/expired-read-only tenant.
 - **Input:** Optional filters (`campus_id`, `department_id`, `date_from`, `date_to`, `project_type`).
 - **Business Rules:** Queries execute inside `tenant_context(tenant_id)` AND apply `ScopeResolver` ceiling (`campus_ids` / `department_ids` / `OWNED_ONLY`) so a Department Head requesting `campus_id` analytics only sees their authorized departments. Results cache briefly in Redis under `labops:v1:t:{tid}:analytics:{scope_hash}`, invalidated by `outbox_events` consumers.
@@ -299,7 +299,7 @@ stateDiagram-v2
 - **Result:** Accurate module & cross-module institutional KPIs.
 - **Notifications:** None.
 - **Audit Events:** Export requests logged (`data_exports` + `audit_logs`).
-- **Failure Conditions:** `403` missing `analytics.dashboard.view` or cross-scope request.
+- **Failure Conditions:** `403` missing `analytics.dashboard.view` (or missing `researchops.projects.view` on `/api/v1/researchops/dashboard/` per Gate #3) or cross-scope request.
 - **Status Transitions:** Stateless live read projections.
 
 ### 2.22 Subscription Enforcement (`P0`)
