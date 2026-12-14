@@ -442,7 +442,7 @@
 - **User Role:** `industry_relations_officer`
 - **User Story:** As an `industry_relations_officer`, I want to register signed MoUs, store their PDF agreements, and receive automated alerts before expiration, so that valuable corporate partnerships renew on time.
 - **Functional Requirements:** `mou_agreements` (`reference_number` unique per tenant, `end_date >= start_date`, signed `file_record_id`), immutable `mou_status_history` (`DRAFT → ACTIVE → EXPIRING_SOON → RENEWED | EXPIRED | TERMINATED`), daily Beat sweep moving active MoUs into `EXPIRING_SOON` (60d window) and `EXPIRED`, emitting deduplicated `industryops.mou.expiring` (60d/30d/7d/EXPIRED).
-- **Acceptance Criteria:** **Given** an `ACTIVE` MoU with `end_date` 30 days out **When** daily Beat executes **Then** status transitions to `EXPIRING_SOON`, `mou_status_history` appends cleanly, and alert triggers once for the window.
+- **Acceptance Criteria:** **Given** an `ACTIVE` MoU with `end_date` 60 calendar days away **When** daily Beat executes **Then** status transitions to `EXPIRING_SOON`, `mou_status_history` appends cleanly, and the 60-day alert triggers once. Subsequent sweeps trigger exactly one alert at 30 days, one at 7 days, and one `EXPIRED` alert after `end_date`.
 - **Negative / Security Scenarios:** `end_date < start_date` returns `400`; duplicate `reference_number` returns `409`; `UPDATE`/`DELETE` on `mou_status_history` fails PostgreSQL trigger.
 - **Dependencies:** API: `/api/v1/industryops/mous/`, `/mous/expiring/`; DB: `mou_agreements`, `mou_status_history`, `industry_documents`; FE: `/industryops/mous/`.
 - **Testing Requirements:** `freezegun` Beat expiry sweeps, immutability trigger, Playwright `Journey #15` (`AC-IND-02`).
