@@ -913,8 +913,8 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` | Reserved `NULL` in MVP; future Student Portal link |
 | `roll_number` | `VARCHAR(64)` | NOT NULL | — | Unique w/ tenant | Institutional enrollment/USN number |
 | `full_name` | `VARCHAR(150)` | NOT NULL | — | — | Student full name |
-| `email` | `VARCHAR(254)` | NOT NULL | `''` | — | Institutional or student email |
-| `phone` | `VARCHAR(24)` | NOT NULL | `''` | — | Optional phone |
+| `email` | `VARCHAR(254)` | NOT NULL | `''` | — | Legacy contact column; **rejected on ResearchOps student API serializers until `GOV-024` completes (`PO-M57-03` + Gate #1)** |
+| `phone` | `VARCHAR(24)` | NOT NULL | `''` | — | Legacy contact column; **rejected on ResearchOps student API serializers until `GOV-024` completes (`PO-M57-03` + Gate #1)** |
 | `program` | `VARCHAR(100)` | NOT NULL | `''` | — | e.g., `B.Tech CSE`, `M.Sc Physics` |
 | `current_semester` | `INTEGER` | NULL | `NULL` | Check (`>= 1`) | Current semester / year |
 | `graduation_year` | `INTEGER` | NULL | `NULL` | — | Expected graduation year |
