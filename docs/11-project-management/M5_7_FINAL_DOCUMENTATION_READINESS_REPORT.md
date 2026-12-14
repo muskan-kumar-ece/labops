@@ -10,6 +10,8 @@
 
 ---
 
+> **Historical status note (2026-12-14):** This report records the pre-implementation documentation-readiness review completed on 2026-12-12. Its statements that M5.7 implementation had not started were accurate at that time and are not the current delivery status. M5.7 backend and frontend were subsequently merged in PRs #15 and #16. The authoritative post-implementation acceptance and closure record is [M5_8_PHASE_5_FORMAL_CLOSURE_REPORT.md](./M5_8_PHASE_5_FORMAL_CLOSURE_REPORT.md).
+
 ## 1. Executive Summary & Readiness Verdict
 
 ### Verdict: **`GO` (M5.7 Documentation & Architecture Baseline Approved for Implementation Planning / Coding Authorization)**
