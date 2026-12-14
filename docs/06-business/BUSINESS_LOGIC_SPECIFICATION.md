@@ -228,7 +228,7 @@ stateDiagram-v2
 - **Actor:** `industry_relations_officer`, `institution_admin`, `institution_owner` (`industryops.mous.manage`).
 - **Preconditions:** Registered `companies` record in tenant.
 - **Input:** `company_id`, `reference_number`, `title`, `start_date`, `end_date`, `signed_document_id`, `renewal_status`.
-- **Business Rules:** Every MoU status change appends an immutable `mou_status_history` entry. Daily Celery Beat job checks active MoUs approaching `end_date` (e.g., 30 days) → `EXPIRING_SOON`, and past `end_date` → `EXPIRED`.
+- **Business Rules:** Every MoU status change appends an immutable `mou_status_history` entry. A daily Celery Beat sweep transitions an `ACTIVE` MoU to `EXPIRING_SOON` when `end_date` is within 60 calendar days (inclusive), and transitions it to `EXPIRED` when `end_date < CURRENT_DATE`. Emit one deduplicated `industryops.mou.expiring` alert at each 60-, 30- and 7-day threshold, plus one `EXPIRED` alert after the end date. Each threshold uses an independent deduplication key so repeated daily sweeps cannot duplicate an alert.
 - **Validation:** Unique `(tenant_id, reference_number)`; `end_date >= start_date`; `signed_document_id` belongs to tenant.
 - **Database Transaction Requirements:** `@transaction.atomic()` writing `mou_agreements`, `mou_status_history`, and `outbox_events`.
 - **Result:** Auditable agreement registry with proactive renewal alerts.
