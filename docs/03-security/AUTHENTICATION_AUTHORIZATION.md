@@ -150,6 +150,7 @@ RBAC permissions answer *"Can the user perform action X?"*; **Scope Resolution**
 **Special Object Rules:**
 - **QR Asset Lookup (`GET /api/v1/labops/assets/qr/{qr_identifier}/`):** Requires active session + `labops.assets.view` + asset within caller's campus/department scope (or read-only fault-reporting visibility if permitted); cross-tenant QR scans return `404`.
 - **Asset Hard Delete (`labops.assets.delete`):** Blocked for all roles once operational history exists (`409 Conflict`, `ADR-011`).
+- **ResearchOps Scoped Enforcement & Composite Dashboard Gate (`M5.7` Gates #2–#4):** `faculty_member` lacking `researchops.projects.approve` is self-only on `faculty_profiles` and cannot reassign peer project PIs; `OWNED_ONLY` profile creates/updates enforce `scope.campus_ids` / `scope.department_ids` (`ScopeResolver`); `GET /api/v1/researchops/members/` grants scoped candidate lookup (`TENANT`/`CAMPUS`/`DEPARTMENT`/`OWNED_ONLY` self-only) to holders of `researchops.profiles.manage | .projects.create | .projects.update | .projects.approve` without requiring admin `organization.*` permissions; and `GET /api/v1/researchops/dashboard/` requires **both** `analytics.dashboard.view` **AND** `researchops.projects.view` (preserving `GOV-015` disabled).
 
 ---
 

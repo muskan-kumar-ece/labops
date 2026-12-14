@@ -503,7 +503,7 @@ Should student projects and faculty research projects share one `research_projec
    - `research_project_members` supports both staff/faculty (`membership_id`) and students (`student_profile_id`) via mutually exclusive nullable FKs enforced by a database `CHECK` constraint (`num_nonnulls(membership_id, student_profile_id) = 1`), with `member_role` (`PI`, `CO_PI`, `STUDENT_LEAD`, `TEAM_MEMBER`, `MENTOR`).
 3. **New Profile Tables:**
    - **`faculty_profiles`:** `id`, `tenant_id`, `membership_id` (unique per tenant), `campus_id`, `department_id`, `employee_code`, `designation`, `highest_qualification`, `research_areas` (JSONB/array), `orcid_id`, `scopus_id`, `google_scholar_url`, `bio`, timestamps.
-   - **`student_profiles`:** `id`, `tenant_id`, `campus_id`, `department_id`, `membership_id` (nullable FK for future portal), `roll_number` (unique per tenant), `full_name`, `email`, `phone`, `program`, `semester_or_year`, `graduation_year`, `status`, timestamps.
+   - **`student_profiles`:** `id`, `tenant_id`, `campus_id`, `department_id`, `membership_id` (nullable FK for future portal), `roll_number` (unique per tenant), `full_name`, `email` / `phone` *(legacy nullable columns; **rejected on ResearchOps M5.7 API serializers until `GOV-024` completes** per `PO-M57-03`)*, `program`, `semester_or_year`, `graduation_year`, `status`, timestamps.
 
 ### 8. Technical Justification
 Eliminates duplicating milestone, funding, publication, patent, document, and LabOps booking integration logic across separate student and faculty project schemas while resolving the missing profile tables identified during audit.

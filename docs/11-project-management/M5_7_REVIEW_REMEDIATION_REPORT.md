@@ -1,12 +1,12 @@
 # LabOps — ResearchOps M5.7 Stage 1 Independent Review Remediation Report
 
 - **Repository:** `muskan-kumar-ece/labops`
-- **Pull Request:** [#15 — `feat(researchops): M5.7 Stage 1 backend core APIs, hardening & dashboard`](https://github.com/muskan-kumar-ece/labops/pull/15) (`OPEN`, targeting `main`)
+- **Pull Request:** [#15 — `feat(researchops): M5.7 Stage 1 backend core APIs, hardening & dashboard`](https://github.com/muskan-kumar-ece/labops/pull/15) (`MERGED` to `main`)
 - **Branch:** `feat/researchops-m5.7-api-dashboard`
 - **Previously Reviewed Stage 1 Baseline SHA:** `d8fd8fa728c2aa52c41571e56a9c677fbd420418`
 - **Stage 1 Code + Test Remediation Commit SHAs:** `f80327fb185f1c2b64c29febd8f5b8221935c7b9`, `f57a08a4f104f8cc6622d7c71c462a222f789b3c`, `8312bc0a8d0d567975652deaf091e9afc19b0d84`
 - **`OWNED_ONLY` Project Creation HIGH-Severity Remediation Commit SHA:** `077b0f8b0ef0e019f1de55b9c01bfb20cfbcb217`
-- **Status:** Remediated & Verified in Full CI (`4/4` green on `077b0f8b0ef0e019f1de55b9c01bfb20cfbcb217`); awaiting Owner review/approval (NOT merged, NOT deployed, Stage 2 frontend UI NOT started)
+- **Status:** Backend remediation merged in PR #15; M5.7 frontend subsequently merged in PR #16. Exact-head and post-merge CI evidence is recorded below and in the M5.8 formal closure report. No production deployment performed.
 
 ---
 
@@ -282,5 +282,13 @@ Zero database migrations modified/added; zero OpenAPI schema or TypeScript contr
 ### 12.9 Remaining Limitations, Risks & PR Authorization State
 
 - **Scope boundary by design:** `ResearchProject` campus/department remains immutable in `update_research_project()`, so no project location-move path exists; `ScopeResolver.allows_location()` remains unchanged for read visibility and unrelated modules.
-- **No ResearchOps UI Stage 2 yet:** Frontend verification covers existing Phase 0–4 screens plus generated API types only; ResearchOps Stage 2 UI remains deferred until Stage 1 backend review and merge authorization.
-- **Authorization status:** PR [#15](https://github.com/muskan-kumar-ece/labops/pull/15) remains **`OPEN`** and **UNMERGED**, no deployment was performed, and protected worktree `c:/workflow/procamp` remains untouched.
+- **Historical note:** At the time this Stage-1 remediation report was authored, ResearchOps UI Stage 2 had not yet started. The frontend workspace was subsequently delivered and merged in PR #16; see the M5.8 closure report.
+- **Authorization status:** PR [#15](https://github.com/muskan-kumar-ece/labops/pull/15) is merged; PR [#16](https://github.com/muskan-kumar-ece/labops/pull/16) completed the frontend workspace. No deployment was performed.
+
+
+### 12.10 Final M5.7 Merge & Post-Merge Verification (2026-12-14)
+
+- Backend PR #15 merged to `main` as `0c3649ad0da0c00a58dad93ffb349360ce8acd0a`; post-merge CI Run [#194](https://github.com/muskan-kumar-ece/labops/actions/runs/49124921369) completed `4/4` green.
+- Frontend PR #16 merged to `main` as `cc790e9e6d5590afd194fe500b21d8924f2c4591`; post-merge CI Run [#253](https://github.com/muskan-kumar-ece/labops/actions/runs/49205355655) completed `4/4` green.
+- The current `main` branch is identical to the PR #16 merge commit. The full Phase-5 regression suite and Playwright E2E/accessibility command passed on the merged mainline.
+- Formal Phase-5 engineering acceptance is recorded in [M5_8_PHASE_5_FORMAL_CLOSURE_REPORT.md](./M5_8_PHASE_5_FORMAL_CLOSURE_REPORT.md). GOV-024 legal review, GOV-015 Security Owner review, unresolved quota decisions, Phase 6 and production readiness remain open and are not waived by this report.
