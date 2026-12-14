@@ -101,7 +101,7 @@ To guarantee at the PostgreSQL layer that child rows can **never** point to a pa
 
 ## 8. Unique Constraints
 
-- **Tenant-Scoped Natural Keys:** Codes/emails/numbers unique *within* a tenant rather than globally (e.g., `UNIQUE (tenant_id, asset_code)`, `UNIQUE (tenant_id, project_code)`, `UNIQUE (tenant_id, campus_id, code)` on `departments`, `UNIQUE (tenant_id, roll_number)` on `student_profiles`, `UNIQUE (tenant_id, reference_number)` on `mou_agreements`).
+- **Tenant-Scoped Natural Keys:** Codes/emails/numbers unique *within* a tenant rather than globally (e.g., `UNIQUE (tenant_id, asset_code)`, `UNIQUE (tenant_id, project_code)`, `UNIQUE (tenant_id, campus_id, code)` on `departments`, `UNIQUE (tenant_id, roll_number)` on `student_profiles`, `uq_mou_tenant_ref_lower` on `(tenant_id, LOWER(BTRIM(reference_number)))` with `BTRIM(reference_number) <> ''` on `mou_agreements`).
 - **Global Uniqueness:** Reserved strictly for Tier 1 entities (`users.email` case-insensitive unique index on `LOWER(email)`, `permissions.code`, `subscription_plans.code`, `billing_invoices.invoice_number`, `assets.qr_identifier` globally unique opaque token).
 - **Partial Uniqueness:** Used for active-only invariants (e.g., at most one `ACTIVE`/`GRACE_PERIOD`/`PILOT`/`PENDING_ACTIVATION` subscription per tenant; active role/campus defaults).
 

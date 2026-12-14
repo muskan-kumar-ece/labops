@@ -255,7 +255,7 @@ flowchart LR
 ## 15. Tenant Isolation in File Storage
 
 - **Bucket Key Namespace:** `tenants/{tenant_id}/{module}/{resource_type}/{resource_id}/{file_uuid}_{sanitized_filename}`
-- **Authorization Before Presigning:** `documents` service verifies `file_records.tenant_id == request.tenant_id` (enforced by RLS) AND caller's module permission (`labops.assets.view`, `researchops.projects.view`, `industryops.mous.view`) before generating short-lived pre-signed S3 URLs.
+- **Authorization Before Presigning:** `documents` service verifies `file_records.tenant_id == request.tenant_id` (enforced by RLS) AND caller's module permission (`labops.assets.view`, `researchops.projects.view`, or canonical `industryops.*` permissions `industryops.companies.view`, `industryops.mous.manage`, `industryops.internships.manage`, `industryops.sponsored_projects.manage` via `authorize_industryops_document_access` per `D-04`) before generating short-lived pre-signed S3 URLs.
 - **Path Traversal & Key Tampering Prevention:** `s3_key` is generated exclusively by backend code; client confirmations validate `file_record.s3_key.startswith(f"tenants/{request.tenant_id}/")`.
 
 ---

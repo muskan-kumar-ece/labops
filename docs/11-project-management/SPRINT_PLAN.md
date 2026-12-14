@@ -96,28 +96,28 @@ To illustrate sequencing without sacrificing mandatory RLS, concurrency, securit
 
 ### Sprint 5 — ResearchOps Completion + IndustryOps MVP
 - **Planning Assumptions:** `2 weeks` · Target ~`48 pts` *(Assumed — Unapproved)*
-- **Sprint Goal:** Complete ResearchOps (`funding_transactions`, verified publications/patents, prototypes) and deliver full IndustryOps MVP (companies, non-login contacts, MoUs + expiry sweeps, officer-managed internships, visits, expert sessions, sponsored projects & outcomes).
+- **Sprint Goal:** Complete ResearchOps (`funding_transactions`, verified publications/patents, prototypes) and deliver full IndustryOps MVP (companies, non-login contacts, MoUs + expiry sweeps, officer-managed internships, visits, expert sessions, sponsored projects, outcomes, and the Phase-6 `M6.7` operational dashboard per `M6-PO-03`).
 - **Stories Assigned:**
   - **ResearchOps Close:** `US-RES-04` (Funding Ledger), `US-RES-05` (Publications, Patents Verification & Prototypes)
-  - **IndustryOps Full `P0`:** `US-IND-01` (Companies, Contacts & Interactions), `US-IND-02` (MoUs & Expiry Beat Alerts), `US-IND-03` (Officer-Managed Internships & PPOs), `US-IND-04` (Industrial Visits & Expert Sessions), `US-IND-05` (Sponsored Projects & Collaboration Outcomes)
+  - **IndustryOps Full `P0`:** `US-IND-01` (Companies, Contacts & Interactions), `US-IND-02` (MoUs & Expiry Beat Alerts), `US-IND-03` (Officer-Managed Internships & PPOs), `US-IND-04` (Industrial Visits & Expert Sessions), `US-IND-05` (Sponsored Projects & Collaboration Outcomes), plus operational IndustryOps dashboard (`GET /api/v1/industryops/dashboard/` & `/industryops`, `AC-IND-06` per `M6-PO-03` Option A)
   - `US-NTF-02` (Complete Beat Milestone/MoU/Internship deadline sweeps)
 - **Dependencies:** Sprint 4 (`US-RES-01` student profiles & `US-RES-02` project creation service).
-- **Expected Deliverables:** Complete standalone + linkable ResearchOps and IndustryOps modules across API and Next.js App Router.
-- **Sprint Exit Criteria:** `AC-RES-05`–`06`, `AC-IND-01`–`05` pass; zero `import-linter` boundary violations (`industryops` never touches `researchops.models` directly for writes); Playwright Journeys `#15`, `#17` pass.
-- **Risks & Blockers:** Dual-role permission subtleties (`placement_officer` vs `industry_relations_officer` vs `department_head` scoping).
+- **Expected Deliverables:** Complete standalone + linkable ResearchOps and IndustryOps modules (including `M6.7` `9`-metric/`11`-card operational dashboard) across API and Next.js App Router.
+- **Sprint Exit Criteria:** `AC-RES-05`–`06`, `AC-IND-01`–`06` pass (`M6-PO-01`–`M6-PO-06` compliant; `AC-IND-06` live bounded PG16 `<= 15` queries without Phase-8 trends/Recharts/Redis cache); zero `import-linter` boundary violations (`industryops` never touches `researchops.models` directly for writes); Playwright Journeys `#15`, `#17` pass.
+- **Risks & Blockers:** `D-02` non-`.manage` role read tuples requiring explicit pre-implementation alignment (`catalog.py` unchanged), indirect `ScopeResolver` semantics ([M6_0_PHASE_6_READINESS_AUDIT.md](./M6_0_PHASE_6_READINESS_AUDIT.md) §5 `M6.7` `ScopeResolver` prerequisites), corporate B2B contact audit scrubbing ([SECURITY_SPECIFICATION.md](../03-security/SECURITY_SPECIFICATION.md) §26 & [DATA_PRIVACY.md](../03-security/DATA_PRIVACY.md) §5), and `GOV-004`/`GOV-024` open constraints.
 
 ---
 
-### Sprint 6 — Cross-Module Workflows (`A`–`E`), Analytics (38 Metrics) & Compliance Exports
+### Sprint 6 — Cross-Module Workflows (`A`–`E`), Analytics (Unified / Trends / `38` Metrics) & Compliance Exports
 - **Planning Assumptions:** `2 weeks` · Target ~`46 pts` *(Assumed — Unapproved)*
-- **Sprint Goal:** Integrate Workflows A–E end-to-end, deliver all 4 scoped dashboards (`38` canonical metrics + Recharts), implement 4 standard CSV/XLSX/PDF reports + DPDP full-archive export/anonymization (`US-SEC-02`), and enforce query-count assertions.
+- **Sprint Goal:** Integrate Workflows A–E end-to-end, deliver the Unified institutional dashboard + Phase-8 advanced analytics (`38` canonical metrics, trends, Recharts charts, Redis caching + outbox invalidation), implement 4 standard CSV/XLSX/PDF reports + DPDP full-archive export/anonymization (`US-SEC-02`), and enforce query-count assertions.
 - **Stories Assigned:**
   - `US-XMD-01` (`Workflow A`), `US-XMD-02` (`Workflow B`), `US-XMD-03` (`Workflow C`), `US-XMD-04` (`Workflow D`), `US-XMD-05` (`Workflow E`)
-  - `US-ANA-01` (Unified + 3 Module Dashboards, 38 Metrics, Redis Cache), `US-ANA-02` (4 Sanitized Report Exports)
+  - `US-ANA-01` (Unified Institutional Dashboard, `/analytics/trends/`, cached upgrades across `38` Metrics, Recharts), `US-ANA-02` (4 Sanitized Report Exports)
   - `US-SEC-01` (Full OWASP Matrix Sweep), `US-SEC-02` (DPDP Archive Exports & PII Anonymization)
 - **Dependencies:** Sprint 5 complete.
-- **Expected Deliverables:** Complete 10-minute integrated product demo (`Master PRD Sec 21.4`) running smoothly, all dashboards cached/invalidated via outbox, sanitized reports & full tenant archive exports.
-- **Sprint Exit Criteria:** All `38` `AC-*` specs (`AC-PLT-*`, `AC-LAB-*`, `AC-RES-*`, `AC-IND-*`, `AC-XMOD-*`, `AC-SUB-*`, `AC-LAB-10`, `AC-RES-07`, `AC-IND-06`) pass in real PG CI; Playwright Journeys `#16`, `#20` pass.
+- **Expected Deliverables:** Complete 10-minute integrated product demo (`Master PRD Sec 21.4`) running smoothly, Unified & trend analytics cached/invalidated via outbox, sanitized reports & full tenant archive exports.
+- **Sprint Exit Criteria:** All `38` `AC-*` specs (`AC-PLT-*`, `AC-LAB-*`, `AC-RES-*`, `AC-IND-*`, `AC-XMOD-*`, `AC-SUB-*`, `AC-LAB-10` [extended `12` Phase-8 LabOps KPIs], `AC-RES-07`, `AC-IND-06` [cached/Recharts reconciliation]) pass in real PG CI; Playwright Journeys `#16`, `#20` pass.
 - **Risks & Blockers:** Unindexed multi-table aggregate queries exceeding SQL query/latency budget; Recharts SSR/mobile rendering regressions.
 
 ---

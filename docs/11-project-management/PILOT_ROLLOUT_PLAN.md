@@ -19,7 +19,7 @@ Aligned with `Master PRD Sec 3.1, 21.2, 21.5`, target **>=2 credible Indian coll
 | **3. Department Participation** | Minimum 2 active STEM/Engineering departments nominating dedicated departmental coordinators / HODs | Pilot roster sign-off |
 | **4. Laboratory Readiness (LabOps)** | Active physical laboratories with existing asset spreadsheets ready to clean + printable QR sticker capacity + maintenance/calibration workflows | Sample equipment CSV/XLSX preview |
 | **5. Research & Industry Participation** | Real ongoing faculty/student/innovation projects (`ResearchOps`) AND active corporate partner / MoU / internship records (`IndustryOps`) so all 3 modules see real usage | Nominated Pilot Coordinator confirmation |
-| **6. Data Availability & Privacy Consent** | Cleaned spreadsheet of pilot laboratory assets + institutional authorization acknowledging DPDP Fiduciary responsibilities (incl. `<18` student representation if polytechnic/first-year) | Data inventory + Legal review |
+| **6. Data Availability & Privacy Consent** | Cleaned spreadsheet of pilot laboratory assets + institutional authorization acknowledging DPDP Fiduciary responsibilities (`<18` minor onboarding & student contact collection remain strictly blocked until `GOV-024` Legal review closes per `M6-PO-06` Option A) | Data inventory + Legal review |
 | **7. Minimum Pilot Readiness Gates** | Staging deployment passed all 6 Go/No-Go gates (`ACCEPTANCE_CRITERIA.md §8`: `AC-*` suite, `labops_app` RLS tests, baseline load, DR restore drill, support readiness, formal sign-off) | Pre-pilot internal sign-off |
 
 ### Pilot Success Targets (`Master PRD Sec 20`)

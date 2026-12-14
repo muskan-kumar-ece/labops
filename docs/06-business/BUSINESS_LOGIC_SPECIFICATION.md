@@ -212,14 +212,14 @@ stateDiagram-v2
 - **Status Transitions:** `PENDING → IN_PROGRESS | COMPLETED | OVERDUE | CANCELLED`; `IN_PROGRESS → COMPLETED | OVERDUE | CANCELLED`; `OVERDUE → COMPLETED | CANCELLED`.
 
 ### 2.15 Internship Lifecycle (`P0`)
-- **Actor:** `placement_officer`, `industry_relations_officer` (`industryops.internships.manage`); `faculty_member` (mentors/views); `department_head` (views).
-- **Preconditions:** Registered `companies` & `student_profiles` in tenant (`ADR-003`, `ADR-009`).
-- **Input:** Opportunity (`company_id`, `title`, `openings_count`, `stipend_paise`, `application_deadline`), Application (`opportunity_id`, `student_profile_id`), Internship (`student_profile_id`, `company_id`, `start_date`, `converted_to_full_time`, `certificate_file_id`).
-- **Business Rules:** Officers record company openings (`source_channel = 'INTERNAL_OFFICER'`) and manage applications—no external company or student login required in MVP. Selecting an applicant transitions application to `SELECTED` and creates `student_internships` (`OFFERED`/`IN_PROGRESS`).
+- **Actor:** `placement_officer`, `industry_relations_officer` (`industryops.internships.manage` — seeded on officers & `TENANT`/`CAMPUS` admins only; `department_head`/`faculty_member` lack `.internships.manage` and `OWNED_ONLY` callers fail closed on the student selector).
+- **Preconditions:** Registered `companies` & minimized non-contact `student_profiles` in tenant (`ADR-003`, `ADR-009`, `M6-PO-06` Option A — `<18` minor onboarding remains blocked pending **`GOV-024`**, which is NOT resolved).
+- **Input:** Opportunity (`company_id`, `title`, `openings_count`, `stipend_paise`, `application_deadline`), Application (`opportunity_id`, `student_profile_id` selected via narrow read-only `GET /api/v1/industryops/students/` selector returning strictly the `9` minimal fields `{id, roll_number, full_name, campus_id, department_id, program, current_semester, graduation_year, status}` where `full_name` & `roll_number` are recognized as personal data allowed solely for internal officer selection and prohibited everywhere else), Internship (`student_profile_id`, `company_id`, `start_date`, `converted_to_full_time`, `certificate_file_id`).
+- **Business Rules:** Officers record company openings (`source_channel = 'INTERNAL_OFFICER'`) and manage applications—no external company or student login required in MVP. Student `email`/`phone` inputs fail `400`, `WITHDRAWN` students are excluded from nominations, all non-selector APIs reference `student_profile_id` UUID only, and zero student-identifying personal data appears in company payloads, notifications (`student_name`/`roll_number` omitted), dashboard metrics, exports, `audit_logs` diffs, or server logs. Selecting an applicant transitions application to `SELECTED` and creates `student_internships` (`OFFERED`/`IN_PROGRESS`). Under `M6-PO-02` (`APPROVED` Option A, Product Owner explicit approval), a daily Celery Beat sweep inside `tenant_context()` calculates `tenant_local_today` in the **tenant's configured IANA timezone** (`tenants.timezone`, never UTC or server-local timezone) and emits `industryops.internship.deadline_approaching` once per opportunity and deadline value when `status = 'OPEN'`, `application_deadline IS NOT NULL`, and `application_deadline - 3 days <= tenant_local_today <= application_deadline` (inclusive of both boundaries) using exact deduplication key `int_dl:{opportunity_id}:{application_deadline}:3d` (compatible with `uq_outbox_tenant_idempotency` and `uq_notifications_dedup_key` per-recipient suffixing); changing `application_deadline` permits a new alert for the new deadline value. `CLOSED`, `FILLED`, and `CANCELLED` opportunities, `NULL` deadlines, and past deadlines generate zero alerts with **no automatic opportunity closure**.
 - **Validation:** Unique `(tenant_id, opportunity_id, student_profile_id)`; `end_date >= start_date`; `stipend_paise >= 0`.
 - **Database Transaction Requirements:** `@transaction.atomic()` updating `internship_applications`, creating `student_internships`, emitting `outbox_events`.
 - **Result:** Complete placement/internship pipeline from opportunity to completion & PPO conversion.
-- **Notifications:** `industryops.internship.deadline_approaching` via Celery Beat.
+- **Notifications:** `industryops.internship.deadline_approaching` via daily Celery Beat (`application_deadline - 3 days <= tenant_local_today <= application_deadline` inclusive using tenant's configured IANA `tenants.timezone`, never UTC or server local; exact key `int_dl:{opportunity_id}:{application_deadline}:3d` compatible with outbox/notification uniqueness; `In-App` and `Email` at `Normal` priority to active `placement_officer` and `industry_relations_officer` memberships respecting tenant isolation, department/role recipient scope, `industryops.internships.manage` permission checks, notification preferences under `NotificationCategory.INDUSTRY_MOUS`, and existing retry/dead-letter pipeline; zero new permissions/categories and zero student PII).
 - **Audit Events:** `industryops.opportunity.created`, `industryops.application.updated`, `industryops.internship.completed`.
 - **Failure Conditions:** `409` duplicate student application; `400` applying to `CLOSED`/`CANCELLED` opportunity.
 - **Status Transitions:** Opportunity `OPEN → CLOSED | FILLED | CANCELLED`; Application `APPLIED → SHORTLISTED → SELECTED | REJECTED | WITHDRAWN`; Internship `OFFERED → IN_PROGRESS → COMPLETED | DROPPED`.
@@ -228,30 +228,30 @@ stateDiagram-v2
 - **Actor:** `industry_relations_officer`, `institution_admin`, `institution_owner` (`industryops.mous.manage`).
 - **Preconditions:** Registered `companies` record in tenant.
 - **Input:** `company_id`, `reference_number`, `title`, `start_date`, `end_date`, `signed_document_id`, `renewal_status`.
-- **Business Rules:** Every MoU status change appends an immutable `mou_status_history` entry. Daily Celery Beat job checks active MoUs approaching `end_date` (e.g., 30 days) → `EXPIRING_SOON`, and past `end_date` → `EXPIRED`.
-- **Validation:** Unique `(tenant_id, reference_number)`; `end_date >= start_date`; `signed_document_id` belongs to tenant.
+- **Business Rules:** Every MoU status change appends an immutable `mou_status_history` entry (`MouStatusHistory(TenantBaseModel)` matching `ProjectStatusHistory`: `changed_at`-only without redundant `created_at`/`updated_at`, protected by `AppendOnlyTenantManager`, `SELECT`/`INSERT` `FORCE RLS`, `REVOKE UPDATE, DELETE`, `trg_mou_status_history_immutable` calling `prevent_immutable_mutation()`, and composite tenant FKs `ON DELETE RESTRICT`). A daily Celery Beat sweep transitions an `ACTIVE` MoU to `EXPIRING_SOON` when `end_date` is within 60 calendar days (inclusive), and transitions it to `EXPIRED` when `end_date < CURRENT_DATE`. Emit one deduplicated `industryops.mou.expiring` alert at each 60-, 30- and 7-day threshold, plus one `EXPIRED` alert after the end date. Each threshold uses an independent deduplication key so repeated daily sweeps cannot duplicate an alert.
+- **Validation:** Mandatory non-blank `reference_number` trimmed on input (`chk_mou_ref_nonblank`: `BTRIM(reference_number) <> ''`, blank/whitespace-only rejected `400`); tenant-scoped normalized uniqueness on `(tenant_id, LOWER(BTRIM(reference_number)))` (`uq_mou_tenant_ref_lower` — case and leading/trailing whitespace differences cannot create duplicates within the same tenant while preserving tenant isolation and historical MoUs); `end_date >= start_date`; `signed_document_id` belongs to tenant.
 - **Database Transaction Requirements:** `@transaction.atomic()` writing `mou_agreements`, `mou_status_history`, and `outbox_events`.
 - **Result:** Auditable agreement registry with proactive renewal alerts.
 - **Notifications:** `industryops.mou.expiring` (60d/30d/7d deduplicated alerts) to Industry Officers & Institution Admins.
 - **Audit Events:** `industryops.mou.created`, `industryops.mou.activated`, `industryops.mou.renewed`, `industryops.mou.expired`.
-- **Failure Conditions:** `409` duplicate `reference_number`; `400` `end_date < start_date`.
+- **Failure Conditions:** `409 DUPLICATE_RESOURCE` on normalized `(tenant_id, LOWER(BTRIM(reference_number)))` collision; `400 VALIDATION_ERROR` on blank/whitespace-only `reference_number` or `end_date < start_date`.
 - **Status Transitions:** `DRAFT → ACTIVE → EXPIRING_SOON → RENEWED | EXPIRED | TERMINATED`; `ACTIVE → TERMINATED`.
 
-### 2.17 Sponsored Project Lifecycle (`P0`)
-- **Actor:** `industry_relations_officer`, `institution_admin`, `institution_owner` (`industryops.sponsored_projects.manage`) + `faculty_member` / `research_coordinator` (downstream execution).
-- **Preconditions:** Active `companies` (optional `mou_agreements`) + valid target `department_id` & PI when creating linked `ResearchOps` project.
-- **Input:** `company_id`, `mou_id`, `title`, `sponsorship_amount_paise`, `start_date`, `end_date`, either existing `research_project_id` OR parameters to invoke `researchops.services.create_project_for_sponsorship(...)`.
-- **Business Rules:** Uses explicit composite FK `sponsored_projects.research_project_id` (`UNIQUE` partial index prevents two sponsorships linking the same project). Sponsorship financial grant tracking optionally posts to `research_funding` (`INDUSTRY_SPONSORSHIP`).
-- **Validation:** `sponsorship_amount_paise >= 0`; target company/MoU/project belong to same tenant.
-- **Database Transaction Requirements:** Single `@transaction.atomic()` block creates `research_projects` (via ResearchOps service), `sponsored_projects`, `project_status_history`, and emits `industryops.sponsored_project.created`.
-- **Result:** Seamless Industry → Research → Lab project traceability without duplicate records.
+### 2.17 Sponsored Project Lifecycle (`P0` — `M6-PO-05` Option A `APPROVED`)
+- **Actor:** `industry_relations_officer`, `institution_admin`, `institution_owner` (`industryops.sponsored_projects.manage`) + `faculty_member` / `research_coordinator` (downstream academic approval, funding & execution in ResearchOps; *pre-`M6.6` confirm whether inline `create_project_for_sponsorship` requires `researchops.projects.create` — lacking on seeded `industry_relations_officer` — or executes via a bounded internal adapter*).
+- **Preconditions:** Active `companies` (optional `mou_agreements`) + valid target `department_id` & active faculty PI when creating an unapproved linked `ResearchOps` project.
+- **Input:** `company_id`, `mou_id`, `title`, `sponsorship_amount_paise` (`BIGINT > 0` strict positive tax-exclusive monetary commitment in integer paise per `GOV-006`), `start_date`, `end_date` (`>= start_date`), XOR of either existing scoped `research_project_id` OR parameters (`title`, `project_type`, `department_id`, optional `principal_investigator_id` [mandatory for `FACULTY_RESEARCH`], `innovation` TRL payload when `INNOVATION`, `initial_status IN ('DRAFT', 'PROPOSED')` with `INNOVATION` restricted strictly to `DRAFT` while `GOV-004` stays `PENDING`) to invoke `researchops.services.create_project_for_sponsorship(...)`.
+- **Business Rules:** Uses explicit composite FK `sponsored_projects.research_project_id` (`UNIQUE` partial index prevents two sponsorships linking the same project). `IndustryOps` owns commercial monetary sponsorship commitment (`sponsorship_amount_paise > 0` tax-exclusive integer paise per `GOV-006`; zero is never interpreted as in-kind, and in-kind-only sponsorships remain deferred until a separate non-cash contribution model is designed and approved); `ResearchOps` owns project execution, retains approval (`researchops.projects.approve`) and `research_funding` allocation (`researchops.funding.manage`) authority, blocks quota-consuming non-`DRAFT` `INNOVATION` projects fail-closed per `GOV-004`, prohibits auto-activation (`IN_PROGRESS`), preserves ResearchOps lock ordering (`ResearchProject -> Quota -> SponsoredProject`), returns `ResearchProjectSummary`, and disallows direct ORM cross-writes. Cancelling a `sponsored_projects` row (`CANCELLED`) must **not** delete or cancel its linked `ResearchProject`.
+- **Validation:** `sponsorship_amount_paise > 0` strict Python/PostgreSQL integer paise (`chk_sponsored_projects_amount_pos`; reject `0`, negatives, booleans, floats/decimals, and numeric strings `400 VALIDATION_ERROR`); `end_date >= start_date`; target company/MoU/project belong to same tenant; SOW uploads enforce `industryops.sponsored_projects.manage` + `authorize_industryops_document_access` (`D-04`).
+- **Database Transaction Requirements:** Single `@transaction.atomic()` block creates unapproved `research_projects` (`DRAFT`/`PROPOSED` via `create_project_for_sponsorship`), `sponsored_projects`, `project_status_history`, and emits `industryops.sponsored_project.created`. Failure in ResearchOps rolls back the sponsorship completely.
+- **Result:** Seamless Industry → Research → Lab project traceability without duplicate records or governance bypass.
 - **Notifications:** `industryops.sponsored_project.created` sent to PI, HOD, and Research Director.
 - **Audit Events:** `industryops.sponsored_project.created`, `industryops.sponsored_project.completed`.
-- **Failure Conditions:** `409` project already linked to another sponsorship; `403 QUOTA_EXCEEDED` if `max_research_projects` reached.
-- **Status Transitions:** `PROPOSED → ACTIVE → COMPLETED | CANCELLED`.
+- **Failure Conditions:** `409` project already linked to another sponsorship; `403 QUOTA_EXCEEDED` / `GOVERNANCE_POLICY_PENDING` (`GOV-004`); `400` invalid paise/dates.
+- **Status Transitions:** `PROPOSED → ACTIVE → COMPLETED | CANCELLED` (independent of `ResearchProject` cancellation).
 
 ### 2.18 Document Lifecycle (`P0`)
-- **Actor:** Any authenticated member holding parent module create/update permission (`labops.*`, `researchops.*`, `industryops.*`); viewers require parent read permission.
+- **Actor:** Any authenticated member holding parent module create/update permission (`labops.*`, `researchops.*`, `industryops.*` incl. `industryops.sponsored_projects.manage` per `D-04`); viewers require parent read permission (`authorize_labops_document_access` / `authorize_researchops_document_access` / `authorize_industryops_document_access`).
 - **Preconditions:** Active/pilot tenant for operational document uploads *(`GRACE_PERIOD` and `EXPIRED_RESTRICTED` restrict operational writes per `GOV-005` while permitting billing payment-proof uploads)*; `SUM(file_records.size_bytes) + new_size <= max_storage_bytes`.
 - **Input:** `original_filename`, `mime_type`, `size_bytes`, `module`, parent entity ID.
 - **Business Rules:** Private S3 key `tenants/{tid}/{module}/{resource}/{id}_{name}`. Allowed extensions/MIME/magic bytes validated; SVG blocked. `file_records` stays `PENDING_UPLOAD` until uploaded and confirmed, then `AVAILABLE` (or `QUARANTINED` if AV flags malware). Download always issues short-lived signed URL (60–300s) with `Content-Disposition: attachment`.
@@ -290,16 +290,16 @@ stateDiagram-v2
 - **Status Transitions:** Immutable (`[*] → COMMITTED`).
 
 ### 2.21 Analytics Lifecycle (`P0`)
-- **Actor:** All authorized dashboard viewers (`analytics.dashboard.view`; **`GET /api/v1/researchops/dashboard/` additionally requires `researchops.projects.view` per Gate #3**) and report exporters (`analytics.reports.export`).
+- **Actor:** Authorized dashboard viewers (`analytics.dashboard.view`; **`GET /api/v1/researchops/dashboard/` additionally requires `researchops.projects.view` per Gate #3**; **Phase-6 `M6.7` `GET /api/v1/industryops/dashboard/` requires composite RBAC `analytics.dashboard.view AND ANY(industryops.*)` per `M6-PO-03` blocking LabOps-only roles while preserving `GOV-015` disabled**) and report exporters (`analytics.reports.export`).
 - **Preconditions:** Authenticated tenant membership + active/grace/expired-read-only tenant.
 - **Input:** Optional filters (`campus_id`, `department_id`, `date_from`, `date_to`, `project_type`).
-- **Business Rules:** Queries execute inside `tenant_context(tenant_id)` AND apply `ScopeResolver` ceiling (`campus_ids` / `department_ids` / `OWNED_ONLY`) so a Department Head requesting `campus_id` analytics only sees their authorized departments. Results cache briefly in Redis under `labops:v1:t:{tid}:analytics:{scope_hash}`, invalidated by `outbox_events` consumers.
+- **Business Rules:** Queries execute inside `tenant_context(tenant_id)` AND apply `ScopeResolver` ceiling (`campus_ids` / `department_ids` / `OWNED_ONLY`) so a Department Head requesting `campus_id` analytics only sees their authorized departments. Operational module dashboards (`Phase 4` LabOps `11` cards per `GOV-037`, `Phase 5` ResearchOps `AC-RES-07`, and `Phase 6` `M6.7` IndustryOps `AC-IND-06` per `M6-PO-03`: `9` metrics / `11` cards, `<= 15` live PG queries, zero student/contact PII) execute directly against PostgreSQL without Phase-8 trends, Recharts, Redis analytics caching, or cross-module Unified metrics; Phase 8 caches Unified and multi-module dashboard payloads briefly in Redis under `labops:v1:t:{tid}:analytics:{scope_hash}`, invalidated by `outbox_events` consumers.
 - **Validation:** Filter `campus_id`/`department_id` must belong to tenant and caller's permitted scope (`403` or silently intersected).
 - **Database Transaction Requirements:** Read-only transaction (`SET LOCAL app.current_tenant_id`).
 - **Result:** Accurate module & cross-module institutional KPIs.
 - **Notifications:** None.
 - **Audit Events:** Export requests logged (`data_exports` + `audit_logs`).
-- **Failure Conditions:** `403` missing `analytics.dashboard.view` (or missing `researchops.projects.view` on `/api/v1/researchops/dashboard/` per Gate #3) or cross-scope request.
+- **Failure Conditions:** `403` missing `analytics.dashboard.view`, missing composite `researchops.projects.view` on `/api/v1/researchops/dashboard/` (`Gate #3`), missing composite IndustryOps prerequisite on `/api/v1/industryops/dashboard/` (`M6-PO-03`), or cross-scope request.
 - **Status Transitions:** Stateless live read projections.
 
 ### 2.22 Subscription Enforcement (`P0`)
@@ -309,7 +309,7 @@ stateDiagram-v2
 - **Business Rules:**
   1. All 3 modules (`labops`, `researchops`, `industryops`) are enabled unconditionally on every tier (`Starter`, `Growth`, `Professional`, `Enterprise`, `PILOT` per `GOV-002`).
   2. Writes (`POST`, `PUT`, `PATCH`, `DELETE`) require tenant status `IN ('PILOT', 'ACTIVE')` (`GRACE_PERIOD` now enforces restricted read-only operational mode per `GOV-005`; exceptions: `/auth/*`, `/billing/*` admin renewal, `/data-exports/*`).
-  3. Resource creation endpoints check `subscription_entitlements` quotas (`max_campuses`, `max_staff_users`, `max_laboratories`, `max_assets`, `max_research_projects` for `FACULTY_RESEARCH`, `max_student_projects` for `STUDENT_PROJECT`, configurable `INNOVATION` quota per `GOV-004`, `max_companies`, `max_storage_bytes` — including independent resource add-on capacity overrides per `GOV-003`) using transactional locks when near limits. `student_profiles` never consume `max_staff_users`.
+  3. Resource creation/reactivation endpoints check `subscription_entitlements` quotas (`max_campuses`, `max_staff_users`, `max_laboratories`, `max_assets`, `max_research_projects` for `FACULTY_RESEARCH`, `max_student_projects` for `STUDENT_PROJECT`, configurable `INNOVATION` quota per `GOV-004`, **`max_companies` counting `PROSPECT` + `ACTIVE` excluding `INACTIVE` per `M6-PO-04` Option A with normalized company-name uniqueness & reactivation enforcement**, `max_storage_bytes` — including independent resource add-on capacity overrides per `GOV-003`) using transactional advisory locks. `student_profiles` never consume `max_staff_users` and `company_contacts` never consume `max_companies`.
 - **Validation:** Server-side evaluation only; never trust UI limits.
 - **Database Transaction Requirements:** `SELECT ... FOR UPDATE` on `subscriptions` during quota-sensitive batch/create operations.
 - **Result:** Reliable multi-tenant resource containment without module unbundling.
@@ -380,8 +380,8 @@ Maps **Create (C) / View (V) / Edit (E) / Approve (A) / Close (X) / Audit (Au)**
 | **Lab & Asset Bookings** | — | **C,V,E,A,X** | **C,V,E,A,X** | **C,V,E,A,X** | C,V | C,V | C,V | — | — | V,Au |
 | **Research / Student Projects & Milestones** | — | **C,V,E,A,X** | **C,V,E,A,X** | V | — | **C,V,E,X** (own) | **C,V,E,A,X** | V (sponsored) | — | V,Au |
 | **Funding, Publications & Patents** | — | **C,V,E,A** | **C,V,E,A** | — | — | C,V,E (own) | **C,V,E,A** (verify) | — | — | V,Au |
-| **Companies, MoUs & Sponsored Projects** | — | **C,V,E,A,X** | V | — | — | V | V | **C,V,E,A,X** | — | V,Au |
-| **Internships, Visits & Outcomes** | — | **C,V,E,A,X** | V | — | — | V, E (mentor/visit) | V | **C,V,E,A,X** | — | V,Au |
+| **Companies, MoUs & Sponsored Projects** | — | **C,V,E,A,X** | V *(Prereq `D-02`)* | — | — | V *(Prereq `D-02`)* | V *(Prereq `D-02`)* | **C,V,E,A,X** | — | V,Au *(Prereq `D-02`)* |
+| **Internships, Visits & Outcomes** | — | **C,V,E,A,X** | V *(Prereq `D-02`)* | — | — | V, E (mentor/visit) *(Prereq `D-02`)* | V *(Prereq `D-02`)* | **C,V,E,A,X** | — | V,Au *(Prereq `D-02`)* |
 | **Audit Logs & Data Exports** | Au (platform) | **C,V,Au** | — | — | — | — | — | — | — | **V,Au** |
 
 *(Note: `university_admin` holds `Inst Admin` across all campuses; `campus_admin` holds `Inst Admin` within assigned `campus_ids`; `read_only_user` holds `V` within assigned department/campus scope without audit/billing access.)*
@@ -405,8 +405,8 @@ sequenceDiagram
 
     IRO->>Ind: 1. Register Company & active MoU
     IRO->>Ind: 2. Create sponsored_project (sponsorship_amount_paise)
-    Ind->>Res: 3. Create linked research_project (project_type=INNOVATION, atomic tx)
-    PI->>Res: 4. Assign project_guides, student_profiles team & research_milestones
+    Ind->>Res: 3. Create unapproved linked research_project (DRAFT/PROPOSED, atomic tx; INNOVATION stays fail-closed per GOV-004)
+    PI->>Res: 4. HOD/Coordinator approves project; PI assigns project_guides, student_profiles team & research_milestones
     PI->>Lab: 5. Book IoT Lab / Oscilloscope (bookings.research_project_id)
     LabMgr->>Lab: 6. Approve booking (EXCLUDE lock) & issue stock (stock_transactions.research_project_id)
     PI->>Res: 7. Complete milestones, log prototype_records, mark project COMPLETED
