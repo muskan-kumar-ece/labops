@@ -108,7 +108,8 @@ The following decision is approved and the remaining gates are still open. This 
 
 The remaining gates are not approved by this decision and must be resolved or explicitly deferred before implementation authorization.
 
-| Gate | Current evidence | Decision needed | Do not implement conflicting timers. |
+| Gate | Current evidence | Decision needed |
+|---|---|---|
 | **M6-PO-02 — Internship deadline alert window** | Module spec says alerts before deadline; the user story specifies a 3-day alert; roadmap only says daily deadline sweep. | Confirm whether the P0 notification is 3 days before deadline, another interval, or a configurable schedule. |
 | **M6-PO-03 — IndustryOps dashboard acceptance** | `INDUSTRYOPS_SPECIFICATION.md §5.8` labels the dashboard P0; `ACCEPTANCE_CRITERIA.md` contains `AC-IND-06`; the Phase-6 roadmap and epic completion text currently list only `AC-IND-01`–`AC-IND-05`. | Reconcile the roadmap/epic exit criteria with the existing P0 `AC-IND-06` criterion. Recommendation: include `AC-IND-06` in Phase-6 exit criteria because it is already in the P0 module specification and acceptance register. |
 | **M6-PO-04 — Company quota** | Company creation consumes `max_companies`; numeric subscription tier limits remain unresolved under `GOV-003`. | Confirm quota behavior while numeric caps are pending; no tier limits may be hard-coded or invented. |
@@ -136,11 +137,11 @@ Milestone ordering may be adjusted after the PO gates and implementation contrac
 
 ## 7. M6.0 verdict and next gate
 
-**M6.0 planning audit: COMPLETE. Phase-6 implementation: NOT AUTHORIZED YET.**
+**M6.0 planning audit: IN PROGRESS. M6-PO-01 approved; M6-PO-02 through M6-PO-06 remain open. Phase-6 implementation: NOT AUTHORIZED YET.**
 
 Phase 5 is closed. Phase 6 can proceed through specification reconciliation and Product Owner approvals. Before coding begins:
 
-1. Resolve M6-PO-01 through M6-PO-06 or explicitly mark which are deferred.
+1. Resolve M6-PO-02 through M6-PO-06 or explicitly mark which are deferred; M6-PO-01 is approved as recorded above.
 2. Review the ResearchOps sponsorship service contract and quota/transaction boundaries.
 3. Finalize the Phase-6 milestone plan and AC-IND exit criteria.
 4. Obtain explicit Phase-6 implementation authorization.
