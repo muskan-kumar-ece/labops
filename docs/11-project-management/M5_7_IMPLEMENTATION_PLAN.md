@@ -1,11 +1,11 @@
 # LabOps Phase 5 — M5.7 ResearchOps Core Management & Workspace Plan
 
-- **Document status:** Approved Architecture & Specification Baseline (`PO Confirmation Gates #1–#4 Approved 2026-12-12`) — Ready for M5.7 Implementation Authorization
+- **Document status:** Implemented & merged; M5.8 Phase-5 acceptance audit `PASS` (2026-12-14)
 - **Milestone:** `M5.7` — ResearchOps Core Management & Workspace (`AC-RES-01`, `AC-RES-02`, `AC-RES-07`)
 - **Phase:** `PHASE-5` — ResearchOps MVP
-- **Verified Baseline:** `main` at `49d3fd50910c8d14cb19a12917d9f6055067a938` (PR #13 M5.6 squash merge); PR #14 planning/sync head `5008cf6f396bcbc23472b7438702c5b4f103ae5f` (`CI Run #174` — `4/4` Green); local review commit `a50c0663b7e3697c99c1200d3b00f6682f01210f`
-- **Review & Reconciliation Date:** 2026-12-12
-- **Authorization Boundary:** Documentation, architecture review, and specification synchronization ONLY. Does **NOT** authorize M5.7 code implementation, PR merge, Phase 6 IndustryOps, or deployment.
+- **Verified Baseline:** `main` at M5.7 frontend merge `cc790e9e6d5590afd194fe500b21d8924f2c4591`; backend PR #15 merge `0c3649ad0da0c00a58dad93ffb349360ce8acd0a`; post-merge CI Runs #194 and #253 both `4/4` green
+- **Review & Reconciliation Date:** 2026-12-14
+- **Authorization Boundary:** M5.7 backend and frontend implementation were separately authorized and merged in PRs #15 and #16. M5.8 records engineering closure only; Phase 6 IndustryOps and production deployment remain separately gated.
 
 ---
 
@@ -313,12 +313,12 @@ Cross-tenant UUIDs ALWAYS return **`404 RESOURCE_NOT_FOUND`**; same-tenant out-o
    - Lock `COMPLETED` structural fields (`title`, `description`, `principal_investigator_id`, `start_date`, `expected_end_date` -> `409 INVALID_STATE_TRANSITION`), while **preserving authorized, audited `outcome_summary` edits on `COMPLETED` projects** (owner or `.approve`, `expected_updated_at`, structured `AuditLog`).
    - Enforce `scope.campus_ids` / `scope.department_ids` (`ScopeResolver`) on `OWNED_ONLY` profile creation/updates in `profiles.py` (`403`).
 
-### Authorized Delivery Sequence (Pending Implementation Authorization)
+### Delivery Sequence & M5.8 Closure Status
 
 1. **Stage 1 — Implementation Readiness & PO Approvals Complete (`DONE` `2026-12-12`):** Confirmation Gates `#1–#4` approved and synchronized across specs; ready for explicit M5.7 Backend PR coding authorization *(keeping unresolved commercial/legal/specialist `GOV-*` registers separate: `GOV-003`, `GOV-004` innovation blocker, `GOV-015` disabled, `GOV-024` legal review)*.
-2. **Stage 2 — Backend PR (`feat/researchops-m5.7-api-dashboard`):** `profiles.py` & `projects.py` security/PII/Gate #4 hardening, `GET /api/v1/researchops/members/`, `StudentProfile` serializer `email`/`phone` rejection, `services/dashboard.py`, composite dashboard RBAC, serializers, views, URLs, `notifications/services.py` outbox copy, `SPECTACULAR_SETTINGS` enums, `openapi-v1.yaml`, `v1.ts` sync, unit + PG16 integration suites, full CI green (`4/4`). *(Zero migrations added.)*
-3. **Stage 3 — Frontend PR (`feat/researchops-m5.7-workspace`):** `AppShell` nav updates (`analytics.dashboard.view` + `researchops.projects.view`), typed `lib/api/researchops.ts`, all ResearchOps workspace routes, Vitest suite, Playwright desktop/mobile + `@axe-core/playwright` E2E (`--repeat-each=3`), full CI green (`4/4`).
-4. **Stage 4 — Phase-5 Formal Closure (`M5.8`):** Full `AC-RES-01`–`07` audit, owner sign-off, still keeping Phase 6 IndustryOps & production deployment separately gated.
+2. **Stage 2 — Backend PR #15 (`feat/researchops-m5.7-api-dashboard`) — DONE:** merged as `0c3649ad0da0c00a58dad93ffb349360ce8acd0a`; exact-head and post-merge CI passed, post-merge Run #194 (`49124921369`) green `4/4`. *(Zero migrations added.)*
+3. **Stage 3 — Frontend PR #16 (`feat/researchops-m5.7-workspace`) — DONE:** merged as `cc790e9e6d5590afd194fe500b21d8924f2c4591`; exact-head and post-merge CI passed, post-merge Run #253 (`49205355655`) green `4/4`.
+4. **Stage 4 — Phase-5 Formal Closure (`M5.8`) — AUDIT PASS:** Full `AC-RES-01`–`07` audit and owner direction recorded in [`M5_8_PHASE_5_FORMAL_CLOSURE_REPORT.md`](./M5_8_PHASE_5_FORMAL_CLOSURE_REPORT.md). Formal documentation closure becomes effective on this PR's merge; Phase 6 IndustryOps and production deployment remain separately gated.
 
 ---
 
@@ -328,3 +328,8 @@ M5.7 satisfies completion ONLY when:
 - **`AC-RES-01`:** Faculty & non-login student profile REST APIs, `GET /api/v1/researchops/members/` scoped candidate picker (`Gate #2`), `1:1` constraint, `faculty_member` self-only & `OWNED_ONLY` campus/dept enforcement (`Gate #4`), `max_staff_users` zero consumption, **`email`/`phone` serializer rejection (`400`) & complete exclusion across responses/search/logs/audit/notifications/UI (`PO-M57-03` + `Gate #1`)**, `PO-M57-04` no-`DELETE`, and PG16 RLS/scope tests all pass.
 - **`AC-RES-02`:** Unified 3-type project CRUD/lifecycle APIs, peer PI hijack & `COMPLETED` structural immutability preserving authorized audited `outcome_summary` edits (`Gate #4`), `GOV-004` quota separation & fail-closed `INNOVATION` block, `ProjectStatusHistory` immutability, atomic metadata + transition `PATCH`, case-insensitive code uniqueness, and UI project explorer/workspace journeys pass.
 - **`AC-RES-07`:** `GET /api/v1/researchops/dashboard/` requires **both** `analytics.dashboard.view` **AND** `researchops.projects.view` (`Gate #3`, preserving `GOV-015` disabled), matches all `11` canonical `ANALYTICS_REPORTING_SPECIFICATION.md §4.3` formulas across `ScopeResolver` levels, renders all `13` `RESEARCHOPS_SPECIFICATION.md §4.9` presentation cards cleanly (`PO-M57-01`), executes `0` `industryops` queries (`PO-M57-02`), stays `<= 15` SQL queries, and enforces `PO-M57-05` zero-`403` LabOps read links in the workspace UI.
+
+
+## 11. M5.8 Formal Closure Evidence
+
+The full criterion-by-criterion evidence ledger, merged commit SHAs, exact-head and post-merge CI runs, residual governance gates, and Phase-6 boundary are recorded in [M5_8_PHASE_5_FORMAL_CLOSURE_REPORT.md](./M5_8_PHASE_5_FORMAL_CLOSURE_REPORT.md). M5.7 backend and frontend are merged on `main`; the M5.8 documentation PR is the final Phase-5 closure record.
