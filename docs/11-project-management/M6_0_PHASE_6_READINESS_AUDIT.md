@@ -93,11 +93,22 @@ P1/P2 boundaries remain unchanged:
 
 ## 5. Product-owner and governance decisions required before implementation
 
-These are specification conflicts or unresolved policy decisions, not implementation defaults. They must remain open until explicitly approved.
+The following decision is approved and the remaining gates are still open. This approval resolves the MoU specification conflict only; it does not authorize implementation.
 
-| Gate | Current evidence | Decision needed |
-|---|---|---|
-| **M6-PO-01 — MoU expiry policy** | `INDUSTRYOPS_SPECIFICATION.md` describes a configurable `EXPIRING_SOON` window (example: 30 days); `AC-IND-02` tests a 30-day case; `EPICS_USER_STORIES.md` and the roadmap describe a 60-day transition window with 60/30/7-day and EXPIRED alerts; the dashboard counts expirations over 60 days. | Approve one consistent transition threshold and notification schedule. Do not implement conflicting timers. |
+### Approved Product Owner Decision — M6-PO-01 (MoU Expiry Policy)
+
+- **Status:** `APPROVED — OPTION B` (Product Owner direction, 2026-12-14)
+- **Decision:** Transition an `ACTIVE` MoU to `EXPIRING_SOON` when its `end_date` is within **60 calendar days (inclusive)**. The daily Celery Beat sweep emits deduplicated notifications at **60, 30 and 7 calendar days** before expiry, plus one **`EXPIRED`** notification after `end_date`.
+- **Idempotency:** Each threshold alert is independently deduplicated; repeated daily sweeps must not duplicate alerts. The status transition and append-only `mou_status_history` entry occur once.
+- **Consistency:** `AC-IND-02`, `INDUSTRYOPS_SPECIFICATION.md`, `BUSINESS_LOGIC_SPECIFICATION.md`, `EPICS_USER_STORIES.md`, roadmap and the 60-day dashboard horizon must use this same policy.
+- **Rationale:** Gives institutions a longer renewal lead time while preserving 30-day and 7-day reminders.
+- **Scope:** Documentation/product decision only. It does not implement or schedule a Beat task.
+
+### Remaining Product Owner / Governance Gates
+
+The remaining gates are not approved by this decision and must be resolved or explicitly deferred before implementation authorization.
+
+| Gate | Current evidence | Decision needed | Do not implement conflicting timers. |
 | **M6-PO-02 — Internship deadline alert window** | Module spec says alerts before deadline; the user story specifies a 3-day alert; roadmap only says daily deadline sweep. | Confirm whether the P0 notification is 3 days before deadline, another interval, or a configurable schedule. |
 | **M6-PO-03 — IndustryOps dashboard acceptance** | `INDUSTRYOPS_SPECIFICATION.md §5.8` labels the dashboard P0; `ACCEPTANCE_CRITERIA.md` contains `AC-IND-06`; the Phase-6 roadmap and epic completion text currently list only `AC-IND-01`–`AC-IND-05`. | Reconcile the roadmap/epic exit criteria with the existing P0 `AC-IND-06` criterion. Recommendation: include `AC-IND-06` in Phase-6 exit criteria because it is already in the P0 module specification and acceptance register. |
 | **M6-PO-04 — Company quota** | Company creation consumes `max_companies`; numeric subscription tier limits remain unresolved under `GOV-003`. | Confirm quota behavior while numeric caps are pending; no tier limits may be hard-coded or invented. |
