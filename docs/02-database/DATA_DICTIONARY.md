@@ -1210,8 +1210,9 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Domain / Module:** IndustryOps (`industryops.companies`)
 - **Purpose:** Master registry of corporate & industry partners managed by institutional officers (`ADR-009`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
-- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `status IN ('PROSPECT', 'ACTIVE', 'INACTIVE')`
+- **PK:** `id` | **Unique:** `(tenant_id, id)`, `uq_companies_tenant_name_lower` on `(tenant_id, LOWER(BTRIM(name)))` (`M6-PO-04` Option A) | **Check:** `status IN ('PROSPECT', 'ACTIVE', 'INACTIVE')`
 - **Index:** `(tenant_id, status, name)`
+- **Retention & Quota (`M6-PO-04` Option A):** `PROSPECT` & `ACTIVE` count toward `max_companies`; `INACTIVE` is archived without counting while preserving historical relations (`ON DELETE RESTRICT`; `uq_companies_tenant_name_lower` prevents duplicate normalized names across archived partners so reactivating is required).
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
@@ -1231,27 +1232,28 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Domain / Module:** IndustryOps (`industryops.companies`)
 - **Purpose:** Non-login business points of contact at partner companies (`ADR-009`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Personal Data (PII)` (B2B Contact)
-- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Index:** `(tenant_id, company_id, is_primary)`
+- **PK:** `id` | **Unique:** `(tenant_id, id)`, Partial unique `uq_company_contacts_primary` on `(tenant_id, company_id) WHERE is_primary = true AND is_active = true` *(requires `is_active = false` deactivation to clear `is_primary = false` atomically per `M6.2`)* | **Index:** `(tenant_id, company_id, is_primary)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
 | `id` | `UUID` | NOT NULL | `uuid7()` | PK | Contact ID |
 | `tenant_id` | `UUID` | NOT NULL | — | FK → `tenants(id)` | Owning tenant |
-| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` (`CASCADE`) | Parent company |
+| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` (`RESTRICT`) | Parent company *(prefer soft-deactivation over hard delete)* |
 | `full_name` | `VARCHAR(150)` | NOT NULL | — | — | Contact full name |
 | `designation` | `VARCHAR(100)` | NOT NULL | `''` | — | Title / role at company |
 | `department` | `VARCHAR(100)` | NOT NULL | `''` | — | e.g., `Campus Recruiting`, `R&D` |
 | `email` | `VARCHAR(254)` | NOT NULL | `''` | — | Corporate email |
 | `phone` | `VARCHAR(24)` | NOT NULL | `''` | — | Corporate phone |
 | `is_primary` | `BOOLEAN` | NOT NULL | `false` | — | Primary point of contact |
-| `is_active` | `BOOLEAN` | NOT NULL | `true` | — | Active status |
+| `is_active` | `BOOLEAN` | NOT NULL | `true` | — | Active status *(prefer soft-deactivation if referenced)* |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency / update timestamp (`D-06`) |
 
 ### 6.3 `company_interactions`
 - **Domain / Module:** IndustryOps (`industryops.companies`)
-- **Purpose:** Chronological communication & meeting log with partner companies.
+- **Purpose:** Chronological communication & meeting log with partner companies *(intentionally create-only log; `updated_at` omitted cleanly)*.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
-- **PK:** `id` | **Check:** `interaction_type IN ('CALL', 'EMAIL', 'MEETING', 'CAMPUS_VISIT', 'FOLLOW_UP')`
+- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `interaction_type IN ('CALL', 'EMAIL', 'MEETING', 'CAMPUS_VISIT', 'FOLLOW_UP')`
 - **Index:** `(tenant_id, company_id, occurred_at DESC)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1265,13 +1267,14 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `notes` | `TEXT` | NOT NULL | `''` | — | Discussion & action items |
 | `occurred_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Meeting/call timestamp |
 | `logged_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Officer logging entry |
+| `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Record creation timestamp (`D-06`) |
 
 ### 6.4 `mou_agreements`
 - **Domain / Module:** IndustryOps (`industryops.mous`)
 - **Purpose:** Memoranda of Understanding registry with validity windows and renewal tracking.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
-- **PK:** `id` | **Unique:** `(tenant_id, id)`, `(tenant_id, reference_number)`
-- **Check:** `end_date IS NULL OR end_date >= start_date`; `status IN ('DRAFT', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'RENEWED', 'TERMINATED')`
+- **PK:** `id` | **Unique:** `(tenant_id, id)`, `uq_mou_tenant_ref_lower` on `(tenant_id, LOWER(BTRIM(reference_number)))` *(normalized case- and leading/trailing-whitespace-insensitive uniqueness within tenant; identical references permitted across distinct tenants; historical MoUs preserved)*
+- **Check:** `BTRIM(reference_number) <> ''` (`chk_mou_ref_nonblank` — mandatory `reference_number`, blank/whitespace-only rejected); `end_date IS NULL OR end_date >= start_date`; `status IN ('DRAFT', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'RENEWED', 'TERMINATED')`
 - **Index:** `(tenant_id, end_date) WHERE status IN ('ACTIVE', 'EXPIRING_SOON')`; `(tenant_id, company_id)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1281,7 +1284,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Signatory company |
 | `campus_id` | `UUID` | NULL | `NULL` | Composite FK → `campuses(tenant_id, id)` | Optional campus scope |
 | `department_id` | `UUID` | NULL | `NULL` | Composite FK → `departments(tenant_id, id)` | Optional primary department |
-| `reference_number` | `VARCHAR(80)` | NOT NULL | — | Unique w/ tenant | MoU reference number |
+| `reference_number` | `VARCHAR(80)` | NOT NULL | — | Unique w/ tenant (`LOWER(BTRIM)`) + non-blank CHECK | Mandatory non-blank MoU reference number (trimmed/case-insensitive unique per tenant) |
 | `title` | `VARCHAR(220)` | NOT NULL | — | — | Agreement title |
 | `scope_summary` | `TEXT` | NOT NULL | `''` | — | Collaboration scope |
 | `start_date` | `DATE` | NOT NULL | — | — | Effective start date |
@@ -1295,9 +1298,9 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 6.5 `mou_status_history` *(Architectural Retention — Immutable Trail)*
 - **Domain / Module:** IndustryOps (`industryops.mous`)
-- **Purpose:** Immutable history of MoU lifecycle transitions.
+- **Purpose:** Immutable append-only history of MoU lifecycle transitions (`TenantBaseModel` inheritance matching `ProjectStatusHistory`: carries `changed_at`-only transition timestamp with zero redundant `created_at` or `updated_at` columns; ORM `AppendOnlyTenantManager` + `save()`/`delete()` guards; Tier-3 `SELECT`/`INSERT` `FORCE RLS` + `REVOKE UPDATE, DELETE` + `trg_mou_status_history_immutable` calling `prevent_immutable_mutation()`; composite tenant FKs `ON DELETE RESTRICT`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
-- **PK:** `id` | **Index:** `(tenant_id, mou_id, changed_at DESC)`
+- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `from_status IS NULL OR from_status IN ('DRAFT', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'RENEWED', 'TERMINATED')`; `to_status IN ('DRAFT', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'RENEWED', 'TERMINATED')` | **Index:** `(tenant_id, mou_id, changed_at DESC)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
@@ -1334,6 +1337,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `status` | `VARCHAR(20)` | NOT NULL | `'OPEN'` | Check | Listing status |
 | `created_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Recording officer |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency / update timestamp (`D-06`) |
 
 ### 6.7 `internship_applications`
 - **Domain / Module:** IndustryOps (`industryops.internships`)
@@ -1352,7 +1356,9 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `status` | `VARCHAR(20)` | NOT NULL | `'APPLIED'` | Check | Application stage |
 | `applied_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Nomination/application timestamp |
 | `recorded_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Officer/coordinator managing entry |
-| `notes` | `TEXT` | NOT NULL | `''` | — | Interview/shortlist notes |
+| `notes` | `TEXT` | NOT NULL | `''` | — | Interview/shortlist notes *(no student contact PII)* |
+| `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Record creation timestamp (`D-06`) |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency / update timestamp (`D-06`) |
 
 ### 6.8 `student_internships`
 - **Domain / Module:** IndustryOps (`industryops.internships`)
@@ -1378,12 +1384,13 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `converted_to_full_time` | `BOOLEAN` | NOT NULL | `false` | — | PPO / full-time conversion outcome |
 | `certificate_file_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` | Completion certificate |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency / update timestamp (`D-06`) |
 
 ### 6.9 `faculty_industry_visits`
 - **Domain / Module:** IndustryOps (`industryops.visits`)
 - **Purpose:** Records faculty & institutional industrial visits to partner facilities.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
-- **PK:** `id` | **Check:** `participant_count >= 0`; `status IN ('PLANNED', 'COMPLETED', 'CANCELLED')`
+- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `participant_count >= 0`; `status IN ('PLANNED', 'COMPLETED', 'CANCELLED')`
 - **Index:** `(tenant_id, company_id, visit_date DESC)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1399,13 +1406,14 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `summary` | `TEXT` | NOT NULL | `''` | — | Key takeaways |
 | `status` | `VARCHAR(20)` | NOT NULL | `'PLANNED'` | Check | Visit status |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency / update timestamp (`D-06`) |
 
 ### 6.10 `sponsored_projects`
 - **Domain / Module:** IndustryOps (`industryops.sponsored_projects`)
 - **Purpose:** Corporate-sponsored R&D / prototype collaborations linked directly to `ResearchOps` (`ADR-010`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional` / `Financial`
 - **PK:** `id` | **Unique:** `(tenant_id, id)`, Partial unique `(tenant_id, research_project_id) WHERE research_project_id IS NOT NULL`
-- **Check:** `sponsorship_amount_paise >= 0`; `status IN ('PROPOSED', 'ACTIVE', 'COMPLETED', 'CANCELLED')`
+- **Check:** `sponsorship_amount_paise > 0` (`chk_sponsored_projects_amount_pos` — strictly positive monetary commitment in integer paise; zero and negatives invalid and zero is never interpreted as in-kind; in-kind-only sponsorships deferred until a separate non-cash contribution model is designed and approved; preserves `GOV-006` integer-paise & tax-exclusive rules); `end_date IS NULL OR start_date IS NULL OR end_date >= start_date` (`D-06`); `status IN ('PROPOSED', 'ACTIVE', 'COMPLETED', 'CANCELLED')`
 - **Index:** `(tenant_id, company_id, status)`; `(tenant_id, research_project_id)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1416,7 +1424,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `mou_id` | `UUID` | NULL | `NULL` | Composite FK → `mou_agreements(tenant_id, id)` | Optional governing MoU |
 | `research_project_id` | `UUID` | NULL | `NULL` | Composite FK → `research_projects(tenant_id, id)` | Linked ResearchOps execution project (`ADR-010`) |
 | `title` | `VARCHAR(220)` | NOT NULL | — | — | Collaboration title |
-| `sponsorship_amount_paise` | `BIGINT` | NOT NULL | `0` | Check | Committed industry funding in paise |
+| `sponsorship_amount_paise` | `BIGINT` | NOT NULL | — | Check (`> 0`) | Committed tax-exclusive monetary industry funding in integer paise (`GOV-006`) |
 | `start_date` | `DATE` | NULL | `NULL` | — | Start date |
 | `end_date` | `DATE` | NULL | `NULL` | — | End date |
 | `status` | `VARCHAR(20)` | NOT NULL | `'PROPOSED'` | Check | Collaboration status |
@@ -1428,7 +1436,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Domain / Module:** IndustryOps (`industryops.sessions`)
 - **Purpose:** Guest lectures, workshops, and technical sessions delivered by industry practitioners.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
-- **PK:** `id` | **Check:** `attendee_count >= 0`; `status IN ('SCHEDULED', 'COMPLETED', 'CANCELLED')`
+- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `attendee_count >= 0`; `status IN ('SCHEDULED', 'COMPLETED', 'CANCELLED')`
 - **Index:** `(tenant_id, company_id, session_date DESC)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1444,12 +1452,14 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `attendee_count` | `INTEGER` | NOT NULL | `0` | Check | Participant headcount |
 | `status` | `VARCHAR(20)` | NOT NULL | `'SCHEDULED'` | Check | Lifecycle status |
 | `coordinator_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Host coordinator |
+| `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Record creation timestamp (`D-06`) |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency / update timestamp (`D-06`) |
 
 ### 6.12 `collaboration_outcomes`
 - **Domain / Module:** IndustryOps (`industryops.outcomes`)
 - **Purpose:** Tangible results achieved through industry collaborations, linking back to `ResearchOps` artifacts (`ADR-010`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
-- **PK:** `id` | **Check:** `outcome_type IN ('PROTOTYPE_DELIVERED', 'JOINT_PATENT', 'JOINT_PUBLICATION', 'CONSULTANCY', 'LAB_SETUP', 'PLACEMENT_CONVERSION', 'OTHER')`
+- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `outcome_type IN ('PROTOTYPE_DELIVERED', 'JOINT_PATENT', 'JOINT_PUBLICATION', 'CONSULTANCY', 'LAB_SETUP', 'PLACEMENT_CONVERSION', 'OTHER')`
 - **Index:** `(tenant_id, company_id, achieved_date DESC)`; `(tenant_id, research_project_id)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1468,12 +1478,13 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `achieved_date` | `DATE` | NOT NULL | — | — | Date achieved |
 | `recorded_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Officer |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency / update timestamp (`D-06`) |
 
 ### 6.13 `industry_documents` *(Architectural Retention — Relational Attachments)*
 - **Domain / Module:** IndustryOps (`industryops`)
-- **Purpose:** Relational link table attaching `file_records` to companies, MoUs, sponsored projects, visits, or outcomes.
+- **Purpose:** Relational link table attaching `file_records` to companies, MoUs, or sponsored projects *(intentionally create-only join record matching `project_documents`; `updated_at` omitted cleanly)*.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
-- **PK:** `id` | **Check:** `num_nonnulls(company_id, mou_id, sponsored_project_id) >= 1`
+- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `num_nonnulls(company_id, mou_id, sponsored_project_id) >= 1`
 - **Index:** `(tenant_id, company_id)`; `(tenant_id, mou_id)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1544,7 +1555,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Tenant Ownership & Tier:** Tier 2 (`FORCE RLS` tenant reads; control-plane writes).
 - **Sensitive-Data Classification:** `Confidential Institutional`
 - **PK:** `id` | **Unique:** `(tenant_id, subscription_id, entitlement_key)`
-- **Check:** `limit_value >= 0`; `entitlement_key IN ('max_campuses', 'max_laboratories', 'max_assets', 'max_staff_users', 'max_research_projects', 'max_student_projects', 'max_innovation_projects', 'max_companies', 'max_storage_bytes', 'max_student_profiles')` *(separated faculty/student/configurable innovation quotas per `GOV-004`; numeric limits & final `INNOVATION` quota rule pending)*
+- **Check:** `limit_value >= 0`; `entitlement_key IN ('max_campuses', 'max_laboratories', 'max_assets', 'max_staff_users', 'max_research_projects', 'max_student_projects', 'max_innovation_projects', 'max_companies', 'max_storage_bytes', 'max_student_profiles')` *(separated faculty/student/configurable innovation quotas per `GOV-004`; `max_companies` counting rule approved per `M6-PO-04` Option A as `PROSPECT`/`ACTIVE` excluding `INACTIVE`; numeric limits & final `INNOVATION` quota rule pending under `GOV-003`/`GOV-004`)*
 - **Index:** `(tenant_id, subscription_id)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1691,7 +1702,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `id` | `UUID` | NOT NULL | `uuid7()` | PK | Preference ID |
 | `tenant_id` | `UUID` | NOT NULL | — | FK → `tenants(id)` | Owning tenant |
 | `membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` (`CASCADE`) | Member |
-| `event_category` | `VARCHAR(48)` | NOT NULL | — | Unique w/ member | e.g., `MAINTENANCE`, `CALIBRATION`, `BOOKINGS`, `RESEARCH_MILESTONES`, `MOUS` |
+| `event_category` | `VARCHAR(48)` | NOT NULL | — | Unique w/ member | e.g., `MAINTENANCE`, `CALIBRATION`, `BOOKINGS`, `RESEARCH_MILESTONES`, `INDUSTRY_MOUS` |
 | `in_app_enabled` | `BOOLEAN` | NOT NULL | `true` | — | In-app toggle |
 | `email_enabled` | `BOOLEAN` | NOT NULL | `true` | — | Email toggle |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |

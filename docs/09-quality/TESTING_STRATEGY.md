@@ -70,9 +70,9 @@ Every Tier 2 and Tier 3 table must pass explicit cross-tenant attack simulations
 
 ### 4.2 PostgreSQL Constraint Suite
 - Composite FKs (`Tenant → Campus → Department → Laboratory → Asset` & `ResearchProject`) reject mismatched `campus_id`/`department_id`.
-- Partial unique indexes (`uq_sub_active_per_tenant`, `uq_asset_active_custodian`, `uq_calib_latest`, `uq_maint_current_tech`).
-- `CHECK` constraints (`bookings` exclusive target, `research_project_members` `num_nonnulls=1`, `billing_invoices` GST sum, `subscription_plans.includes_all_modules = true`, non-negative paise & stock quantities).
-- Immutability triggers block `UPDATE`/`DELETE` on `stock_transactions`, `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history`, and `funding_transactions`.
+- Partial unique indexes and normalized uniqueness (`uq_sub_active_per_tenant`, `uq_asset_active_custodian`, `uq_calib_latest`, `uq_maint_current_tech`, `uq_companies_tenant_name_lower`, `uq_mou_tenant_ref_lower` on `(tenant_id, LOWER(BTRIM(reference_number)))`).
+- `CHECK` constraints (`bookings` exclusive target, `research_project_members` `num_nonnulls=1`, `billing_invoices` GST sum, `subscription_plans.includes_all_modules = true`, `BTRIM(mou_agreements.reference_number) <> ''`, non-negative paise & stock quantities, strictly positive `sponsored_projects.sponsorship_amount_paise > 0`).
+- Immutability triggers (`prevent_immutable_mutation()` + `REVOKE UPDATE, DELETE`) block `UPDATE`/`DELETE` on `stock_transactions`, `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history` (`TenantBaseModel` `changed_at`-only), and `funding_transactions`.
 - `assets` deletion fails (`409` / `RESTRICT`) when any operational history exists.
 
 ---
@@ -118,10 +118,10 @@ Executed via parallel threads/connections (`ThreadPoolExecutor` / `asyncio` agai
 ## 8. Cross-Module Integration & Failure-Injection Testing
 
 Automated integration tests verify all **5 Wave 4 workflows (`A`–`E`)** end-to-end plus fault injection:
-- **Workflow A (Sponsored IoT Project):** Simulate `research_projects` quota failure (`403`) mid-sponsorship creation → assert `sponsored_projects` rolls back completely (no orphan sponsorship).
+- **Workflow A (Sponsored IoT Project — `M6-PO-05` Option A):** Simulate `research_projects` quota failure (`403`) or `GOV-004` non-`DRAFT` `INNOVATION` blocker mid-sponsorship `create_project_for_sponsorship(...)` → assert `sponsored_projects` rolls back completely (no orphan sponsorship); confirm cancelling a `sponsored_projects` row leaves the linked `ResearchProject` intact.
 - **Workflow B (QR → Maintenance → Booking Impact → Restore):** Simulate worker crash mid-outbox notification → assert ticket & `impact_flagged` persist and Beat safety sweep redelivers notification idempotently.
 - **Workflow C (Student Innovation Project):** Verify student team creation consumes `0` `max_staff_users` seats while project links to LabOps bookings cleanly.
-- **Workflow D (Internship):** Simulate duplicate application (`409`) and deadline reminder deduplication (`dedup_key` prevents duplicate alerts).
+- **Workflow D (Internship — `M6-PO-02` & `M6-PO-06` Option A):** Simulate duplicate application (`409`), narrow read-only `GET /api/v1/industryops/students/` scoping (`9` minimal academic fields only, `OWNED_ONLY` `403`, `WITHDRAWN` blocked, zero cross-tenant/cross-campus leakage, zero company access) & strict `400` rejection of student `email`/`phone` + zero `DOB`/`Aadhaar`/`<18` + zero student-identifying personal data in non-selector APIs/notifications (`student_name`/`roll_number` omitted)/dashboard/exports/audit diffs/logs, and daily Beat deadline reminder suite covering all 12 `M6-PO-02` criteria (`application_deadline - 3 days <= tenant_local_today <= application_deadline` inclusive via configured IANA `tenants.timezone` across timezone boundaries, exact key `int_dl:{opportunity_id}:{application_deadline}:3d`, `4d`/past/`NULL`/`CLOSED`/`FILLED`/`CANCELLED` skip with no auto-closure, repeat Beat dedup, changed deadline new alert, `In-App` & `Email` at `Normal` priority, tenant/department/role scope, `industryops.internships.manage` & `NotificationCategory.INDUSTRY_MOUS` preferences, and outbox retry/`DEAD_LETTER` handling).
 - **Workflow E (Multi-Campus University vs. Affiliated College):** Verify `campus_admin` isolation within 1 university tenant AND zero cross-tenant visibility across `institution_relationships`.
 - **Outbox Fault Injection:** Duplicate outbox task invocation → `outbox_processed_consumers` prevents duplicate emails; 5 consecutive SMTP errors move event to `DEAD_LETTER` without blocking other tenants' events.
 

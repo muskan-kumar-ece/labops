@@ -87,8 +87,10 @@ Every Tier 3 foreign key referencing another Tier 2/3 table follows this exact `
 | `research_projects` | `uq_projects_tenant_code` | `(tenant_id, project_code)` | Unique project code within tenant |
 | `publications` | `uq_publications_tenant_doi_lower` | `(tenant_id, LOWER(BTRIM(doi))) WHERE BTRIM(doi) <> ''` | Case-insensitive tenant-unique non-empty DOI (`PO-M56-04`) |
 | `patents` | `uq_patents_tenant_jur_app_num` | `(tenant_id, UPPER(BTRIM(jurisdiction)), UPPER(BTRIM(application_number)))` | Normalized tenant-unique patent `(jurisdiction, application_number)` (`PO-M56-04`) |
-| `student_profiles` | `uq_students_tenant_roll` | `(tenant_id, roll_number)` | Unique student enrollment number within tenant |
-| `mou_agreements` | `uq_mou_tenant_ref` | `(tenant_id, reference_number)` | Unique MoU reference per institution |
+| `student_profiles` | `uq_students_tenant_roll`, `uq_students_tenant_roll_lower` | `(tenant_id, roll_number)`, `(tenant_id, LOWER(BTRIM(roll_number)))` | Unique student enrollment number within tenant |
+| `companies` | `uq_companies_tenant_name_lower` | `(tenant_id, LOWER(BTRIM(name)))` | Case/whitespace-normalized partner uniqueness (`M6-PO-04` Option A) |
+| `mou_agreements` | `uq_mou_tenant_ref_lower` | `(tenant_id, LOWER(BTRIM(reference_number)))` | Normalized case/whitespace-insensitive non-blank MoU reference unique per tenant (`chk_mou_ref_nonblank`) |
+| `internship_applications` | `uq_intern_app_opp_student` | `(tenant_id, opportunity_id, student_profile_id)` | Prevents duplicate student nominations per opening |
 | `outbox_events` | `uq_outbox_idempotency` | `(event_type, idempotency_key)` | Producer event deduplication |
 | `outbox_processed_consumers` | `uq_outbox_consumer_event` | `(consumer_name, outbox_event_id)` | Consumer idempotency lock |
 
@@ -132,6 +134,31 @@ ALTER TABLE billing_invoices
 -- Mandatory all-in-one subscription invariant
 ALTER TABLE subscription_plans
     ADD CONSTRAINT chk_plans_all_modules CHECK (includes_all_modules = true);
+
+-- IndustryOps schedule, positive commitment, non-blank & non-negativity checks (`D-06` & DD §6)
+ALTER TABLE mou_agreements
+    ADD CONSTRAINT chk_mou_ref_nonblank CHECK (BTRIM(reference_number) <> ''),
+    ADD CONSTRAINT chk_mou_dates CHECK (end_date IS NULL OR end_date >= start_date);
+
+ALTER TABLE internship_opportunities
+    ADD CONSTRAINT chk_intern_opp_openings_pos CHECK (openings_count >= 1),
+    ADD CONSTRAINT chk_intern_opp_stipend_nonneg CHECK (stipend_paise IS NULL OR stipend_paise >= 0);
+
+ALTER TABLE student_internships
+    ADD CONSTRAINT chk_student_internships_dates CHECK (end_date IS NULL OR end_date >= start_date);
+
+ALTER TABLE sponsored_projects
+    ADD CONSTRAINT chk_sponsored_projects_amount_pos CHECK (sponsorship_amount_paise > 0),
+    ADD CONSTRAINT chk_sponsored_projects_dates CHECK (end_date IS NULL OR start_date IS NULL OR end_date >= start_date);
+
+ALTER TABLE faculty_industry_visits
+    ADD CONSTRAINT chk_visits_participants_nonneg CHECK (participant_count >= 0);
+
+ALTER TABLE expert_sessions
+    ADD CONSTRAINT chk_sessions_attendees_nonneg CHECK (attendee_count >= 0);
+
+ALTER TABLE industry_documents
+    ADD CONSTRAINT chk_industry_documents_target CHECK (num_nonnulls(company_id, mou_id, sponsored_project_id) >= 1);
 ```
 
 ---
@@ -150,6 +177,7 @@ ALTER TABLE subscription_plans
 | `publication_authors` | `UNIQUE INDEX uq_pub_authors_member ON publication_authors (tenant_id, publication_id, membership_id) WHERE membership_id IS NOT NULL` | Prevents duplicate internal staff author per publication |
 | `publication_authors` | `UNIQUE INDEX uq_pub_authors_student ON publication_authors (tenant_id, publication_id, student_profile_id) WHERE student_profile_id IS NOT NULL` | Prevents duplicate student co-author per publication |
 | `publication_authors` | `UNIQUE INDEX uq_pub_authors_corresponding ON publication_authors (tenant_id, publication_id) WHERE is_corresponding = true` | At most one corresponding author per publication (`PO-M56-04`) |
+| `company_contacts` | `UNIQUE INDEX uq_company_contacts_primary ON company_contacts (tenant_id, company_id) WHERE is_primary = true AND is_active = true` | At most one active primary business contact per partner company (`INDUSTRYOPS_SPEC §5.1`, `D-06`; service clears `is_primary=false` on deactivation) |
 
 ---
 
@@ -162,6 +190,7 @@ Core composite B-tree indexes always begin with `tenant_id`:
 - `idx_stock_tx_history ON stock_transactions (tenant_id, consumable_id, location_id, created_at DESC)`
 - `idx_bookings_schedule ON bookings (tenant_id, status, starts_at, ends_at)`
 - `idx_projects_scope ON research_projects (tenant_id, campus_id, department_id, project_type, status)`
+- `idx_companies_tenant_status ON companies (tenant_id, status, name)`
 - `idx_mous_expiry ON mou_agreements (tenant_id, status, end_date)`
 - `idx_audit_timeline ON audit_logs (tenant_id, created_at DESC)` and `(tenant_id, resource_type, resource_id, created_at DESC)`
 
@@ -249,7 +278,7 @@ To enforce non-repudiation (`stock_transactions`, `booking_approvals`, `asset_tr
        BEFORE UPDATE OR DELETE ON stock_transactions
        FOR EACH ROW EXECUTE FUNCTION prevent_immutable_mutation();
    ```
-   *(Applied equally to `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history`, and `funding_transactions`.)*
+   *(Applied equally via `trg_<table_name>_immutable` -> `prevent_immutable_mutation()` alongside Tier-3 `SELECT`/`INSERT` `FORCE RLS` & `REVOKE UPDATE, DELETE` on `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history`, and `funding_transactions`; `mou_status_history` inherits `TenantBaseModel` with `changed_at`-only matching `ProjectStatusHistory` without redundant `created_at`/`updated_at` and enforces tenant composite FKs `ON DELETE RESTRICT`.)*
 
 ---
 
@@ -316,7 +345,7 @@ Owned by `labops_migrator`, pinned with `SET search_path = public, pg_temp`:
 ## 15. Cross-Module Relationship Constraints (`ADR-010`)
 
 ```sql
--- IndustryOps -> ResearchOps
+-- IndustryOps -> ResearchOps (`M6-PO-05` Option A: ON DELETE RESTRICT ensures cancelling a sponsorship preserves ResearchProject)
 ALTER TABLE sponsored_projects
     ADD CONSTRAINT fk_sponsored_research_project
         FOREIGN KEY (tenant_id, research_project_id)

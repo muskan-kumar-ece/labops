@@ -155,7 +155,7 @@ Enforced symmetrically across **6 layers**: signed server token claim → Django
 ## 18. Signed URLs
 
 - Private S3 bucket with `BlockAllPublicAccess = True`.
-- Upload/download URL services (`create_presigned_upload`, `create_download_url`, and LabOps wrappers) **fail closed** when `caller_scope` or `caller_permissions` is absent unless explicitly invoked as `trusted_internal=True`, and `authorize_labops_document_access` evaluates **all** LabOps resource-link tables (`AssetDocument`, `MaintenanceAttachment`, `CalibrationRecord`, `PurchaseRecord`, `ImportJob`) without early return on mixed links.
+- Upload/download URL services (`create_presigned_upload`, `create_download_url`, and module wrappers) **fail closed** when `caller_scope` or `caller_permissions` is absent unless explicitly invoked as `trusted_internal=True`. Both `authorize_labops_document_access` (evaluating `AssetDocument`, `MaintenanceAttachment`, `CalibrationRecord`, `PurchaseRecord`, `ImportJob`) and Phase-6 **`authorize_industryops_document_access`** (`D-04`: requiring `industryops.sponsored_projects.manage` alongside `companies`/`mous`/`internships`/`visits`/`outcomes` in `MODULE_UPLOAD_PERMISSIONS[DocumentModule.INDUSTRYOPS]` and validating `IndustryDocument`, `MouAgreement.signed_document_id`, and `StudentInternship.certificate_file_id` tenant + parent object `ScopeResolver` ownership without public object URLs) enforce symmetric fail-closed checks.
 - Download URLs generated only after RLS + RBAC verification (`documents.services.create_download_url`), valid for **60–300 seconds**, forcing `ResponseContentDisposition: attachment; filename="..."` and `ResponseContentType`.
 
 ---
@@ -217,7 +217,7 @@ Enforced symmetrically across **6 layers**: signed server token claim → Django
 ## 26. Audit Logging
 
 - Immutable append-only `audit_logs` (tenant-scoped) and `platform_audit_logs` (global control plane).
-- **Redaction Rule:** Password fields, tokens, CSRF secrets, MFA secrets, raw file contents, and disallowed student contact values (`email`, `phone` under `PO-M57-03`) are **never** written to `audit_logs.changes`, notifications, or stdout logs.
+- **Redaction Rule:** Password fields, tokens, CSRF secrets, MFA secrets, raw file contents, and disallowed student contact values (`email`, `phone` under `PO-M57-03` & `M6-PO-06`) are **never** written to `audit_logs.changes`, notifications, analytics, exports, or stdout logs. Because `sanitize_audit_payload` defaults to preserving corporate/staff email patterns for security telemetry, `IndustryOps` services MUST explicitly omit or mask corporate `company_contacts` `email`/`phone` strings before writing `audit_logs.changes`.
 
 ---
 
