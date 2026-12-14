@@ -11,6 +11,9 @@ import {
   Download,
   FileSearch,
   FlaskConical,
+  FolderKanban,
+  GraduationCap,
+  BookOpen,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -63,6 +66,50 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "LabOps Dashboard",
       icon: Activity,
       visible: can("analytics.dashboard.view"),
+    },
+    {
+      href: "/researchops",
+      label: "ResearchOps Dashboard",
+      icon: Activity,
+      visible: can("analytics.dashboard.view") && can("researchops.projects.view"),
+    },
+    {
+      href: "/researchops/projects",
+      label: "Research Projects",
+      icon: FolderKanban,
+      visible: can("researchops.projects.view"),
+    },
+    {
+      href: "/researchops/faculty",
+      label: "Faculty Profiles",
+      icon: GraduationCap,
+      visible: canAny("researchops.projects.view", "researchops.profiles.manage"),
+    },
+    {
+      href: "/researchops/students",
+      label: "Student Profiles",
+      icon: Users,
+      visible: can("researchops.students.manage"),
+    },
+    {
+      href: "/researchops/publications",
+      label: "Publications Queue",
+      icon: BookOpen,
+      visible: canAny(
+        "researchops.projects.view",
+        "researchops.publications.manage",
+        "researchops.publications.verify"
+      ),
+    },
+    {
+      href: "/researchops/patents",
+      label: "Patents Queue",
+      icon: FileSearch,
+      visible: canAny(
+        "researchops.projects.view",
+        "researchops.patents.manage",
+        "researchops.patents.verify"
+      ),
     },
     {
       href: "/labops/laboratories",
@@ -211,7 +258,9 @@ export function AppShell({ children }: { children: ReactNode }) {
             ? pathname.startsWith("/labops/assets/") &&
               !pathname.startsWith("/labops/assets/scan") &&
               !pathname.startsWith("/labops/assets/import")
-            : item.href !== "/dashboard" && pathname.startsWith(`${item.href}/`));
+            : item.href !== "/dashboard" &&
+              item.href !== "/researchops" &&
+              pathname.startsWith(`${item.href}/`));
         const Icon = item.icon;
         return (
           <Link
@@ -291,7 +340,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </Sheet>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--card)] px-4 sm:px-6">
+        <header className="relative z-30 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--card)] px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-2.5">
             <button
               type="button"

@@ -11,6 +11,8 @@ export type E2ERoleSlug =
   | "institution_owner"
   | "institution_admin"
   | "department_head"
+  | "research_coordinator"
+  | "faculty_member"
   | "inventory_manager"
   | "lab_technician"
   | "read_only_user"

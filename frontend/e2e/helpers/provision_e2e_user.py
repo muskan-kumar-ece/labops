@@ -32,6 +32,8 @@ def main() -> int:
             "institution_owner",
             "institution_admin",
             "department_head",
+            "research_coordinator",
+            "faculty_member",
             "inventory_manager",
             "lab_technician",
             "read_only_user",
@@ -152,6 +154,8 @@ def main() -> int:
                 "lab_technician",
                 "read_only_user",
                 "department_head",
+                "research_coordinator",
+                "faculty_member",
                 "student_portal_user",
             }
             else ScopeLevel.TENANT
