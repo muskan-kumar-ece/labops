@@ -100,6 +100,9 @@ test.describe("M6.2 IndustryOps Company Portfolio E2E & Accessibility", () => {
     await drawer.locator("#contact-primary").check();
     await drawer.getByRole("button", { name: /^Add Contact$/i }).click();
     await expect(drawer).toBeHidden();
+    await expect(
+      page.locator("article", { hasText: `Priya Contact ${tag}` })
+    ).toBeVisible();
 
     await page.getByRole("button", { name: /Add Contact/i }).click();
     drawer = page.getByRole("dialog");
@@ -107,6 +110,9 @@ test.describe("M6.2 IndustryOps Company Portfolio E2E & Accessibility", () => {
     await drawer.locator("#contact-designation").fill("HR Partner");
     await drawer.getByRole("button", { name: /^Add Contact$/i }).click();
     await expect(drawer).toBeHidden();
+    await expect(
+      page.locator("article", { hasText: `Vikram Second ${tag}` })
+    ).toBeVisible();
 
     // 3. Log create-only interaction referencing Priya Contact -> blocks Priya deactivation (409)
     await page.getByRole("tab", { name: /Interactions/i }).click();
@@ -118,6 +124,7 @@ test.describe("M6.2 IndustryOps Company Portfolio E2E & Accessibility", () => {
     const priyaOption = intDrawer
       .locator("#int-contact option")
       .filter({ hasText: `Priya Contact ${tag}` });
+    await expect(priyaOption).toHaveCount(1);
     const priyaId = await priyaOption.getAttribute("value");
     await intDrawer.locator("#int-contact").selectOption(priyaId!);
     await intDrawer.getByRole("button", { name: /^Log Interaction$/i }).click();
@@ -132,12 +139,14 @@ test.describe("M6.2 IndustryOps Company Portfolio E2E & Accessibility", () => {
     await confirmDlg.getByRole("button", { name: /Deactivate Contact/i }).click();
     await expect(confirmDlg.getByRole("alert")).toHaveCount(1);
     await confirmDlg.getByRole("button", { name: /Cancel/i }).click();
+    await expect(confirmDlg).toBeHidden();
 
     const vikramCard = page.locator("article", { hasText: `Vikram Second ${tag}` });
     await vikramCard.getByRole("button", { name: /^Deactivate$/i }).click();
     confirmDlg = page.getByRole("dialog");
     await confirmDlg.getByRole("button", { name: /Deactivate Contact/i }).click();
     await expect(confirmDlg).toBeHidden();
+    await expect(vikramCard.getByText(/Historical record preserved/i)).toBeVisible();
 
     // Check D-04 backend upload-url authorization directly with session cookies
     const csrf = await readCsrfCookie(page);
@@ -154,11 +163,17 @@ test.describe("M6.2 IndustryOps Company Portfolio E2E & Accessibility", () => {
     // Expect either 201 (when S3 configured) or clean non-403 RBAC pass if local mock S3 absent
     expect([201, 503]).toContain(spUploadCheck.status());
 
-    // Transition company ACTIVE -> INACTIVE
-    await page.getByRole("button", { name: /^Deactivate$/i }).click();
+    // Transition company PROSPECT -> INACTIVE
+    await page
+      .locator("header")
+      .getByRole("button", { name: /^Deactivate$/i })
+      .click();
     const statusDlg = page.getByRole("dialog");
     await statusDlg.getByRole("button", { name: /Confirm Transition/i }).click();
     await expect(statusDlg).toBeHidden();
+    await expect(
+      page.locator("header").getByText("Inactive", { exact: true })
+    ).toBeVisible();
     await assertAccessible(page);
 
     await signOutAndAssertRedirect(page);

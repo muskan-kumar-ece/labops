@@ -396,15 +396,6 @@ export function CompanyContactsTab({
           <EmptyState
             title="No partner contacts recorded"
             description="Add corporate HR, R&D, or engineering representatives so officers can link interactions accurately."
-            actionLabel={canManage ? "Add Contact" : undefined}
-            onAction={
-              canManage
-                ? () => {
-                    setEditing(null);
-                    setDrawerOpen(true);
-                  }
-                : undefined
-            }
           />
         ) : (
           <div className="grid gap-3 md:grid-cols-2">

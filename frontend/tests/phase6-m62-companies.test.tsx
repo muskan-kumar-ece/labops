@@ -543,4 +543,70 @@ describe("M6.2 IndustryOps Company Portfolio Frontend", () => {
     });
     expect(screen.queryByRole("button", { name: /Upload Document/i })).toBeNull();
   });
+
+  it("renders a single Add Contact button in empty Contacts state and preserves read-only visibility", async () => {
+    mockNavState.pathname = "/industryops/companies/comp-1";
+    vi.spyOn(industryopsApi, "getCompanyQuota").mockResolvedValue(SAMPLE_QUOTA);
+    vi.spyOn(industryopsApi, "getCompany").mockResolvedValue({
+      ...SAMPLE_COMPANY,
+      contacts_count: 0,
+      active_contacts_count: 0,
+      primary_contact_id: null,
+      primary_contact_name: "",
+      primary_contact_designation: "",
+    });
+    vi.spyOn(industryopsApi, "listIndustryOpsCandidateMembers").mockResolvedValue({
+      count: 0,
+      next: null,
+      previous: null,
+      results: [],
+    });
+    vi.spyOn(industryopsApi, "listCompanyContacts").mockResolvedValue({
+      count: 0,
+      next: null,
+      previous: null,
+      results: [],
+    });
+
+    renderWithAuth(<CompanyDetailPage />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Acme Semiconductors Pvt Ltd" })
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: /Contacts/i }));
+    await waitFor(() => {
+      expect(screen.getByText("No partner contacts recorded")).toBeInTheDocument();
+    });
+
+    const addButtons = screen.getAllByRole("button", { name: /Add Contact/i });
+    expect(addButtons).toHaveLength(1);
+
+    fireEvent.click(addButtons[0]!);
+    expect(
+      screen.getByRole("dialog", { name: /Add Partner Contact/i })
+    ).toBeInTheDocument();
+
+    // Read-only viewer sees empty-state guidance without any Add Contact action button
+    cleanup();
+    renderWithAuth(
+      <CompanyDetailPage />,
+      buildAuth({
+        roles: ["faculty_member"],
+        permissions: ["industryops.companies.view"],
+      })
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Acme Semiconductors Pvt Ltd" })
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("tab", { name: /Contacts/i }));
+    await waitFor(() => {
+      expect(screen.getByText("No partner contacts recorded")).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: /Add Contact/i })).toBeNull();
+  });
 });
