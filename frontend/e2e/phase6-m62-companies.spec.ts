@@ -153,7 +153,7 @@ test.describe("M6.2 IndustryOps Company Portfolio E2E & Accessibility", () => {
     const spUploadCheck = await page.request.post("/api/v1/documents/upload-url/", {
       headers: { "X-CSRFToken": csrf },
       data: {
-        module: "INDUSTRYOPS",
+        module: "industryops",
         resource_type: "sponsored_project",
         original_filename: "sow.pdf",
         mime_type: "application/pdf",
