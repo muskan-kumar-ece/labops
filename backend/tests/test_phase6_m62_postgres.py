@@ -11,8 +11,8 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
-from django.db import connections
-from django.test import TransactionTestCase
+from django.db import connections, transaction
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -43,7 +43,7 @@ from apps.organizations.models import (
     TenantStatus,
 )
 from apps.permissions.auth_services import _create_session_for_user
-from apps.permissions.models import MembershipRole, Role
+from apps.permissions.models import MembershipRole
 from apps.permissions.role_services import seed_tenant_default_roles
 from apps.subscriptions.models import (
     EntitlementKey,
@@ -170,13 +170,25 @@ class TestPhase6M62PostgresIntegration(TransactionTestCase):
                 full_name=f"Faculty Reader {slug_suffix}",
                 status=UserStatus.ACTIVE,
             )
+            other_dept_user = User.objects.create_user(
+                email=f"other-{slug_suffix}@labops.internal",
+                password="StrongPassword!123",
+                full_name="Other Campus Lead",
+                status=UserStatus.ACTIVE,
+            )
         self._cleanup_tenants.append(tenant.id)
         self._cleanup_users.extend(
-            [admin_user.id, iro_user.id, campus_user.id, faculty_user.id]
+            [
+                admin_user.id,
+                iro_user.id,
+                campus_user.id,
+                faculty_user.id,
+                other_dept_user.id,
+            ]
         )
 
         with tenant_context(tenant.id):
-            seed_tenant_default_roles(tenant_id=tenant.id)
+            role_by_slug = seed_tenant_default_roles(tenant_id=tenant.id).roles_by_slug
             campus_a = Campus.objects.create(
                 tenant_id=tenant.id,
                 name="Main Campus",
@@ -189,13 +201,13 @@ class TestPhase6M62PostgresIntegration(TransactionTestCase):
             )
             dept_a = Department.objects.create(
                 tenant_id=tenant.id,
-                campus=campus_a,
+                campus_id=campus_a.id,
                 name="Computer Science",
                 code=f"CS{slug_suffix[:4].upper()}",
             )
             dept_b = Department.objects.create(
                 tenant_id=tenant.id,
-                campus=campus_b,
+                campus_id=campus_b.id,
                 name="Mechanical Engineering",
                 code=f"ME{slug_suffix[:4].upper()}",
             )
@@ -210,16 +222,16 @@ class TestPhase6M62PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant.id,
                 user=iro_user,
                 employee_code=f"IRO-{slug_suffix[:6]}",
-                primary_campus=campus_a,
-                primary_department=dept_a,
+                primary_campus_id=campus_a.id,
+                primary_department_id=dept_a.id,
                 scope_level=ScopeLevel.TENANT,
             )
             campus_member = Membership.objects.create(
                 tenant_id=tenant.id,
                 user=campus_user,
                 employee_code=f"CMP-{slug_suffix[:6]}",
-                primary_campus=campus_a,
-                primary_department=dept_a,
+                primary_campus_id=campus_a.id,
+                primary_department_id=dept_a.id,
                 scope_level=ScopeLevel.CAMPUS,
                 scoped_campus_ids=[str(campus_a.id)],
             )
@@ -227,64 +239,56 @@ class TestPhase6M62PostgresIntegration(TransactionTestCase):
                 tenant_id=tenant.id,
                 user=faculty_user,
                 employee_code=f"FAC-{slug_suffix[:6]}",
-                primary_campus=campus_a,
-                primary_department=dept_a,
+                primary_campus_id=campus_a.id,
+                primary_department_id=dept_a.id,
                 scope_level=ScopeLevel.DEPARTMENT,
                 scoped_campus_ids=[str(campus_a.id)],
                 scoped_department_ids=[str(dept_a.id)],
             )
-            other_dept_user = User.objects.create_user(
-                email=f"other-{slug_suffix}@labops.internal",
-                password="StrongPassword!123",
-                full_name="Other Campus Lead",
-                status=UserStatus.ACTIVE,
-            )
-            self._cleanup_users.append(other_dept_user.id)
             other_member = Membership.objects.create(
                 tenant_id=tenant.id,
                 user=other_dept_user,
                 employee_code=f"OTH-{slug_suffix[:6]}",
-                primary_campus=campus_b,
-                primary_department=dept_b,
+                primary_campus_id=campus_b.id,
+                primary_department_id=dept_b.id,
                 scope_level=ScopeLevel.TENANT,
             )
 
-            role_by_slug = {r.slug: r for r in Role.objects.filter(tenant_id=tenant.id)}
             MembershipRole.objects.create(
                 tenant_id=tenant.id,
-                membership=admin_member,
-                role=role_by_slug["institution_admin"],
+                membership_id=admin_member.id,
+                role_id=role_by_slug["institution_admin"].id,
             )
             MembershipRole.objects.create(
                 tenant_id=tenant.id,
-                membership=iro_member,
-                role=role_by_slug["industry_relations_officer"],
+                membership_id=iro_member.id,
+                role_id=role_by_slug["industry_relations_officer"].id,
             )
             MembershipRole.objects.create(
                 tenant_id=tenant.id,
-                membership=campus_member,
-                role=role_by_slug["campus_admin"],
+                membership_id=campus_member.id,
+                role_id=role_by_slug["campus_admin"].id,
             )
             MembershipRole.objects.create(
                 tenant_id=tenant.id,
-                membership=faculty_member,
-                role=role_by_slug["faculty_member"],
+                membership_id=faculty_member.id,
+                role_id=role_by_slug["faculty_member"].id,
             )
             MembershipRole.objects.create(
                 tenant_id=tenant.id,
-                membership=other_member,
-                role=role_by_slug["industry_relations_officer"],
+                membership_id=other_member.id,
+                role_id=role_by_slug["industry_relations_officer"].id,
             )
 
-            sub, _ents = provision_subscription_for_tenant(
-                tenant_id=tenant.id,
-                plan_code="GROWTH",
-                initial_status=SubscriptionStatus.ACTIVE,
-                duration_days=90,
-                limits_override={EntitlementKey.MAX_COMPANIES: limit},
-                activated_by_user_id=admin_user.id,
-                allow_plan_bootstrap=True,
-            )
+        sub, _ents = provision_subscription_for_tenant(
+            tenant_id=tenant.id,
+            plan_code="GROWTH",
+            initial_status=SubscriptionStatus.ACTIVE,
+            duration_days=90,
+            limits_override={EntitlementKey.MAX_COMPANIES: limit},
+            activated_by_user_id=admin_user.id,
+            allow_plan_bootstrap=True,
+        )
         return {
             "tenant": tenant,
             "subscription": sub,
@@ -455,7 +459,10 @@ class TestPhase6M62PostgresIntegration(TransactionTestCase):
         assert r_react_blocked.json()["error"]["code"] == "QUOTA_EXCEEDED"
 
         # Add-on increases limit_value to 3 -> reactivation succeeds!
-        with tenant_context(tenant_a.id):
+        with (
+            platform_admin_db_context(),
+            transaction.atomic(using="platform_admin"),
+        ):
             SubscriptionEntitlement.objects.for_tenant(tenant_a.id).filter(
                 subscription=ctx_a["subscription"],
                 entitlement_key=EntitlementKey.MAX_COMPANIES,
@@ -537,7 +544,11 @@ class TestPhase6M62PostgresIntegration(TransactionTestCase):
                 .count()
                 == 1
             )
-            assert not CompanyContact.objects.get(id=ct1["id"]).is_primary
+            assert not (
+                CompanyContact.objects.for_tenant(tenant_a.id)
+                .get(id=ct1["id"])
+                .is_primary
+            )
 
         # Interaction referencing ct1 blocks deactivation with 409 RESOURCE_IN_USE
         r_int = iro_client_a.post(
@@ -586,13 +597,10 @@ class TestPhase6M62PostgresIntegration(TransactionTestCase):
         pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Title (MoU) >>\nendobj\n%%EOF"
         fake_s3 = _fake_s3_client(pdf_bytes)
         with (
+            override_settings(MALWARE_SCAN_ENABLED=False),
             patch(
                 "apps.documents.services._require_configured_s3",
                 return_value=(fake_s3, "test-bucket"),
-            ),
-            patch(
-                "apps.documents.services._run_av_scan",
-                return_value=(FileScanStatus.CLEAN, ""),
             ),
         ):
             # Shared D-04 permission check for sponsored_projects.manage
@@ -676,20 +684,57 @@ class TestPhase6M62PostgresIntegration(TransactionTestCase):
             assert r_attach.status_code == 201
             doc_id = r_attach.json()["id"]
 
-            r_dl = faculty_client_a.get(
-                f"/api/v1/industryops/companies/{comp1['id']}/documents/{doc_id}/download-url/"
+            dl_url = (
+                f"/api/v1/industryops/companies/{comp1['id']}/"
+                f"documents/{doc_id}/download-url/"
             )
+            r_dl = faculty_client_a.get(dl_url)
             assert r_dl.status_code == 200
             assert 60 <= r_dl.json()["expires_in"] <= 300
             assert "https://s3.labops.test/" in r_dl.json()["download_url"]
 
         # 6. Direct PG16 FORCE RLS verification across all 4 M6.2 tables
-        with connections["default"].cursor() as cur:
-            cur.execute("SET LOCAL labops.tenant_id = %s", [str(tenant_b.id)])
+        with tenant_context(tenant_a.id), connections["default"].cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM companies WHERE id = %s", [comp1["id"]])
+            assert cur.fetchone()[0] == 1
             cur.execute(
-                "SELECT COUNT(*) FROM companies WHERE id = %s",
+                "SELECT COUNT(*) FROM company_contacts WHERE company_id = %s",
                 [comp1["id"]],
             )
+            assert cur.fetchone()[0] == 2
+            cur.execute(
+                "SELECT COUNT(*) FROM company_interactions WHERE company_id = %s",
+                [comp1["id"]],
+            )
+            assert cur.fetchone()[0] == 1
+            cur.execute(
+                "SELECT COUNT(*) FROM industry_documents WHERE company_id = %s",
+                [comp1["id"]],
+            )
+            assert cur.fetchone()[0] == 1
+
+        with tenant_context(tenant_b.id), connections["default"].cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM companies WHERE id = %s", [comp1["id"]])
+            assert cur.fetchone()[0] == 0
+            cur.execute(
+                "SELECT COUNT(*) FROM company_contacts WHERE company_id = %s",
+                [comp1["id"]],
+            )
+            assert cur.fetchone()[0] == 0
+            cur.execute(
+                "SELECT COUNT(*) FROM company_interactions WHERE company_id = %s",
+                [comp1["id"]],
+            )
+            assert cur.fetchone()[0] == 0
+            cur.execute(
+                "SELECT COUNT(*) FROM industry_documents WHERE company_id = %s",
+                [comp1["id"]],
+            )
+            assert cur.fetchone()[0] == 0
+
+        with connections["default"].cursor() as cur:
+            cur.execute("RESET app.current_tenant_id;")
+            cur.execute("SELECT COUNT(*) FROM companies WHERE id = %s", [comp1["id"]])
             assert cur.fetchone()[0] == 0
             cur.execute(
                 "SELECT COUNT(*) FROM company_contacts WHERE company_id = %s",
@@ -744,7 +789,10 @@ class TestPhase6M62PostgresIntegration(TransactionTestCase):
             )
 
         # Increase quota to 3 to test normalized duplicate name & primary contact races
-        with tenant_context(tenant.id):
+        with (
+            platform_admin_db_context(),
+            transaction.atomic(using="platform_admin"),
+        ):
             SubscriptionEntitlement.objects.for_tenant(tenant.id).filter(
                 subscription=ctx["subscription"],
                 entitlement_key=EntitlementKey.MAX_COMPANIES,
