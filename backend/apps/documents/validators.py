@@ -5,14 +5,16 @@ from __future__ import annotations
 import hashlib
 import posixpath
 import re
+import uuid
 from dataclasses import dataclass
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from apps.core.exceptions import (
     FileTooLargeError,
     UnsupportedFileTypeError,
     ValidationDomainError,
 )
+from apps.core.tenancy import coerce_uuid
 
 _MB = 1024 * 1024
 
@@ -112,7 +114,8 @@ USER_UPLOAD_EXTENSIONS: frozenset[str] = frozenset(
 )
 
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9._-]+")
-_SAFE_RESOURCE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+SAFE_RESOURCE_TYPE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+_SAFE_RESOURCE_RE = SAFE_RESOURCE_TYPE_RE
 
 _EXECUTABLE_OR_SCRIPT_SIGNATURES: tuple[bytes, ...] = (
     b"MZ",  # PE / Windows .exe / .dll
@@ -157,6 +160,18 @@ def normalize_resource_type(raw_resource: str) -> str:
             "resource_type must be 1-48 lowercase alphanumeric/underscore characters."
         )
     return cleaned
+
+
+def coerce_domain_uuid(value: Any, *, field_label: str) -> uuid.UUID:
+    """Validate UUID inputs and raise 400 ValidationDomainError when malformed."""
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        raise ValidationDomainError(f"{field_label} must be a valid UUID.")
+    try:
+        return coerce_uuid(value.strip())
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValidationDomainError(f"{field_label} must be a valid UUID.") from exc
 
 
 def validate_upload_metadata(

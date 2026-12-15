@@ -487,6 +487,8 @@ SPECTACULAR_SETTINGS = {
         "ResearchProjectStatusEnum": (
             "apps.researchops.enums.ResearchProjectStatus.choices"
         ),
+        "CompanyStatusEnum": "apps.industryops.enums.CompanyStatus.choices",
+        "InteractionTypeEnum": "apps.industryops.enums.InteractionType.choices",
     },
 }
 

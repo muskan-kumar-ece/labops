@@ -1,0 +1,1020 @@
+"""DRF HTTP API views for IndustryOps M6.2 Company Portfolio."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any, cast
+
+from django.utils.dateparse import parse_datetime
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from rest_framework.request import Request
+from rest_framework.response import Response
+
+from apps.accounts.rate_limit import enforce_rate_limit, extract_client_ip
+from apps.billing.services import execute_idempotent_operation
+from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainError
+from apps.core.pagination import LabOpsPagination
+from apps.core.tenancy import coerce_uuid
+from apps.documents.services import DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
+from apps.industryops.enums import CompanyStatus, InteractionType
+from apps.industryops.quota_guards import get_company_quota_status
+from apps.industryops.selectors import (
+    enrich_companies,
+    enrich_company_documents,
+    enrich_company_interactions,
+    enrich_industryops_candidate_members,
+    list_companies_queryset,
+    list_company_contacts_queryset,
+    list_company_documents_queryset,
+    list_company_interactions_queryset,
+    list_industryops_candidate_members_queryset,
+)
+from apps.industryops.serializers import (
+    CompanyContactCreateSerializer,
+    CompanyContactSerializer,
+    CompanyContactUpdateSerializer,
+    CompanyCreateSerializer,
+    CompanyDocumentAttachSerializer,
+    CompanyDocumentDownloadUrlResponseSerializer,
+    CompanyDocumentSerializer,
+    CompanyDocumentUploadUrlRequestSerializer,
+    CompanyDocumentUploadUrlResponseSerializer,
+    CompanyInteractionCreateSerializer,
+    CompanyInteractionSerializer,
+    CompanyQuotaSerializer,
+    CompanySerializer,
+    CompanyUpdateSerializer,
+    IndustryOpsMemberCandidateSerializer,
+)
+from apps.industryops.services import (
+    COMPANY_DOCUMENT_VIEW_PERMISSIONS,
+    COMPANY_DOCUMENT_WRITE_PERMISSIONS,
+    COMPANY_VIEW_PERMISSIONS,
+    COMPANY_WRITE_PERMISSIONS,
+    attach_company_document,
+    create_company,
+    create_company_contact,
+    create_company_document_download_url,
+    create_company_document_upload_url,
+    get_company_for_scope,
+    log_company_interaction,
+    update_company,
+    update_company_contact,
+)
+from apps.permissions.evaluator import (
+    EvaluatedRBAC,
+    ScopeResolver,
+    require_tenant_permissions,
+)
+from apps.permissions.org_views import TenantBoundAPIView, _ctx_ids, _rbac, _scope, _ua
+from apps.subscriptions.guards import SubscriptionActiveWriteRequired
+
+
+def _scope_obj(request: Request) -> ScopeResolver | None:
+    return _scope(request)
+
+
+def _caller_permissions(request: Request) -> frozenset[str]:
+    rbac = cast(EvaluatedRBAC | None, _rbac(request))
+    return rbac.permissions if rbac is not None else frozenset()
+
+
+def _require_member_id(member_id: uuid.UUID | None) -> uuid.UUID:
+    if member_id is None:
+        raise PermissionDeniedDomainError(
+            "An active institutional membership is required for this action."
+        )
+    return member_id
+
+
+def _assert_supported_query_params(
+    request: Request, *, allowed: frozenset[str] | set[str]
+) -> None:
+    unsupported = sorted(set(request.query_params.keys()) - set(allowed) - {"format"})
+    if unsupported:
+        raise ValidationDomainError(
+            f"Unsupported query parameter(s): {', '.join(unsupported)}."
+        )
+
+
+def _coerce_optional_uuid(
+    raw_value: str | None, *, param_name: str
+) -> uuid.UUID | None:
+    if not raw_value:
+        return None
+    try:
+        return coerce_uuid(raw_value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationDomainError(
+            f"Invalid UUID for query parameter '{param_name}'."
+        ) from exc
+
+
+def _coerce_optional_bool(raw_value: str | None, *, param_name: str) -> bool | None:
+    if raw_value is None or raw_value == "":
+        return None
+    norm = raw_value.strip().lower()
+    if norm in {"true", "1", "yes"}:
+        return True
+    if norm in {"false", "0", "no"}:
+        return False
+    raise ValidationDomainError(f"Invalid boolean for query parameter '{param_name}'.")
+
+
+def _coerce_optional_datetime(
+    raw_value: str | None, *, param_name: str
+) -> datetime | None:
+    clean = (raw_value or "").strip()
+    if not clean:
+        return None
+    parsed = parse_datetime(clean)
+    if parsed is None:
+        raise ValidationDomainError(
+            f"Invalid ISO datetime for query parameter '{param_name}'."
+        )
+    return parsed
+
+
+def _query_param(
+    name: str, param_type: Any, description: str, *, enum: list[str] | None = None
+) -> OpenApiParameter:
+    return OpenApiParameter(
+        name=name,
+        type=param_type,
+        location=OpenApiParameter.QUERY,
+        required=False,
+        description=description,
+        enum=enum,
+    )
+
+
+def _idempotency_header_param() -> OpenApiParameter:
+    return OpenApiParameter(
+        name="Idempotency-Key",
+        type=OpenApiTypes.STR,
+        location=OpenApiParameter.HEADER,
+        required=False,
+        description=(
+            "Optional 1-160 char non-whitespace idempotency key (24h replay window)."
+        ),
+    )
+
+
+def _run_optional_idempotent_post(
+    *,
+    request: Request,
+    tenant_id: uuid.UUID,
+    endpoint: str,
+    request_payload: dict[str, Any],
+    handler: Callable[[], tuple[int, dict[str, Any]]],
+) -> Response:
+    raw_key = request.headers.get("Idempotency-Key")
+    if raw_key is not None:
+        status_code, body, replayed = execute_idempotent_operation(
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            idempotency_key=str(raw_key),
+            request_payload=request_payload,
+            handler=handler,
+        )
+        resp = Response(body, status=status_code)
+        if replayed:
+            resp["X-Idempotent-Replay"] = "true"
+        return resp
+    status_code, body = handler()
+    return Response(body, status=status_code)
+
+
+class CompanyQuotaView(TenantBoundAPIView):
+    """Return read-only tenant max_companies usage and configured capacity."""
+
+    serializer_class = CompanyQuotaSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=COMPANY_VIEW_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: CompanyQuotaSerializer})
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(request, allowed=frozenset())
+        tenant_id, _, _ = _ctx_ids(request)
+        payload = get_company_quota_status(tenant_id=tenant_id)
+        return Response(CompanyQuotaSerializer(payload).data, status=200)
+
+
+class IndustryOpsMemberCandidateListView(TenantBoundAPIView):
+    """List scoped active institutional staff candidates for IndustryOps selectors."""
+
+    serializer_class = IndustryOpsMemberCandidateSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=COMPANY_VIEW_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param("search", OpenApiTypes.STR, "Filter staff by name or code.")
+        ],
+        responses={200: IndustryOpsMemberCandidateSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(request, allowed={"search", "page", "page_size"})
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_industryops_candidate_members_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = IndustryOpsMemberCandidateSerializer(
+            enrich_industryops_candidate_members(rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+
+class CompanyListCreateView(TenantBoundAPIView):
+    """List scoped partner companies or register a PROSPECT/ACTIVE company."""
+
+    serializer_class = CompanySerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=COMPANY_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=COMPANY_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter by company status.",
+                enum=list(CompanyStatus.values),
+            ),
+            _query_param(
+                "industry_sector",
+                OpenApiTypes.STR,
+                "Filter by industry sector (case-insensitive match).",
+            ),
+            _query_param(
+                "owner_membership_id",
+                OpenApiTypes.UUID,
+                "Filter by assigned institutional owner membership UUID.",
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Search company name, industry sector, or city.",
+            ),
+        ],
+        responses={200: CompanySerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "status",
+                "industry_sector",
+                "owner_membership_id",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_companies_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            status_filter=request.query_params.get("status") or None,
+            industry_sector=request.query_params.get("industry_sector") or None,
+            owner_membership_id=_coerce_optional_uuid(
+                request.query_params.get("owner_membership_id"),
+                param_name="owner_membership_id",
+            ),
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = CompanySerializer(
+            enrich_companies(tenant_id=tenant_id, rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=CompanyCreateSerializer,
+        responses={
+            201: CompanySerializer,
+            403: OpenApiResponse(
+                description="RBAC, scope, subscription, or max_companies quota"
+            ),
+            409: OpenApiResponse(description="Duplicate normalized company name"),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = CompanyCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+        owner_provided = "owner_membership_id" in request.data
+
+        payload = {
+            "name": str(data["name"]),
+            "industry_sector": str(data.get("industry_sector") or "").strip(),
+            "website": str(data.get("website") or "").strip(),
+            "city": str(data.get("city") or "").strip(),
+            "address": str(data.get("address") or "").strip(),
+            "status": str(data["status"]),
+            "owner_membership_id": (
+                str(data["owner_membership_id"])
+                if data.get("owner_membership_id")
+                else None
+            ),
+            "owner_provided": owner_provided,
+        }
+
+        def _handler() -> tuple[int, dict[str, Any]]:
+            comp = create_company(
+                tenant_id=tenant_id,
+                name=str(data["name"]),
+                industry_sector=str(data.get("industry_sector") or ""),
+                website=str(data.get("website") or ""),
+                city=str(data.get("city") or ""),
+                address=str(data.get("address") or ""),
+                status=str(data["status"]),
+                owner_membership_id=data.get("owner_membership_id"),
+                owner_provided=owner_provided,
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_companies(tenant_id=tenant_id, rows=[comp])
+            return 201, cast(dict[str, Any], CompanySerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/industryops/companies/",
+            request_payload=payload,
+            handler=_handler,
+        )
+
+
+class CompanyDetailView(TenantBoundAPIView):
+    """Retrieve or update a scoped partner Company."""
+
+    serializer_class = CompanySerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=COMPANY_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=COMPANY_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: CompanySerializer})
+    def get(self, request: Request, company_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed=frozenset())
+        tenant_id, _, _ = _ctx_ids(request)
+        perms = _caller_permissions(request)
+        if not any(code in perms for code in COMPANY_VIEW_PERMISSIONS):
+            raise PermissionDeniedDomainError(
+                "Viewing partner companies requires "
+                "industryops.companies.view permission."
+            )
+        comp = get_company_for_scope(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            scope=_scope_obj(request),
+            action_label="Viewing this partner company",
+        )
+        enriched = enrich_companies(tenant_id=tenant_id, rows=[comp])
+        return Response(CompanySerializer(enriched[0]).data, status=200)
+
+    @extend_schema(
+        request=CompanyUpdateSerializer,
+        responses={
+            200: CompanySerializer,
+            403: OpenApiResponse(
+                description="RBAC, scope, or max_companies reactivation quota"
+            ),
+            409: OpenApiResponse(
+                description="Duplicate company name or concurrent conflict"
+            ),
+        },
+    )
+    def patch(self, request: Request, company_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = CompanyUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+        owner_provided = "owner_membership_id" in request.data
+
+        comp = update_company(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            name=data.get("name"),
+            industry_sector=data.get("industry_sector"),
+            website=data.get("website"),
+            city=data.get("city"),
+            address=data.get("address"),
+            status=data.get("status"),
+            owner_membership_id=data.get("owner_membership_id"),
+            owner_provided=owner_provided,
+            expected_updated_at=data.get("expected_updated_at"),
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        enriched = enrich_companies(tenant_id=tenant_id, rows=[comp])
+        return Response(CompanySerializer(enriched[0]).data, status=200)
+
+
+class CompanyContactListCreateView(TenantBoundAPIView):
+    """List B2B company contacts or add a non-login point of contact."""
+
+    serializer_class = CompanyContactSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=COMPANY_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=COMPANY_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "is_active",
+                OpenApiTypes.BOOL,
+                "Optional filter for active (true) or deactivated (false) contacts.",
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Search contact name, designation, or department.",
+            ),
+        ],
+        responses={200: CompanyContactSerializer(many=True)},
+    )
+    def get(self, request: Request, company_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(
+            request, allowed={"is_active", "search", "page", "page_size"}
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_company_contacts_queryset(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            is_active=_coerce_optional_bool(
+                request.query_params.get("is_active"), param_name="is_active"
+            ),
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = CompanyContactSerializer(rows, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=CompanyContactCreateSerializer,
+        responses={
+            201: CompanyContactSerializer,
+            409: OpenApiResponse(description="Active primary contact conflict"),
+        },
+    )
+    def post(self, request: Request, company_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = CompanyContactCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        payload = {
+            "company_id": str(company_id),
+            "full_name": str(data["full_name"]),
+            "designation": str(data.get("designation") or "").strip(),
+            "department": str(data.get("department") or "").strip(),
+            "email": str(data.get("email") or "").strip().lower(),
+            "phone": str(data.get("phone") or "").strip(),
+            "is_primary": bool(data.get("is_primary", False)),
+            "is_active": bool(data.get("is_active", True)),
+        }
+
+        def _handler() -> tuple[int, dict[str, Any]]:
+            contact = create_company_contact(
+                tenant_id=tenant_id,
+                company_id=company_id,
+                full_name=str(data["full_name"]),
+                designation=str(data.get("designation") or ""),
+                department=str(data.get("department") or ""),
+                email=str(data.get("email") or ""),
+                phone=str(data.get("phone") or ""),
+                is_primary=bool(data.get("is_primary", False)),
+                is_active=bool(data.get("is_active", True)),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            return 201, cast(dict[str, Any], CompanyContactSerializer(contact).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/industryops/companies/{company_id}/contacts/",
+            request_payload=payload,
+            handler=_handler,
+        )
+
+
+class CompanyContactDetailView(TenantBoundAPIView):
+    """Retrieve or update/soft-deactivate a B2B CompanyContact."""
+
+    serializer_class = CompanyContactSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=COMPANY_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=COMPANY_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: CompanyContactSerializer})
+    def get(
+        self, request: Request, company_id: uuid.UUID, contact_id: uuid.UUID
+    ) -> Response:
+        _assert_supported_query_params(request, allowed=frozenset())
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_company_contacts_queryset(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+        )
+        contact = qs.filter(id=contact_id).first()
+        if contact is None:
+            from apps.core.exceptions import ResourceNotFoundDomainError
+
+            raise ResourceNotFoundDomainError(
+                "Referenced company contact was not found."
+            )
+        return Response(CompanyContactSerializer(contact).data, status=200)
+
+    @extend_schema(
+        request=CompanyContactUpdateSerializer,
+        responses={
+            200: CompanyContactSerializer,
+            409: OpenApiResponse(
+                description="RESOURCE_IN_USE (referenced by interactions) or CONFLICT"
+            ),
+        },
+    )
+    def patch(
+        self, request: Request, company_id: uuid.UUID, contact_id: uuid.UUID
+    ) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = CompanyContactUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        contact = update_company_contact(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            contact_id=contact_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            full_name=data.get("full_name"),
+            designation=data.get("designation"),
+            department=data.get("department"),
+            email=data.get("email"),
+            phone=data.get("phone"),
+            is_primary=data.get("is_primary"),
+            is_active=data.get("is_active"),
+            expected_updated_at=data.get("expected_updated_at"),
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(CompanyContactSerializer(contact).data, status=200)
+
+
+class CompanyInteractionListCreateView(TenantBoundAPIView):
+    """List chronological CompanyInteractions or append a create-only interaction."""
+
+    serializer_class = CompanyInteractionSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=COMPANY_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=COMPANY_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "interaction_type",
+                OpenApiTypes.STR,
+                "Filter by InteractionType.",
+                enum=list(InteractionType.values),
+            ),
+            _query_param(
+                "contact_id",
+                OpenApiTypes.UUID,
+                "Filter interactions referencing a specific company contact.",
+            ),
+            _query_param(
+                "occurred_from",
+                OpenApiTypes.DATETIME,
+                "Include interactions at or after this ISO datetime.",
+            ),
+            _query_param(
+                "occurred_to",
+                OpenApiTypes.DATETIME,
+                "Include interactions at or before this ISO datetime.",
+            ),
+            _query_param("search", OpenApiTypes.STR, "Search subject or notes."),
+        ],
+        responses={200: CompanyInteractionSerializer(many=True)},
+    )
+    def get(self, request: Request, company_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "interaction_type",
+                "contact_id",
+                "occurred_from",
+                "occurred_to",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_company_interactions_queryset(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            interaction_type=request.query_params.get("interaction_type") or None,
+            contact_id=_coerce_optional_uuid(
+                request.query_params.get("contact_id"), param_name="contact_id"
+            ),
+            occurred_from=_coerce_optional_datetime(
+                request.query_params.get("occurred_from"), param_name="occurred_from"
+            ),
+            occurred_to=_coerce_optional_datetime(
+                request.query_params.get("occurred_to"), param_name="occurred_to"
+            ),
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = CompanyInteractionSerializer(
+            enrich_company_interactions(tenant_id=tenant_id, rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=CompanyInteractionCreateSerializer,
+        responses={201: CompanyInteractionSerializer},
+    )
+    def post(self, request: Request, company_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = CompanyInteractionCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        occ = data.get("occurred_at")
+        payload = {
+            "company_id": str(company_id),
+            "contact_id": str(data["contact_id"]) if data.get("contact_id") else None,
+            "interaction_type": str(data["interaction_type"]),
+            "subject": str(data["subject"]),
+            "notes": str(data.get("notes") or "").strip(),
+            "occurred_at": occ.isoformat() if occ is not None else None,
+        }
+
+        def _handler() -> tuple[int, dict[str, Any]]:
+            row = log_company_interaction(
+                tenant_id=tenant_id,
+                company_id=company_id,
+                contact_id=data.get("contact_id"),
+                interaction_type=str(data["interaction_type"]),
+                subject=str(data["subject"]),
+                notes=str(data.get("notes") or ""),
+                occurred_at=occ,
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_company_interactions(tenant_id=tenant_id, rows=[row])
+            return 201, cast(
+                dict[str, Any], CompanyInteractionSerializer(enriched[0]).data
+            )
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/industryops/companies/{company_id}/interactions/",
+            request_payload=payload,
+            handler=_handler,
+        )
+
+
+class CompanyDocumentUploadUrlView(TenantBoundAPIView):
+    """Issue a scoped presigned S3 upload URL for a partner company document."""
+
+    serializer_class = CompanyDocumentUploadUrlResponseSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=COMPANY_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        request=CompanyDocumentUploadUrlRequestSerializer,
+        responses={
+            201: CompanyDocumentUploadUrlResponseSerializer,
+            403: OpenApiResponse(
+                description="RBAC, scope, subscription, or storage quota"
+            ),
+            413: OpenApiResponse(description="File too large"),
+            415: OpenApiResponse(description="Unsupported or blocked extension/MIME"),
+            429: OpenApiResponse(description="Rate limit exceeded"),
+        },
+    )
+    def post(self, request: Request, company_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = CompanyDocumentUploadUrlRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        enforce_rate_limit(
+            scope="documents_presign",
+            identifier=f"{tenant_id}:{user_id}",
+            max_attempts=20,
+            window_seconds=60,
+        )
+        res = create_company_document_upload_url(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            original_filename=str(data["original_filename"]),
+            mime_type=str(data["mime_type"]),
+            size_bytes=int(data["size_bytes"]),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            uploaded_by_membership_id=actor_member_id,
+            actor_user_id=user_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            {
+                "file_record_id": str(res.file_record.id),
+                "upload_url": res.upload_url,
+                "headers": res.headers,
+                "expires_in": res.expires_in,
+                "s3_key": res.file_record.s3_key,
+            },
+            status=201,
+        )
+
+
+class CompanyDocumentListAttachView(TenantBoundAPIView):
+    """List scoped partner company documents or attach a confirmed FileRecord."""
+
+    serializer_class = CompanyDocumentSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=COMPANY_DOCUMENT_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=COMPANY_DOCUMENT_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "mou_id",
+                OpenApiTypes.UUID,
+                "Filter documents linked to a specific MoU.",
+            ),
+            _query_param(
+                "sponsored_project_id",
+                OpenApiTypes.UUID,
+                "Filter documents linked to a sponsored project.",
+            ),
+        ],
+        responses={200: CompanyDocumentSerializer(many=True)},
+    )
+    def get(self, request: Request, company_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(
+            request, allowed={"mou_id", "sponsored_project_id", "page", "page_size"}
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_company_documents_queryset(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            mou_id=_coerce_optional_uuid(
+                request.query_params.get("mou_id"), param_name="mou_id"
+            ),
+            sponsored_project_id=_coerce_optional_uuid(
+                request.query_params.get("sponsored_project_id"),
+                param_name="sponsored_project_id",
+            ),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = CompanyDocumentSerializer(
+            enrich_company_documents(tenant_id=tenant_id, rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=CompanyDocumentAttachSerializer,
+        responses={
+            201: CompanyDocumentSerializer,
+            403: OpenApiResponse(description="RBAC, scope, or quarantined file"),
+            409: OpenApiResponse(description="FileRecord already attached"),
+        },
+    )
+    def post(self, request: Request, company_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = CompanyDocumentAttachSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        payload = {
+            "company_id": str(company_id),
+            "file_record_id": str(data["file_record_id"]),
+            "mou_id": str(data["mou_id"]) if data.get("mou_id") else None,
+            "sponsored_project_id": (
+                str(data["sponsored_project_id"])
+                if data.get("sponsored_project_id")
+                else None
+            ),
+            "title": str(data["title"]),
+        }
+
+        def _handler() -> tuple[int, dict[str, Any]]:
+            doc = attach_company_document(
+                tenant_id=tenant_id,
+                company_id=company_id,
+                file_record_id=data["file_record_id"],
+                title=str(data["title"]),
+                mou_id=data.get("mou_id"),
+                sponsored_project_id=data.get("sponsored_project_id"),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_company_documents(tenant_id=tenant_id, rows=[doc])
+            return 201, cast(
+                dict[str, Any], CompanyDocumentSerializer(enriched[0]).data
+            )
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/industryops/companies/{company_id}/documents/",
+            request_payload=payload,
+            handler=_handler,
+        )
+
+
+class CompanyDocumentDownloadUrlView(TenantBoundAPIView):
+    """Issue a short-lived private S3 attachment download URL for a company document."""
+
+    serializer_class = CompanyDocumentDownloadUrlResponseSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=COMPANY_DOCUMENT_VIEW_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "expires_in",
+                OpenApiTypes.INT,
+                "Requested signed TTL clamped to 60-300 seconds.",
+            )
+        ],
+        responses={200: CompanyDocumentDownloadUrlResponseSerializer},
+    )
+    def get(
+        self, request: Request, company_id: uuid.UUID, document_id: uuid.UUID
+    ) -> Response:
+        _assert_supported_query_params(request, allowed={"expires_in"})
+        tenant_id, _, member_id = _ctx_ids(request)
+        raw_ttl = request.query_params.get("expires_in")
+        expires_in = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
+        if raw_ttl:
+            try:
+                expires_in = int(raw_ttl)
+            except ValueError as exc:
+                raise ValidationDomainError(
+                    "expires_in must be an integer between 60 and 300 seconds."
+                ) from exc
+
+        res = create_company_document_download_url(
+            tenant_id=tenant_id,
+            company_id=company_id,
+            document_id=document_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            caller_membership_id=member_id,
+            expires_in=expires_in,
+        )
+        return Response(
+            {
+                "file_record_id": str(res.download.file_record.id),
+                "download_url": res.download.download_url,
+                "expires_in": res.download.expires_in,
+                "original_filename": res.download.file_record.original_filename,
+                "mime_type": res.download.file_record.mime_type,
+            },
+            status=200,
+        )

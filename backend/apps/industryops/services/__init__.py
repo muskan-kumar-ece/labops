@@ -1,0 +1,91 @@
+"""Public IndustryOps service facade (M6.2 Company Portfolio + D-04 Document Auth)."""
+
+from __future__ import annotations
+
+from apps.industryops.services.access import (
+    COMPANY_DOCUMENT_VIEW_PERMISSIONS,
+    COMPANY_DOCUMENT_WRITE_PERMISSIONS,
+    COMPANY_VIEW_PERMISSIONS,
+    COMPANY_WRITE_PERMISSIONS,
+    assert_company_in_scope,
+    assert_expected_updated_at,
+    assert_has_any_permission,
+    company_allowed_in_scope,
+    filter_companies_by_scope,
+    get_company_for_scope,
+    require_active_membership,
+    require_matching_tenant,
+    require_writable_subscription,
+)
+from apps.industryops.services.companies import (
+    ALLOWED_COMPANY_CREATE_STATUSES,
+    MAX_CITY_LENGTH,
+    MAX_COMPANY_NAME_LENGTH,
+    MAX_SECTOR_LENGTH,
+    MAX_WEBSITE_LENGTH,
+    create_company,
+    update_company,
+)
+from apps.industryops.services.contacts import (
+    MAX_CONTACT_DEPARTMENT_LENGTH,
+    MAX_CONTACT_DESIGNATION_LENGTH,
+    MAX_CONTACT_EMAIL_LENGTH,
+    MAX_CONTACT_FULL_NAME_LENGTH,
+    MAX_CONTACT_PHONE_LENGTH,
+    create_company_contact,
+    update_company_contact,
+)
+from apps.industryops.services.documents import (
+    COMPANY_DOC_RESOURCE_TYPE,
+    MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH,
+    CompanyDocumentDownloadResult,
+    attach_company_document,
+    authorize_industryops_document_access,
+    create_company_document_download_url,
+    create_company_document_upload_url,
+    validate_industryops_file_for_linking,
+)
+from apps.industryops.services.interactions import (
+    MAX_INTERACTION_SUBJECT_LENGTH,
+    log_company_interaction,
+)
+
+__all__ = [
+    "ALLOWED_COMPANY_CREATE_STATUSES",
+    "COMPANY_DOCUMENT_VIEW_PERMISSIONS",
+    "COMPANY_DOCUMENT_WRITE_PERMISSIONS",
+    "COMPANY_DOC_RESOURCE_TYPE",
+    "COMPANY_VIEW_PERMISSIONS",
+    "COMPANY_WRITE_PERMISSIONS",
+    "CompanyDocumentDownloadResult",
+    "MAX_CITY_LENGTH",
+    "MAX_COMPANY_NAME_LENGTH",
+    "MAX_CONTACT_DEPARTMENT_LENGTH",
+    "MAX_CONTACT_DESIGNATION_LENGTH",
+    "MAX_CONTACT_EMAIL_LENGTH",
+    "MAX_CONTACT_FULL_NAME_LENGTH",
+    "MAX_CONTACT_PHONE_LENGTH",
+    "MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH",
+    "MAX_INTERACTION_SUBJECT_LENGTH",
+    "MAX_SECTOR_LENGTH",
+    "MAX_WEBSITE_LENGTH",
+    "assert_company_in_scope",
+    "assert_expected_updated_at",
+    "assert_has_any_permission",
+    "attach_company_document",
+    "authorize_industryops_document_access",
+    "company_allowed_in_scope",
+    "create_company",
+    "create_company_contact",
+    "create_company_document_download_url",
+    "create_company_document_upload_url",
+    "filter_companies_by_scope",
+    "get_company_for_scope",
+    "log_company_interaction",
+    "require_active_membership",
+    "require_matching_tenant",
+    "require_writable_subscription",
+    "update_company",
+    "update_company_contact",
+    "validate_industryops_file_for_linking",
+]

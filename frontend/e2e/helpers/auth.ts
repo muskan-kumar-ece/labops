@@ -16,7 +16,9 @@ export type E2ERoleSlug =
   | "inventory_manager"
   | "lab_technician"
   | "read_only_user"
-  | "student_portal_user";
+  | "student_portal_user"
+  | "industry_relations_officer"
+  | "placement_officer";
 
 export interface E2ETestAttemptContext {
   project: { name: string };

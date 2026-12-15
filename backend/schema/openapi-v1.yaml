@@ -566,6 +566,632 @@ paths:
           description: Unsupported or blocked extension/MIME
         '429':
           description: Rate limit exceeded
+  /api/v1/industryops/companies/:
+    get:
+      operationId: api_v1_industryops_companies_list
+      description: List scoped partner companies or register a PROSPECT/ACTIVE company.
+      parameters:
+      - in: query
+        name: industry_sector
+        schema:
+          type: string
+        description: Filter by industry sector (case-insensitive match).
+      - in: query
+        name: owner_membership_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by assigned institutional owner membership UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search company name, industry sector, or city.
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - INACTIVE
+          - PROSPECT
+        description: Filter by company status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCompanyList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_companies_create
+      description: List scoped partner companies or register a PROSPECT/ACTIVE company.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CompanyCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CompanyCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Company'
+          description: ''
+        '403':
+          description: RBAC, scope, subscription, or max_companies quota
+        '409':
+          description: Duplicate normalized company name
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/industryops/companies/{company_id}/:
+    get:
+      operationId: api_v1_industryops_companies_retrieve
+      description: Retrieve or update a scoped partner Company.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Company'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_companies_partial_update
+      description: Retrieve or update a scoped partner Company.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCompanyUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedCompanyUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedCompanyUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Company'
+          description: ''
+        '403':
+          description: RBAC, scope, or max_companies reactivation quota
+        '409':
+          description: Duplicate company name or concurrent conflict
+  /api/v1/industryops/companies/{company_id}/contacts/:
+    get:
+      operationId: api_v1_industryops_companies_contacts_list
+      description: List B2B company contacts or add a non-login point of contact.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
+        description: Optional filter for active (true) or deactivated (false) contacts.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search contact name, designation, or department.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCompanyContactList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_companies_contacts_create
+      description: List B2B company contacts or add a non-login point of contact.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyContactCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CompanyContactCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CompanyContactCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyContact'
+          description: ''
+        '409':
+          description: Active primary contact conflict
+  /api/v1/industryops/companies/{company_id}/contacts/{contact_id}/:
+    get:
+      operationId: api_v1_industryops_companies_contacts_retrieve
+      description: Retrieve or update/soft-deactivate a B2B CompanyContact.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: contact_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyContact'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_companies_contacts_partial_update
+      description: Retrieve or update/soft-deactivate a B2B CompanyContact.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: contact_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCompanyContactUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedCompanyContactUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedCompanyContactUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyContact'
+          description: ''
+        '409':
+          description: RESOURCE_IN_USE (referenced by interactions) or CONFLICT
+  /api/v1/industryops/companies/{company_id}/documents/:
+    get:
+      operationId: api_v1_industryops_companies_documents_list
+      description: List scoped partner company documents or attach a confirmed FileRecord.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter documents linked to a specific MoU.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: sponsored_project_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter documents linked to a sponsored project.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCompanyDocumentList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_companies_documents_create
+      description: List scoped partner company documents or attach a confirmed FileRecord.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyDocumentAttachRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CompanyDocumentAttachRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CompanyDocumentAttachRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyDocument'
+          description: ''
+        '403':
+          description: RBAC, scope, or quarantined file
+        '409':
+          description: FileRecord already attached
+  /api/v1/industryops/companies/{company_id}/documents/{document_id}/download-url/:
+    get:
+      operationId: api_v1_industryops_companies_documents_download_url_retrieve
+      description: Issue a short-lived private S3 attachment download URL for a company
+        document.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: document_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: expires_in
+        schema:
+          type: integer
+        description: Requested signed TTL clamped to 60-300 seconds.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyDocumentDownloadUrlResponse'
+          description: ''
+  /api/v1/industryops/companies/{company_id}/documents/upload-url/:
+    post:
+      operationId: api_v1_industryops_companies_documents_upload_url_create
+      description: Issue a scoped presigned S3 upload URL for a partner company document.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyDocumentUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CompanyDocumentUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CompanyDocumentUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyDocumentUploadUrlResponse'
+          description: ''
+        '403':
+          description: RBAC, scope, subscription, or storage quota
+        '413':
+          description: File too large
+        '415':
+          description: Unsupported or blocked extension/MIME
+        '429':
+          description: Rate limit exceeded
+  /api/v1/industryops/companies/{company_id}/interactions/:
+    get:
+      operationId: api_v1_industryops_companies_interactions_list
+      description: List chronological CompanyInteractions or append a create-only
+        interaction.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: contact_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter interactions referencing a specific company contact.
+      - in: query
+        name: interaction_type
+        schema:
+          type: string
+          enum:
+          - CALL
+          - CAMPUS_VISIT
+          - EMAIL
+          - FOLLOW_UP
+          - MEETING
+        description: Filter by InteractionType.
+      - in: query
+        name: occurred_from
+        schema:
+          type: string
+          format: date-time
+        description: Include interactions at or after this ISO datetime.
+      - in: query
+        name: occurred_to
+        schema:
+          type: string
+          format: date-time
+        description: Include interactions at or before this ISO datetime.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search subject or notes.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCompanyInteractionList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_companies_interactions_create
+      description: List chronological CompanyInteractions or append a create-only
+        interaction.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyInteractionCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CompanyInteractionCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CompanyInteractionCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyInteraction'
+          description: ''
+  /api/v1/industryops/companies/quota/:
+    get:
+      operationId: api_v1_industryops_companies_quota_retrieve
+      description: Return read-only tenant max_companies usage and configured capacity.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyQuota'
+          description: ''
+  /api/v1/industryops/members/:
+    get:
+      operationId: api_v1_industryops_members_list
+      description: List scoped active institutional staff candidates for IndustryOps
+        selectors.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Filter staff by name or code.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedIndustryOpsMemberCandidateList'
+          description: ''
   /api/v1/labops/asset-categories/:
     get:
       operationId: api_v1_labops_asset_categories_list
@@ -9705,6 +10331,543 @@ components:
           type: boolean
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    Company:
+      type: object
+      description: Enriched read representation of a partner Company.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        industry_sector:
+          type: string
+          readOnly: true
+        website:
+          type: string
+          readOnly: true
+        city:
+          type: string
+          readOnly: true
+        address:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/CompanyStatusEnum'
+          readOnly: true
+        owner_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        owner_name:
+          type: string
+          readOnly: true
+          nullable: true
+        owner_employee_code:
+          type: string
+          readOnly: true
+          nullable: true
+        primary_contact_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        primary_contact_name:
+          type: string
+          readOnly: true
+          nullable: true
+        primary_contact_designation:
+          type: string
+          readOnly: true
+          nullable: true
+        contacts_count:
+          type: integer
+          readOnly: true
+        active_contacts_count:
+          type: integer
+          readOnly: true
+        interactions_count:
+          type: integer
+          readOnly: true
+        documents_count:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - active_contacts_count
+      - address
+      - city
+      - contacts_count
+      - created_at
+      - documents_count
+      - id
+      - industry_sector
+      - interactions_count
+      - name
+      - owner_employee_code
+      - owner_membership_id
+      - owner_name
+      - primary_contact_designation
+      - primary_contact_id
+      - primary_contact_name
+      - status
+      - tenant_id
+      - updated_at
+      - website
+    CompanyContact:
+      type: object
+      description: Read representation of a non-login B2B CompanyContact.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        designation:
+          type: string
+          readOnly: true
+        department:
+          type: string
+          readOnly: true
+        email:
+          type: string
+          readOnly: true
+        phone:
+          type: string
+          readOnly: true
+        is_primary:
+          type: boolean
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - company_id
+      - created_at
+      - department
+      - designation
+      - email
+      - full_name
+      - id
+      - is_active
+      - is_primary
+      - phone
+      - tenant_id
+      - updated_at
+    CompanyContactCreateRequest:
+      type: object
+      description: Create a B2B CompanyContact without user login credentials.
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        designation:
+          type: string
+          default: ''
+          maxLength: 100
+        department:
+          type: string
+          default: ''
+          maxLength: 100
+        email:
+          type: string
+          default: ''
+          maxLength: 254
+        phone:
+          type: string
+          default: ''
+          maxLength: 24
+        is_primary:
+          type: boolean
+          default: false
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - full_name
+    CompanyCreateRequest:
+      type: object
+      description: Payload to register a new PROSPECT or ACTIVE partner company.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        industry_sector:
+          type: string
+          default: ''
+          maxLength: 100
+        website:
+          type: string
+          default: ''
+          maxLength: 255
+        city:
+          type: string
+          default: ''
+          maxLength: 100
+        address:
+          type: string
+          default: ''
+        status:
+          allOf:
+          - $ref: '#/components/schemas/CompanyStatusEnum'
+          default: ACTIVE
+        owner_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - name
+    CompanyDocument:
+      type: object
+      description: Enriched read representation of a private IndustryDocument attachment.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        sponsored_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+        size_bytes:
+          type: integer
+          readOnly: true
+        upload_status:
+          type: string
+          readOnly: true
+        scan_status:
+          type: string
+          readOnly: true
+        uploaded_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        uploaded_by_name:
+          type: string
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - company_id
+      - created_at
+      - file_record_id
+      - id
+      - mime_type
+      - mou_id
+      - original_filename
+      - scan_status
+      - size_bytes
+      - sponsored_project_id
+      - tenant_id
+      - title
+      - upload_status
+      - uploaded_by_membership_id
+      - uploaded_by_name
+    CompanyDocumentAttachRequest:
+      type: object
+      description: Attach a confirmed AVAILABLE FileRecord to a partner company.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+        mou_id:
+          type: string
+          format: uuid
+          nullable: true
+        sponsored_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+      required:
+      - file_record_id
+      - title
+    CompanyDocumentDownloadUrlResponse:
+      type: object
+      description: Short-lived signed attachment download URL payload.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        download_url:
+          type: string
+          readOnly: true
+        expires_in:
+          type: integer
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+      required:
+      - download_url
+      - expires_in
+      - file_record_id
+      - mime_type
+      - original_filename
+    CompanyDocumentUploadUrlRequestRequest:
+      type: object
+      description: Presign upload request for a partner company document.
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+      required:
+      - mime_type
+      - original_filename
+      - size_bytes
+    CompanyDocumentUploadUrlResponse:
+      type: object
+      description: Presign S3 upload instructions returned for client PUT upload.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        upload_url:
+          type: string
+          readOnly: true
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+          readOnly: true
+        expires_in:
+          type: integer
+          readOnly: true
+        s3_key:
+          type: string
+          readOnly: true
+      required:
+      - expires_in
+      - file_record_id
+      - headers
+      - s3_key
+      - upload_url
+    CompanyInteraction:
+      type: object
+      description: Read representation of a chronological CompanyInteraction log entry.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        contact_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        contact_name:
+          type: string
+          readOnly: true
+          nullable: true
+        contact_designation:
+          type: string
+          readOnly: true
+          nullable: true
+        interaction_type:
+          allOf:
+          - $ref: '#/components/schemas/InteractionTypeEnum'
+          readOnly: true
+        subject:
+          type: string
+          readOnly: true
+        notes:
+          type: string
+          readOnly: true
+        occurred_at:
+          type: string
+          format: date-time
+          readOnly: true
+        logged_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        logged_by_name:
+          type: string
+          readOnly: true
+          nullable: true
+        logged_by_employee_code:
+          type: string
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - company_id
+      - contact_designation
+      - contact_id
+      - contact_name
+      - created_at
+      - id
+      - interaction_type
+      - logged_by_employee_code
+      - logged_by_membership_id
+      - logged_by_name
+      - notes
+      - occurred_at
+      - subject
+      - tenant_id
+    CompanyInteractionCreateRequest:
+      type: object
+      description: Create-only payload to record a partner interaction.
+      properties:
+        contact_id:
+          type: string
+          format: uuid
+          nullable: true
+        interaction_type:
+          $ref: '#/components/schemas/InteractionTypeEnum'
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 200
+        notes:
+          type: string
+          default: ''
+        occurred_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - interaction_type
+      - subject
+    CompanyQuota:
+      type: object
+      description: Safe read-only summary of institutional max_companies capacity.
+      properties:
+        entitlement_key:
+          type: string
+          readOnly: true
+        current_usage:
+          type: integer
+          readOnly: true
+        limit_value:
+          type: integer
+          readOnly: true
+          nullable: true
+        is_unlimited:
+          type: boolean
+          readOnly: true
+        remaining:
+          type: integer
+          readOnly: true
+          nullable: true
+        is_configured:
+          type: boolean
+          readOnly: true
+        is_write_restricted:
+          type: boolean
+          readOnly: true
+      required:
+      - current_usage
+      - entitlement_key
+      - is_configured
+      - is_unlimited
+      - is_write_restricted
+      - limit_value
+      - remaining
+    CompanyStatusEnum:
+      enum:
+      - PROSPECT
+      - ACTIVE
+      - INACTIVE
+      type: string
+      description: |-
+        * `PROSPECT` - Prospect
+        * `ACTIVE` - Active
+        * `INACTIVE` - Inactive
     Consumable:
       type: object
       description: Master consumable catalog item enriched with current stock totals
@@ -11024,6 +12187,36 @@ components:
         * `PROTOTYPING` - Prototyping
         * `INCUBATED` - Incubated
         * `COMMERCIALIZED` - Commercialized
+    IndustryOpsMemberCandidate:
+      type: object
+      description: Minimal scoped institutional staff summary for partner owner selection.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        employee_code:
+          type: string
+          readOnly: true
+        primary_campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        primary_department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+      required:
+      - employee_code
+      - full_name
+      - id
+      - primary_campus_id
+      - primary_department_id
     InnovationProject:
       type: object
       description: Read representation of 1:1 InnovationProject TRL & incubation extension.
@@ -11201,6 +12394,20 @@ components:
         * `MULTI_CAMPUS_UNIVERSITY` - Multi-Campus University
         * `RESEARCH_INSTITUTE` - Research Institute
         * `OTHER` - Other
+    InteractionTypeEnum:
+      enum:
+      - CALL
+      - EMAIL
+      - MEETING
+      - CAMPUS_VISIT
+      - FOLLOW_UP
+      type: string
+      description: |-
+        * `CALL` - Call
+        * `EMAIL` - Email
+        * `MEETING` - Meeting
+        * `CAMPUS_VISIT` - Campus Visit
+        * `FOLLOW_UP` - Follow Up
     InventoryBalance:
       type: object
       description: Scoped per-location stock balance projection.
@@ -13085,6 +14292,98 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Campus'
+    PaginatedCompanyContactList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompanyContact'
+    PaginatedCompanyDocumentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompanyDocument'
+    PaginatedCompanyInteractionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompanyInteraction'
+    PaginatedCompanyList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Company'
     PaginatedConsumableList:
       type: object
       required:
@@ -13223,6 +14522,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ImportJob'
+    PaginatedIndustryOpsMemberCandidateList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndustryOpsMemberCandidate'
     PaginatedInstitutionRelationshipList:
       type: object
       required:
@@ -14220,6 +15542,64 @@ components:
           type: boolean
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    PatchedCompanyContactUpdateRequest:
+      type: object
+      description: Partial update / soft deactivation payload for CompanyContact.
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        designation:
+          type: string
+          maxLength: 100
+        department:
+          type: string
+          maxLength: 100
+        email:
+          type: string
+          maxLength: 254
+        phone:
+          type: string
+          maxLength: 24
+        is_primary:
+          type: boolean
+        is_active:
+          type: boolean
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    PatchedCompanyUpdateRequest:
+      type: object
+      description: Partial update payload for company metadata, owner, or lifecycle
+        status.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        industry_sector:
+          type: string
+          maxLength: 100
+        website:
+          type: string
+          maxLength: 255
+        city:
+          type: string
+          maxLength: 100
+        address:
+          type: string
+        status:
+          $ref: '#/components/schemas/CompanyStatusEnum'
+        owner_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedConsumableUpdateRequest:
       type: object
       description: Input payload for patching a Consumable.

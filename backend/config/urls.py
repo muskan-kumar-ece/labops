@@ -17,6 +17,7 @@ urlpatterns = [
     path("api/v1/notifications/", include("apps.notifications.urls")),
     path("api/v1/labops/", include("apps.labops.urls")),
     path("api/v1/researchops/", include("apps.researchops.urls")),
+    path("api/v1/industryops/", include("apps.industryops.urls")),
     path("api/v1/platform/", include("apps.platform_admin.urls")),
     re_path(
         r"^api/v1/.*$",

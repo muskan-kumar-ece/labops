@@ -397,6 +397,182 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/industryops/companies/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped partner companies or register a PROSPECT/ACTIVE company. */
+        get: operations["api_v1_industryops_companies_list"];
+        put?: never;
+        /** @description List scoped partner companies or register a PROSPECT/ACTIVE company. */
+        post: operations["api_v1_industryops_companies_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update a scoped partner Company. */
+        get: operations["api_v1_industryops_companies_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update a scoped partner Company. */
+        patch: operations["api_v1_industryops_companies_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/contacts/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List B2B company contacts or add a non-login point of contact. */
+        get: operations["api_v1_industryops_companies_contacts_list"];
+        put?: never;
+        /** @description List B2B company contacts or add a non-login point of contact. */
+        post: operations["api_v1_industryops_companies_contacts_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/contacts/{contact_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update/soft-deactivate a B2B CompanyContact. */
+        get: operations["api_v1_industryops_companies_contacts_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update/soft-deactivate a B2B CompanyContact. */
+        patch: operations["api_v1_industryops_companies_contacts_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/documents/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped partner company documents or attach a confirmed FileRecord. */
+        get: operations["api_v1_industryops_companies_documents_list"];
+        put?: never;
+        /** @description List scoped partner company documents or attach a confirmed FileRecord. */
+        post: operations["api_v1_industryops_companies_documents_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/documents/{document_id}/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue a short-lived private S3 attachment download URL for a company document. */
+        get: operations["api_v1_industryops_companies_documents_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/documents/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue a scoped presigned S3 upload URL for a partner company document. */
+        post: operations["api_v1_industryops_companies_documents_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/interactions/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List chronological CompanyInteractions or append a create-only interaction. */
+        get: operations["api_v1_industryops_companies_interactions_list"];
+        put?: never;
+        /** @description List chronological CompanyInteractions or append a create-only interaction. */
+        post: operations["api_v1_industryops_companies_interactions_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/quota/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Return read-only tenant max_companies usage and configured capacity. */
+        get: operations["api_v1_industryops_companies_quota_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/members/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped active institutional staff candidates for IndustryOps selectors. */
+        get: operations["api_v1_industryops_members_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/labops/asset-categories/": {
         parameters: {
             query?: never;
@@ -3706,6 +3882,201 @@ export interface components {
             is_default?: boolean;
             status?: components["schemas"]["OrgUnitStatusEnum"];
         };
+        /** @description Enriched read representation of a partner Company. */
+        Company: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            readonly name: string;
+            readonly industry_sector: string;
+            readonly website: string;
+            readonly city: string;
+            readonly address: string;
+            readonly status: components["schemas"]["CompanyStatusEnum"];
+            /** Format: uuid */
+            readonly owner_membership_id: string | null;
+            readonly owner_name: string | null;
+            readonly owner_employee_code: string | null;
+            /** Format: uuid */
+            readonly primary_contact_id: string | null;
+            readonly primary_contact_name: string | null;
+            readonly primary_contact_designation: string | null;
+            readonly contacts_count: number;
+            readonly active_contacts_count: number;
+            readonly interactions_count: number;
+            readonly documents_count: number;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Read representation of a non-login B2B CompanyContact. */
+        CompanyContact: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            readonly full_name: string;
+            readonly designation: string;
+            readonly department: string;
+            readonly email: string;
+            readonly phone: string;
+            readonly is_primary: boolean;
+            readonly is_active: boolean;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create a B2B CompanyContact without user login credentials. */
+        CompanyContactCreateRequest: {
+            full_name: string;
+            /** @default  */
+            designation: string;
+            /** @default  */
+            department: string;
+            /** @default  */
+            email: string;
+            /** @default  */
+            phone: string;
+            /** @default false */
+            is_primary: boolean;
+            /** @default true */
+            is_active: boolean;
+        };
+        /** @description Payload to register a new PROSPECT or ACTIVE partner company. */
+        CompanyCreateRequest: {
+            name: string;
+            /** @default  */
+            industry_sector: string;
+            /** @default  */
+            website: string;
+            /** @default  */
+            city: string;
+            /** @default  */
+            address: string;
+            /** @default ACTIVE */
+            status: components["schemas"]["CompanyStatusEnum"];
+            /** Format: uuid */
+            owner_membership_id?: string | null;
+        };
+        /** @description Enriched read representation of a private IndustryDocument attachment. */
+        CompanyDocument: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string | null;
+            /** Format: uuid */
+            readonly mou_id: string | null;
+            /** Format: uuid */
+            readonly sponsored_project_id: string | null;
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly title: string;
+            readonly original_filename: string;
+            readonly mime_type: string;
+            readonly size_bytes: number;
+            readonly upload_status: string;
+            readonly scan_status: string;
+            /** Format: uuid */
+            readonly uploaded_by_membership_id: string | null;
+            readonly uploaded_by_name: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /** @description Attach a confirmed AVAILABLE FileRecord to a partner company. */
+        CompanyDocumentAttachRequest: {
+            /** Format: uuid */
+            file_record_id: string;
+            /** Format: uuid */
+            mou_id?: string | null;
+            /** Format: uuid */
+            sponsored_project_id?: string | null;
+            title: string;
+        };
+        /** @description Short-lived signed attachment download URL payload. */
+        CompanyDocumentDownloadUrlResponse: {
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly download_url: string;
+            readonly expires_in: number;
+            readonly original_filename: string;
+            readonly mime_type: string;
+        };
+        /** @description Presign upload request for a partner company document. */
+        CompanyDocumentUploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+        };
+        /** @description Presign S3 upload instructions returned for client PUT upload. */
+        CompanyDocumentUploadUrlResponse: {
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly upload_url: string;
+            readonly headers: {
+                [key: string]: string;
+            };
+            readonly expires_in: number;
+            readonly s3_key: string;
+        };
+        /** @description Read representation of a chronological CompanyInteraction log entry. */
+        CompanyInteraction: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            /** Format: uuid */
+            readonly contact_id: string | null;
+            readonly contact_name: string | null;
+            readonly contact_designation: string | null;
+            readonly interaction_type: components["schemas"]["InteractionTypeEnum"];
+            readonly subject: string;
+            readonly notes: string;
+            /** Format: date-time */
+            readonly occurred_at: string;
+            /** Format: uuid */
+            readonly logged_by_membership_id: string;
+            readonly logged_by_name: string | null;
+            readonly logged_by_employee_code: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /** @description Create-only payload to record a partner interaction. */
+        CompanyInteractionCreateRequest: {
+            /** Format: uuid */
+            contact_id?: string | null;
+            interaction_type: components["schemas"]["InteractionTypeEnum"];
+            subject: string;
+            /** @default  */
+            notes: string;
+            /** Format: date-time */
+            occurred_at?: string | null;
+        };
+        /** @description Safe read-only summary of institutional max_companies capacity. */
+        CompanyQuota: {
+            readonly entitlement_key: string;
+            readonly current_usage: number;
+            readonly limit_value: number | null;
+            readonly is_unlimited: boolean;
+            readonly remaining: number | null;
+            readonly is_configured: boolean;
+            readonly is_write_restricted: boolean;
+        };
+        /**
+         * @description * `PROSPECT` - Prospect
+         *     * `ACTIVE` - Active
+         *     * `INACTIVE` - Inactive
+         * @enum {string}
+         */
+        CompanyStatusEnum: "PROSPECT" | "ACTIVE" | "INACTIVE";
         /** @description Master consumable catalog item enriched with current stock totals & alerts. */
         Consumable: {
             /** Format: uuid */
@@ -4232,6 +4603,17 @@ export interface components {
          * @enum {string}
          */
         IncubationStageEnum: "IDEATION" | "PROTOTYPING" | "INCUBATED" | "COMMERCIALIZED";
+        /** @description Minimal scoped institutional staff summary for partner owner selection. */
+        IndustryOpsMemberCandidate: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly full_name: string;
+            readonly employee_code: string;
+            /** Format: uuid */
+            readonly primary_campus_id: string | null;
+            /** Format: uuid */
+            readonly primary_department_id: string | null;
+        };
         /** @description Read representation of 1:1 InnovationProject TRL & incubation extension. */
         InnovationProject: {
             /** Format: uuid */
@@ -4309,6 +4691,15 @@ export interface components {
          * @enum {string}
          */
         InstitutionTypeEnum: "ENGINEERING_COLLEGE" | "POLYTECHNIC" | "SCIENCE_COLLEGE" | "PRIVATE_UNIVERSITY" | "DEEMED_UNIVERSITY" | "MULTI_CAMPUS_UNIVERSITY" | "RESEARCH_INSTITUTE" | "OTHER";
+        /**
+         * @description * `CALL` - Call
+         *     * `EMAIL` - Email
+         *     * `MEETING` - Meeting
+         *     * `CAMPUS_VISIT` - Campus Visit
+         *     * `FOLLOW_UP` - Follow Up
+         * @enum {string}
+         */
+        InteractionTypeEnum: "CALL" | "EMAIL" | "MEETING" | "CAMPUS_VISIT" | "FOLLOW_UP";
         /** @description Scoped per-location stock balance projection. */
         InventoryBalance: {
             /** Format: uuid */
@@ -5116,6 +5507,66 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["Campus"][];
         };
+        PaginatedCompanyContactList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["CompanyContact"][];
+        };
+        PaginatedCompanyDocumentList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["CompanyDocument"][];
+        };
+        PaginatedCompanyInteractionList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["CompanyInteraction"][];
+        };
+        PaginatedCompanyList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Company"][];
+        };
         PaginatedConsumableList: {
             /** @example 123 */
             count: number;
@@ -5205,6 +5656,21 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["ImportJob"][];
+        };
+        PaginatedIndustryOpsMemberCandidateList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["IndustryOpsMemberCandidate"][];
         };
         PaginatedInstitutionRelationshipList: {
             /** @example 123 */
@@ -5814,6 +6280,31 @@ export interface components {
             address?: string;
             is_default?: boolean;
             status?: components["schemas"]["OrgUnitStatusEnum"];
+        };
+        /** @description Partial update / soft deactivation payload for CompanyContact. */
+        PatchedCompanyContactUpdateRequest: {
+            full_name?: string;
+            designation?: string;
+            department?: string;
+            email?: string;
+            phone?: string;
+            is_primary?: boolean;
+            is_active?: boolean;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /** @description Partial update payload for company metadata, owner, or lifecycle status. */
+        PatchedCompanyUpdateRequest: {
+            name?: string;
+            industry_sector?: string;
+            website?: string;
+            city?: string;
+            address?: string;
+            status?: components["schemas"]["CompanyStatusEnum"];
+            /** Format: uuid */
+            owner_membership_id?: string | null;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
         };
         /** @description Input payload for patching a Consumable. */
         PatchedConsumableUpdateRequest: {
@@ -8351,6 +8842,538 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by industry sector (case-insensitive match). */
+                industry_sector?: string;
+                /** @description Filter by assigned institutional owner membership UUID. */
+                owner_membership_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search company name, industry sector, or city. */
+                search?: string;
+                /** @description Filter by company status. */
+                status?: "ACTIVE" | "INACTIVE" | "PROSPECT";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCompanyList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CompanyCreateRequest"];
+                "multipart/form-data": components["schemas"]["CompanyCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            /** @description RBAC, scope, subscription, or max_companies quota */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Duplicate normalized company name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedCompanyUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedCompanyUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedCompanyUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            /** @description RBAC, scope, or max_companies reactivation quota */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Duplicate company name or concurrent conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_contacts_list: {
+        parameters: {
+            query?: {
+                /** @description Optional filter for active (true) or deactivated (false) contacts. */
+                is_active?: boolean;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search contact name, designation, or department. */
+                search?: string;
+            };
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCompanyContactList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_contacts_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyContactCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CompanyContactCreateRequest"];
+                "multipart/form-data": components["schemas"]["CompanyContactCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyContact"];
+                };
+            };
+            /** @description Active primary contact conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_contacts_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyContact"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_contacts_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedCompanyContactUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedCompanyContactUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedCompanyContactUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyContact"];
+                };
+            };
+            /** @description RESOURCE_IN_USE (referenced by interactions) or CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_documents_list: {
+        parameters: {
+            query?: {
+                /** @description Filter documents linked to a specific MoU. */
+                mou_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter documents linked to a sponsored project. */
+                sponsored_project_id?: string;
+            };
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCompanyDocumentList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_documents_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyDocumentAttachRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CompanyDocumentAttachRequest"];
+                "multipart/form-data": components["schemas"]["CompanyDocumentAttachRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDocument"];
+                };
+            };
+            /** @description RBAC, scope, or quarantined file */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description FileRecord already attached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_documents_download_url_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Requested signed TTL clamped to 60-300 seconds. */
+                expires_in?: number;
+            };
+            header?: never;
+            path: {
+                company_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDocumentDownloadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_documents_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyDocumentUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CompanyDocumentUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["CompanyDocumentUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDocumentUploadUrlResponse"];
+                };
+            };
+            /** @description RBAC, scope, subscription, or storage quota */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description File too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unsupported or blocked extension/MIME */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_interactions_list: {
+        parameters: {
+            query?: {
+                /** @description Filter interactions referencing a specific company contact. */
+                contact_id?: string;
+                /** @description Filter by InteractionType. */
+                interaction_type?: "CALL" | "CAMPUS_VISIT" | "EMAIL" | "FOLLOW_UP" | "MEETING";
+                /** @description Include interactions at or after this ISO datetime. */
+                occurred_from?: string;
+                /** @description Include interactions at or before this ISO datetime. */
+                occurred_to?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search subject or notes. */
+                search?: string;
+            };
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCompanyInteractionList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_interactions_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyInteractionCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CompanyInteractionCreateRequest"];
+                "multipart/form-data": components["schemas"]["CompanyInteractionCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyInteraction"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_quota_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyQuota"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_members_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter staff by name or code. */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedIndustryOpsMemberCandidateList"];
+                };
             };
         };
     };

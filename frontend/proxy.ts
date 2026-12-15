@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  if (!pathname.startsWith("/labops") && !pathname.startsWith("/researchops")) {
+  if (
+    !pathname.startsWith("/labops") &&
+    !pathname.startsWith("/researchops") &&
+    !pathname.startsWith("/industryops")
+  ) {
     return NextResponse.next();
   }
   const requestHeaders = new Headers(request.headers);
@@ -15,5 +19,11 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/labops/:path*", "/researchops", "/researchops/:path*"],
+  matcher: [
+    "/labops/:path*",
+    "/researchops",
+    "/researchops/:path*",
+    "/industryops",
+    "/industryops/:path*",
+  ],
 };

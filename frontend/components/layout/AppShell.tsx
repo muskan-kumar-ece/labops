@@ -13,6 +13,7 @@ import {
   FlaskConical,
   FolderKanban,
   GraduationCap,
+  Handshake,
   BookOpen,
   KeyRound,
   LayoutDashboard,
@@ -110,6 +111,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         "researchops.patents.manage",
         "researchops.patents.verify"
       ),
+    },
+    {
+      href: "/industryops/companies",
+      label: "Industry Partners",
+      icon: Handshake,
+      visible: canAny("industryops.companies.view", "industryops.companies.manage"),
     },
     {
       href: "/labops/laboratories",

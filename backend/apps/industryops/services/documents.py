@@ -1,0 +1,817 @@
+"""IndustryOps FileRecord authorization, upload & download services (D-04)."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final, cast
+
+from django.db import IntegrityError, transaction
+
+from apps.audit.services import AuditService
+from apps.core.exceptions import (
+    LabOpsAPIError,
+    PermissionDeniedDomainError,
+    ResourceNotFoundDomainError,
+    ValidationDomainError,
+)
+from apps.core.tenancy import coerce_uuid
+from apps.documents.models import (
+    DocumentModule,
+    FileRecord,
+    FileScanStatus,
+    FileUploadStatus,
+)
+from apps.documents.services import (
+    DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
+    DocumentAuthorizationContext,
+    PresignedDownloadResult,
+    PresignedUploadResult,
+    create_download_url,
+    create_presigned_upload,
+)
+from apps.documents.validators import (
+    ALLOWED_FILE_POLICIES,
+    SAFE_RESOURCE_TYPE_RE,
+    coerce_domain_uuid,
+)
+from apps.industryops.exceptions import DuplicateResourceError
+from apps.industryops.models import (
+    Company,
+    IndustryDocument,
+    MouAgreement,
+    SponsoredProject,
+    StudentInternship,
+)
+from apps.industryops.services.access import (
+    COMPANY_VIEW_PERMISSIONS,
+    COMPANY_WRITE_PERMISSIONS,
+    assert_has_any_permission,
+    get_company_for_scope,
+    require_active_membership,
+    require_matching_tenant,
+    require_writable_subscription,
+    run_model_clean,
+)
+from apps.organizations.models import ScopeLevel
+from apps.permissions.evaluator import ScopeResolver
+
+MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH: Final[int] = 160
+COMPANY_DOC_RESOURCE_TYPE: Final[str] = "company"
+_ALLOWED_COMPANY_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(
+    {"company", "companies", "industry_document", "industry_documents"}
+)
+_MOU_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(
+    {"mou", "mous", "mou_agreement", "mou_agreements"}
+)
+_SPONSORED_PROJECT_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(
+    {"sponsored_project", "sponsored_projects", "sow"}
+)
+_INTERNSHIP_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(
+    {
+        "internship",
+        "internships",
+        "student_internship",
+        "student_internships",
+        "certificate",
+    }
+)
+
+__all__ = [
+    "COMPANY_DOC_RESOURCE_TYPE",
+    "CompanyDocumentDownloadResult",
+    "MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH",
+    "attach_company_document",
+    "authorize_industryops_document_access",
+    "create_company_document_download_url",
+    "create_company_document_upload_url",
+    "validate_industryops_file_for_linking",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class CompanyDocumentDownloadResult:
+    """Short-lived signed attachment payload returned for an IndustryDocument."""
+
+    document: IndustryDocument
+    download: PresignedDownloadResult
+
+
+def _parse_industryops_s3_key(
+    record: FileRecord,
+    *,
+    expected_tenant_id: uuid.UUID | None = None,
+) -> tuple[str, str, bool]:
+    """Validate and extract resource_type from a canonical IndustryOps S3 key."""
+    raw_key = getattr(record, "s3_key", None)
+    if not isinstance(raw_key, str) or not raw_key or raw_key.strip() != raw_key:
+        return "", "missing or malformed storage key", False
+    if "\\" in raw_key or "\x00" in raw_key or "?" in raw_key or "#" in raw_key:
+        return "", "disallowed characters in storage key", False
+    parts = raw_key.split("/")
+    if len(parts) != 5:
+        return (
+            "",
+            "storage key must include tenant, module, resource type, and object name",
+            False,
+        )
+    prefix, raw_tenant, raw_module, raw_resource, raw_object = parts
+    if prefix != "tenants":
+        return "", "storage key must start with 'tenants/'", False
+    if not raw_tenant or raw_tenant.strip() != raw_tenant:
+        return "", "malformed tenant identifier in storage key", False
+    try:
+        key_tenant = uuid.UUID(raw_tenant)
+    except (ValueError, TypeError, AttributeError):
+        return "", "invalid tenant UUID in storage key", False
+    if raw_tenant.lower() != str(key_tenant):
+        return "", "non-canonical tenant UUID in storage key", False
+
+    record_tid = getattr(record, "tenant_id", None)
+    if expected_tenant_id is not None and key_tenant != coerce_uuid(expected_tenant_id):
+        return "", "storage key tenant does not match caller tenant", True
+    if record_tid is not None and key_tenant != coerce_uuid(record_tid):
+        return "", "storage key tenant does not match record tenant", True
+
+    if (
+        not raw_module
+        or raw_module.strip() != raw_module
+        or raw_module.lower() != str(DocumentModule.INDUSTRYOPS).lower()
+    ):
+        return "", "storage key module does not match industryops", False
+    if not raw_resource or raw_resource.strip() != raw_resource:
+        return "", "missing or empty resource type in storage key", False
+    if raw_resource in {".", ".."} or not SAFE_RESOURCE_TYPE_RE.match(raw_resource):
+        return "", f"invalid resource type segment '{raw_resource}'", False
+    if (
+        not raw_object
+        or raw_object.strip() != raw_object
+        or raw_object in {".", ".."}
+        or any(ch.isspace() for ch in raw_object)
+    ):
+        return "", "missing or invalid object filename in storage key", False
+    return raw_resource, "", False
+
+
+def _extract_s3_resource_type(
+    record: FileRecord,
+    *,
+    expected_tenant_id: uuid.UUID | None = None,
+) -> str:
+    resource_type, reason, is_tenant_mismatch = _parse_industryops_s3_key(
+        record, expected_tenant_id=expected_tenant_id
+    )
+    if reason or is_tenant_mismatch:
+        return ""
+    return resource_type
+
+
+def _authorize_linked_company_records(
+    *,
+    tenant_id: uuid.UUID,
+    record: FileRecord,
+    scope: ScopeResolver,
+) -> bool:
+    """Enforce company scope on linked IndustryDocument, MoU, and internship rows."""
+    matched_any = False
+    linked_docs = list(
+        IndustryDocument.objects.for_tenant(tenant_id).filter(file_record_id=record.id)
+    )
+    if linked_docs:
+        matched_any = True
+        company_ids: set[uuid.UUID] = set()
+        for doc in linked_docs:
+            if doc.company_id is not None:
+                company_ids.add(doc.company_id)
+            elif doc.mou_id is not None:
+                mou_comp_id = (
+                    MouAgreement.objects.for_tenant(tenant_id)
+                    .filter(id=doc.mou_id)
+                    .values_list("company_id", flat=True)
+                    .first()
+                )
+                if mou_comp_id is not None:
+                    company_ids.add(mou_comp_id)
+            elif doc.sponsored_project_id is not None:
+                sp_comp_id = (
+                    SponsoredProject.objects.for_tenant(tenant_id)
+                    .filter(id=doc.sponsored_project_id)
+                    .values_list("company_id", flat=True)
+                    .first()
+                )
+                if sp_comp_id is not None:
+                    company_ids.add(sp_comp_id)
+        for cid in company_ids:
+            get_company_for_scope(
+                tenant_id=tenant_id,
+                company_id=cid,
+                scope=scope,
+                action_label="Accessing this partner document",
+            )
+
+    signed_mou_company_ids = list(
+        MouAgreement.objects.for_tenant(tenant_id)
+        .filter(signed_document_id=record.id)
+        .values_list("company_id", flat=True)
+    )
+    if signed_mou_company_ids:
+        matched_any = True
+        for cid in set(signed_mou_company_ids):
+            get_company_for_scope(
+                tenant_id=tenant_id,
+                company_id=cid,
+                scope=scope,
+                action_label="Accessing this signed MoU document",
+            )
+
+    cert_company_ids = list(
+        StudentInternship.objects.for_tenant(tenant_id)
+        .filter(certificate_file_id=record.id)
+        .values_list("company_id", flat=True)
+    )
+    if cert_company_ids:
+        matched_any = True
+        for cid in set(cert_company_ids):
+            get_company_for_scope(
+                tenant_id=tenant_id,
+                company_id=cid,
+                scope=scope,
+                action_label="Accessing this internship certificate",
+            )
+    return matched_any
+
+
+def authorize_industryops_document_access(
+    auth_ctx: DocumentAuthorizationContext,
+) -> None:
+    """Enforce IndustryOps RBAC & entity scope on shared and module document routes."""
+    if auth_ctx.tenant_id is None:
+        raise PermissionDeniedDomainError(
+            "Tenant context is required for IndustryOps documents."
+        )
+    validated_tenant = coerce_uuid(auth_ctx.tenant_id)
+
+    if not auth_ctx.trusted_internal:
+        if auth_ctx.caller_scope is None:
+            raise PermissionDeniedDomainError(
+                "Institutional workspace scope is required for IndustryOps documents."
+            )
+        if auth_ctx.caller_membership_id is None:
+            raise PermissionDeniedDomainError(
+                "Active institutional membership is required for IndustryOps documents."
+            )
+        if auth_ctx.caller_permissions is None:
+            raise PermissionDeniedDomainError(
+                "Caller RBAC permissions are required for IndustryOps documents."
+            )
+        scope_obj = auth_ctx.caller_scope
+        if getattr(scope_obj, "scope_level", None) not in ScopeLevel.values:
+            raise PermissionDeniedDomainError(
+                "Valid institutional workspace scope is required for "
+                "IndustryOps documents."
+            )
+        scope_membership = getattr(scope_obj, "membership", None)
+        if scope_membership is not None:
+            mem_tid = getattr(scope_membership, "tenant_id", None)
+            if mem_tid is None or coerce_uuid(mem_tid) != validated_tenant:
+                raise PermissionDeniedDomainError(
+                    "Workspace scope tenant does not match target tenant."
+                )
+            mem_id = getattr(scope_membership, "id", None)
+            if mem_id is None or coerce_uuid(mem_id) != coerce_uuid(
+                auth_ctx.caller_membership_id
+            ):
+                raise PermissionDeniedDomainError(
+                    "Workspace scope membership does not match caller membership."
+                )
+
+    rtype = (auth_ctx.resource_type or "").strip().lower()
+    if auth_ctx.write and not auth_ctx.trusted_internal:
+        if auth_ctx.file_record is not None:
+            rec_tid = getattr(auth_ctx.file_record, "tenant_id", None)
+            if rec_tid is not None and coerce_uuid(rec_tid) != validated_tenant:
+                raise PermissionDeniedDomainError(
+                    "Document record does not belong to the active tenant."
+                )
+            if (
+                getattr(auth_ctx.file_record, "module", None)
+                != DocumentModule.INDUSTRYOPS
+            ):
+                raise ValidationDomainError(
+                    "Only INDUSTRYOPS module documents are permitted here."
+                )
+            parsed_rtype, key_reason, is_tenant_mismatch = _parse_industryops_s3_key(
+                auth_ctx.file_record,
+                expected_tenant_id=validated_tenant,
+            )
+            if is_tenant_mismatch:
+                raise PermissionDeniedDomainError(
+                    "Document storage key does not belong to the active tenant."
+                )
+            if key_reason or not parsed_rtype:
+                raise ValidationDomainError(
+                    f"Malformed or missing IndustryOps storage identity ({key_reason})."
+                )
+            if not rtype or rtype != parsed_rtype:
+                raise ValidationDomainError(
+                    "IndustryOps document resource type does not match storage key."
+                )
+
+        if rtype in _MOU_RESOURCE_TYPES:
+            assert_has_any_permission(
+                auth_ctx.caller_permissions,
+                ("industryops.mous.manage",),
+                detail=(
+                    "Uploading MoU documents requires "
+                    "industryops.mous.manage permission."
+                ),
+            )
+        elif rtype in _SPONSORED_PROJECT_RESOURCE_TYPES:
+            assert_has_any_permission(
+                auth_ctx.caller_permissions,
+                ("industryops.sponsored_projects.manage",),
+                detail=(
+                    "Uploading sponsored-project documents requires "
+                    "industryops.sponsored_projects.manage permission."
+                ),
+            )
+        elif rtype in _INTERNSHIP_RESOURCE_TYPES:
+            assert_has_any_permission(
+                auth_ctx.caller_permissions,
+                ("industryops.internships.manage",),
+                detail=(
+                    "Uploading internship documents requires "
+                    "industryops.internships.manage permission."
+                ),
+            )
+        elif rtype in _ALLOWED_COMPANY_RESOURCE_TYPES:
+            assert_has_any_permission(
+                auth_ctx.caller_permissions,
+                COMPANY_WRITE_PERMISSIONS,
+                detail=(
+                    "Uploading partner company documents requires "
+                    "industryops.companies.manage permission."
+                ),
+            )
+        else:
+            raise ValidationDomainError(
+                "Unsupported IndustryOps document resource_type "
+                f"'{auth_ctx.resource_type}'."
+            )
+
+    target_resource_id: uuid.UUID | None = (
+        coerce_domain_uuid(auth_ctx.resource_id, field_label="resource_id")
+        if auth_ctx.resource_id is not None
+        else None
+    )
+
+    scope = cast(ScopeResolver | None, auth_ctx.caller_scope)
+    if scope is None or scope.scope_level == ScopeLevel.TENANT:
+        return
+
+    if auth_ctx.write:
+        if (
+            auth_ctx.file_record is not None
+            and getattr(auth_ctx.file_record, "upload_status", None)
+            == FileUploadStatus.AVAILABLE
+        ):
+            _authorize_linked_company_records(
+                tenant_id=validated_tenant,
+                record=auth_ctx.file_record,
+                scope=scope,
+            )
+        if target_resource_id is None:
+            return
+        if rtype in _MOU_RESOURCE_TYPES:
+            mou = (
+                MouAgreement.objects.for_tenant(validated_tenant)
+                .filter(id=target_resource_id)
+                .first()
+            )
+            if mou is None:
+                raise ResourceNotFoundDomainError(
+                    "Referenced MoU record was not found."
+                )
+            get_company_for_scope(
+                tenant_id=validated_tenant,
+                company_id=mou.company_id,
+                scope=scope,
+                action_label="Uploading documents for this MoU",
+            )
+            return
+        if rtype in _SPONSORED_PROJECT_RESOURCE_TYPES:
+            sp = (
+                SponsoredProject.objects.for_tenant(validated_tenant)
+                .filter(id=target_resource_id)
+                .first()
+            )
+            if sp is None:
+                raise ResourceNotFoundDomainError(
+                    "Referenced sponsored project record was not found."
+                )
+            get_company_for_scope(
+                tenant_id=validated_tenant,
+                company_id=sp.company_id,
+                scope=scope,
+                action_label="Uploading documents for this sponsored project",
+            )
+            return
+        if not rtype or rtype in _ALLOWED_COMPANY_RESOURCE_TYPES:
+            get_company_for_scope(
+                tenant_id=validated_tenant,
+                company_id=target_resource_id,
+                scope=scope,
+                action_label="Uploading documents for this partner company",
+            )
+            return
+        return
+
+    record = auth_ctx.file_record
+    if record is None:
+        return
+
+    matched_any = _authorize_linked_company_records(
+        tenant_id=validated_tenant,
+        record=record,
+        scope=scope,
+    )
+
+    if not matched_any and (
+        auth_ctx.caller_membership_id is None
+        or record.uploaded_by_membership_id != auth_ctx.caller_membership_id
+    ):
+        raise PermissionDeniedDomainError(
+            "Only TENANT administrators or the initiating uploader may "
+            "access an unlinked IndustryOps file."
+        )
+
+
+def validate_industryops_file_for_linking(
+    *,
+    tenant_id: uuid.UUID,
+    file_record_id: uuid.UUID,
+    lock_for_update: bool = False,
+    scope: ScopeResolver | None = None,
+    caller_membership_id: uuid.UUID | None = None,
+    check_unlinked_ownership: bool = False,
+    exclude_company_id: uuid.UUID | None = None,
+    allowed_resource_types: AbstractSet[str] | None = None,
+    ensure_unattached: bool = True,
+    trusted_internal: bool = False,
+) -> FileRecord:
+    """Validate an INDUSTRYOPS AVAILABLE FileRecord before attaching."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    qs = FileRecord.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    record = qs.filter(id=file_record_id).first()
+    if record is None:
+        raise ResourceNotFoundDomainError("Referenced file record was not found.")
+    if record.upload_status == FileUploadStatus.QUARANTINED or (
+        record.scan_status == FileScanStatus.INFECTED
+    ):
+        raise LabOpsAPIError(
+            "Quarantined or infected file records cannot be attached "
+            "to IndustryOps records.",
+            code="DOCUMENT_QUARANTINED",
+            status_code=403,
+        )
+    if record.module != DocumentModule.INDUSTRYOPS:
+        raise ValidationDomainError(
+            "Only INDUSTRYOPS module file uploads can be linked to IndustryOps records."
+        )
+    if record.upload_status != FileUploadStatus.AVAILABLE:
+        raise ValidationDomainError(
+            "Referenced file upload must be confirmed AVAILABLE before attaching."
+        )
+    if allowed_resource_types is not None:
+        actual_rtype = _extract_s3_resource_type(
+            record, expected_tenant_id=validated_tenant
+        )
+        normalized_allowed = {rt.strip().lower() for rt in allowed_resource_types if rt}
+        if actual_rtype not in normalized_allowed:
+            raise ValidationDomainError(
+                "Uploaded file resource path is not valid for "
+                "this partner company entity."
+            )
+    filename_val = (
+        record.original_filename if isinstance(record.original_filename, str) else ""
+    )
+    file_ext = Path(filename_val.strip()).suffix.lower()
+    if not file_ext or file_ext not in ALLOWED_FILE_POLICIES:
+        raise ValidationDomainError(
+            f"File extension '{file_ext or '<none>'}' is not permitted "
+            "for IndustryOps documents."
+        )
+
+    if (
+        check_unlinked_ownership
+        and not trusted_internal
+        and scope is not None
+        and scope.scope_level != ScopeLevel.TENANT
+    ):
+        already_same_company = (
+            exclude_company_id is not None
+            and IndustryDocument.objects.for_tenant(validated_tenant)
+            .filter(company_id=exclude_company_id, file_record_id=record.id)
+            .exists()
+        )
+        if not already_same_company and (
+            caller_membership_id is None
+            or record.uploaded_by_membership_id != caller_membership_id
+        ):
+            raise PermissionDeniedDomainError(
+                "Only TENANT administrators or the initiating uploader may "
+                "attach this unlinked file."
+            )
+
+    if ensure_unattached:
+        existing_links = list(
+            IndustryDocument.objects.for_tenant(validated_tenant)
+            .filter(file_record_id=record.id)
+            .values_list("company_id", flat=True)
+        )
+        if exclude_company_id is not None and exclude_company_id in existing_links:
+            raise DuplicateResourceError(
+                "This file record is already attached to this partner company."
+            )
+        if existing_links:
+            raise DuplicateResourceError(
+                "This file record is already attached to another partner record."
+            )
+        if (
+            MouAgreement.objects.for_tenant(validated_tenant)
+            .filter(signed_document_id=record.id)
+            .exists()
+            or StudentInternship.objects.for_tenant(validated_tenant)
+            .filter(certificate_file_id=record.id)
+            .exists()
+        ):
+            raise DuplicateResourceError(
+                "This file record is already linked to another IndustryOps record."
+            )
+    return cast(FileRecord, record)
+
+
+def create_company_document_upload_url(
+    *,
+    tenant_id: uuid.UUID,
+    company_id: uuid.UUID,
+    original_filename: str,
+    mime_type: str,
+    size_bytes: int,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    uploaded_by_membership_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    ip_address: str | None = None,
+    user_agent: str = "",
+    trusted_internal: bool = False,
+) -> PresignedUploadResult:
+    """Issue a scoped presigned S3 upload URL for a partner company document."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        COMPANY_WRITE_PERMISSIONS,
+        detail=(
+            "Uploading partner company documents requires "
+            "industryops.companies.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    require_writable_subscription(tenant_id=validated_tenant)
+    actor = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=uploaded_by_membership_id,
+        field_label="Uploader membership",
+    )
+    company = get_company_for_scope(
+        tenant_id=validated_tenant,
+        company_id=company_id,
+        scope=scope,
+        action_label="Uploading documents for this partner company",
+        trusted_internal=trusted_internal,
+    )
+    return create_presigned_upload(
+        tenant_id=validated_tenant,
+        module=DocumentModule.INDUSTRYOPS,
+        resource_type=COMPANY_DOC_RESOURCE_TYPE,
+        original_filename=original_filename,
+        mime_type=mime_type,
+        size_bytes=size_bytes,
+        uploaded_by_membership_id=actor.id,
+        resource_id=company.id,
+        caller_scope=scope,
+        caller_permissions=(
+            frozenset(caller_permissions) if caller_permissions is not None else None
+        ),
+        actor_user_id=actor_user_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+        trusted_internal=trusted_internal,
+    )
+
+
+def attach_company_document(
+    *,
+    tenant_id: uuid.UUID,
+    company_id: uuid.UUID,
+    file_record_id: uuid.UUID,
+    title: str,
+    mou_id: uuid.UUID | None = None,
+    sponsored_project_id: uuid.UUID | None = None,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    actor_user_id: uuid.UUID,
+    actor_membership_id: uuid.UUID,
+    ip_address: str | None = None,
+    user_agent: str = "",
+    request_id: str | None = None,
+    trusted_internal: bool = False,
+) -> IndustryDocument:
+    """Attach a confirmed AVAILABLE FileRecord to a partner company."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if mou_id is not None:
+        assert_has_any_permission(
+            caller_permissions,
+            ("industryops.mous.manage",),
+            detail=(
+                "Attaching MoU-linked company documents requires "
+                "industryops.mous.manage permission."
+            ),
+            trusted_internal=trusted_internal,
+        )
+    if sponsored_project_id is not None:
+        assert_has_any_permission(
+            caller_permissions,
+            ("industryops.sponsored_projects.manage",),
+            detail=(
+                "Attaching sponsored-project documents requires "
+                "industryops.sponsored_projects.manage permission."
+            ),
+            trusted_internal=trusted_internal,
+        )
+    if mou_id is None and sponsored_project_id is None:
+        assert_has_any_permission(
+            caller_permissions,
+            ("industryops.companies.manage",),
+            detail=(
+                "Attaching company documents requires "
+                "industryops.companies.manage permission."
+            ),
+            trusted_internal=trusted_internal,
+        )
+
+    require_writable_subscription(tenant_id=validated_tenant)
+    actor = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=actor_membership_id,
+        field_label="Actor membership",
+    )
+
+    with transaction.atomic():
+        company: Company = get_company_for_scope(
+            tenant_id=validated_tenant,
+            company_id=company_id,
+            scope=scope,
+            action_label="Attaching documents to this partner company",
+            lock_for_update=True,
+            trusted_internal=trusted_internal,
+        )
+
+        if mou_id is not None:
+            mou_exists = (
+                MouAgreement.objects.for_tenant(validated_tenant)
+                .filter(id=mou_id, company_id=company.id)
+                .exists()
+            )
+            if not mou_exists:
+                raise ResourceNotFoundDomainError(
+                    "Referenced MoU agreement was not found for this partner company."
+                )
+        if sponsored_project_id is not None:
+            sp_exists = (
+                SponsoredProject.objects.for_tenant(validated_tenant)
+                .filter(id=sponsored_project_id, company_id=company.id)
+                .exists()
+            )
+            if not sp_exists:
+                raise ResourceNotFoundDomainError(
+                    "Referenced sponsored project was not found "
+                    "for this partner company."
+                )
+
+        allowed_rtypes = set(_ALLOWED_COMPANY_RESOURCE_TYPES)
+        if mou_id is not None:
+            allowed_rtypes.update(_MOU_RESOURCE_TYPES)
+        if sponsored_project_id is not None:
+            allowed_rtypes.update(_SPONSORED_PROJECT_RESOURCE_TYPES)
+
+        record = validate_industryops_file_for_linking(
+            tenant_id=validated_tenant,
+            file_record_id=file_record_id,
+            lock_for_update=True,
+            scope=scope,
+            caller_membership_id=actor.id,
+            check_unlinked_ownership=True,
+            exclude_company_id=company.id,
+            allowed_resource_types=allowed_rtypes,
+            ensure_unattached=True,
+            trusted_internal=trusted_internal,
+        )
+
+        doc = IndustryDocument(
+            tenant_id=validated_tenant,
+            company_id=company.id,
+            mou_id=mou_id,
+            sponsored_project_id=sponsored_project_id,
+            file_record_id=record.id,
+            title=title,
+        )
+        run_model_clean(doc)
+        try:
+            with transaction.atomic():
+                doc.save()
+        except IntegrityError as exc:
+            raise DuplicateResourceError(
+                "This file record is already attached to this partner company."
+            ) from exc
+
+        AuditService.log_tenant_event(
+            tenant_id=validated_tenant,
+            action="industryops.company_document.attached",
+            resource_type="company",
+            resource_id=company.id,
+            actor_user_id=actor_user_id,
+            actor_membership_id=actor.id,
+            changes={
+                "document_id": str(doc.id),
+                "file_record_id": str(record.id),
+                "mou_id": str(mou_id) if mou_id else None,
+                "sponsored_project_id": (
+                    str(sponsored_project_id) if sponsored_project_id else None
+                ),
+                "title": doc.title,
+            },
+            ip_address=ip_address,
+            user_agent=user_agent,
+            request_id=request_id,
+        )
+        return doc
+
+
+def create_company_document_download_url(
+    *,
+    tenant_id: uuid.UUID,
+    company_id: uuid.UUID,
+    document_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    caller_membership_id: uuid.UUID | None = None,
+    expires_in: int = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
+    trusted_internal: bool = False,
+) -> CompanyDocumentDownloadResult:
+    """Issue a short-lived private S3 download URL for an attached IndustryDocument."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        COMPANY_VIEW_PERMISSIONS,
+        detail=(
+            "Downloading partner documents requires "
+            "industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    company = get_company_for_scope(
+        tenant_id=validated_tenant,
+        company_id=company_id,
+        scope=scope,
+        action_label="Downloading documents from this partner company",
+        trusted_internal=trusted_internal,
+    )
+    doc = (
+        IndustryDocument.objects.for_tenant(validated_tenant)
+        .filter(id=document_id, company_id=company.id)
+        .first()
+    )
+    if doc is None:
+        raise ResourceNotFoundDomainError(
+            "Referenced company document association was not found."
+        )
+    download = create_download_url(
+        tenant_id=validated_tenant,
+        file_record_id=doc.file_record_id,
+        caller_permissions=(
+            frozenset(caller_permissions) if caller_permissions is not None else None
+        ),
+        expires_in=expires_in,
+        required_module=DocumentModule.INDUSTRYOPS,
+        caller_scope=scope,
+        caller_membership_id=caller_membership_id,
+        trusted_internal=trusted_internal,
+    )
+    return CompanyDocumentDownloadResult(
+        document=cast(IndustryDocument, doc), download=download
+    )

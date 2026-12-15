@@ -11,6 +11,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.accounts.rate_limit import enforce_rate_limit, extract_client_ip
+from apps.core.exceptions import PermissionDeniedDomainError, TenantAccessDeniedError
 from apps.core.middleware import get_verified_request_context
 from apps.core.quotas import resolve_subscription_state
 from apps.core.tenancy import coerce_uuid
@@ -28,6 +29,7 @@ from apps.documents.services import (
     create_download_url,
     create_presigned_upload,
 )
+from apps.documents.validators import coerce_domain_uuid
 from apps.organizations.auth import LabOpsCookieJWTAuthentication
 from apps.permissions.evaluator import (
     EvaluatedRBAC,
@@ -145,19 +147,27 @@ class DocumentConfirmView(GenericAPIView[FileRecord]):
     )
     def post(self, request: Request, file_id: str) -> Response:
         ctx = get_verified_request_context(request._request)
-        assert (
-            ctx is not None
-            and ctx.user is not None
-            and ctx.tenant_id is not None
-            and ctx.membership is not None
-        )
-        rbac = cast(EvaluatedRBAC, request.labops_rbac)  # type: ignore[attr-defined]
-        record_uuid = coerce_uuid(file_id)
+        if ctx is None or ctx.tenant_id is None:
+            raise TenantAccessDeniedError(
+                "Verified tenant context is required for document confirmation."
+            )
+        if ctx.user is None or ctx.membership is None:
+            raise PermissionDeniedDomainError(
+                "Active institutional membership context is required for "
+                "document confirmation."
+            )
+        rbac = cast(EvaluatedRBAC | None, getattr(request, "labops_rbac", None))
+        if rbac is None:
+            raise PermissionDeniedDomainError(
+                "Caller RBAC permissions are required for document confirmation."
+            )
+        record_uuid = coerce_domain_uuid(file_id, field_label="file_id")
         record = confirm_uploaded_document(
             tenant_id=ctx.tenant_id,
             file_record_id=record_uuid,
             caller_membership_id=ctx.membership.id,
             caller_permissions=rbac.permissions,
+            caller_scope=getattr(request, "labops_scope", None),
             actor_user_id=ctx.user.id,
             ip_address=extract_client_ip(request._request),
             user_agent=str(request.META.get("HTTP_USER_AGENT", ""))[:512],

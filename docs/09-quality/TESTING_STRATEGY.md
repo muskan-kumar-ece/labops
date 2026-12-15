@@ -144,7 +144,7 @@ Automated browser suite (desktop `1280×800` + mobile `390×844`):
 12. CSV/Excel asset bulk import dry-run preview & commit
 13. Research project creation (`FACULTY_RESEARCH` / `STUDENT_PROJECT` / `INNOVATION`)
 14. Guide assignment, team setup (`student_profiles`), and milestone completion
-15. Industry company, contact & MoU creation with signed PDF upload
+15. Industry company, non-login contacts (`409 RESOURCE_IN_USE`), create-only interactions, `M6-PO-04` quota & `D-04` PDF upload (`phase6-m62-companies.spec.ts`; MoU workflow deferred to `M6.3`)
 16. Industry-sponsored project creating linked ResearchOps project & LabOps booking
 17. Internship opportunity creation, student nomination & completion conversion
 18. Bank transfer UTR submission & Platform Admin payment verification activating subscription

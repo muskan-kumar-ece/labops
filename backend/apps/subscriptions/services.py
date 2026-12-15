@@ -415,23 +415,42 @@ class DatabaseCommercialQuotaProvider(CommercialQuotaProvider):
         if entitlement.is_unlimited:
             return
 
+        raw_limit = entitlement.limit_value
+        if (
+            isinstance(raw_limit, bool)
+            or not isinstance(raw_limit, int)
+            or raw_limit < 0
+        ):
+            current_usage = compute_entitlement_usage(
+                tenant_id=tenant_id, entitlement_key=entitlement_key
+            )
+            raise QuotaExceededError(
+                f"Entitlement '{entitlement_key}' limit configuration is invalid.",
+                details={
+                    "entitlement_key": entitlement_key,
+                    "limit_value": 0,
+                    "current_usage": current_usage,
+                    "requested_delta": requested_delta,
+                },
+            )
+
         current_usage = compute_entitlement_usage(
             tenant_id=tenant_id, entitlement_key=entitlement_key
         )
         projected = current_usage + requested_delta
         over_limit = (
-            projected > int(entitlement.limit_value)
+            projected > int(raw_limit)
             if requested_delta > 0
-            else (verify_within_limit and current_usage > int(entitlement.limit_value))
+            else (verify_within_limit and current_usage > int(raw_limit))
         )
         if over_limit:
             raise QuotaExceededError(
                 f"Capacity limit reached for '{entitlement_key}' "
-                f"({current_usage}/{entitlement.limit_value}). Contact your Platform "
+                f"({current_usage}/{raw_limit}). Contact your Platform "
                 "Administrator to expand this entitlement.",
                 details={
                     "entitlement_key": entitlement_key,
-                    "limit_value": int(entitlement.limit_value),
+                    "limit_value": int(raw_limit),
                     "current_usage": current_usage,
                     "requested_delta": requested_delta,
                 },
