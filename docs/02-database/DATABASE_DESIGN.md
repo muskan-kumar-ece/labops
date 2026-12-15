@@ -79,7 +79,7 @@ Two narrow system operations execute before/across single-tenant request context
 
 - **Default Referential Action (`ON DELETE RESTRICT` / Django `PROTECT`):** Prevents accidental cascading deletion of historical operational records (e.g., deleting a `laboratory` with assets, a `company` with MoUs, or a `department` with projects).
 - **Controlled `ON DELETE CASCADE`:** Permitted **only** on pure structural sub-records when deleting an un-historied parent draft or ephemeral auth tokens (`role_permissions`, `membership_roles`, `membership_permissions`, `user_sessions`, `notification_preferences`, `outbox_processed_consumers`).
-- **Optional Link `ON DELETE SET NULL`:** Used where child entities remain valid independently if an optional parent link is removed (e.g., `student_profiles.membership_id`, `bookings.research_project_id` only if draft project deleted).
+- **Optional Link `ON DELETE SET NULL` / `SET NULL (<column>)`:** Used where child entities remain valid independently if an optional parent link is removed (e.g., `student_profiles.membership_id`, `bookings.research_project_id` only if draft project deleted; composite tenant FKs on `companies.owner_membership_id`, `mou_agreements.signed_document_id`, `student_internships.faculty_mentor_membership_id`, and `student_internships.certificate_file_id` use PostgreSQL 15+ column-scoped `ON DELETE SET NULL (<column>)` so `tenant_id` (`NOT NULL`) stays preserved).
 - **Cross-Module FKs:** Always target `(tenant_id, id)` and use `RESTRICT` in production to preserve audit trails.
 
 ---

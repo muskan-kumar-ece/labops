@@ -1224,7 +1224,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `city` | `VARCHAR(100)` | NOT NULL | `''` | — | City |
 | `address` | `TEXT` | NOT NULL | `''` | — | Corporate address |
 | `status` | `VARCHAR(20)` | NOT NULL | `'ACTIVE'` | Check | Relationship status |
-| `owner_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` | Account relationship officer |
+| `owner_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` `ON DELETE SET NULL (owner_membership_id)` | Account relationship officer |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Update timestamp |
 
@@ -1283,7 +1283,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `tenant_id` | `UUID` | NOT NULL | — | FK → `tenants(id)` | Owning tenant |
 | `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Signatory company |
 | `campus_id` | `UUID` | NULL | `NULL` | Composite FK → `campuses(tenant_id, id)` | Optional campus scope |
-| `department_id` | `UUID` | NULL | `NULL` | Composite FK → `departments(tenant_id, id)` | Optional primary department |
+| `department_id` | `UUID` | NULL | `NULL` | Composite FK → `departments(tenant_id, id)` `ON DELETE RESTRICT` + `fk_mous_campus_department (tenant_id, campus_id, department_id)` → `departments(tenant_id, campus_id, id)` (`MATCH SIMPLE`) | Optional primary department |
 | `reference_number` | `VARCHAR(80)` | NOT NULL | — | Unique w/ tenant (`LOWER(BTRIM)`) + non-blank CHECK | Mandatory non-blank MoU reference number (trimmed/case-insensitive unique per tenant) |
 | `title` | `VARCHAR(220)` | NOT NULL | — | — | Agreement title |
 | `scope_summary` | `TEXT` | NOT NULL | `''` | — | Collaboration scope |
@@ -1291,14 +1291,14 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `end_date` | `DATE` | NULL | `NULL` | Check | Expiry date |
 | `renewal_status` | `VARCHAR(24)` | NOT NULL | `'NOT_STARTED'` | Check (`NOT_STARTED`, `IN_RENEWAL`, `RENEWED`, `DECLINED`) | Renewal tracking |
 | `status` | `VARCHAR(24)` | NOT NULL | `'DRAFT'` | Check | MoU lifecycle |
-| `signed_document_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` | Signed MoU PDF |
+| `signed_document_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` `ON DELETE SET NULL (signed_document_id)` | Signed MoU PDF |
 | `created_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Creator |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Update timestamp |
 
 ### 6.5 `mou_status_history` *(Architectural Retention — Immutable Trail)*
 - **Domain / Module:** IndustryOps (`industryops.mous`)
-- **Purpose:** Immutable append-only history of MoU lifecycle transitions (`TenantBaseModel` inheritance matching `ProjectStatusHistory`: carries `changed_at`-only transition timestamp with zero redundant `created_at` or `updated_at` columns; ORM `AppendOnlyTenantManager` + `save()`/`delete()` guards; Tier-3 `SELECT`/`INSERT` `FORCE RLS` + `REVOKE UPDATE, DELETE` + `trg_mou_status_history_immutable` calling `prevent_immutable_mutation()`; composite tenant FKs `ON DELETE RESTRICT`).
+- **Purpose:** Immutable append-only history of MoU lifecycle transitions (`TenantBaseModel` inheritance matching `ProjectStatusHistory`: carries `changed_at`-only transition timestamp with zero redundant `created_at` or `updated_at` columns; ORM `AppendOnlyTenantManager` + `save()`/`delete()` guards; Tier-3 `SELECT`/`INSERT` `FORCE RLS` + `REVOKE UPDATE, DELETE, TRUNCATE` + `trg_mou_status_history_immutable` calling `prevent_immutable_mutation()`; composite tenant FKs `ON DELETE RESTRICT`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
 - **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `from_status IS NULL OR from_status IN ('DRAFT', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'RENEWED', 'TERMINATED')`; `to_status IN ('DRAFT', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'RENEWED', 'TERMINATED')` | **Index:** `(tenant_id, mou_id, changed_at DESC)`
 
@@ -1376,13 +1376,13 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Host company |
 | `opportunity_id` | `UUID` | NULL | `NULL` | Composite FK → `internship_opportunities(tenant_id, id)` | Optional originating opening |
 | `application_id` | `UUID` | NULL | `NULL` | Composite FK → `internship_applications(tenant_id, id)` | Optional converted application |
-| `faculty_mentor_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` | Faculty coordinator/mentor |
+| `faculty_mentor_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` `ON DELETE SET NULL (faculty_mentor_membership_id)` | Faculty coordinator/mentor |
 | `role_title` | `VARCHAR(160)` | NOT NULL | — | — | Internship role |
 | `start_date` | `DATE` | NOT NULL | — | — | Start date |
 | `end_date` | `DATE` | NULL | `NULL` | Check | End date |
 | `status` | `VARCHAR(20)` | NOT NULL | `'IN_PROGRESS'` | Check | Completion status |
 | `converted_to_full_time` | `BOOLEAN` | NOT NULL | `false` | — | PPO / full-time conversion outcome |
-| `certificate_file_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` | Completion certificate |
+| `certificate_file_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` `ON DELETE SET NULL (certificate_file_id)` | Completion certificate |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency / update timestamp (`D-06`) |
 

@@ -54,7 +54,7 @@
   - `EXPIRING_SOON → EXPIRED` (automated when `end_date < CURRENT_DATE`) | `RENEWED` (linked/replaced by successor MoU) | `TERMINATED`
   - `ACTIVE → TERMINATED`
   - Emit deduplicated `industryops.mou.expiring` notifications at 60, 30 and 7 calendar days before `end_date`, plus one `EXPIRED` notification after expiry. The 60-day status transition and each notification threshold are independently idempotent; a daily sweep must not duplicate a threshold alert.
-  - Every transition writes an immutable `mou_status_history` row (`MouStatusHistory(TenantBaseModel)` matching `ProjectStatusHistory`: `changed_at`-only without redundant `created_at`/`updated_at`, `changed_by_membership_id = NULL` for Beat automation, `AppendOnlyTenantManager` + `save`/`delete` guards, Tier-3 `SELECT`/`INSERT` `FORCE RLS`, `REVOKE UPDATE, DELETE`, `trg_mou_status_history_immutable` calling `prevent_immutable_mutation()`, and tenant composite FKs `ON DELETE RESTRICT`) and emits the corresponding status alert.
+  - Every transition writes an immutable `mou_status_history` row (`MouStatusHistory(TenantBaseModel)` matching `ProjectStatusHistory`: `changed_at`-only without redundant `created_at`/`updated_at`, `changed_by_membership_id = NULL` for Beat automation, `AppendOnlyTenantManager` + `save`/`delete` guards, Tier-3 `SELECT`/`INSERT` `FORCE RLS`, `REVOKE UPDATE, DELETE, TRUNCATE`, `trg_mou_status_history_immutable` calling `prevent_immutable_mutation()`, and tenant composite FKs `ON DELETE RESTRICT`) and emits the corresponding status alert. *(Schema, composite FKs, `FORCE RLS`, immutable trigger, and `MAX_COMPANIES` counter registration hook are implemented in `M6.1`; service/API/Beat workflows follow in `M6.2`–`M6.8`.)*
 
 ```mermaid
 stateDiagram-v2

@@ -2282,8 +2282,8 @@ def test_funding_edge_cases_and_ci_m51_sync() -> None:
     stage8 = next(
         s["run"] for s in steps if str(s.get("name", "")).startswith("Stage 8")
     )
-    assert "v_rls_count <> 63" in stage7a
-    assert "v_dom_count <> 70" in stage7a
+    assert "v_rls_count <> 76" in stage7a
+    assert "v_dom_count <> 83" in stage7a
     assert "IF v_res_cnt <> 0" in stage7a
     assert "IF v_res_cnt <> 15" in stage7a
     for tbl in EXPECTED_RESEARCHOPS_TABLES:

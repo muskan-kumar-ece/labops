@@ -72,7 +72,7 @@ Every Tier 2 and Tier 3 table must pass explicit cross-tenant attack simulations
 - Composite FKs (`Tenant → Campus → Department → Laboratory → Asset` & `ResearchProject`) reject mismatched `campus_id`/`department_id`.
 - Partial unique indexes and normalized uniqueness (`uq_sub_active_per_tenant`, `uq_asset_active_custodian`, `uq_calib_latest`, `uq_maint_current_tech`, `uq_companies_tenant_name_lower`, `uq_mou_tenant_ref_lower` on `(tenant_id, LOWER(BTRIM(reference_number)))`).
 - `CHECK` constraints (`bookings` exclusive target, `research_project_members` `num_nonnulls=1`, `billing_invoices` GST sum, `subscription_plans.includes_all_modules = true`, `BTRIM(mou_agreements.reference_number) <> ''`, non-negative paise & stock quantities, strictly positive `sponsored_projects.sponsorship_amount_paise > 0`).
-- Immutability triggers (`prevent_immutable_mutation()` + `REVOKE UPDATE, DELETE`) block `UPDATE`/`DELETE` on `stock_transactions`, `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history` (`TenantBaseModel` `changed_at`-only), and `funding_transactions`.
+- Immutability triggers (`prevent_immutable_mutation()` + `REVOKE UPDATE, DELETE` [`+ TRUNCATE` on `mou_status_history`]) block `UPDATE`/`DELETE` on `stock_transactions`, `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history` (`TenantBaseModel` `changed_at`-only), and `funding_transactions`.
 - `assets` deletion fails (`409` / `RESTRICT`) when any operational history exists.
 
 ---
@@ -162,7 +162,7 @@ Automated browser suite (desktop `1280×800` + mobile `390×844`):
 | 3. Static Type Checking | `mypy` / `pyright`, `tsc --noEmit` | **Blocking** |
 | 4. Backend Unit & Boundary Tests | `pytest` unit suite + `import-linter` module DAG checks | **Blocking** |
 | 5. Frontend Unit Tests | `vitest` + `React Testing Library` | **Blocking** |
-| 6. PostgreSQL Integration & RLS Tests | Real PostgreSQL 16 service container running as non-superuser `labops_app` (RLS, constraints, concurrency, outbox) | **Blocking** |
+| 6. PostgreSQL Integration & RLS Tests | Real PostgreSQL 16 service container running as non-superuser `labops_app` (Stage 7a populated rollback across `83` domain tables / `76` `FORCE RLS` tables incl. Phase-6 `M6.1` `industryops` + Stage 8 `pytest --reuse-db` constraints, concurrency, outbox) | **Blocking** |
 | 7. Security & Dependency Checks | `bandit`, `pip-audit`, `npm audit`, secret scan (`gitleaks`), Django `manage.py check --deploy` | **Blocking (Critical/High)** |
 | 8. API Contract Validation | `spectacular --validate --fail-on-warn`, `openapi` schema diff & TypeScript codegen freshness check | **Blocking** |
 | 9–10. App Builds | `next build` + backend container/package build | **Blocking** |

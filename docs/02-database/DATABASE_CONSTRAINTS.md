@@ -30,7 +30,7 @@ All **81 tables** declare single-column `UUID PRIMARY KEY` constraints (`CONSTRA
 |---|---|---|
 | **Operational Parent References** (`laboratories → departments`, `assets → laboratories`, `maintenance_tickets → assets`, `mou_agreements → companies`, `research_projects → departments`) | `ON DELETE RESTRICT` | Blocks accidental cascading loss of historical records |
 | **Pure Structural Sub-Records** (`role_permissions → roles`, `membership_roles → memberships`, `user_sessions → users`, `research_project_members → research_projects`, `outbox_processed_consumers → outbox_events`) | `ON DELETE CASCADE` | Safe cleanup when removing ephemeral auth sessions or un-historied draft mappings |
-| **Optional Cross-References** (`student_profiles.membership_id`, `departments.head_membership_id`, `bookings.research_project_id`) | `ON DELETE SET NULL` (or `RESTRICT` when project has completed usage) | Preserves child record if optional link is cleared |
+| **Optional Cross-References** (`student_profiles.membership_id`, `departments.head_membership_id`, `bookings.research_project_id`, `companies.owner_membership_id`, `mou_agreements.signed_document_id`, `student_internships.faculty_mentor_membership_id`, `student_internships.certificate_file_id`) | `ON DELETE SET NULL (<column>)` on composite tenant FKs (or `RESTRICT` when project has completed usage) | Preserves child row and `NOT NULL tenant_id` while clearing optional reference (PG 15+ column-level `SET NULL`) |
 
 ---
 
@@ -263,7 +263,7 @@ ALTER TABLE bookings
 
 To enforce non-repudiation (`stock_transactions`, `booking_approvals`, `asset_transfers`, `maintenance_records`, `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history`, `funding_transactions`):
 
-1. **Privilege Revocation:** `REVOKE UPDATE, DELETE ON stock_transactions, booking_approvals, asset_transfers, maintenance_records, audit_logs, asset_status_history, project_status_history, mou_status_history, funding_transactions FROM labops_app;`
+1. **Privilege Revocation:** `REVOKE UPDATE, DELETE ON stock_transactions, booking_approvals, asset_transfers, maintenance_records, audit_logs, asset_status_history, project_status_history, funding_transactions FROM labops_app;` (and `REVOKE UPDATE, DELETE, TRUNCATE ON mou_status_history FROM labops_app;` enforced in `industryops/0002`)
 2. **Defense-in-Depth Trigger (`Proposed Implementation Detail`):**
    ```sql
    CREATE OR REPLACE FUNCTION prevent_immutable_mutation()
@@ -278,7 +278,7 @@ To enforce non-repudiation (`stock_transactions`, `booking_approvals`, `asset_tr
        BEFORE UPDATE OR DELETE ON stock_transactions
        FOR EACH ROW EXECUTE FUNCTION prevent_immutable_mutation();
    ```
-   *(Applied equally via `trg_<table_name>_immutable` -> `prevent_immutable_mutation()` alongside Tier-3 `SELECT`/`INSERT` `FORCE RLS` & `REVOKE UPDATE, DELETE` on `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history`, and `funding_transactions`; `mou_status_history` inherits `TenantBaseModel` with `changed_at`-only matching `ProjectStatusHistory` without redundant `created_at`/`updated_at` and enforces tenant composite FKs `ON DELETE RESTRICT`.)*
+   *(Applied equally via `trg_<table_name>_immutable` -> `prevent_immutable_mutation()` alongside Tier-3 `SELECT`/`INSERT` `FORCE RLS` & `REVOKE UPDATE, DELETE` [`+ TRUNCATE` on `mou_status_history`] on `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history`, and `funding_transactions`; `mou_status_history` inherits `TenantBaseModel` with `changed_at`-only matching `ProjectStatusHistory` without redundant `created_at`/`updated_at` and enforces tenant composite FKs `ON DELETE RESTRICT` including `fk_mou_hist_mou` & `fk_mou_hist_changed_by`; `mou_agreements` also enforces `fk_mous_campus_department (tenant_id, campus_id, department_id) REFERENCES departments (tenant_id, campus_id, id) ON DELETE RESTRICT` using PostgreSQL `MATCH SIMPLE` when both `campus_id` and `department_id` are set.)*
 
 ---
 
