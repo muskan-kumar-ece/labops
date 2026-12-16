@@ -478,18 +478,20 @@ class TestPhase6M63PostgresIntegration(TransactionTestCase):
             assert {
                 "chk_mou_dept_requires_campus",
                 "chk_mou_no_self_predecessor",
-                "uq_mou_predecessor",
                 "fk_mous_predecessor",
             } <= con_names
 
             cur.execute(
-                "SELECT indexdef FROM pg_indexes "
+                "SELECT indexname, indexdef FROM pg_indexes "
                 "WHERE schemaname = 'public' AND tablename = 'mou_agreements' "
-                "  AND indexname = 'uq_mou_tenant_ref_lower';"
+                "  AND indexname IN ('uq_mou_tenant_ref_lower', 'uq_mou_predecessor');"
             )
-            idx_row = cur.fetchone()
-            assert idx_row is not None
-            assert "btrim" in idx_row[0].lower()
+            idx_defs = {row[0]: str(row[1]).lower() for row in cur.fetchall()}
+            assert "uq_mou_tenant_ref_lower" in idx_defs
+            assert "btrim" in idx_defs["uq_mou_tenant_ref_lower"]
+            assert "uq_mou_predecessor" in idx_defs
+            assert "create unique index" in idx_defs["uq_mou_predecessor"]
+            assert "predecessor_mou_id is not null" in idx_defs["uq_mou_predecessor"]
 
             cur.execute(
                 "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class "
