@@ -153,6 +153,8 @@ class DocumentAuthorizationContext:
     resource_id: uuid.UUID | None = None
     caller_permissions: frozenset[str] | None = None
     trusted_internal: bool = False
+    original_filename: str = ""
+    mime_type: str = ""
 
 
 DocumentScopeAuthorizerFn = Callable[[DocumentAuthorizationContext], None]
@@ -284,6 +286,8 @@ def create_presigned_upload(
                     else None
                 ),
                 trusted_internal=trusted_internal,
+                original_filename=original_filename,
+                mime_type=mime_type,
             )
         )
     safe_name, normalized_mime, _ = validate_upload_metadata(
@@ -478,13 +482,13 @@ def confirm_uploaded_document(
         raise PermissionDeniedDomainError(
             "Only the initiating uploader can confirm a pending upload."
         )
+    extracted_rtype = _extract_record_resource_type(record)
     authorizer = _MODULE_DOCUMENT_AUTHORIZERS.get(record.module)
     if record.module == DocumentModule.INDUSTRYOPS:
         if authorizer is None:
             raise PermissionDeniedDomainError(
                 "IndustryOps document authorization handler is not registered."
             )
-        extracted_rtype = _extract_record_resource_type(record)
         authorizer(
             DocumentAuthorizationContext(
                 tenant_id=validated_tenant,
@@ -499,23 +503,21 @@ def confirm_uploaded_document(
                 trusted_internal=False,
             )
         )
-    elif authorizer is not None and caller_scope is not None:
-        extracted_rtype = _extract_record_resource_type(record)
-        if extracted_rtype:
-            authorizer(
-                DocumentAuthorizationContext(
-                    tenant_id=validated_tenant,
-                    module=record.module,
-                    caller_membership_id=validated_caller_membership,
-                    caller_scope=caller_scope,
-                    write=True,
-                    file_record=record,
-                    resource_type=extracted_rtype,
-                    resource_id=None,
-                    caller_permissions=frozenset(caller_permissions),
-                    trusted_internal=False,
-                )
+    elif authorizer is not None and caller_scope is not None and extracted_rtype:
+        authorizer(
+            DocumentAuthorizationContext(
+                tenant_id=validated_tenant,
+                module=record.module,
+                caller_membership_id=validated_caller_membership,
+                caller_scope=caller_scope,
+                write=True,
+                file_record=record,
+                resource_type=extracted_rtype,
+                resource_id=None,
+                caller_permissions=frozenset(caller_permissions),
+                trusted_internal=False,
             )
+        )
 
     if record.upload_status == FileUploadStatus.AVAILABLE:
         return cast(FileRecord, record)
@@ -548,6 +550,33 @@ def confirm_uploaded_document(
     actual_head_size = int(head_meta.get("ContentLength", 0))
     if actual_head_size <= 0:
         raise ValidationDomainError("Uploaded object cannot be empty.")
+    require_complete_pdf = (
+        ext == ".pdf"
+        and record.module == DocumentModule.INDUSTRYOPS
+        and extracted_rtype == "mou"
+    )
+    if require_complete_pdf:
+        head_ctype = (
+            str(head_meta.get("ContentType", "") or "").split(";")[0].strip().lower()
+        )
+        if head_ctype and head_ctype not in {
+            "application/pdf",
+            "binary/octet-stream",
+            "application/octet-stream",
+        }:
+            _quarantine_record(
+                tenant_id=tenant_id,
+                record=record,
+                scan_status=FileScanStatus.INFECTED,
+                reason=f"Object storage Content-Type mismatch: {head_ctype}",
+                actor_user_id=actor_user_id,
+                actor_membership_id=caller_membership_id,
+                ip_address=ip_address,
+                user_agent=user_agent,
+            )
+            raise UnsupportedFileTypeError(
+                "Uploaded object Content-Type does not match application/pdf."
+            )
     if actual_head_size > policy.max_bytes:
         _quarantine_record(
             tenant_id=tenant_id,
@@ -572,11 +601,18 @@ def confirm_uploaded_document(
                 status_code=409,
             )
         valid_magic, msg, stream_size, checksum = inspect_stream_and_checksum(
-            body, extension=ext, max_bytes=policy.max_bytes
+            body,
+            extension=ext,
+            max_bytes=policy.max_bytes,
+            require_complete_pdf=require_complete_pdf,
         )
     finally:
         if hasattr(body, "close"):
             body.close()
+
+    if require_complete_pdf and stream_size != actual_head_size:
+        valid_magic = False
+        msg = "Uploaded PDF stream was truncated relative to storage size."
 
     if not valid_magic:
         _quarantine_record(

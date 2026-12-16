@@ -573,6 +573,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/industryops/mous/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List D-07 scoped MoU agreements or register a new DRAFT MoU. */
+        get: operations["api_v1_industryops_mous_list"];
+        put?: never;
+        /** @description List D-07 scoped MoU agreements or register a new DRAFT MoU. */
+        post: operations["api_v1_industryops_mous_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/{mou_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve metadata for a D-07 scoped MoU or perform authorized updates. */
+        get: operations["api_v1_industryops_mous_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve metadata for a D-07 scoped MoU or perform authorized updates. */
+        patch: operations["api_v1_industryops_mous_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/{mou_id}/history/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read immutable chronological status transition entries for an MoU. */
+        get: operations["api_v1_industryops_mous_history_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/{mou_id}/renew/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Atomically transition predecessor to RENEWED & create DRAFT successor MoU. */
+        post: operations["api_v1_industryops_mous_renew_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/{mou_id}/signed-document/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue a short-lived download URL for a signed MoU PDF (.mous.manage). */
+        get: operations["api_v1_industryops_mous_signed_document_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/{mou_id}/signed-document/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue a scoped PDF-only presigned upload URL for a signed MoU agreement. */
+        post: operations["api_v1_industryops_mous_signed_document_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/expiring/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Query scoped active/expiring MoUs within tenant-local day horizon. */
+        get: operations["api_v1_industryops_mous_expiring_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/labops/asset-categories/": {
         parameters: {
             query?: never;
@@ -5297,6 +5418,153 @@ export interface components {
          * @enum {string}
          */
         ModuleNamespaceEnum: "platform" | "organization" | "labops" | "researchops" | "industryops" | "billing" | "analytics";
+        /** @description Enriched read representation of a scoped MoU agreement & renewal lineage. */
+        MouAgreement: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            readonly company_name: string | null;
+            readonly company_status: string | null;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            readonly campus_name: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            readonly department_name: string | null;
+            /** Format: uuid */
+            readonly predecessor_mou_id: string | null;
+            readonly predecessor_reference_number: string | null;
+            /** Format: uuid */
+            readonly successor_mou_id: string | null;
+            readonly successor_reference_number: string | null;
+            readonly successor_status: string | null;
+            readonly reference_number: string;
+            readonly title: string;
+            readonly scope_summary: string;
+            /** Format: date */
+            readonly start_date: string;
+            /** Format: date */
+            readonly end_date: string | null;
+            readonly days_remaining: number | null;
+            readonly renewal_status: components["schemas"]["MouRenewalStatusEnum"];
+            readonly status: components["schemas"]["MouStatusEnum"];
+            /** Format: uuid */
+            readonly signed_document_id: string | null;
+            readonly signed_document_filename: string | null;
+            readonly signed_document_upload_status: string | null;
+            /** Format: uuid */
+            readonly created_by_membership_id: string;
+            readonly created_by_name: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create-only payload creating a new MoU agreement strictly in DRAFT. */
+        MouCreateRequest: {
+            /** Format: uuid */
+            company_id: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            reference_number: string;
+            title: string;
+            /** @default  */
+            scope_summary: string;
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date?: string | null;
+            /** @default NOT_STARTED */
+            renewal_status: components["schemas"]["MouRenewalStatusEnum"];
+            /** @default DRAFT */
+            status: components["schemas"]["MouStatusEnum"];
+            /** Format: uuid */
+            signed_document_id?: string | null;
+            /** @default  */
+            remarks: string;
+        };
+        /** @description Atomic successor renewal payload transitioning predecessor to RENEWED. */
+        MouRenewRequest: {
+            reference_number: string;
+            title?: string;
+            scope_summary?: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date?: string | null;
+            /** Format: uuid */
+            signed_document_id?: string | null;
+            /** @default  */
+            remarks: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /** @description Response pairing the RENEWED predecessor and new DRAFT successor MoU. */
+        MouRenewResponse: {
+            readonly predecessor: components["schemas"]["MouAgreement"];
+            readonly successor: components["schemas"]["MouAgreement"];
+        };
+        /**
+         * @description * `NOT_STARTED` - Not Started
+         *     * `IN_RENEWAL` - In Renewal
+         *     * `RENEWED` - Renewed
+         *     * `DECLINED` - Declined
+         * @enum {string}
+         */
+        MouRenewalStatusEnum: "NOT_STARTED" | "IN_RENEWAL" | "RENEWED" | "DECLINED";
+        /** @description Short-lived signed PDF download URL payload (restricted to mous.manage). */
+        MouSignedDocumentDownloadUrlResponse: {
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly download_url: string;
+            readonly expires_in: number;
+            readonly expires_in_seconds: number;
+            readonly original_filename: string;
+            readonly mime_type: string;
+        };
+        /** @description Presign PDF-only upload request for a signed MoU agreement. */
+        MouSignedDocumentUploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+        };
+        /**
+         * @description * `DRAFT` - Draft
+         *     * `ACTIVE` - Active
+         *     * `EXPIRING_SOON` - Expiring Soon
+         *     * `EXPIRED` - Expired
+         *     * `RENEWED` - Renewed
+         *     * `TERMINATED` - Terminated
+         * @enum {string}
+         */
+        MouStatusEnum: "DRAFT" | "ACTIVE" | "EXPIRING_SOON" | "EXPIRED" | "RENEWED" | "TERMINATED";
+        /** @description Append-only MoU lifecycle transition entry. */
+        MouStatusHistory: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly mou_id: string;
+            readonly from_status: (components["schemas"]["MouStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            readonly to_status: components["schemas"]["MouStatusEnum"];
+            /** Format: uuid */
+            readonly changed_by_membership_id: string | null;
+            readonly changed_by_name: string | null;
+            readonly changed_by_employee_code: string | null;
+            readonly remarks: string;
+            /** Format: date-time */
+            readonly changed_at: string;
+        };
         /** @description In-app notification alert item. */
         Notification: {
             /** Format: uuid */
@@ -5867,6 +6135,36 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["MembershipSummary"][];
         };
+        PaginatedMouAgreementList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["MouAgreement"][];
+        };
+        PaginatedMouStatusHistoryList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["MouStatusHistory"][];
+        };
         /** @description Paginated notification inbox response payload including unread_count. */
         PaginatedNotificationListResponse: {
             count: number;
@@ -6422,6 +6720,28 @@ export interface components {
             scoped_campus_ids?: string[];
             scoped_department_ids?: string[];
             role_ids?: string[];
+        };
+        /** @description Partial update / authorized lifecycle transition payload for an MoU. */
+        PatchedMouUpdateRequest: {
+            reference_number?: string;
+            title?: string;
+            scope_summary?: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            /** Format: date */
+            start_date?: string;
+            /** Format: date */
+            end_date?: string | null;
+            renewal_status?: components["schemas"]["MouRenewalStatusEnum"];
+            status?: components["schemas"]["MouStatusEnum"];
+            /** Format: uuid */
+            signed_document_id?: string | null;
+            /** @default  */
+            remarks: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
         };
         /** @description Partial update payload for patents (prosecution-only once VERIFIED). */
         PatchedPatentUpdateRequest: {
@@ -9373,6 +9693,347 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaginatedIndustryOpsMemberCandidateList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_mous_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by assigned campus UUID. */
+                campus_id?: string;
+                /** @description Filter by signatory partner company UUID. */
+                company_id?: string;
+                /** @description Filter by assigned department UUID. */
+                department_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search reference_number, title, scope_summary, or partner company. */
+                search?: string;
+                /** @description Filter by MoU status. */
+                status?: "ACTIVE" | "DRAFT" | "EXPIRED" | "EXPIRING_SOON" | "RENEWED" | "TERMINATED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMouAgreementList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_mous_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MouCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MouCreateRequest"];
+                "multipart/form-data": components["schemas"]["MouCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MouAgreement"];
+                };
+            };
+            /** @description Validation, INACTIVE company, org error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RBAC, D-07 scope, or subscription */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Duplicate normalized reference_number */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_mous_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mou_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MouAgreement"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_mous_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mou_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedMouUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedMouUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedMouUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MouAgreement"];
+                };
+            };
+            /** @description Requires .mous.manage + D-07 scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid transition, missing PDF, dup ref, or conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_mous_history_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                mou_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMouStatusHistoryList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_mous_renew_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                mou_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MouRenewRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MouRenewRequest"];
+                "multipart/form-data": components["schemas"]["MouRenewRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MouRenewResponse"];
+                };
+            };
+            /** @description Validation, INACTIVE company, non-PDF */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RBAC, D-07 scope, or subscription */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid transition or dup renewal/ref */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_mous_signed_document_download_url_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Requested signed TTL clamped to 60-300 seconds. */
+                expires_in?: number;
+            };
+            header?: never;
+            path: {
+                mou_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MouSignedDocumentDownloadUrlResponse"];
+                };
+            };
+            /** @description Restricted to .mous.manage + D-07 scope; quarantined */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description MoU or PDF missing / cross-tenant */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_mous_signed_document_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mou_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MouSignedDocumentUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MouSignedDocumentUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["MouSignedDocumentUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDocumentUploadUrlResponse"];
+                };
+            };
+            /** @description Requires .mous.manage + D-07 scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non-PDF extension or MIME type rejected */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_mous_expiring_list: {
+        parameters: {
+            query?: {
+                /** @description Non-negative lookahead days in tenants.timezone (default 60; includes overdue active MoUs). */
+                days?: number;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMouAgreementList"];
                 };
             };
         };

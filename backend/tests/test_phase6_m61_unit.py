@@ -1039,8 +1039,12 @@ def test_industryops_migration_graph_rls_fks_and_reversibility() -> None:
     m2 = loader.get_migration(
         "industryops", "0002_industryops_constraints_rls_and_triggers"
     )
-    assert ("industryops", "0002_industryops_constraints_rls_and_triggers") in (
+    m3 = loader.get_migration("industryops", "0003_mou_predecessor_and_org_scope")
+    assert ("industryops", "0003_mou_predecessor_and_org_scope") in (
         loader.graph.leaf_nodes("industryops")
+    )
+    assert ("industryops", "0002_industryops_constraints_rls_and_triggers") in list(
+        m3.dependencies
     )
     assert m1.dependencies == []
     assert set(m2.dependencies) == {

@@ -1271,28 +1271,29 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 6.4 `mou_agreements`
 - **Domain / Module:** IndustryOps (`industryops.mous`)
-- **Purpose:** Memoranda of Understanding registry with validity windows and renewal tracking.
+- **Purpose:** Memoranda of Understanding registry with validity windows, strict organizational scope (`D-07`), and predecessor/successor renewal lineage (`M6-PO-07`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
-- **PK:** `id` | **Unique:** `(tenant_id, id)`, `uq_mou_tenant_ref_lower` on `(tenant_id, LOWER(BTRIM(reference_number)))` *(normalized case- and leading/trailing-whitespace-insensitive uniqueness within tenant; identical references permitted across distinct tenants; historical MoUs preserved)*
-- **Check:** `BTRIM(reference_number) <> ''` (`chk_mou_ref_nonblank` — mandatory `reference_number`, blank/whitespace-only rejected); `end_date IS NULL OR end_date >= start_date`; `status IN ('DRAFT', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'RENEWED', 'TERMINATED')`
-- **Index:** `(tenant_id, end_date) WHERE status IN ('ACTIVE', 'EXPIRING_SOON')`; `(tenant_id, company_id)`
+- **PK:** `id` | **Unique:** `(tenant_id, id)`, `uq_mou_tenant_ref_lower` on `(tenant_id, LOWER(BTRIM(reference_number)))` *(normalized case- and leading/trailing-whitespace-insensitive uniqueness within tenant; identical references permitted across distinct tenants; historical MoUs preserved)*, **`uq_mou_predecessor`** *(Additive M6.3 migration prerequisite)* on `(tenant_id, predecessor_mou_id) WHERE predecessor_mou_id IS NOT NULL` *(enforces 1:1 linear renewal chain and blocks concurrent double-renewal races)*
+- **Check:** `BTRIM(reference_number) <> ''` (`chk_mou_ref_nonblank` — mandatory `reference_number`, blank/whitespace-only rejected); `end_date IS NULL OR end_date >= start_date`; `status IN ('DRAFT', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'RENEWED', 'TERMINATED')`; **`chk_mou_dept_requires_campus`** *(Additive M6.3 migration prerequisite — `D-07`)*: `department_id IS NULL OR campus_id IS NOT NULL`; **`chk_mou_no_self_predecessor`** *(Additive M6.3 migration prerequisite)*: `predecessor_mou_id IS NULL OR predecessor_mou_id <> id`
+- **Index:** `(tenant_id, end_date) WHERE status IN ('ACTIVE', 'EXPIRING_SOON')` (`idx_mous_active_end_date`); `(tenant_id, status, end_date)` (`idx_mous_expiry`); `(tenant_id, company_id)` (`idx_mous_company`); partial unique `uq_mou_predecessor` `(tenant_id, predecessor_mou_id) WHERE predecessor_mou_id IS NOT NULL` *(covers predecessor->successor lookups)*
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
 | `id` | `UUID` | NOT NULL | `uuid7()` | PK | MoU ID |
 | `tenant_id` | `UUID` | NOT NULL | — | FK → `tenants(id)` | Owning tenant |
-| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Signatory company |
-| `campus_id` | `UUID` | NULL | `NULL` | Composite FK → `campuses(tenant_id, id)` | Optional campus scope |
-| `department_id` | `UUID` | NULL | `NULL` | Composite FK → `departments(tenant_id, id)` `ON DELETE RESTRICT` + `fk_mous_campus_department (tenant_id, campus_id, department_id)` → `departments(tenant_id, campus_id, id)` (`MATCH SIMPLE`) | Optional primary department |
-| `reference_number` | `VARCHAR(80)` | NOT NULL | — | Unique w/ tenant (`LOWER(BTRIM)`) + non-blank CHECK | Mandatory non-blank MoU reference number (trimmed/case-insensitive unique per tenant) |
+| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` `ON DELETE RESTRICT` | Signatory partner company (`INACTIVE` rejected on create/renew) |
+| `campus_id` | `UUID` | NULL | `NULL` | Composite FK → `campuses(tenant_id, id)` `ON DELETE RESTRICT` | Optional campus scope (`NULL` only for institution-wide `(NULL, NULL)` MoUs; auto-resolved from `department_id` when omitted) |
+| `department_id` | `UUID` | NULL | `NULL` | Composite FK → `departments(tenant_id, id)` `ON DELETE RESTRICT` + `fk_mous_campus_department (tenant_id, campus_id, department_id)` → `departments(tenant_id, campus_id, id)` (`MATCH SIMPLE`) + `chk_mou_dept_requires_campus` *(M6.3)* | Optional primary department (`D-07`: requires non-NULL matching `campus_id`) |
+| `predecessor_mou_id` | `UUID` | NULL | `NULL` | **Planned Additive M6.3 Migration:** Self-referential Composite FK `fk_mous_predecessor` → `mou_agreements(tenant_id, id)` `ON DELETE RESTRICT` + partial unique `uq_mou_predecessor` + `chk_mou_no_self_predecessor` | Prior MoU replaced by this successor agreement upon renewal (`NULL` for initial MoUs; preserves M6.1 rows & independent histories/PDFs) |
+| `reference_number` | `VARCHAR(80)` | NOT NULL | — | Unique w/ tenant (`LOWER(BTRIM)`) + non-blank CHECK | Mandatory non-blank MoU reference number (trimmed/case-insensitive unique per tenant; distinct per successor) |
 | `title` | `VARCHAR(220)` | NOT NULL | — | — | Agreement title |
 | `scope_summary` | `TEXT` | NOT NULL | `''` | — | Collaboration scope |
 | `start_date` | `DATE` | NOT NULL | — | — | Effective start date |
 | `end_date` | `DATE` | NULL | `NULL` | Check | Expiry date |
-| `renewal_status` | `VARCHAR(24)` | NOT NULL | `'NOT_STARTED'` | Check (`NOT_STARTED`, `IN_RENEWAL`, `RENEWED`, `DECLINED`) | Renewal tracking |
-| `status` | `VARCHAR(24)` | NOT NULL | `'DRAFT'` | Check | MoU lifecycle |
-| `signed_document_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` `ON DELETE SET NULL (signed_document_id)` | Signed MoU PDF |
-| `created_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Creator |
+| `renewal_status` | `VARCHAR(24)` | NOT NULL | `'NOT_STARTED'` | Check (`NOT_STARTED`, `IN_RENEWAL`, `RENEWED`, `DECLINED`) | Renewal workflow marker |
+| `status` | `VARCHAR(24)` | NOT NULL | `'DRAFT'` | Check | MoU lifecycle (`DRAFT` default on create) |
+| `signed_document_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` `ON DELETE SET NULL (signed_document_id)` | Signed MoU agreement (**PDF-only**: `.pdf` + `application/pdf`; mandatory for `DRAFT → ACTIVE`; download requires `industryops.mous.manage` per `D-02`) |
+| `created_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` `ON DELETE RESTRICT` | Creator |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Update timestamp |
 

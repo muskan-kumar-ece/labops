@@ -10,6 +10,7 @@ import {
   CreditCard,
   Download,
   FileSearch,
+  FileText,
   FlaskConical,
   FolderKanban,
   GraduationCap,
@@ -117,6 +118,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "Industry Partners",
       icon: Handshake,
       visible: canAny("industryops.companies.view", "industryops.companies.manage"),
+    },
+    {
+      href: "/industryops/mous",
+      label: "MoU Agreements",
+      icon: FileText,
+      visible: canAny("industryops.mous.manage", "industryops.companies.view"),
     },
     {
       href: "/labops/laboratories",

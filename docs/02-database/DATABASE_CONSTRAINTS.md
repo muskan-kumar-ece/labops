@@ -28,7 +28,7 @@ All **81 tables** declare single-column `UUID PRIMARY KEY` constraints (`CONSTRA
 
 | Relationship Category | Referential Action | Rationale |
 |---|---|---|
-| **Operational Parent References** (`laboratories → departments`, `assets → laboratories`, `maintenance_tickets → assets`, `mou_agreements → companies`, `research_projects → departments`) | `ON DELETE RESTRICT` | Blocks accidental cascading loss of historical records |
+| **Operational Parent References** (`laboratories → departments`, `assets → laboratories`, `maintenance_tickets → assets`, `mou_agreements → companies`, `mou_agreements.predecessor_mou_id → mou_agreements` *[Additive M6.3 Migration]*, `research_projects → departments`) | `ON DELETE RESTRICT` | Blocks accidental cascading loss of historical records and preserves MoU renewal lineage |
 | **Pure Structural Sub-Records** (`role_permissions → roles`, `membership_roles → memberships`, `user_sessions → users`, `research_project_members → research_projects`, `outbox_processed_consumers → outbox_events`) | `ON DELETE CASCADE` | Safe cleanup when removing ephemeral auth sessions or un-historied draft mappings |
 | **Optional Cross-References** (`student_profiles.membership_id`, `departments.head_membership_id`, `bookings.research_project_id`, `companies.owner_membership_id`, `mou_agreements.signed_document_id`, `student_internships.faculty_mentor_membership_id`, `student_internships.certificate_file_id`) | `ON DELETE SET NULL (<column>)` on composite tenant FKs (or `RESTRICT` when project has completed usage) | Preserves child row and `NOT NULL tenant_id` while clearing optional reference (PG 15+ column-level `SET NULL`) |
 
@@ -135,10 +135,28 @@ ALTER TABLE billing_invoices
 ALTER TABLE subscription_plans
     ADD CONSTRAINT chk_plans_all_modules CHECK (includes_all_modules = true);
 
--- IndustryOps schedule, positive commitment, non-blank & non-negativity checks (`D-06` & DD §6)
+-- IndustryOps schedule, positive commitment, non-blank, organizational & non-negativity checks (`D-06`, `D-07`, `M6-PO-07` & DD §6)
 ALTER TABLE mou_agreements
     ADD CONSTRAINT chk_mou_ref_nonblank CHECK (BTRIM(reference_number) <> ''),
     ADD CONSTRAINT chk_mou_dates CHECK (end_date IS NULL OR end_date >= start_date);
+
+-- Additive M6.3 Migration on `mou_agreements` (`0003_mou_predecessor_and_org_scope` authored &
+-- model/dry-run checked locally; backfills `campus_id` from `departments` before applying
+-- `chk_mou_dept_requires_campus`; preserves M6.1 rows, `uq_mou_tenant_ref_lower`, composite FKs,
+-- FORCE RLS, and immutable `mou_status_history`; PG16 runtime apply pending CI):
+--   ALTER TABLE mou_agreements
+--       ADD COLUMN predecessor_mou_id UUID NULL DEFAULT NULL,
+--       ADD CONSTRAINT fk_mous_predecessor
+--           FOREIGN KEY (tenant_id, predecessor_mou_id)
+--           REFERENCES mou_agreements (tenant_id, id)
+--           ON DELETE RESTRICT,
+--       ADD CONSTRAINT chk_mou_dept_requires_campus
+--           CHECK (department_id IS NULL OR campus_id IS NOT NULL),
+--       ADD CONSTRAINT chk_mou_no_self_predecessor
+--           CHECK (predecessor_mou_id IS NULL OR predecessor_mou_id <> id);
+--   CREATE UNIQUE INDEX uq_mou_predecessor
+--       ON mou_agreements (tenant_id, predecessor_mou_id)
+--       WHERE predecessor_mou_id IS NOT NULL;
 
 ALTER TABLE internship_opportunities
     ADD CONSTRAINT chk_intern_opp_openings_pos CHECK (openings_count >= 1),
@@ -178,6 +196,7 @@ ALTER TABLE industry_documents
 | `publication_authors` | `UNIQUE INDEX uq_pub_authors_student ON publication_authors (tenant_id, publication_id, student_profile_id) WHERE student_profile_id IS NOT NULL` | Prevents duplicate student co-author per publication |
 | `publication_authors` | `UNIQUE INDEX uq_pub_authors_corresponding ON publication_authors (tenant_id, publication_id) WHERE is_corresponding = true` | At most one corresponding author per publication (`PO-M56-04`) |
 | `company_contacts` | `UNIQUE INDEX uq_company_contacts_primary ON company_contacts (tenant_id, company_id) WHERE is_primary = true AND is_active = true` | At most one active primary business contact per partner company (`INDUSTRYOPS_SPEC §5.1`, `D-06`; service clears `is_primary=false` on deactivation) |
+| `mou_agreements` *(Additive M6.3 Migration Prerequisite)* | `UNIQUE INDEX uq_mou_predecessor ON mou_agreements (tenant_id, predecessor_mou_id) WHERE predecessor_mou_id IS NOT NULL` | Guarantees strict 1:1 successor renewal chain (blocks concurrent double-renewal) and indexes predecessor → successor lookup inside tenant (`M6-PO-07C`) |
 
 ---
 
@@ -191,7 +210,7 @@ Core composite B-tree indexes always begin with `tenant_id`:
 - `idx_bookings_schedule ON bookings (tenant_id, status, starts_at, ends_at)`
 - `idx_projects_scope ON research_projects (tenant_id, campus_id, department_id, project_type, status)`
 - `idx_companies_tenant_status ON companies (tenant_id, status, name)`
-- `idx_mous_expiry ON mou_agreements (tenant_id, status, end_date)`
+- `idx_mous_expiry ON mou_agreements (tenant_id, status, end_date)` alongside partial `idx_mous_active_end_date ON mou_agreements (tenant_id, end_date) WHERE status IN ('ACTIVE', 'EXPIRING_SOON')` and `idx_mous_company ON mou_agreements (tenant_id, company_id)` *(plus M6.3 planned partial unique `uq_mou_predecessor` indexing `(tenant_id, predecessor_mou_id)` for O(1) renewal lineage lookups)*
 - `idx_audit_timeline ON audit_logs (tenant_id, created_at DESC)` and `(tenant_id, resource_type, resource_id, created_at DESC)`
 
 ---
@@ -278,7 +297,7 @@ To enforce non-repudiation (`stock_transactions`, `booking_approvals`, `asset_tr
        BEFORE UPDATE OR DELETE ON stock_transactions
        FOR EACH ROW EXECUTE FUNCTION prevent_immutable_mutation();
    ```
-   *(Applied equally via `trg_<table_name>_immutable` -> `prevent_immutable_mutation()` alongside Tier-3 `SELECT`/`INSERT` `FORCE RLS` & `REVOKE UPDATE, DELETE` [`+ TRUNCATE` on `mou_status_history`] on `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history`, and `funding_transactions`; `mou_status_history` inherits `TenantBaseModel` with `changed_at`-only matching `ProjectStatusHistory` without redundant `created_at`/`updated_at` and enforces tenant composite FKs `ON DELETE RESTRICT` including `fk_mou_hist_mou` & `fk_mou_hist_changed_by`; `mou_agreements` also enforces `fk_mous_campus_department (tenant_id, campus_id, department_id) REFERENCES departments (tenant_id, campus_id, id) ON DELETE RESTRICT` using PostgreSQL `MATCH SIMPLE` when both `campus_id` and `department_id` are set.)*
+   *(Applied equally via `trg_<table_name>_immutable` -> `prevent_immutable_mutation()` alongside Tier-3 `SELECT`/`INSERT` `FORCE RLS` & `REVOKE UPDATE, DELETE` [`+ TRUNCATE` on `mou_status_history`] on `audit_logs`, `platform_audit_logs`, `asset_status_history`, `project_status_history`, `mou_status_history`, and `funding_transactions`; `mou_status_history` inherits `TenantBaseModel` with `changed_at`-only matching `ProjectStatusHistory` without redundant `created_at`/`updated_at` and enforces tenant composite FKs `ON DELETE RESTRICT` including `fk_mou_hist_mou` & `fk_mou_hist_changed_by`; `mou_agreements` enforces `fk_mous_campus_department (tenant_id, campus_id, department_id) REFERENCES departments (tenant_id, campus_id, id) ON DELETE RESTRICT` using PostgreSQL `MATCH SIMPLE` paired in M6.3 additive migration with `chk_mou_dept_requires_campus CHECK (department_id IS NULL OR campus_id IS NOT NULL)` per `D-07`, and `fk_mous_predecessor (tenant_id, predecessor_mou_id) REFERENCES mou_agreements (tenant_id, id) ON DELETE RESTRICT` + `chk_mou_no_self_predecessor` + `uq_mou_predecessor` preserving independent predecessor/successor histories across renewals.)*
 
 ---
 

@@ -1192,6 +1192,354 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedIndustryOpsMemberCandidateList'
           description: ''
+  /api/v1/industryops/mous/:
+    get:
+      operationId: api_v1_industryops_mous_list
+      description: List D-07 scoped MoU agreements or register a new DRAFT MoU.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by assigned campus UUID.
+      - in: query
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by signatory partner company UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by assigned department UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search reference_number, title, scope_summary, or partner company.
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - DRAFT
+          - EXPIRED
+          - EXPIRING_SOON
+          - RENEWED
+          - TERMINATED
+        description: Filter by MoU status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMouAgreementList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_mous_create
+      description: List D-07 scoped MoU agreements or register a new DRAFT MoU.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MouCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MouCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MouCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MouAgreement'
+          description: ''
+        '400':
+          description: Validation, INACTIVE company, org error
+        '403':
+          description: RBAC, D-07 scope, or subscription
+        '409':
+          description: Duplicate normalized reference_number
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/industryops/mous/{mou_id}/:
+    get:
+      operationId: api_v1_industryops_mous_retrieve
+      description: Retrieve metadata for a D-07 scoped MoU or perform authorized updates.
+      parameters:
+      - in: path
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MouAgreement'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_mous_partial_update
+      description: Retrieve metadata for a D-07 scoped MoU or perform authorized updates.
+      parameters:
+      - in: path
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedMouUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedMouUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedMouUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MouAgreement'
+          description: ''
+        '403':
+          description: Requires .mous.manage + D-07 scope
+        '409':
+          description: Invalid transition, missing PDF, dup ref, or conflict
+  /api/v1/industryops/mous/{mou_id}/history/:
+    get:
+      operationId: api_v1_industryops_mous_history_list
+      description: Read immutable chronological status transition entries for an MoU.
+      parameters:
+      - in: path
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMouStatusHistoryList'
+          description: ''
+  /api/v1/industryops/mous/{mou_id}/renew/:
+    post:
+      operationId: api_v1_industryops_mous_renew_create
+      description: Atomically transition predecessor to RENEWED & create DRAFT successor
+        MoU.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MouRenewRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MouRenewRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MouRenewRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MouRenewResponse'
+          description: ''
+        '400':
+          description: Validation, INACTIVE company, non-PDF
+        '403':
+          description: RBAC, D-07 scope, or subscription
+        '409':
+          description: Invalid transition or dup renewal/ref
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/industryops/mous/{mou_id}/signed-document/download-url/:
+    get:
+      operationId: api_v1_industryops_mous_signed_document_download_url_retrieve
+      description: Issue a short-lived download URL for a signed MoU PDF (.mous.manage).
+      parameters:
+      - in: query
+        name: expires_in
+        schema:
+          type: integer
+        description: Requested signed TTL clamped to 60-300 seconds.
+      - in: path
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MouSignedDocumentDownloadUrlResponse'
+          description: ''
+        '403':
+          description: Restricted to .mous.manage + D-07 scope; quarantined
+        '404':
+          description: MoU or PDF missing / cross-tenant
+  /api/v1/industryops/mous/{mou_id}/signed-document/upload-url/:
+    post:
+      operationId: api_v1_industryops_mous_signed_document_upload_url_create
+      description: Issue a scoped PDF-only presigned upload URL for a signed MoU agreement.
+      parameters:
+      - in: path
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MouSignedDocumentUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MouSignedDocumentUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MouSignedDocumentUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyDocumentUploadUrlResponse'
+          description: ''
+        '403':
+          description: Requires .mous.manage + D-07 scope
+        '415':
+          description: Non-PDF extension or MIME type rejected
+  /api/v1/industryops/mous/expiring/:
+    get:
+      operationId: api_v1_industryops_mous_expiring_list
+      description: Query scoped active/expiring MoUs within tenant-local day horizon.
+      parameters:
+      - in: query
+        name: days
+        schema:
+          type: integer
+        description: Non-negative lookahead days in tenants.timezone (default 60;
+          includes overdue active MoUs).
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMouAgreementList'
+          description: ''
   /api/v1/labops/asset-categories/:
     get:
       operationId: api_v1_labops_asset_categories_list
@@ -13909,6 +14257,406 @@ components:
         * `industryops` - IndustryOps
         * `billing` - Billing
         * `analytics` - Analytics
+    MouAgreement:
+      type: object
+      description: Enriched read representation of a scoped MoU agreement & renewal
+        lineage.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        company_status:
+          type: string
+          readOnly: true
+          nullable: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        campus_name:
+          type: string
+          readOnly: true
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        department_name:
+          type: string
+          readOnly: true
+          nullable: true
+        predecessor_mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        predecessor_reference_number:
+          type: string
+          readOnly: true
+          nullable: true
+        successor_mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        successor_reference_number:
+          type: string
+          readOnly: true
+          nullable: true
+        successor_status:
+          type: string
+          readOnly: true
+          nullable: true
+        reference_number:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        scope_summary:
+          type: string
+          readOnly: true
+        start_date:
+          type: string
+          format: date
+          readOnly: true
+        end_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        days_remaining:
+          type: integer
+          readOnly: true
+          nullable: true
+        renewal_status:
+          allOf:
+          - $ref: '#/components/schemas/MouRenewalStatusEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/MouStatusEnum'
+          readOnly: true
+        signed_document_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        signed_document_filename:
+          type: string
+          readOnly: true
+          nullable: true
+        signed_document_upload_status:
+          type: string
+          readOnly: true
+          nullable: true
+        created_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        created_by_name:
+          type: string
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - campus_id
+      - campus_name
+      - company_id
+      - company_name
+      - company_status
+      - created_at
+      - created_by_membership_id
+      - created_by_name
+      - days_remaining
+      - department_id
+      - department_name
+      - end_date
+      - id
+      - predecessor_mou_id
+      - predecessor_reference_number
+      - reference_number
+      - renewal_status
+      - scope_summary
+      - signed_document_filename
+      - signed_document_id
+      - signed_document_upload_status
+      - start_date
+      - status
+      - successor_mou_id
+      - successor_reference_number
+      - successor_status
+      - tenant_id
+      - title
+      - updated_at
+    MouCreateRequest:
+      type: object
+      description: Create-only payload creating a new MoU agreement strictly in DRAFT.
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        reference_number:
+          type: string
+          minLength: 1
+          maxLength: 80
+        title:
+          type: string
+          minLength: 1
+          maxLength: 220
+        scope_summary:
+          type: string
+          default: ''
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        renewal_status:
+          allOf:
+          - $ref: '#/components/schemas/MouRenewalStatusEnum'
+          default: NOT_STARTED
+        status:
+          allOf:
+          - $ref: '#/components/schemas/MouStatusEnum'
+          default: DRAFT
+        signed_document_id:
+          type: string
+          format: uuid
+          nullable: true
+        remarks:
+          type: string
+          default: ''
+      required:
+      - company_id
+      - reference_number
+      - start_date
+      - title
+    MouRenewRequest:
+      type: object
+      description: Atomic successor renewal payload transitioning predecessor to RENEWED.
+      properties:
+        reference_number:
+          type: string
+          minLength: 1
+          maxLength: 80
+        title:
+          type: string
+          minLength: 1
+          maxLength: 220
+        scope_summary:
+          type: string
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        signed_document_id:
+          type: string
+          format: uuid
+          nullable: true
+        remarks:
+          type: string
+          default: ''
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - reference_number
+      - start_date
+    MouRenewResponse:
+      type: object
+      description: Response pairing the RENEWED predecessor and new DRAFT successor
+        MoU.
+      properties:
+        predecessor:
+          allOf:
+          - $ref: '#/components/schemas/MouAgreement'
+          readOnly: true
+        successor:
+          allOf:
+          - $ref: '#/components/schemas/MouAgreement'
+          readOnly: true
+      required:
+      - predecessor
+      - successor
+    MouRenewalStatusEnum:
+      enum:
+      - NOT_STARTED
+      - IN_RENEWAL
+      - RENEWED
+      - DECLINED
+      type: string
+      description: |-
+        * `NOT_STARTED` - Not Started
+        * `IN_RENEWAL` - In Renewal
+        * `RENEWED` - Renewed
+        * `DECLINED` - Declined
+    MouSignedDocumentDownloadUrlResponse:
+      type: object
+      description: Short-lived signed PDF download URL payload (restricted to mous.manage).
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        download_url:
+          type: string
+          readOnly: true
+        expires_in:
+          type: integer
+          readOnly: true
+        expires_in_seconds:
+          type: integer
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+      required:
+      - download_url
+      - expires_in
+      - expires_in_seconds
+      - file_record_id
+      - mime_type
+      - original_filename
+    MouSignedDocumentUploadUrlRequestRequest:
+      type: object
+      description: Presign PDF-only upload request for a signed MoU agreement.
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+      required:
+      - mime_type
+      - original_filename
+      - size_bytes
+    MouStatusEnum:
+      enum:
+      - DRAFT
+      - ACTIVE
+      - EXPIRING_SOON
+      - EXPIRED
+      - RENEWED
+      - TERMINATED
+      type: string
+      description: |-
+        * `DRAFT` - Draft
+        * `ACTIVE` - Active
+        * `EXPIRING_SOON` - Expiring Soon
+        * `EXPIRED` - Expired
+        * `RENEWED` - Renewed
+        * `TERMINATED` - Terminated
+    MouStatusHistory:
+      type: object
+      description: Append-only MoU lifecycle transition entry.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+        from_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/MouStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        to_status:
+          allOf:
+          - $ref: '#/components/schemas/MouStatusEnum'
+          readOnly: true
+        changed_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        changed_by_name:
+          type: string
+          readOnly: true
+          nullable: true
+        changed_by_employee_code:
+          type: string
+          readOnly: true
+          nullable: true
+        remarks:
+          type: string
+          readOnly: true
+        changed_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - changed_at
+      - changed_by_employee_code
+      - changed_by_membership_id
+      - changed_by_name
+      - from_status
+      - id
+      - mou_id
+      - remarks
+      - tenant_id
+      - to_status
     Notification:
       type: object
       description: In-app notification alert item.
@@ -14844,6 +15592,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MembershipSummary'
+    PaginatedMouAgreementList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MouAgreement'
+    PaginatedMouStatusHistoryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MouStatusHistory'
     PaginatedNotificationListResponse:
       type: object
       description: Paginated notification inbox response payload including unread_count.
@@ -15859,6 +16653,51 @@ components:
           items:
             type: string
             format: uuid
+    PatchedMouUpdateRequest:
+      type: object
+      description: Partial update / authorized lifecycle transition payload for an
+        MoU.
+      properties:
+        reference_number:
+          type: string
+          minLength: 1
+          maxLength: 80
+        title:
+          type: string
+          minLength: 1
+          maxLength: 220
+        scope_summary:
+          type: string
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        renewal_status:
+          $ref: '#/components/schemas/MouRenewalStatusEnum'
+        status:
+          $ref: '#/components/schemas/MouStatusEnum'
+        signed_document_id:
+          type: string
+          format: uuid
+          nullable: true
+        remarks:
+          type: string
+          default: ''
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedPatentUpdateRequest:
       type: object
       description: Partial update payload for patents (prosecution-only once VERIFIED).

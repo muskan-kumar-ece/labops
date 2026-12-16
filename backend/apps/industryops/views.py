@@ -19,18 +19,23 @@ from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainEr
 from apps.core.pagination import LabOpsPagination
 from apps.core.tenancy import coerce_uuid
 from apps.documents.services import DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
-from apps.industryops.enums import CompanyStatus, InteractionType
+from apps.industryops.enums import CompanyStatus, InteractionType, MouStatus
 from apps.industryops.quota_guards import get_company_quota_status
 from apps.industryops.selectors import (
     enrich_companies,
     enrich_company_documents,
     enrich_company_interactions,
     enrich_industryops_candidate_members,
+    enrich_mou_status_history,
+    enrich_mous,
     list_companies_queryset,
     list_company_contacts_queryset,
     list_company_documents_queryset,
     list_company_interactions_queryset,
+    list_expiring_mous_queryset,
     list_industryops_candidate_members_queryset,
+    list_mou_status_history_queryset,
+    list_mous_queryset,
 )
 from apps.industryops.serializers import (
     CompanyContactCreateSerializer,
@@ -48,21 +53,40 @@ from apps.industryops.serializers import (
     CompanySerializer,
     CompanyUpdateSerializer,
     IndustryOpsMemberCandidateSerializer,
+    MouAgreementSerializer,
+    MouCreateSerializer,
+    MouRenewResponseSerializer,
+    MouRenewSerializer,
+    MouSignedDocumentDownloadUrlResponseSerializer,
+    MouSignedDocumentUploadUrlRequestSerializer,
+    MouStatusHistorySerializer,
+    MouUpdateSerializer,
 )
 from apps.industryops.services import (
     COMPANY_DOCUMENT_VIEW_PERMISSIONS,
     COMPANY_DOCUMENT_WRITE_PERMISSIONS,
     COMPANY_VIEW_PERMISSIONS,
     COMPANY_WRITE_PERMISSIONS,
+    MAX_MOU_EXPIRY_LOOKAHEAD_DAYS,
+    MOU_DOCUMENT_MANAGE_PERMISSIONS,
+    MOU_VIEW_PERMISSIONS,
+    MOU_WRITE_PERMISSIONS,
+    assert_has_any_permission,
     attach_company_document,
     create_company,
     create_company_contact,
     create_company_document_download_url,
     create_company_document_upload_url,
+    create_mou,
+    create_mou_signed_document_download_url,
+    create_mou_signed_document_upload_url,
     get_company_for_scope,
+    get_mou_for_scope,
     log_company_interaction,
+    renew_mou,
     update_company,
     update_company_contact,
+    update_mou,
 )
 from apps.permissions.evaluator import (
     EvaluatedRBAC,
@@ -1015,6 +1039,555 @@ class CompanyDocumentDownloadUrlView(TenantBoundAPIView):
                 "expires_in": res.download.expires_in,
                 "original_filename": res.download.file_record.original_filename,
                 "mime_type": res.download.file_record.mime_type,
+            },
+            status=200,
+        )
+
+
+class MouListCreateView(TenantBoundAPIView):
+    """List D-07 scoped MoU agreements or register a new DRAFT MoU."""
+
+    serializer_class = MouAgreementSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=MOU_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=MOU_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter by MoU status.",
+                enum=list(MouStatus.values),
+            ),
+            _query_param(
+                "company_id",
+                OpenApiTypes.UUID,
+                "Filter by signatory partner company UUID.",
+            ),
+            _query_param(
+                "campus_id",
+                OpenApiTypes.UUID,
+                "Filter by assigned campus UUID.",
+            ),
+            _query_param(
+                "department_id",
+                OpenApiTypes.UUID,
+                "Filter by assigned department UUID.",
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Search reference_number, title, scope_summary, or partner company.",
+            ),
+        ],
+        responses={200: MouAgreementSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "status",
+                "company_id",
+                "campus_id",
+                "department_id",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_mous_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            status_filter=request.query_params.get("status") or None,
+            company_id=_coerce_optional_uuid(
+                request.query_params.get("company_id"), param_name="company_id"
+            ),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"),
+                param_name="department_id",
+            ),
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = MouAgreementSerializer(
+            enrich_mous(tenant_id=tenant_id, rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=MouCreateSerializer,
+        responses={
+            201: MouAgreementSerializer,
+            400: OpenApiResponse(description="Validation, INACTIVE company, org error"),
+            403: OpenApiResponse(description="RBAC, D-07 scope, or subscription"),
+            409: OpenApiResponse(description="Duplicate normalized reference_number"),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = MouCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+        end_dt = data.get("end_date")
+
+        payload = {
+            "company_id": str(data["company_id"]),
+            "campus_id": str(data["campus_id"]) if data.get("campus_id") else None,
+            "department_id": (
+                str(data["department_id"]) if data.get("department_id") else None
+            ),
+            "reference_number": str(data["reference_number"]),
+            "title": str(data["title"]),
+            "scope_summary": str(data.get("scope_summary") or "").strip(),
+            "start_date": data["start_date"].isoformat(),
+            "end_date": end_dt.isoformat() if end_dt is not None else None,
+            "renewal_status": str(data["renewal_status"]),
+            "status": str(data["status"]),
+            "signed_document_id": (
+                str(data["signed_document_id"])
+                if data.get("signed_document_id")
+                else None
+            ),
+            "remarks": str(data.get("remarks") or "").strip(),
+        }
+
+        def _handler() -> tuple[int, dict[str, Any]]:
+            mou = create_mou(
+                tenant_id=tenant_id,
+                company_id=data["company_id"],
+                campus_id=data.get("campus_id"),
+                department_id=data.get("department_id"),
+                reference_number=str(data["reference_number"]),
+                title=str(data["title"]),
+                scope_summary=str(data.get("scope_summary") or ""),
+                start_date=data["start_date"],
+                end_date=end_dt,
+                renewal_status=str(data["renewal_status"]),
+                status=str(data["status"]),
+                signed_document_id=data.get("signed_document_id"),
+                remarks=str(data.get("remarks") or ""),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_mous(tenant_id=tenant_id, rows=[mou])
+            return 201, cast(dict[str, Any], MouAgreementSerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/industryops/mous/",
+            request_payload=payload,
+            handler=_handler,
+        )
+
+
+class MouExpiringListView(TenantBoundAPIView):
+    """Query scoped active/expiring MoUs within tenant-local day horizon."""
+
+    serializer_class = MouAgreementSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=MOU_VIEW_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "days",
+                OpenApiTypes.INT,
+                "Non-negative lookahead days in tenants.timezone (default 60; "
+                "includes overdue active MoUs).",
+            )
+        ],
+        responses={200: MouAgreementSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(request, allowed={"days", "page", "page_size"})
+        raw_days = request.query_params.get("days")
+        days = MAX_MOU_EXPIRY_LOOKAHEAD_DAYS
+        if raw_days is not None and raw_days != "":
+            try:
+                days = int(raw_days)
+            except (TypeError, ValueError) as exc:
+                raise ValidationDomainError(
+                    "Query parameter 'days' must be a non-negative integer."
+                ) from exc
+
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_expiring_mous_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            days=days,
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = MouAgreementSerializer(
+            enrich_mous(tenant_id=tenant_id, rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+
+class MouDetailView(TenantBoundAPIView):
+    """Retrieve metadata for a D-07 scoped MoU or perform authorized updates."""
+
+    serializer_class = MouAgreementSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=MOU_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=MOU_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: MouAgreementSerializer})
+    def get(self, request: Request, mou_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed=set())
+        tenant_id, _, _ = _ctx_ids(request)
+        assert_has_any_permission(
+            _caller_permissions(request),
+            MOU_VIEW_PERMISSIONS,
+            detail=(
+                "Viewing MoU agreements requires industryops.mous.manage or "
+                "industryops.companies.view permission."
+            ),
+        )
+        mou = get_mou_for_scope(
+            tenant_id=tenant_id,
+            mou_id=mou_id,
+            scope=_scope_obj(request),
+            action_label="Viewing this MoU agreement",
+        )
+        enriched = enrich_mous(tenant_id=tenant_id, rows=[mou])
+        return Response(MouAgreementSerializer(enriched[0]).data, status=200)
+
+    @extend_schema(
+        request=MouUpdateSerializer,
+        responses={
+            200: MouAgreementSerializer,
+            403: OpenApiResponse(description="Requires .mous.manage + D-07 scope"),
+            409: OpenApiResponse(
+                description="Invalid transition, missing PDF, dup ref, or conflict"
+            ),
+        },
+    )
+    def patch(self, request: Request, mou_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = MouUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        mou = update_mou(
+            tenant_id=tenant_id,
+            mou_id=mou_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            reference_number=data.get("reference_number"),
+            title=data.get("title"),
+            scope_summary=data.get("scope_summary"),
+            campus_id=data.get("campus_id"),
+            campus_provided="campus_id" in request.data,
+            department_id=data.get("department_id"),
+            department_provided="department_id" in request.data,
+            start_date=data.get("start_date"),
+            end_date=data.get("end_date"),
+            end_date_provided="end_date" in request.data,
+            renewal_status=data.get("renewal_status"),
+            status=data.get("status"),
+            signed_document_id=data.get("signed_document_id"),
+            signed_document_provided="signed_document_id" in request.data,
+            remarks=str(data.get("remarks") or ""),
+            expected_updated_at=data.get("expected_updated_at"),
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        enriched = enrich_mous(tenant_id=tenant_id, rows=[mou])
+        return Response(MouAgreementSerializer(enriched[0]).data, status=200)
+
+
+class MouRenewView(TenantBoundAPIView):
+    """Atomically transition predecessor to RENEWED & create DRAFT successor MoU."""
+
+    serializer_class = MouRenewResponseSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=MOU_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=MouRenewSerializer,
+        responses={
+            201: MouRenewResponseSerializer,
+            400: OpenApiResponse(description="Validation, INACTIVE company, non-PDF"),
+            403: OpenApiResponse(description="RBAC, D-07 scope, or subscription"),
+            409: OpenApiResponse(description="Invalid transition or dup renewal/ref"),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request, mou_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = MouRenewSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+        end_dt = data.get("end_date")
+        exp_upd = data.get("expected_updated_at")
+        campus_provided = "campus_id" in request.data
+        dept_provided = "department_id" in request.data
+
+        payload = {
+            "predecessor_mou_id": str(mou_id),
+            "reference_number": str(data["reference_number"]),
+            "title": str(data["title"]) if "title" in data else None,
+            "scope_summary": (
+                str(data["scope_summary"]).strip() if "scope_summary" in data else None
+            ),
+            "campus_id": (
+                str(data["campus_id"])
+                if campus_provided and data.get("campus_id")
+                else (None if campus_provided else "__INHERIT__")
+            ),
+            "department_id": (
+                str(data["department_id"])
+                if dept_provided and data.get("department_id")
+                else (None if dept_provided else "__INHERIT__")
+            ),
+            "start_date": data["start_date"].isoformat(),
+            "end_date": end_dt.isoformat() if end_dt is not None else None,
+            "signed_document_id": (
+                str(data["signed_document_id"])
+                if data.get("signed_document_id")
+                else None
+            ),
+            "remarks": str(data.get("remarks") or "").strip(),
+            "expected_updated_at": exp_upd.isoformat() if exp_upd is not None else None,
+        }
+
+        def _handler() -> tuple[int, dict[str, Any]]:
+            res = renew_mou(
+                tenant_id=tenant_id,
+                predecessor_mou_id=mou_id,
+                reference_number=str(data["reference_number"]),
+                title=data.get("title"),
+                scope_summary=data.get("scope_summary"),
+                campus_id=data.get("campus_id"),
+                campus_provided=campus_provided,
+                department_id=data.get("department_id"),
+                department_provided=dept_provided,
+                start_date=data["start_date"],
+                end_date=end_dt,
+                signed_document_id=data.get("signed_document_id"),
+                remarks=str(data.get("remarks") or ""),
+                expected_updated_at=exp_upd,
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_mous(
+                tenant_id=tenant_id, rows=[res.predecessor, res.successor]
+            )
+            return 201, {
+                "predecessor": MouAgreementSerializer(enriched[0]).data,
+                "successor": MouAgreementSerializer(enriched[1]).data,
+            }
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=f"POST /api/v1/industryops/mous/{mou_id}/renew/",
+            request_payload=payload,
+            handler=_handler,
+        )
+
+
+class MouStatusHistoryListView(TenantBoundAPIView):
+    """Read immutable chronological status transition entries for an MoU."""
+
+    serializer_class = MouStatusHistorySerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=MOU_VIEW_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: MouStatusHistorySerializer(many=True)})
+    def get(self, request: Request, mou_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed={"page", "page_size"})
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_mou_status_history_queryset(
+            tenant_id=tenant_id,
+            mou_id=mou_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = MouStatusHistorySerializer(
+            enrich_mou_status_history(tenant_id=tenant_id, rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+
+class MouSignedDocumentUploadUrlView(TenantBoundAPIView):
+    """Issue a scoped PDF-only presigned upload URL for a signed MoU agreement."""
+
+    serializer_class = CompanyDocumentUploadUrlResponseSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=MOU_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        request=MouSignedDocumentUploadUrlRequestSerializer,
+        responses={
+            201: CompanyDocumentUploadUrlResponseSerializer,
+            403: OpenApiResponse(description="Requires .mous.manage + D-07 scope"),
+            415: OpenApiResponse(description="Non-PDF extension or MIME type rejected"),
+        },
+    )
+    def post(self, request: Request, mou_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        enforce_rate_limit(
+            scope="documents_presign",
+            identifier=f"{tenant_id}:{user_id}",
+            max_attempts=20,
+            window_seconds=60,
+        )
+        serializer = MouSignedDocumentUploadUrlRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        result = create_mou_signed_document_upload_url(
+            tenant_id=tenant_id,
+            mou_id=mou_id,
+            original_filename=str(data["original_filename"]),
+            mime_type=str(data["mime_type"]),
+            size_bytes=int(data["size_bytes"]),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            uploaded_by_membership_id=actor_member_id,
+            actor_user_id=user_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            {
+                "file_record_id": str(result.file_record.id),
+                "upload_url": result.upload_url,
+                "headers": result.headers,
+                "expires_in": result.expires_in,
+                "s3_key": result.file_record.s3_key,
+            },
+            status=201,
+        )
+
+
+class MouSignedDocumentDownloadUrlView(TenantBoundAPIView):
+    """Issue a short-lived download URL for a signed MoU PDF (.mous.manage)."""
+
+    serializer_class = MouSignedDocumentDownloadUrlResponseSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=MOU_DOCUMENT_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "expires_in",
+                OpenApiTypes.INT,
+                "Requested signed TTL clamped to 60-300 seconds.",
+            )
+        ],
+        responses={
+            200: MouSignedDocumentDownloadUrlResponseSerializer,
+            403: OpenApiResponse(
+                description="Restricted to .mous.manage + D-07 scope; quarantined"
+            ),
+            404: OpenApiResponse(description="MoU or PDF missing / cross-tenant"),
+        },
+    )
+    def get(self, request: Request, mou_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed={"expires_in"})
+        tenant_id, _, member_id = _ctx_ids(request)
+        raw_ttl = request.query_params.get("expires_in")
+        expires_in = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
+        if raw_ttl is not None and raw_ttl != "":
+            try:
+                expires_in = int(raw_ttl)
+            except ValueError as exc:
+                raise ValidationDomainError(
+                    "expires_in must be an integer between 60 and 300 seconds."
+                ) from exc
+
+        res = create_mou_signed_document_download_url(
+            tenant_id=tenant_id,
+            mou_id=mou_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            caller_membership_id=member_id,
+            expires_in=expires_in,
+        )
+        return Response(
+            {
+                "file_record_id": str(res.file_record.id),
+                "download_url": res.download_url,
+                "expires_in": res.expires_in,
+                "expires_in_seconds": res.expires_in,
+                "original_filename": res.file_record.original_filename,
+                "mime_type": res.file_record.mime_type,
             },
             status=200,
         )

@@ -407,6 +407,9 @@ class MouAgreement(TenantScopedModel):
     signed_document_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
         models.UUIDField(null=True, blank=True)
     )
+    predecessor_mou_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
+        models.UUIDField(null=True, blank=True)
+    )
     created_by_membership_id: models.UUIDField[uuid.UUID, uuid.UUID] = (
         models.UUIDField()
     )
@@ -440,6 +443,21 @@ class MouAgreement(TenantScopedModel):
             models.CheckConstraint(
                 condition=Q(status__in=MouStatus.values),
                 name="chk_mou_status",
+            ),
+            models.CheckConstraint(
+                condition=Q(department_id__isnull=True) | Q(campus_id__isnull=False),
+                name="chk_mou_dept_requires_campus",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(predecessor_mou_id__isnull=True) | ~Q(predecessor_mou_id=F("id"))
+                ),
+                name="chk_mou_no_self_predecessor",
+            ),
+            models.UniqueConstraint(
+                fields=["tenant_id", "predecessor_mou_id"],
+                condition=Q(predecessor_mou_id__isnull=False),
+                name="uq_mou_predecessor",
             ),
         ]
         indexes = [
@@ -479,6 +497,18 @@ class MouAgreement(TenantScopedModel):
         )
         _validate_choice(self.status, field_name="status", choices_cls=MouStatus)
         _validate_date_range(start_date=self.start_date, end_date=self.end_date)
+        if self.department_id is not None and self.campus_id is None:
+            raise ValidationError(
+                {"campus_id": "Campus is required when department is specified."}
+            )
+        if self.predecessor_mou_id is not None and self.predecessor_mou_id == self.id:
+            raise ValidationError(
+                {
+                    "predecessor_mou_id": (
+                        "An MoU agreement cannot reference itself as its predecessor."
+                    )
+                }
+            )
 
     def __str__(self) -> str:
         return f"{self.reference_number} - {self.title}"

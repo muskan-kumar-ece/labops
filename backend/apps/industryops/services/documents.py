@@ -9,12 +9,14 @@ from pathlib import Path
 from typing import Final, cast
 
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 
 from apps.audit.services import AuditService
 from apps.core.exceptions import (
     LabOpsAPIError,
     PermissionDeniedDomainError,
     ResourceNotFoundDomainError,
+    UnsupportedFileTypeError,
     ValidationDomainError,
 )
 from apps.core.tenancy import coerce_uuid
@@ -48,8 +50,12 @@ from apps.industryops.models import (
 from apps.industryops.services.access import (
     COMPANY_VIEW_PERMISSIONS,
     COMPANY_WRITE_PERMISSIONS,
+    MOU_DOCUMENT_MANAGE_PERMISSIONS,
+    MOU_WRITE_PERMISSIONS,
     assert_has_any_permission,
+    assert_mou_in_scope,
     get_company_for_scope,
+    get_mou_for_scope,
     require_active_membership,
     require_matching_tenant,
     require_writable_subscription,
@@ -60,6 +66,8 @@ from apps.permissions.evaluator import ScopeResolver
 
 MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH: Final[int] = 160
 COMPANY_DOC_RESOURCE_TYPE: Final[str] = "company"
+MOU_SIGNED_DOCUMENT_RESOURCE_TYPE: Final[str] = "mou"
+_PDF_ALLOWED_MIME_TYPES: Final[frozenset[str]] = frozenset({"application/pdf"})
 _ALLOWED_COMPANY_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(
     {"company", "companies", "industry_document", "industry_documents"}
 )
@@ -83,12 +91,34 @@ __all__ = [
     "COMPANY_DOC_RESOURCE_TYPE",
     "CompanyDocumentDownloadResult",
     "MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH",
+    "MOU_SIGNED_DOCUMENT_RESOURCE_TYPE",
+    "assert_pdf_only_upload_metadata",
     "attach_company_document",
     "authorize_industryops_document_access",
     "create_company_document_download_url",
     "create_company_document_upload_url",
+    "create_mou_signed_document_download_url",
+    "create_mou_signed_document_upload_url",
     "validate_industryops_file_for_linking",
+    "validate_signed_mou_pdf_for_linking",
 ]
+
+
+def assert_pdf_only_upload_metadata(*, original_filename: str, mime_type: str) -> None:
+    """Enforce strict PDF-only rule (.pdf extension + application/pdf MIME)."""
+    clean_name = original_filename.strip() if isinstance(original_filename, str) else ""
+    ext = Path(clean_name).suffix.lower() if clean_name else ""
+    clean_mime = (
+        mime_type.split(";", 1)[0].strip().lower() if isinstance(mime_type, str) else ""
+    )
+    if ext != ".pdf":
+        raise UnsupportedFileTypeError(
+            "Signed MoU agreements must be uploaded as PDF files (.pdf extension)."
+        )
+    if clean_mime not in _PDF_ALLOWED_MIME_TYPES:
+        raise UnsupportedFileTypeError(
+            "Signed MoU agreements must carry the application/pdf MIME type."
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,16 +198,48 @@ def _extract_s3_resource_type(
     return resource_type
 
 
+def _collect_linked_mou_records(
+    *,
+    tenant_id: uuid.UUID,
+    record: FileRecord,
+) -> tuple[bool, list[MouAgreement]]:
+    """Return `(is_mou_document, linked_mous)` for signed or tagged MoU PDFs."""
+    mous_by_id: dict[uuid.UUID, MouAgreement] = {
+        mou.id: mou
+        for mou in MouAgreement.objects.for_tenant(tenant_id).filter(
+            signed_document_id=record.id
+        )
+    }
+    doc_mou_ids = {
+        mid
+        for mid in IndustryDocument.objects.for_tenant(tenant_id)
+        .filter(file_record_id=record.id, mou_id__isnull=False)
+        .values_list("mou_id", flat=True)
+        if mid is not None
+    }
+    if doc_mou_ids:
+        for mou in MouAgreement.objects.for_tenant(tenant_id).filter(
+            id__in=doc_mou_ids
+        ):
+            mous_by_id.setdefault(mou.id, mou)
+
+    s3_rtype = _extract_s3_resource_type(record, expected_tenant_id=tenant_id).lower()
+    is_mou_doc = bool(mous_by_id) or (s3_rtype in _MOU_RESOURCE_TYPES)
+    return is_mou_doc, list(mous_by_id.values())
+
+
 def _authorize_linked_company_records(
     *,
     tenant_id: uuid.UUID,
     record: FileRecord,
     scope: ScopeResolver,
 ) -> bool:
-    """Enforce company scope on linked IndustryDocument, MoU, and internship rows."""
+    """Enforce company scope on non-MoU IndustryDocument and internship rows."""
     matched_any = False
     linked_docs = list(
-        IndustryDocument.objects.for_tenant(tenant_id).filter(file_record_id=record.id)
+        IndustryDocument.objects.for_tenant(tenant_id).filter(
+            file_record_id=record.id, mou_id__isnull=True
+        )
     )
     if linked_docs:
         matched_any = True
@@ -185,15 +247,6 @@ def _authorize_linked_company_records(
         for doc in linked_docs:
             if doc.company_id is not None:
                 company_ids.add(doc.company_id)
-            elif doc.mou_id is not None:
-                mou_comp_id = (
-                    MouAgreement.objects.for_tenant(tenant_id)
-                    .filter(id=doc.mou_id)
-                    .values_list("company_id", flat=True)
-                    .first()
-                )
-                if mou_comp_id is not None:
-                    company_ids.add(mou_comp_id)
             elif doc.sponsored_project_id is not None:
                 sp_comp_id = (
                     SponsoredProject.objects.for_tenant(tenant_id)
@@ -209,21 +262,6 @@ def _authorize_linked_company_records(
                 company_id=cid,
                 scope=scope,
                 action_label="Accessing this partner document",
-            )
-
-    signed_mou_company_ids = list(
-        MouAgreement.objects.for_tenant(tenant_id)
-        .filter(signed_document_id=record.id)
-        .values_list("company_id", flat=True)
-    )
-    if signed_mou_company_ids:
-        matched_any = True
-        for cid in set(signed_mou_company_ids):
-            get_company_for_scope(
-                tenant_id=tenant_id,
-                company_id=cid,
-                scope=scope,
-                action_label="Accessing this signed MoU document",
             )
 
     cert_company_ids = list(
@@ -322,12 +360,22 @@ def authorize_industryops_document_access(
         if rtype in _MOU_RESOURCE_TYPES:
             assert_has_any_permission(
                 auth_ctx.caller_permissions,
-                ("industryops.mous.manage",),
+                MOU_WRITE_PERMISSIONS,
                 detail=(
                     "Uploading MoU documents requires "
                     "industryops.mous.manage permission."
                 ),
             )
+            if auth_ctx.file_record is not None:
+                assert_pdf_only_upload_metadata(
+                    original_filename=auth_ctx.file_record.original_filename,
+                    mime_type=auth_ctx.file_record.mime_type,
+                )
+            elif auth_ctx.original_filename or auth_ctx.mime_type:
+                assert_pdf_only_upload_metadata(
+                    original_filename=auth_ctx.original_filename,
+                    mime_type=auth_ctx.mime_type,
+                )
         elif rtype in _SPONSORED_PROJECT_RESOURCE_TYPES:
             assert_has_any_permission(
                 auth_ctx.caller_permissions,
@@ -368,15 +416,38 @@ def authorize_industryops_document_access(
     )
 
     scope = cast(ScopeResolver | None, auth_ctx.caller_scope)
-    if scope is None or scope.scope_level == ScopeLevel.TENANT:
-        return
 
     if auth_ctx.write:
+        if (
+            not auth_ctx.trusted_internal
+            and target_resource_id is not None
+            and rtype in _MOU_RESOURCE_TYPES
+        ):
+            get_mou_for_scope(
+                tenant_id=validated_tenant,
+                mou_id=target_resource_id,
+                scope=scope,
+                action_label="Uploading signed documents for this MoU",
+            )
+        if scope is None or scope.scope_level == ScopeLevel.TENANT:
+            return
         if (
             auth_ctx.file_record is not None
             and getattr(auth_ctx.file_record, "upload_status", None)
             == FileUploadStatus.AVAILABLE
         ):
+            linked_mou, linked_mous = _collect_linked_mou_records(
+                tenant_id=validated_tenant,
+                record=auth_ctx.file_record,
+            )
+            if linked_mou:
+                for mou in linked_mous:
+                    assert_mou_in_scope(
+                        tenant_id=validated_tenant,
+                        mou=mou,
+                        scope=scope,
+                        action_label="Modifying signed documents for this MoU",
+                    )
             _authorize_linked_company_records(
                 tenant_id=validated_tenant,
                 record=auth_ctx.file_record,
@@ -385,21 +456,6 @@ def authorize_industryops_document_access(
         if target_resource_id is None:
             return
         if rtype in _MOU_RESOURCE_TYPES:
-            mou = (
-                MouAgreement.objects.for_tenant(validated_tenant)
-                .filter(id=target_resource_id)
-                .first()
-            )
-            if mou is None:
-                raise ResourceNotFoundDomainError(
-                    "Referenced MoU record was not found."
-                )
-            get_company_for_scope(
-                tenant_id=validated_tenant,
-                company_id=mou.company_id,
-                scope=scope,
-                action_label="Uploading documents for this MoU",
-            )
             return
         if rtype in _SPONSORED_PROJECT_RESOURCE_TYPES:
             sp = (
@@ -432,6 +488,51 @@ def authorize_industryops_document_access(
     if record is None:
         return
 
+    is_mou_doc, linked_mous = _collect_linked_mou_records(
+        tenant_id=validated_tenant,
+        record=record,
+    )
+    if is_mou_doc:
+        if not auth_ctx.trusted_internal:
+            assert_has_any_permission(
+                auth_ctx.caller_permissions,
+                MOU_DOCUMENT_MANAGE_PERMISSIONS,
+                detail=(
+                    "Accessing signed MoU documents requires "
+                    "industryops.mous.manage permission."
+                ),
+            )
+            for mou in linked_mous:
+                assert_mou_in_scope(
+                    tenant_id=validated_tenant,
+                    mou=mou,
+                    scope=scope,
+                    action_label="Accessing this signed MoU document",
+                )
+            if (
+                not linked_mous
+                and (scope is None or scope.scope_level != ScopeLevel.TENANT)
+                and (
+                    auth_ctx.caller_membership_id is None
+                    or record.uploaded_by_membership_id != auth_ctx.caller_membership_id
+                )
+            ):
+                raise PermissionDeniedDomainError(
+                    "Only TENANT MoU managers or the initiating uploader may "
+                    "access an unattached signed MoU file."
+                )
+        if scope is None or scope.scope_level == ScopeLevel.TENANT:
+            return
+        _authorize_linked_company_records(
+            tenant_id=validated_tenant,
+            record=record,
+            scope=scope,
+        )
+        return
+
+    if scope is None or scope.scope_level == ScopeLevel.TENANT:
+        return
+
     matched_any = _authorize_linked_company_records(
         tenant_id=validated_tenant,
         record=record,
@@ -446,6 +547,85 @@ def authorize_industryops_document_access(
             "Only TENANT administrators or the initiating uploader may "
             "access an unlinked IndustryOps file."
         )
+
+
+def validate_signed_mou_pdf_for_linking(
+    *,
+    tenant_id: uuid.UUID,
+    file_record_id: uuid.UUID,
+    lock_for_update: bool = False,
+    scope: ScopeResolver | None = None,
+    caller_membership_id: uuid.UUID | None = None,
+    exclude_mou_id: uuid.UUID | None = None,
+    trusted_internal: bool = False,
+) -> FileRecord:
+    """Validate an AVAILABLE IndustryOps PDF FileRecord before linking to an MoU."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    record = validate_industryops_file_for_linking(
+        tenant_id=validated_tenant,
+        file_record_id=file_record_id,
+        lock_for_update=lock_for_update,
+        scope=scope,
+        caller_membership_id=caller_membership_id,
+        check_unlinked_ownership=False,
+        allowed_resource_types=_MOU_RESOURCE_TYPES | _ALLOWED_COMPANY_RESOURCE_TYPES,
+        ensure_unattached=False,
+        trusted_internal=trusted_internal,
+    )
+    assert_pdf_only_upload_metadata(
+        original_filename=record.original_filename,
+        mime_type=record.mime_type,
+    )
+    if (record.size_bytes or 0) <= 0:
+        raise ValidationDomainError("Signed MoU PDF file cannot be empty.")
+
+    other_mou_qs = MouAgreement.objects.for_tenant(validated_tenant).filter(
+        signed_document_id=record.id
+    )
+    if exclude_mou_id is not None:
+        other_mou_qs = other_mou_qs.exclude(id=coerce_uuid(exclude_mou_id))
+    if other_mou_qs.exists():
+        raise DuplicateResourceError(
+            "This PDF file is already linked as the signed agreement of another MoU."
+        )
+
+    other_ind_qs = IndustryDocument.objects.for_tenant(validated_tenant).filter(
+        file_record_id=record.id
+    )
+    if exclude_mou_id is not None:
+        other_ind_qs = other_ind_qs.filter(~Q(mou_id=coerce_uuid(exclude_mou_id)))
+    if (
+        other_ind_qs.exists()
+        or StudentInternship.objects.for_tenant(validated_tenant)
+        .filter(certificate_file_id=record.id)
+        .exists()
+    ):
+        raise DuplicateResourceError(
+            "This file record is already attached to another IndustryOps entity."
+        )
+
+    if (
+        not trusted_internal
+        and scope is not None
+        and scope.scope_level != ScopeLevel.TENANT
+    ):
+        already_this_mou = exclude_mou_id is not None and (
+            MouAgreement.objects.for_tenant(validated_tenant)
+            .filter(id=coerce_uuid(exclude_mou_id), signed_document_id=record.id)
+            .exists()
+            or IndustryDocument.objects.for_tenant(validated_tenant)
+            .filter(mou_id=coerce_uuid(exclude_mou_id), file_record_id=record.id)
+            .exists()
+        )
+        if not already_this_mou and (
+            caller_membership_id is None
+            or record.uploaded_by_membership_id != coerce_uuid(caller_membership_id)
+        ):
+            raise PermissionDeniedDomainError(
+                "Signed MoU PDFs uploaded outside this MoU cannot be linked "
+                "across users without TENANT scope."
+            )
+    return record
 
 
 def validate_industryops_file_for_linking(
@@ -682,12 +862,14 @@ def attach_company_document(
         )
 
         if mou_id is not None:
-            mou_exists = (
-                MouAgreement.objects.for_tenant(validated_tenant)
-                .filter(id=mou_id, company_id=company.id)
-                .exists()
+            mou = get_mou_for_scope(
+                tenant_id=validated_tenant,
+                mou_id=mou_id,
+                scope=scope,
+                action_label="Attaching documents to this MoU",
+                trusted_internal=trusted_internal,
             )
-            if not mou_exists:
+            if mou.company_id != company.id:
                 raise ResourceNotFoundDomainError(
                     "Referenced MoU agreement was not found for this partner company."
                 )
@@ -721,6 +903,11 @@ def attach_company_document(
             ensure_unattached=True,
             trusted_internal=trusted_internal,
         )
+        if mou_id is not None:
+            assert_pdf_only_upload_metadata(
+                original_filename=record.original_filename,
+                mime_type=record.mime_type,
+            )
 
         doc = IndustryDocument(
             tenant_id=validated_tenant,
@@ -814,4 +1001,112 @@ def create_company_document_download_url(
     )
     return CompanyDocumentDownloadResult(
         document=cast(IndustryDocument, doc), download=download
+    )
+
+
+def create_mou_signed_document_upload_url(
+    *,
+    tenant_id: uuid.UUID,
+    mou_id: uuid.UUID,
+    original_filename: str,
+    mime_type: str,
+    size_bytes: int,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    uploaded_by_membership_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    ip_address: str | None = None,
+    user_agent: str = "",
+    trusted_internal: bool = False,
+) -> PresignedUploadResult:
+    """Issue a scoped PDF-only presigned upload URL for a signed MoU agreement."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        MOU_WRITE_PERMISSIONS,
+        detail=(
+            "Uploading signed MoU PDFs requires industryops.mous.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    require_writable_subscription(tenant_id=validated_tenant)
+    actor = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=uploaded_by_membership_id,
+        field_label="Uploader membership",
+    )
+    assert_pdf_only_upload_metadata(
+        original_filename=original_filename,
+        mime_type=mime_type,
+    )
+    mou = get_mou_for_scope(
+        tenant_id=validated_tenant,
+        mou_id=mou_id,
+        scope=scope,
+        action_label="Uploading signed documents for this MoU",
+        trusted_internal=trusted_internal,
+    )
+    return create_presigned_upload(
+        tenant_id=validated_tenant,
+        module=DocumentModule.INDUSTRYOPS,
+        resource_type=MOU_SIGNED_DOCUMENT_RESOURCE_TYPE,
+        original_filename=original_filename,
+        mime_type=mime_type,
+        size_bytes=size_bytes,
+        uploaded_by_membership_id=actor.id,
+        resource_id=mou.id,
+        caller_scope=scope,
+        caller_permissions=(
+            frozenset(caller_permissions) if caller_permissions is not None else None
+        ),
+        actor_user_id=actor_user_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+        trusted_internal=trusted_internal,
+    )
+
+
+def create_mou_signed_document_download_url(
+    *,
+    tenant_id: uuid.UUID,
+    mou_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    caller_membership_id: uuid.UUID | None = None,
+    expires_in: int = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
+    trusted_internal: bool = False,
+) -> PresignedDownloadResult:
+    """Issue a short-lived private S3 download URL for an MoU's signed PDF."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        MOU_DOCUMENT_MANAGE_PERMISSIONS,
+        detail=(
+            "Downloading signed MoU documents requires "
+            "industryops.mous.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    mou = get_mou_for_scope(
+        tenant_id=validated_tenant,
+        mou_id=mou_id,
+        scope=scope,
+        action_label="Downloading the signed document for this MoU",
+        trusted_internal=trusted_internal,
+    )
+    if mou.signed_document_id is None:
+        raise ResourceNotFoundDomainError(
+            "No signed PDF document is attached to this MoU agreement."
+        )
+    return create_download_url(
+        tenant_id=validated_tenant,
+        file_record_id=mou.signed_document_id,
+        caller_permissions=(
+            frozenset(caller_permissions) if caller_permissions is not None else None
+        ),
+        expires_in=expires_in,
+        required_module=DocumentModule.INDUSTRYOPS,
+        caller_scope=scope,
+        caller_membership_id=caller_membership_id,
+        trusted_internal=trusted_internal,
     )

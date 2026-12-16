@@ -15,6 +15,13 @@ from apps.industryops.views import (
     CompanyListCreateView,
     CompanyQuotaView,
     IndustryOpsMemberCandidateListView,
+    MouDetailView,
+    MouExpiringListView,
+    MouListCreateView,
+    MouRenewView,
+    MouSignedDocumentDownloadUrlView,
+    MouSignedDocumentUploadUrlView,
+    MouStatusHistoryListView,
 )
 
 urlpatterns = [
@@ -67,5 +74,40 @@ urlpatterns = [
         "companies/<uuid:company_id>/documents/<uuid:document_id>/download-url/",
         CompanyDocumentDownloadUrlView.as_view(),
         name="industryops-company-document-download-url",
+    ),
+    path(
+        "mous/",
+        MouListCreateView.as_view(),
+        name="industryops-mous",
+    ),
+    path(
+        "mous/expiring/",
+        MouExpiringListView.as_view(),
+        name="industryops-mous-expiring",
+    ),
+    path(
+        "mous/<uuid:mou_id>/",
+        MouDetailView.as_view(),
+        name="industryops-mou-detail",
+    ),
+    path(
+        "mous/<uuid:mou_id>/renew/",
+        MouRenewView.as_view(),
+        name="industryops-mou-renew",
+    ),
+    path(
+        "mous/<uuid:mou_id>/history/",
+        MouStatusHistoryListView.as_view(),
+        name="industryops-mou-history",
+    ),
+    path(
+        "mous/<uuid:mou_id>/signed-document/upload-url/",
+        MouSignedDocumentUploadUrlView.as_view(),
+        name="industryops-mou-signed-document-upload-url",
+    ),
+    path(
+        "mous/<uuid:mou_id>/signed-document/download-url/",
+        MouSignedDocumentDownloadUrlView.as_view(),
+        name="industryops-mou-signed-document-download-url",
     ),
 ]

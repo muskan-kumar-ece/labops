@@ -3,6 +3,11 @@
 import { apiFetch } from "@/lib/api/client";
 import { LabOpsClientError } from "@/lib/api/errors";
 import type { components } from "@/lib/api/generated/v1";
+import {
+  listAllOrganizationCampuses,
+  listAllOrganizationDepartments,
+} from "@/lib/api/labops";
+import type { CampusRecord, DepartmentRecord } from "@/lib/auth/types";
 import type { FileRecordItem } from "@/lib/types/phase3";
 
 export interface PaginatedResult<T> {
@@ -14,6 +19,8 @@ export interface PaginatedResult<T> {
 
 export type CompanyStatus = components["schemas"]["CompanyStatusEnum"];
 export type InteractionType = components["schemas"]["InteractionTypeEnum"];
+export type MouStatus = components["schemas"]["MouStatusEnum"];
+export type MouRenewalStatus = components["schemas"]["MouRenewalStatusEnum"];
 export type CompanyQuotaSummary = components["schemas"]["CompanyQuota"];
 export type IndustryOpsCandidateMember =
   components["schemas"]["IndustryOpsMemberCandidate"];
@@ -37,6 +44,38 @@ export type CompanyDocumentAttachInput =
   components["schemas"]["CompanyDocumentAttachRequest"];
 export type CompanyDocumentDownloadUrlResponse =
   components["schemas"]["CompanyDocumentDownloadUrlResponse"];
+
+export type MouAgreementRecord = components["schemas"]["MouAgreement"];
+export type MouCreateRequestPayload = components["schemas"]["MouCreateRequest"];
+export type MouUpdateInput = Omit<
+  components["schemas"]["PatchedMouUpdateRequest"],
+  "remarks"
+> & {
+  remarks?: string;
+};
+export type MouRenewRequestPayload = components["schemas"]["MouRenewRequest"];
+export type MouRenewResponse = components["schemas"]["MouRenewResponse"];
+export type MouStatusHistoryRecord = components["schemas"]["MouStatusHistory"];
+export type MouSignedDocumentUploadUrlRequest =
+  components["schemas"]["MouSignedDocumentUploadUrlRequestRequest"];
+export type MouSignedDocumentDownloadUrlResponse =
+  components["schemas"]["MouSignedDocumentDownloadUrlResponse"];
+
+export type MouCreateInput = Omit<
+  MouCreateRequestPayload,
+  "scope_summary" | "renewal_status" | "status" | "remarks"
+> & {
+  scope_summary?: string;
+  renewal_status?: MouRenewalStatus;
+  status?: MouStatus;
+  remarks?: string;
+};
+
+export type MouRenewInput = Omit<MouRenewRequestPayload, "remarks"> & {
+  remarks?: string;
+};
+
+export type { CampusRecord, DepartmentRecord };
 
 export interface IndustryOpsFormError {
   message: string;
@@ -423,5 +462,217 @@ export function getCompanyDocumentDownloadUrl(
 ): Promise<CompanyDocumentDownloadUrlResponse> {
   return apiFetch<CompanyDocumentDownloadUrlResponse>(
     `/industryops/companies/${companyId}/documents/${documentId}/download-url/`
+  );
+}
+
+export function listIndustryOpsCampuses(): Promise<CampusRecord[]> {
+  return listAllOrganizationCampuses();
+}
+
+export function listIndustryOpsDepartments(): Promise<DepartmentRecord[]> {
+  return listAllOrganizationDepartments();
+}
+
+export function validateMouSignedPdfFile(
+  file: File
+): { mimeType: "application/pdf" } | { error: string } {
+  const dotIdx = file.name.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
+  if (ext !== ".pdf") {
+    return {
+      error: `Signed MoU agreements must be PDF files (.pdf extension). Selected '${file.name}'.`,
+    };
+  }
+  const normalizedMime = file.type.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (normalizedMime && normalizedMime !== "application/pdf") {
+    return {
+      error: `Signed MoU agreements must use application/pdf MIME type (received '${normalizedMime}').`,
+    };
+  }
+  if (file.size <= 0 || file.size > MAX_INDUSTRYOPS_UPLOAD_BYTES) {
+    return { error: "Signed MoU PDF size must be between 1 byte and 25 MB." };
+  }
+  return { mimeType: "application/pdf" };
+}
+
+export function listMous(
+  params: {
+    page?: number;
+    page_size?: number;
+    status?: MouStatus;
+    company_id?: string;
+    campus_id?: string;
+    department_id?: string;
+    search?: string;
+  } = {}
+): Promise<PaginatedResult<MouAgreementRecord>> {
+  const qs = buildQuery({
+    page: params.page,
+    page_size: params.page_size,
+    status: params.status,
+    company_id: params.company_id,
+    campus_id: params.campus_id,
+    department_id: params.department_id,
+    search: params.search,
+  });
+  return apiFetch<PaginatedResult<MouAgreementRecord>>(`/industryops/mous/${qs}`);
+}
+
+export function listExpiringMous(
+  params: {
+    days?: number;
+    page?: number;
+    page_size?: number;
+  } = {}
+): Promise<PaginatedResult<MouAgreementRecord>> {
+  const qs = buildQuery({
+    days: params.days,
+    page: params.page,
+    page_size: params.page_size,
+  });
+  return apiFetch<PaginatedResult<MouAgreementRecord>>(
+    `/industryops/mous/expiring/${qs}`
+  );
+}
+
+export function getMou(mouId: string): Promise<MouAgreementRecord> {
+  return apiFetch<MouAgreementRecord>(`/industryops/mous/${mouId}/`);
+}
+
+export function createMou(
+  payload: MouCreateInput,
+  options?: { idempotencyKey?: string }
+): Promise<MouAgreementRecord> {
+  const body: MouCreateRequestPayload = {
+    company_id: payload.company_id,
+    campus_id: payload.campus_id ?? null,
+    department_id: payload.department_id ?? null,
+    reference_number: payload.reference_number,
+    title: payload.title,
+    scope_summary: payload.scope_summary ?? "",
+    start_date: payload.start_date,
+    end_date: payload.end_date ?? null,
+    renewal_status: payload.renewal_status ?? "NOT_STARTED",
+    status: payload.status ?? "DRAFT",
+    signed_document_id: payload.signed_document_id ?? null,
+    remarks: payload.remarks ?? "",
+  };
+  return apiFetch<MouAgreementRecord>("/industryops/mous/", {
+    method: "POST",
+    body,
+    headers: buildOptionalIdempotencyHeaders(options?.idempotencyKey),
+  });
+}
+
+export function updateMou(
+  mouId: string,
+  payload: MouUpdateInput
+): Promise<MouAgreementRecord> {
+  return apiFetch<MouAgreementRecord>(`/industryops/mous/${mouId}/`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
+export function renewMou(
+  mouId: string,
+  payload: MouRenewInput,
+  options?: { idempotencyKey?: string }
+): Promise<MouRenewResponse> {
+  const body: MouRenewRequestPayload = {
+    ...payload,
+    remarks: payload.remarks ?? "",
+  };
+  return apiFetch<MouRenewResponse>(`/industryops/mous/${mouId}/renew/`, {
+    method: "POST",
+    body,
+    headers: buildOptionalIdempotencyHeaders(options?.idempotencyKey),
+  });
+}
+
+export function listMouStatusHistory(
+  mouId: string,
+  params: { page?: number; page_size?: number } = {}
+): Promise<PaginatedResult<MouStatusHistoryRecord>> {
+  const qs = buildQuery({
+    page: params.page,
+    page_size: params.page_size,
+  });
+  return apiFetch<PaginatedResult<MouStatusHistoryRecord>>(
+    `/industryops/mous/${mouId}/history/${qs}`
+  );
+}
+
+export function requestMouSignedDocumentUploadUrl(
+  mouId: string,
+  payload: MouSignedDocumentUploadUrlRequest
+): Promise<CompanyDocumentUploadUrlResponse> {
+  return apiFetch<CompanyDocumentUploadUrlResponse>(
+    `/industryops/mous/${mouId}/signed-document/upload-url/`,
+    {
+      method: "POST",
+      body: payload,
+    }
+  );
+}
+
+export async function uploadAndLinkMouSignedPdf(params: {
+  mouId: string;
+  file: File;
+  expectedUpdatedAt?: string | null;
+  remarks?: string;
+  activate?: boolean;
+  onPhaseChange?: (phase: string) => void;
+}): Promise<MouAgreementRecord> {
+  const checked = validateMouSignedPdfFile(params.file);
+  if ("error" in checked) {
+    throw new Error(checked.error);
+  }
+  params.onPhaseChange?.("Requesting PDF upload slot...");
+  const presign = await requestMouSignedDocumentUploadUrl(params.mouId, {
+    original_filename: params.file.name,
+    mime_type: checked.mimeType,
+    size_bytes: params.file.size,
+  });
+
+  params.onPhaseChange?.("Uploading signed PDF to private storage...");
+  const putRes = await fetch(presign.upload_url, {
+    method: "PUT",
+    headers: presign.headers,
+    body: params.file,
+  });
+  if (!putRes.ok) {
+    throw new Error(`Object storage upload failed (${putRes.status}).`);
+  }
+
+  params.onPhaseChange?.("Verifying PDF magic bytes and antivirus scan...");
+  await apiFetch<FileRecordItem>(`/documents/${presign.file_record_id}/confirm/`, {
+    method: "POST",
+    body: {},
+  });
+
+  params.onPhaseChange?.(
+    params.activate
+      ? "Linking signed PDF and activating MoU..."
+      : "Linking signed PDF to MoU..."
+  );
+  const updatePayload: MouUpdateInput = {
+    signed_document_id: presign.file_record_id,
+    remarks: params.remarks ?? "",
+  };
+  if (params.activate) {
+    updatePayload.status = "ACTIVE";
+  }
+  if (params.expectedUpdatedAt) {
+    updatePayload.expected_updated_at = params.expectedUpdatedAt;
+  }
+  return updateMou(params.mouId, updatePayload);
+}
+
+export function getMouSignedDocumentDownloadUrl(
+  mouId: string
+): Promise<MouSignedDocumentDownloadUrlResponse> {
+  return apiFetch<MouSignedDocumentDownloadUrlResponse>(
+    `/industryops/mous/${mouId}/signed-document/download-url/`
   );
 }

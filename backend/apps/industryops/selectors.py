@@ -5,32 +5,41 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any, cast
 
-from django.db.models import Count, Q, QuerySet
+from django.db.models import Count, Q, QuerySet, Subquery
 
 from apps.accounts.models import User, UserStatus
 from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainError
 from apps.core.tenancy import coerce_uuid
 from apps.documents.models import FileRecord
-from apps.industryops.enums import CompanyStatus, InteractionType
+from apps.industryops.enums import CompanyStatus, InteractionType, MouStatus
 from apps.industryops.models import (
     Company,
     CompanyContact,
     CompanyInteraction,
     IndustryDocument,
+    MouAgreement,
+    MouStatusHistory,
 )
 from apps.industryops.services.access import (
     COMPANY_DOCUMENT_VIEW_PERMISSIONS,
     COMPANY_VIEW_PERMISSIONS,
+    MOU_VIEW_PERMISSIONS,
     assert_has_any_permission,
     build_member_scope_filter,
     filter_companies_by_scope,
+    filter_mous_by_scope,
     get_company_for_scope,
+    get_mou_for_scope,
     require_matching_tenant,
 )
-from apps.organizations.models import Membership, MembershipStatus
+from apps.industryops.services.mous import (
+    MAX_MOU_EXPIRY_LOOKAHEAD_DAYS,
+    resolve_tenant_local_today,
+)
+from apps.organizations.models import Campus, Department, Membership, MembershipStatus
 from apps.permissions.evaluator import ScopeResolver
 
 __all__ = [
@@ -38,11 +47,16 @@ __all__ = [
     "enrich_company_documents",
     "enrich_company_interactions",
     "enrich_industryops_candidate_members",
+    "enrich_mou_status_history",
+    "enrich_mous",
     "list_companies_queryset",
     "list_company_contacts_queryset",
     "list_company_documents_queryset",
     "list_company_interactions_queryset",
+    "list_expiring_mous_queryset",
     "list_industryops_candidate_members_queryset",
+    "list_mou_status_history_queryset",
+    "list_mous_queryset",
 ]
 
 
@@ -504,4 +518,328 @@ def enrich_industryops_candidate_members(
             "primary_department_id": member.primary_department_id,
         }
         for member in rows
+    ]
+
+
+def list_mous_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    status_filter: str | None = None,
+    company_id: uuid.UUID | None = None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[MouAgreement]:
+    """Return D-07 scoped MoU agreements ordered newest first."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        MOU_VIEW_PERMISSIONS,
+        detail=(
+            "Viewing MoU agreements requires industryops.mous.manage or "
+            "industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    qs: QuerySet[MouAgreement] = MouAgreement.objects.for_tenant(validated_tenant)
+    qs = filter_mous_by_scope(
+        tenant_id=validated_tenant,
+        queryset=qs,
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    if status_filter:
+        if status_filter not in MouStatus.values:
+            raise ValidationDomainError(f"Unsupported MoU status '{status_filter}'.")
+        qs = qs.filter(status=status_filter)
+    if company_id is not None:
+        qs = qs.filter(company_id=coerce_uuid(company_id))
+    if campus_id is not None:
+        qs = qs.filter(campus_id=coerce_uuid(campus_id))
+    if department_id is not None:
+        qs = qs.filter(department_id=coerce_uuid(department_id))
+    clean_search = (search or "").strip()
+    if clean_search:
+        matching_company_ids = (
+            Company.objects.for_tenant(validated_tenant)
+            .filter(name__icontains=clean_search)
+            .values("id")
+        )
+        qs = qs.filter(
+            Q(reference_number__icontains=clean_search)
+            | Q(title__icontains=clean_search)
+            | Q(scope_summary__icontains=clean_search)
+            | Q(company_id__in=Subquery(matching_company_ids))
+        )
+    return qs.order_by("-created_at", "id")
+
+
+def list_expiring_mous_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    days: int = MAX_MOU_EXPIRY_LOOKAHEAD_DAYS,
+    now: datetime | None = None,
+    as_of_date: date | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[MouAgreement]:
+    """Return in-scope ACTIVE/EXPIRING_SOON MoUs with end_date <= local_today + days."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        MOU_VIEW_PERMISSIONS,
+        detail=(
+            "Viewing expiring MoU agreements requires industryops.mous.manage or "
+            "industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    if isinstance(days, bool) or not isinstance(days, int) or days < 0 or days > 36500:
+        raise ValidationDomainError(
+            "Query parameter 'days' must be a non-negative integer (0-36500)."
+        )
+    tenant_today = resolve_tenant_local_today(
+        tenant_id=validated_tenant,
+        now=now,
+        as_of_date=as_of_date,
+    )
+    horizon_end = tenant_today + timedelta(days=days)
+    qs: QuerySet[MouAgreement] = MouAgreement.objects.for_tenant(
+        validated_tenant
+    ).filter(
+        status__in=[MouStatus.ACTIVE, MouStatus.EXPIRING_SOON],
+        end_date__isnull=False,
+        end_date__lte=horizon_end,
+    )
+    qs = filter_mous_by_scope(
+        tenant_id=validated_tenant,
+        queryset=qs,
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    return qs.order_by("end_date", "id")
+
+
+def list_mou_status_history_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    mou_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    trusted_internal: bool = False,
+) -> QuerySet[MouStatusHistory]:
+    """Return immutable MouStatusHistory entries for a D-07 scoped MoU."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        MOU_VIEW_PERMISSIONS,
+        detail=(
+            "Viewing MoU status history requires industryops.mous.manage or "
+            "industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    mou = get_mou_for_scope(
+        tenant_id=validated_tenant,
+        mou_id=mou_id,
+        scope=scope,
+        action_label="Viewing status history for this MoU",
+        trusted_internal=trusted_internal,
+    )
+    return (
+        MouStatusHistory.objects.for_tenant(validated_tenant)
+        .filter(mou_id=mou.id)
+        .order_by("-changed_at", "id")
+    )
+
+
+def enrich_mous(
+    *,
+    tenant_id: uuid.UUID,
+    rows: Iterable[MouAgreement],
+    now: datetime | None = None,
+    as_of_date: date | None = None,
+) -> list[dict[str, Any]]:
+    """Enrich MoU rows using batched O(1) lookups for company, org, lineage, & PDF."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    items = list(rows)
+    if not items:
+        return []
+
+    mou_ids = [m.id for m in items]
+    company_ids = {m.company_id for m in items}
+    campus_ids = {m.campus_id for m in items if m.campus_id is not None}
+    department_ids = {m.department_id for m in items if m.department_id is not None}
+    predecessor_ids = {
+        m.predecessor_mou_id for m in items if m.predecessor_mou_id is not None
+    }
+    signed_doc_ids = {
+        m.signed_document_id for m in items if m.signed_document_id is not None
+    }
+    creator_ids = {m.created_by_membership_id for m in items}
+
+    companies_by_id: dict[uuid.UUID, tuple[str, str]] = {
+        cid: (str(name), str(status))
+        for cid, name, status in Company.objects.for_tenant(validated_tenant)
+        .filter(id__in=company_ids)
+        .values_list("id", "name", "status")
+    }
+    campuses_by_id: dict[uuid.UUID, str] = (
+        {
+            cid: str(name)
+            for cid, name in Campus.objects.for_tenant(validated_tenant)
+            .filter(id__in=campus_ids)
+            .values_list("id", "name")
+        }
+        if campus_ids
+        else {}
+    )
+    departments_by_id: dict[uuid.UUID, str] = (
+        {
+            did: str(name)
+            for did, name in Department.objects.for_tenant(validated_tenant)
+            .filter(id__in=department_ids)
+            .values_list("id", "name")
+        }
+        if department_ids
+        else {}
+    )
+    predecessors_by_id: dict[uuid.UUID, tuple[str, str]] = (
+        {
+            mid: (str(ref), str(st))
+            for mid, ref, st in MouAgreement.objects.for_tenant(validated_tenant)
+            .filter(id__in=predecessor_ids)
+            .values_list("id", "reference_number", "status")
+        }
+        if predecessor_ids
+        else {}
+    )
+    successors_by_pred_id: dict[uuid.UUID, tuple[uuid.UUID, str, str]] = {}
+    for pred_id, succ_id, succ_ref, succ_status in (
+        MouAgreement.objects.for_tenant(validated_tenant)
+        .filter(predecessor_mou_id__in=mou_ids)
+        .values_list("predecessor_mou_id", "id", "reference_number", "status")
+    ):
+        if pred_id is not None:
+            successors_by_pred_id[pred_id] = (succ_id, str(succ_ref), str(succ_status))
+
+    files_by_id: dict[uuid.UUID, tuple[str, str]] = (
+        {
+            fid: (str(fname), str(up_status))
+            for fid, fname, up_status in FileRecord.objects.filter(
+                tenant_id=validated_tenant, id__in=signed_doc_ids
+            ).values_list("id", "original_filename", "upload_status")
+        }
+        if signed_doc_ids
+        else {}
+    )
+    member_map = _member_name_map(
+        tenant_id=validated_tenant, membership_ids=creator_ids
+    )
+    tenant_today = resolve_tenant_local_today(
+        tenant_id=validated_tenant,
+        now=now,
+        as_of_date=as_of_date,
+    )
+
+    enriched: list[dict[str, Any]] = []
+    for mou in items:
+        comp_name, comp_status = companies_by_id.get(mou.company_id, ("", ""))
+        pred_ref, _ = (
+            predecessors_by_id.get(mou.predecessor_mou_id, ("", ""))
+            if mou.predecessor_mou_id
+            else ("", "")
+        )
+        succ_tuple = successors_by_pred_id.get(mou.id)
+        doc_fname, doc_status = (
+            files_by_id.get(mou.signed_document_id, ("", ""))
+            if mou.signed_document_id
+            else ("", "")
+        )
+        creator_name, _ = member_map.get(mou.created_by_membership_id, ("", ""))
+        days_remaining = (
+            (mou.end_date - tenant_today).days if mou.end_date is not None else None
+        )
+        enriched.append(
+            {
+                "id": mou.id,
+                "tenant_id": mou.tenant_id,
+                "company_id": mou.company_id,
+                "company_name": comp_name or None,
+                "company_status": comp_status or None,
+                "campus_id": mou.campus_id,
+                "campus_name": (
+                    campuses_by_id.get(mou.campus_id) if mou.campus_id else None
+                ),
+                "department_id": mou.department_id,
+                "department_name": (
+                    departments_by_id.get(mou.department_id)
+                    if mou.department_id
+                    else None
+                ),
+                "predecessor_mou_id": mou.predecessor_mou_id,
+                "predecessor_reference_number": pred_ref or None,
+                "successor_mou_id": succ_tuple[0] if succ_tuple else None,
+                "successor_reference_number": succ_tuple[1] if succ_tuple else None,
+                "successor_status": succ_tuple[2] if succ_tuple else None,
+                "reference_number": mou.reference_number,
+                "title": mou.title,
+                "scope_summary": mou.scope_summary,
+                "start_date": mou.start_date,
+                "end_date": mou.end_date,
+                "days_remaining": days_remaining,
+                "renewal_status": mou.renewal_status,
+                "status": mou.status,
+                "signed_document_id": mou.signed_document_id,
+                "signed_document_filename": doc_fname or None,
+                "signed_document_upload_status": doc_status or None,
+                "created_by_membership_id": mou.created_by_membership_id,
+                "created_by_name": creator_name or None,
+                "created_at": mou.created_at,
+                "updated_at": mou.updated_at,
+            }
+        )
+    return enriched
+
+
+def enrich_mou_status_history(
+    *, tenant_id: uuid.UUID, rows: Iterable[MouStatusHistory]
+) -> list[dict[str, Any]]:
+    """Enrich append-only MoU status transitions with actor labels."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    items = list(rows)
+    if not items:
+        return []
+    actor_ids = {
+        r.changed_by_membership_id
+        for r in items
+        if r.changed_by_membership_id is not None
+    }
+    member_map = _member_name_map(tenant_id=validated_tenant, membership_ids=actor_ids)
+    return [
+        {
+            "id": row.id,
+            "tenant_id": row.tenant_id,
+            "mou_id": row.mou_id,
+            "from_status": row.from_status,
+            "to_status": row.to_status,
+            "changed_by_membership_id": row.changed_by_membership_id,
+            "changed_by_name": (
+                member_map.get(row.changed_by_membership_id, ("", ""))[0] or None
+                if row.changed_by_membership_id is not None
+                else "Automated Beat Sweep"
+            ),
+            "changed_by_employee_code": (
+                member_map.get(row.changed_by_membership_id, ("", ""))[1] or None
+                if row.changed_by_membership_id is not None
+                else None
+            ),
+            "remarks": row.remarks,
+            "changed_at": row.changed_at,
+        }
+        for row in items
     ]

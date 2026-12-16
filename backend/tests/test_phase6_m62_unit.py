@@ -2231,21 +2231,34 @@ def test_m62_remaining_service_selector_and_doc_branches() -> None:
                     caller_permissions=perms,
                 )
             )
+            mou_id_sample = generate_uuid7()
             mock_mou.for_tenant.return_value = _make_fake_qs(
-                [SimpleNamespace(company_id=cid)]
+                [
+                    SimpleNamespace(
+                        id=mou_id_sample,
+                        tenant_id=tid,
+                        company_id=cid,
+                        campus_id=uuid.UUID(campus_scope.campus_ids[0]),
+                        department_id=None,
+                    )
+                ]
             )
-            authorize_industryops_document_access(
-                DocumentAuthorizationContext(
-                    tenant_id=tid,
-                    module=DocumentModule.INDUSTRYOPS,
-                    caller_membership_id=mid,
-                    caller_scope=campus_scope,
-                    write=True,
-                    resource_type="mou",
-                    resource_id=generate_uuid7(),
-                    caller_permissions=frozenset({"industryops.mous.manage"}),
+            with patch(
+                "apps.industryops.services.access.MouAgreement.objects.for_tenant",
+                return_value=mock_mou.for_tenant.return_value,
+            ):
+                authorize_industryops_document_access(
+                    DocumentAuthorizationContext(
+                        tenant_id=tid,
+                        module=DocumentModule.INDUSTRYOPS,
+                        caller_membership_id=mid,
+                        caller_scope=campus_scope,
+                        write=True,
+                        resource_type="mou",
+                        resource_id=mou_id_sample,
+                        caller_permissions=frozenset({"industryops.mous.manage"}),
+                    )
                 )
-            )
             mock_sp.for_tenant.return_value = _make_fake_qs(
                 [SimpleNamespace(company_id=cid)]
             )
@@ -2263,9 +2276,12 @@ def test_m62_remaining_service_selector_and_doc_branches() -> None:
                     ),
                 )
             )
-            # Read branches across IndustryDocument, signed MoU & certificate
+            # Read branches across non-MoU IndustryDocument & certificate
             rec = SimpleNamespace(
-                id=generate_uuid7(), uploaded_by_membership_id=other_mid
+                id=generate_uuid7(),
+                tenant_id=tid,
+                s3_key=f"tenants/{tid}/industryops/company/{generate_uuid7()}_T.pdf",
+                uploaded_by_membership_id=other_mid,
             )
             mock_idoc.for_tenant.return_value = _make_fake_qs(
                 [
@@ -2274,8 +2290,7 @@ def test_m62_remaining_service_selector_and_doc_branches() -> None:
                     )
                 ]
             )
-            mou_vals = mock_mou.for_tenant.return_value.filter.return_value.values_list
-            mou_vals.return_value = [cid]
+            mock_mou.for_tenant.return_value = _make_fake_qs([])
             si_vals = mock_si.for_tenant.return_value.filter.return_value.values_list
             si_vals.return_value = [cid]
             authorize_industryops_document_access(
@@ -3744,7 +3759,7 @@ def test_m62_final_security_gate_document_confirmation() -> None:
 
     factory = APIRequestFactory()
     cfg = SimpleNamespace(is_configured=True, bucket_name="labops-priv")
-    pdf_bytes = b"%PDF-1.7\n1 0 obj\n<<>>"
+    pdf_bytes = b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
     s3_mock = MagicMock()
     s3_mock.head_object.return_value = {
         "ContentLength": len(pdf_bytes),
