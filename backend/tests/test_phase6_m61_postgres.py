@@ -455,7 +455,7 @@ class TestPhase6M61PostgresIntegration(TransactionTestCase):
             mou_hist_only = MouAgreement.objects.create(
                 tenant_id=tenant_a.id,
                 company_id=comp_a_prospect.id,
-                campus_id=None,
+                campus_id=c_north.id,
                 department_id=d_ece.id,
                 reference_number="MOU-2026-HIST",
                 title="History Lock Verification",

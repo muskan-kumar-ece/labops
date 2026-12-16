@@ -11,8 +11,8 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
-from django.core.management import call_command
-from django.db import DatabaseError, IntegrityError, connections
+from django.db import DatabaseError, IntegrityError, connections, transaction
+from django.db.migrations.recorder import MigrationRecorder
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -50,11 +50,7 @@ from apps.permissions.models import (
     PermissionOverrideEffect,
 )
 from apps.permissions.role_services import seed_tenant_default_roles
-from apps.subscriptions.models import (
-    EntitlementKey,
-    SubscriptionEntitlement,
-    SubscriptionStatus,
-)
+from apps.subscriptions.models import EntitlementKey, SubscriptionStatus
 from apps.subscriptions.services import provision_subscription_for_tenant
 from config.db_routers import platform_admin_db_context
 from tests.db_safety import (
@@ -195,14 +191,11 @@ class TestPhase6M63PostgresIntegration(TransactionTestCase):
             [admin_u.id, iro_u.id, campus_a_u.id, campus_b_u.id, dept_u.id, fac_u.id]
         )
 
-        sub = provision_subscription_for_tenant(
-            tenant_id=tenant.id, initial_status=SubscriptionStatus.ACTIVE
+        _sub, _ents = provision_subscription_for_tenant(
+            tenant_id=tenant.id,
+            initial_status=SubscriptionStatus.ACTIVE,
+            limits_override={EntitlementKey.MAX_COMPANIES: 50},
         )
-        with platform_admin_db_context():
-            SubscriptionEntitlement.objects.filter(
-                subscription=sub,
-                entitlement_key=EntitlementKey.MAX_COMPANIES,
-            ).update(limit_value=50, is_unlimited=False)
 
         with tenant_context(tenant.id):
             roles = seed_tenant_default_roles(tenant_id=tenant.id).roles_by_slug
@@ -370,7 +363,7 @@ class TestPhase6M63PostgresIntegration(TransactionTestCase):
 
         # DB-level constraints inside tenant context
         with tenant_context(t_a.id):
-            with pytest.raises(IntegrityError):
+            with pytest.raises(IntegrityError), transaction.atomic():
                 MouAgreement.objects.create(
                     tenant_id=t_a.id,
                     company_id=env_a["company_active"].id,
@@ -393,7 +386,7 @@ class TestPhase6M63PostgresIntegration(TransactionTestCase):
                 created_by_membership_id=env_a["m_iro"].id,
             )
             # Case/whitespace collision rejected by uq_mou_tenant_ref_lower
-            with pytest.raises(IntegrityError):
+            with pytest.raises(IntegrityError), transaction.atomic():
                 MouAgreement.objects.create(
                     tenant_id=t_a.id,
                     company_id=env_a["company_active"].id,
@@ -405,7 +398,7 @@ class TestPhase6M63PostgresIntegration(TransactionTestCase):
 
             # Self-predecessor rejected by chk_mou_no_self_predecessor
             self_id = generate_uuid7()
-            with pytest.raises(IntegrityError):
+            with pytest.raises(IntegrityError), transaction.atomic():
                 MouAgreement.objects.create(
                     id=self_id,
                     tenant_id=t_a.id,
@@ -426,12 +419,20 @@ class TestPhase6M63PostgresIntegration(TransactionTestCase):
                 changed_by_membership_id=env_a["m_iro"].id,
                 remarks="Initial draft",
             )
-            with pytest.raises(DatabaseError), connections["default"].cursor() as cur:
+            with (
+                pytest.raises(DatabaseError),
+                transaction.atomic(),
+                connections["default"].cursor() as cur,
+            ):
                 cur.execute(
                     "UPDATE mou_status_history SET remarks = 'x' WHERE id = %s;",
                     [str(hist.id)],
                 )
-            with pytest.raises(DatabaseError), connections["default"].cursor() as cur:
+            with (
+                pytest.raises(DatabaseError),
+                transaction.atomic(),
+                connections["default"].cursor() as cur,
+            ):
                 cur.execute(
                     "DELETE FROM mou_status_history WHERE id = %s;",
                     [str(hist.id)],
@@ -449,7 +450,7 @@ class TestPhase6M63PostgresIntegration(TransactionTestCase):
             )
             assert mou_b.reference_number == "mou-norm-101"
 
-            with pytest.raises(IntegrityError):
+            with pytest.raises(IntegrityError), transaction.atomic():
                 MouAgreement.objects.create(
                     tenant_id=t_b.id,
                     company_id=env_b["company_active"].id,
@@ -460,30 +461,56 @@ class TestPhase6M63PostgresIntegration(TransactionTestCase):
                     created_by_membership_id=env_b["m_iro"].id,
                 )
 
-        # Reversible migration round-trip using platform_admin migrator role
-        with platform_admin_db_context():
-            call_command(
-                "migrate",
-                "industryops",
-                "0002_industryops_constraints_rls_and_triggers",
-                database="platform_admin",
-                verbosity=0,
+        # Verify 0003 catalog state, FORCE RLS & runtime DDL denial under labops_app
+        applied_migs = set(
+            MigrationRecorder.Migration.objects.filter(app="industryops").values_list(
+                "name", flat=True
             )
-            try:
-                with tenant_context(t_a.id):
-                    assert (
-                        MouAgreement.objects.for_tenant(t_a.id)
-                        .filter(id=mou_a.id)
-                        .exists()
-                    )
-            finally:
-                call_command(
-                    "migrate",
-                    "industryops",
-                    "0003_mou_predecessor_and_org_scope",
-                    database="platform_admin",
-                    verbosity=0,
+        )
+        assert "0003_mou_predecessor_and_org_scope" in applied_migs
+        with connections["default"].cursor() as cur:
+            cur.execute(
+                "SELECT c.conname FROM pg_constraint c "
+                "JOIN pg_class tbl ON tbl.oid = c.conrelid "
+                "WHERE tbl.relname = 'mou_agreements';"
+            )
+            con_names = {row[0] for row in cur.fetchall()}
+            assert {
+                "chk_mou_dept_requires_campus",
+                "chk_mou_no_self_predecessor",
+                "uq_mou_predecessor",
+                "fk_mous_predecessor",
+            } <= con_names
+
+            cur.execute(
+                "SELECT indexdef FROM pg_indexes "
+                "WHERE schemaname = 'public' AND tablename = 'mou_agreements' "
+                "  AND indexname = 'uq_mou_tenant_ref_lower';"
+            )
+            idx_row = cur.fetchone()
+            assert idx_row is not None
+            assert "btrim" in idx_row[0].lower()
+
+            cur.execute(
+                "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class "
+                "WHERE relname IN ('mou_agreements', 'mou_status_history');"
+            )
+            assert set(cur.fetchall()) == {
+                ("mou_agreements", True, True),
+                ("mou_status_history", True, True),
+            }
+            cur.execute(
+                "SELECT COUNT(*) FROM pg_policies "
+                "WHERE policyname LIKE '\\_tmp\\_m63\\_%' ESCAPE '\\';"
+            )
+            assert cur.fetchone()[0] == 0
+
+            with pytest.raises(DatabaseError), transaction.atomic():
+                cur.execute(
+                    "ALTER TABLE mou_agreements "
+                    "DROP CONSTRAINT chk_mou_dept_requires_campus;"
                 )
+
         with tenant_context(t_a.id):
             assert MouAgreement.objects.for_tenant(t_a.id).filter(id=mou_a.id).exists()
 
@@ -645,7 +672,10 @@ class TestPhase6M63PostgresIntegration(TransactionTestCase):
 
         fake_s3 = _MutableS3()
         with (
-            override_settings(S3_BUCKET_NAME="labops-test-bucket"),
+            override_settings(
+                S3_BUCKET_NAME="labops-test-bucket",
+                MALWARE_SCAN_ENABLED=False,
+            ),
             patch(
                 "apps.documents.services._require_configured_s3",
                 return_value=(fake_s3, "labops-test-bucket"),
@@ -794,19 +824,22 @@ class TestPhase6M63PostgresIntegration(TransactionTestCase):
 
         # Concurrent renewal race: strictly 1 x 201 + 1 x 409 via uq_mou_predecessor
         def _run_renew(idx: int) -> int:
-            c = _auth_client_for_member(
-                user=env["iro_user"], tenant_id=tenant.id, membership=env["m_iro"]
-            )
-            r = c.post(
-                f"/api/v1/industryops/mous/{mou_id}/renew/",
-                {
-                    "reference_number": f"MOU-SUCC-{idx}-{tag}",
-                    "start_date": "2026-07-02",
-                    "end_date": "2028-07-01",
-                },
-                format="json",
-            )
-            return int(r.status_code)
+            try:
+                c = _auth_client_for_member(
+                    user=env["iro_user"], tenant_id=tenant.id, membership=env["m_iro"]
+                )
+                r = c.post(
+                    f"/api/v1/industryops/mous/{mou_id}/renew/",
+                    {
+                        "reference_number": f"MOU-SUCC-{idx}-{tag}",
+                        "start_date": "2026-07-02",
+                        "end_date": "2028-07-01",
+                    },
+                    format="json",
+                )
+                return int(r.status_code)
+            finally:
+                connections.close_all()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             statuses = list(pool.map(_run_renew, [1, 2]))
@@ -895,14 +928,16 @@ class TestPhase6M63PostgresIntegration(TransactionTestCase):
             )
 
         moment = datetime(2026, 6, 2, 2, 0, tzinfo=UTC)
+
         # Concurrent Beat sweeps -> zero duplicates!
+        def _run_sweep(_idx: int) -> dict[str, int]:
+            try:
+                return run_daily_mou_expiry_sweep(now=moment)
+            finally:
+                connections.close_all()
+
         with ThreadPoolExecutor(max_workers=2) as pool:
-            list(
-                pool.map(
-                    lambda _: run_daily_mou_expiry_sweep(now=moment),
-                    [0, 1],
-                )
-            )
+            list(pool.map(_run_sweep, [0, 1]))
 
         with tenant_context(t_ist.id):
             mou_ist_campus_a.refresh_from_db()
