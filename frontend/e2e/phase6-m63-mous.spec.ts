@@ -75,17 +75,26 @@ test.describe("M6.3 IndustryOps MoU Lifecycle & Alerts E2E & Accessibility", () 
     const refOne = `MOU-E2E-${tag}-1`;
     await createDlg.locator("#mou-create-ref").fill(refOne);
     await createDlg.locator("#mou-create-title").fill(`E2E Lab Collaboration ${tag}`);
+    // Scope MoU to Chemistry Department so DEPARTMENT-scoped faculty read access works under D-07
+    const deptOpt = createDlg
+      .locator("#mou-create-department option")
+      .filter({ hasText: /CHEM/i });
+    await expect(deptOpt).toHaveCount(1);
+    const deptVal = await deptOpt.getAttribute("value");
+    await createDlg.locator("#mou-create-department").selectOption(deptVal!);
     await createDlg.locator("#mou-create-start").fill("2026-01-01");
     await createDlg.locator("#mou-create-end").fill("2026-12-31");
     await createDlg.getByRole("button", { name: /^Create Draft MoU$/i }).click();
     await expect(createDlg).toBeHidden();
 
     await page.getByRole("button", { name: /Expiring & Overdue/i }).click();
-    await expect(page.locator("#mou-days")).toBeVisible();
-    await page.getByRole("button", { name: /All MoUs/i }).click();
+    await expect(page.locator("#mou-expiring-days")).toBeVisible();
+    await page.getByRole("button", { name: /All Agreements/i }).click();
 
     // Navigate into newly created MoU workspace
-    await page.getByRole("link", { name: refOne }).first().click();
+    const refLink = page.getByRole("link", { name: refOne }).first();
+    await expect(refLink).toBeVisible();
+    await refLink.click();
     await page.waitForURL(/\/industryops\/mous\/[0-9a-f-]+$/);
     const mouUrl = page.url();
     const mouId = mouUrl.split("/").pop()!;
@@ -100,6 +109,7 @@ test.describe("M6.3 IndustryOps MoU Lifecycle & Alerts E2E & Accessibility", () 
     await actDlg.getByRole("button", { name: /^Activate MoU$/i }).click();
     await expect(actDlg.getByRole("alert")).toHaveCount(1);
     await actDlg.getByRole("button", { name: /Cancel/i }).click();
+    await expect(actDlg).toBeHidden();
 
     // Verify backend signed-document upload-url rejects non-PDF cleanly (415)
     const badMimeRes = await page.request.post(
@@ -163,7 +173,7 @@ test.describe("M6.3 IndustryOps MoU Lifecycle & Alerts E2E & Accessibility", () 
         await renewDlg.locator("#mou-renew-ref").fill(refTwo);
         await renewDlg.locator("#mou-renew-start").fill("2027-01-01");
         await renewDlg.locator("#mou-renew-end").fill("2027-12-31");
-        await renewDlg.getByRole("button", { name: /Confirm Renewal/i }).click();
+        await renewDlg.getByRole("button", { name: /Renew & Create Successor/i }).click();
         await page.waitForURL(new RegExp(`/industryops/mous/(?!${mouId}$)[0-9a-f-]+$`));
 
         // Navigate Successor -> Predecessor -> Successor cleanly
