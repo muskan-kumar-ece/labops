@@ -488,7 +488,12 @@ class TestPhase6M63PostgresIntegration(TransactionTestCase):
             )
             idx_defs = {row[0]: str(row[1]).lower() for row in cur.fetchall()}
             assert "uq_mou_tenant_ref_lower" in idx_defs
-            assert "btrim" in idx_defs["uq_mou_tenant_ref_lower"]
+            ref_idx = idx_defs["uq_mou_tenant_ref_lower"]
+            assert "create unique index" in ref_idx
+            assert (
+                "lower(trim(both from reference_number))" in ref_idx
+                or "lower(btrim(" in ref_idx
+            )
             assert "uq_mou_predecessor" in idx_defs
             assert "create unique index" in idx_defs["uq_mou_predecessor"]
             assert "predecessor_mou_id is not null" in idx_defs["uq_mou_predecessor"]
