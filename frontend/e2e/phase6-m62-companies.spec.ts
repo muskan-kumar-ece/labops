@@ -129,7 +129,9 @@ test.describe("M6.2 IndustryOps Company Portfolio E2E & Accessibility", () => {
     await intDrawer.locator("#int-contact").selectOption(priyaId!);
     await intDrawer.getByRole("button", { name: /^Log Interaction$/i }).click();
     await expect(intDrawer).toBeHidden();
-    await expect(page.getByText(`Sponsored Lab Roadmap ${tag}`)).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: `Sponsored Lab Roadmap ${tag}` })
+    ).toBeVisible();
 
     // Attempt deactivating Priya -> 409 RESOURCE_IN_USE; deactivate Vikram cleanly
     await page.getByRole("tab", { name: /Contacts/i }).click();

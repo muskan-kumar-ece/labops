@@ -78,7 +78,9 @@ test.describe("M6.4 IndustryOps Internship Management & GOV-024 E2E", () => {
     await createDlg.locator("#opp-create-deadline").fill("2026-12-31");
     await createDlg.getByRole("button", { name: /^Create Opportunity$/i }).click();
     await expect(createDlg).toBeHidden();
-    await expect(page.getByText(oppTitle)).toBeVisible();
+    await expect(
+      page.getByRole("table").getByText(oppTitle, { exact: true })
+    ).toBeVisible();
 
     // 2. Inspect 9-field Student Selector tab & confirm prohibited PII never appears
     await page.getByRole("tab", { name: /Student Selector/i }).click();
