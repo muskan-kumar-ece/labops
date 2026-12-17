@@ -32,3 +32,13 @@ class ResourceInUseError(LabOpsAPIError):
         "This record is referenced by active operational history and "
         "cannot be deactivated."
     )
+
+
+class GovernanceBlockerError(LabOpsAPIError):
+    """Raised when an operation is blocked pending an unresolved governance gate."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+    default_code = "GOVERNANCE_POLICY_PENDING"
+    default_detail = (
+        "This operation is blocked fail-closed pending governance or legal clearance."
+    )

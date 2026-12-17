@@ -164,6 +164,12 @@ ALTER TABLE internship_opportunities
 
 ALTER TABLE student_internships
     ADD CONSTRAINT chk_student_internships_dates CHECK (end_date IS NULL OR end_date >= start_date);
+-- M6.4 Pending Migration Note (M6-PO-08-D): M6.1 sets DB default `student_internships.status = 'IN_PROGRESS'`,
+-- while existing `chk_student_internships_status` already accepts both `'IN_PROGRESS'` and `'OFFERED'`.
+-- Separately authorized M6.4 implementation must alter the model/DB default prospectively to `'OFFERED'`
+-- without rewriting or backfilling existing historical `'IN_PROGRESS'` records, preserving all existing rows,
+-- composite FKs, FORCE RLS, and existing M6.1 CHECK constraints across both forward and reverse migrations
+-- without data loss (verified by PostgreSQL 16 forward and reverse migration tests).
 
 ALTER TABLE sponsored_projects
     ADD CONSTRAINT chk_sponsored_projects_amount_pos CHECK (sponsorship_amount_paise > 0),

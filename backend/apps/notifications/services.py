@@ -917,6 +917,44 @@ def _format_event_copy(event: OutboxEvent) -> tuple[str, str, str, str]:
             action_url,
             str(event.idempotency_key),
         )
+    if ev == "industryops.internship.deadline_approaching":
+        opp_title = str(data.get("title", "")).strip() or "Internship Opportunity"
+        company_name = str(data.get("company_name", "")).strip()
+        deadline_str = str(data.get("application_deadline", "")).strip()
+        days_left = data.get("days_left")
+        raw_url = str(data.get("action_url", "") or "").strip()
+        action_url = (
+            raw_url
+            if raw_url.startswith("/") and not raw_url.startswith("//")
+            else "/industryops/internships"
+        )
+        comp_note = f" with {company_name}" if company_name else ""
+        if days_left == 0:
+            body_text = (
+                f"Internship '{opp_title}'{comp_note} closes for applications today "
+                f"({deadline_str})."
+                if deadline_str
+                else (
+                    f"Internship '{opp_title}'{comp_note} closes for "
+                    "applications today."
+                )
+            )
+            return (
+                f"Internship Deadline Today: {opp_title}",
+                body_text,
+                action_url,
+                str(event.idempotency_key),
+            )
+        days_suffix = (
+            f" ({days_left} day(s) remaining)." if isinstance(days_left, int) else "."
+        )
+        end_phrase = f"on {deadline_str}" if deadline_str else "soon"
+        return (
+            f"Internship Deadline Approaching: {opp_title}",
+            f"Internship '{opp_title}'{comp_note} closes {end_phrase}{days_suffix}",
+            action_url,
+            str(event.idempotency_key),
+        )
     if ev.startswith(("auth.", "security.")):
         return (
             "Security Alert",

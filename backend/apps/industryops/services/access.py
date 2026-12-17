@@ -21,7 +21,14 @@ from apps.core.exceptions import (
 )
 from apps.core.quotas import resolve_subscription_state
 from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerce_uuid
-from apps.industryops.models import Company, MouAgreement
+from apps.industryops.exceptions import GovernanceBlockerError
+from apps.industryops.models import (
+    Company,
+    InternshipApplication,
+    InternshipOpportunity,
+    MouAgreement,
+    StudentInternship,
+)
 from apps.organizations.models import (
     Campus,
     Department,
@@ -37,6 +44,7 @@ from apps.permissions.models import (
     Role,
     RolePermission,
 )
+from apps.researchops.selectors import map_student_profiles_scope_info_for_industryops
 
 COMPANY_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
     "industryops.companies.view",
@@ -60,31 +68,72 @@ MOU_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
 )
 MOU_WRITE_PERMISSIONS: Final[tuple[str, ...]] = ("industryops.mous.manage",)
 MOU_DOCUMENT_MANAGE_PERMISSIONS: Final[tuple[str, ...]] = ("industryops.mous.manage",)
+INTERNSHIP_MANAGE_PERMISSIONS: Final[tuple[str, ...]] = (
+    "industryops.internships.manage",
+)
+INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS: Final[tuple[str, ...]] = (
+    "industryops.internships.manage",
+)
+PROHIBITED_GOV024_INPUT_FIELDS: Final[frozenset[str]] = frozenset(
+    {
+        "email",
+        "phone",
+        "dob",
+        "date_of_birth",
+        "age",
+        "is_minor",
+        "age_verified",
+        "adult_verified",
+        "age_verification",
+        "adult_eligibility_confirmed",
+        "minor_consent",
+        "guardian_consent",
+        "aadhaar",
+        "address",
+        "home_address",
+    }
+)
 
 __all__ = [
     "COMPANY_DOCUMENT_VIEW_PERMISSIONS",
     "COMPANY_DOCUMENT_WRITE_PERMISSIONS",
     "COMPANY_VIEW_PERMISSIONS",
     "COMPANY_WRITE_PERMISSIONS",
+    "INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS",
+    "INTERNSHIP_MANAGE_PERMISSIONS",
     "MOU_DOCUMENT_MANAGE_PERMISSIONS",
     "MOU_VIEW_PERMISSIONS",
     "MOU_WRITE_PERMISSIONS",
+    "PROHIBITED_GOV024_INPUT_FIELDS",
     "assert_company_in_scope",
     "assert_expected_updated_at",
+    "assert_gov024_internship_onboarding_cleared",
     "assert_has_any_permission",
+    "assert_internship_application_in_scope",
+    "assert_internship_opportunity_in_scope",
     "assert_mou_in_scope",
+    "assert_no_owned_only_internship_scope",
+    "assert_student_internship_in_scope",
     "build_member_scope_filter",
     "company_allowed_in_scope",
     "filter_companies_by_scope",
+    "filter_internship_applications_by_scope",
+    "filter_internship_opportunities_by_scope",
     "filter_members_owned_scope_placement",
     "filter_mous_by_scope",
+    "filter_student_internships_by_scope",
     "get_company_for_scope",
+    "get_internship_application_for_scope",
+    "get_internship_opportunity_for_scope",
     "get_mou_for_scope",
+    "get_student_internship_for_scope",
+    "internship_opportunity_allowed_in_scope",
     "mask_contact_audit_changes",
     "mou_allowed_in_scope",
     "require_active_membership",
     "require_matching_tenant",
     "require_writable_subscription",
+    "resolve_and_validate_internship_department",
     "resolve_and_validate_mou_hierarchy",
     "resolve_and_validate_owner_membership",
     "resolve_industryops_members_with_any_permission",
@@ -843,3 +892,489 @@ def run_model_clean(instance: models.Model) -> None:
         raise ValidationDomainError(
             "; ".join(str(m) for m in exc.messages) or "Validation failed."
         ) from exc
+
+
+def assert_gov024_internship_onboarding_cleared(*, operation_label: str) -> None:
+    """Fail closed on student nomination and internship onboarding pending GOV-024."""
+    raise GovernanceBlockerError(
+        f"{operation_label} is blocked fail-closed until a legally approved non-DOB "
+        "adult-eligibility verification mechanism is established under GOV-024.",
+        code="GOVERNANCE_POLICY_PENDING",
+        details={
+            "governance_id": "GOV-024",
+            "decision": "M6-PO-08-A",
+            "status": "PENDING SPECIALIST REVIEW",
+        },
+    )
+
+
+def assert_no_owned_only_internship_scope(
+    *,
+    scope: ScopeResolver | None,
+    action_label: str,
+    trusted_internal: bool = False,
+) -> None:
+    """Enforce fail-closed non-OWNED_ONLY scope rule across M6.4 endpoints."""
+    if trusted_internal:
+        return
+    if scope is None:
+        raise PermissionDeniedDomainError(
+            f"{action_label} requires an institutional workspace scope."
+        )
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        raise PermissionDeniedDomainError(
+            f"{action_label} is denied for OWNED_ONLY callers under M6-PO-08-C."
+        )
+
+
+def _opportunity_department_campus_map(
+    *, tenant_id: uuid.UUID, department_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, uuid.UUID]:
+    if not department_ids:
+        return {}
+    return {
+        did: cid
+        for did, cid in Department.objects.for_tenant(tenant_id)
+        .filter(id__in=department_ids)
+        .values_list("id", "campus_id")
+    }
+
+
+def _campus_department_subquery(
+    *, tenant_id: uuid.UUID, campus_ids: tuple[str, ...]
+) -> Subquery:
+    return Subquery(
+        Department.objects.for_tenant(tenant_id)
+        .filter(campus_id__in=campus_ids)
+        .values("id")
+    )
+
+
+def filter_internship_opportunities_by_scope(
+    *,
+    tenant_id: uuid.UUID,
+    queryset: QuerySet[InternshipOpportunity],
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+) -> QuerySet[InternshipOpportunity]:
+    """Apply fail-closed M6-PO-08-C ScopeResolver filtering on opportunities."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return queryset
+    assert_no_owned_only_internship_scope(
+        scope=scope, action_label="Accessing internship opportunities"
+    )
+    assert scope is not None
+    if scope.scope_level == ScopeLevel.TENANT:
+        return queryset
+    if scope.scope_level == ScopeLevel.CAMPUS:
+        if not scope.campus_ids:
+            return queryset.none()
+        return queryset.filter(
+            department_id__isnull=False,
+            department_id__in=_campus_department_subquery(
+                tenant_id=validated_tenant, campus_ids=scope.campus_ids
+            ),
+        )
+    if scope.scope_level == ScopeLevel.DEPARTMENT:
+        if not scope.department_ids:
+            return queryset.none()
+        return queryset.filter(
+            department_id__isnull=False,
+            department_id__in=scope.department_ids,
+        )
+    return queryset.none()
+
+
+def internship_opportunity_allowed_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    opportunity: InternshipOpportunity,
+    scope: ScopeResolver,
+) -> bool:
+    """Return True iff `opportunity` lies inside caller organizational scope."""
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        return False
+    if scope.scope_level == ScopeLevel.TENANT:
+        return True
+    if opportunity.department_id is None:
+        return False
+    if scope.scope_level == ScopeLevel.CAMPUS:
+        if not scope.campus_ids:
+            return False
+        campus_map = _opportunity_department_campus_map(
+            tenant_id=tenant_id, department_ids={opportunity.department_id}
+        )
+        dept_campus = campus_map.get(opportunity.department_id)
+        return dept_campus is not None and str(dept_campus) in scope.campus_ids
+    if scope.scope_level == ScopeLevel.DEPARTMENT:
+        return (
+            bool(scope.department_ids)
+            and str(opportunity.department_id) in scope.department_ids
+        )
+    return False
+
+
+def assert_internship_opportunity_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    opportunity: InternshipOpportunity,
+    scope: ScopeResolver | None,
+    action_label: str = "This internship opportunity",
+    trusted_internal: bool = False,
+) -> None:
+    """Fail closed when caller scope cannot access `opportunity`."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return
+    assert_no_owned_only_internship_scope(scope=scope, action_label=action_label)
+    assert scope is not None
+    if not internship_opportunity_allowed_in_scope(
+        tenant_id=validated_tenant, opportunity=opportunity, scope=scope
+    ):
+        raise PermissionDeniedDomainError(
+            f"{action_label} lies outside your institutional organizational scope."
+        )
+
+
+def get_internship_opportunity_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    opportunity_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    action_label: str = "This internship opportunity",
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> InternshipOpportunity:
+    """Load tenant opportunity (optionally SELECT FOR UPDATE) and enforce scope."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    target_id = coerce_uuid(opportunity_id)
+    qs = InternshipOpportunity.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    opp = qs.filter(id=target_id).first()
+    if opp is None:
+        raise ResourceNotFoundDomainError(
+            "Referenced internship opportunity was not found."
+        )
+    assert_internship_opportunity_in_scope(
+        tenant_id=validated_tenant,
+        opportunity=opp,
+        scope=scope,
+        action_label=action_label,
+        trusted_internal=trusted_internal,
+    )
+    return cast(InternshipOpportunity, opp)
+
+
+def resolve_and_validate_internship_department(
+    *,
+    tenant_id: uuid.UUID,
+    department_id: uuid.UUID | None,
+    department_provided: bool,
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+) -> Department | None:
+    """Validate optional opportunity department placement under M6-PO-08-C."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if not trusted_internal:
+        assert_no_owned_only_internship_scope(
+            scope=scope, action_label="Managing internship opportunities"
+        )
+    effective_dept_id = department_id
+    if (
+        not trusted_internal
+        and not department_provided
+        and effective_dept_id is None
+        and scope is not None
+        and scope.scope_level == ScopeLevel.DEPARTMENT
+        and len(scope.department_ids) == 1
+    ):
+        effective_dept_id = coerce_uuid(scope.department_ids[0])
+
+    if effective_dept_id is None:
+        if (
+            not trusted_internal
+            and scope is not None
+            and scope.scope_level != ScopeLevel.TENANT
+        ):
+            raise PermissionDeniedDomainError(
+                "Non-tenant callers must assign an in-scope department to internship "
+                "opportunities."
+            )
+        return None
+
+    dept = (
+        Department.objects.for_tenant(validated_tenant)
+        .filter(id=coerce_uuid(effective_dept_id))
+        .first()
+    )
+    if dept is None:
+        raise ValidationDomainError(
+            "Referenced department does not belong to this institution.",
+            field_errors={
+                "department_id": [
+                    {
+                        "code": "NOT_FOUND",
+                        "message": "Department not found in active tenant.",
+                    }
+                ]
+            },
+        )
+    if not trusted_internal and scope is not None:
+        if scope.scope_level == ScopeLevel.CAMPUS and (
+            not scope.campus_ids or str(dept.campus_id) not in scope.campus_ids
+        ):
+            raise PermissionDeniedDomainError(
+                "Selected department lies outside your assigned campus scope."
+            )
+        if scope.scope_level == ScopeLevel.DEPARTMENT and (
+            not scope.department_ids or str(dept.id) not in scope.department_ids
+        ):
+            raise PermissionDeniedDomainError(
+                "Selected department lies outside your assigned department scope."
+            )
+    return cast(Department, dept)
+
+
+def filter_internship_applications_by_scope(
+    *,
+    tenant_id: uuid.UUID,
+    queryset: QuerySet[InternshipApplication],
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+) -> QuerySet[InternshipApplication]:
+    """Scope applications by student org placement AND opportunity placement."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return queryset
+    assert_no_owned_only_internship_scope(
+        scope=scope, action_label="Accessing internship applications"
+    )
+    assert scope is not None
+    if scope.scope_level == ScopeLevel.TENANT:
+        return queryset
+    scoped_opps = filter_internship_opportunities_by_scope(
+        tenant_id=validated_tenant,
+        queryset=InternshipOpportunity.objects.for_tenant(validated_tenant),
+        scope=scope,
+    ).values("id")
+    filtered_qs = queryset.filter(opportunity_id__in=Subquery(scoped_opps))
+    rows = list(filtered_qs.values_list("id", "student_profile_id"))
+    if not rows:
+        return queryset.none()
+    student_map = map_student_profiles_scope_info_for_industryops(
+        tenant_id=validated_tenant,
+        student_profile_ids={sid for _, sid in rows},
+    )
+    allowed_ids = [
+        app_id
+        for app_id, sid in rows
+        if (loc := student_map.get(sid)) is not None
+        and scope.allows_location(campus_id=loc[0], department_id=loc[1])
+    ]
+    return queryset.filter(id__in=allowed_ids) if allowed_ids else queryset.none()
+
+
+def assert_internship_application_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    application: InternshipApplication,
+    scope: ScopeResolver | None,
+    action_label: str = "This internship application",
+    trusted_internal: bool = False,
+) -> None:
+    """Fail closed if student or opportunity lies outside caller org scope."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return
+    assert_no_owned_only_internship_scope(scope=scope, action_label=action_label)
+    assert scope is not None
+    if scope.scope_level == ScopeLevel.TENANT:
+        return
+    get_internship_opportunity_for_scope(
+        tenant_id=validated_tenant,
+        opportunity_id=application.opportunity_id,
+        scope=scope,
+        action_label=action_label,
+    )
+    student_map = map_student_profiles_scope_info_for_industryops(
+        tenant_id=validated_tenant,
+        student_profile_ids={application.student_profile_id},
+    )
+    loc = student_map.get(application.student_profile_id)
+    if loc is None or not scope.allows_location(campus_id=loc[0], department_id=loc[1]):
+        raise PermissionDeniedDomainError(
+            f"{action_label} lies outside your institutional organizational scope."
+        )
+
+
+def get_internship_application_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    application_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    action_label: str = "This internship application",
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> InternshipApplication:
+    """Load tenant application and enforce scope."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    target_id = coerce_uuid(application_id)
+    qs = InternshipApplication.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    app_row = qs.filter(id=target_id).first()
+    if app_row is None:
+        raise ResourceNotFoundDomainError(
+            "Referenced internship application was not found."
+        )
+    assert_internship_application_in_scope(
+        tenant_id=validated_tenant,
+        application=app_row,
+        scope=scope,
+        action_label=action_label,
+        trusted_internal=trusted_internal,
+    )
+    return cast(InternshipApplication, app_row)
+
+
+def _internship_opportunity_scope_ok(
+    *,
+    tenant_id: uuid.UUID,
+    opportunity_id: uuid.UUID | None,
+    opp_dept_map: dict[uuid.UUID, uuid.UUID | None],
+    dept_campus_map: dict[uuid.UUID, uuid.UUID],
+    scope: ScopeResolver,
+) -> bool:
+    if opportunity_id is None:
+        return True
+    if opportunity_id not in opp_dept_map:
+        return False
+    dept_id = opp_dept_map[opportunity_id]
+    if dept_id is None:
+        return scope.scope_level == ScopeLevel.TENANT
+    if scope.scope_level == ScopeLevel.DEPARTMENT:
+        return str(dept_id) in scope.department_ids
+    if scope.scope_level == ScopeLevel.CAMPUS:
+        cid = dept_campus_map.get(dept_id)
+        return cid is not None and str(cid) in scope.campus_ids
+    return True
+
+
+def filter_student_internships_by_scope(
+    *,
+    tenant_id: uuid.UUID,
+    queryset: QuerySet[StudentInternship],
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+) -> QuerySet[StudentInternship]:
+    """Scope placements by StudentProfile location and linked opportunity scope."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return queryset
+    assert_no_owned_only_internship_scope(
+        scope=scope, action_label="Accessing student internships"
+    )
+    assert scope is not None
+    if scope.scope_level == ScopeLevel.TENANT:
+        return queryset
+    rows = list(queryset.values_list("id", "student_profile_id", "opportunity_id"))
+    if not rows:
+        return queryset.none()
+    student_map = map_student_profiles_scope_info_for_industryops(
+        tenant_id=validated_tenant,
+        student_profile_ids={sid for _, sid, _ in rows},
+    )
+    opp_ids = {oid for _, _, oid in rows if oid is not None}
+    opp_dept_map: dict[uuid.UUID, uuid.UUID | None] = (
+        dict(
+            InternshipOpportunity.objects.for_tenant(validated_tenant)
+            .filter(id__in=opp_ids)
+            .values_list("id", "department_id")
+        )
+        if opp_ids
+        else {}
+    )
+    dept_campus_map = _opportunity_department_campus_map(
+        tenant_id=validated_tenant,
+        department_ids={did for did in opp_dept_map.values() if did is not None},
+    )
+    allowed_ids = [
+        intern_id
+        for intern_id, sid, oid in rows
+        if (loc := student_map.get(sid)) is not None
+        and scope.allows_location(campus_id=loc[0], department_id=loc[1])
+        and _internship_opportunity_scope_ok(
+            tenant_id=validated_tenant,
+            opportunity_id=oid,
+            opp_dept_map=opp_dept_map,
+            dept_campus_map=dept_campus_map,
+            scope=scope,
+        )
+    ]
+    return queryset.filter(id__in=allowed_ids) if allowed_ids else queryset.none()
+
+
+def assert_student_internship_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    internship: StudentInternship,
+    scope: ScopeResolver | None,
+    action_label: str = "This student internship",
+    trusted_internal: bool = False,
+) -> None:
+    """Fail closed when placement student or linked opportunity is outside scope."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return
+    assert_no_owned_only_internship_scope(scope=scope, action_label=action_label)
+    assert scope is not None
+    if scope.scope_level == ScopeLevel.TENANT:
+        return
+    student_map = map_student_profiles_scope_info_for_industryops(
+        tenant_id=validated_tenant,
+        student_profile_ids={internship.student_profile_id},
+    )
+    loc = student_map.get(internship.student_profile_id)
+    if loc is None or not scope.allows_location(campus_id=loc[0], department_id=loc[1]):
+        raise PermissionDeniedDomainError(
+            f"{action_label} lies outside your institutional organizational scope."
+        )
+    if internship.opportunity_id is not None:
+        get_internship_opportunity_for_scope(
+            tenant_id=validated_tenant,
+            opportunity_id=internship.opportunity_id,
+            scope=scope,
+            action_label=action_label,
+        )
+
+
+def get_student_internship_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    internship_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    action_label: str = "This student internship",
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> StudentInternship:
+    """Load tenant StudentInternship and enforce strict non-OWNED_ONLY scope."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    target_id = coerce_uuid(internship_id)
+    qs = StudentInternship.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    row = qs.filter(id=target_id).first()
+    if row is None:
+        raise ResourceNotFoundDomainError(
+            "Referenced student internship was not found."
+        )
+    assert_student_internship_in_scope(
+        tenant_id=validated_tenant,
+        internship=row,
+        scope=scope,
+        action_label=action_label,
+        trusted_internal=trusted_internal,
+    )
+    return cast(StudentInternship, row)

@@ -15,6 +15,11 @@ from apps.industryops.views import (
     CompanyListCreateView,
     CompanyQuotaView,
     IndustryOpsMemberCandidateListView,
+    IndustryOpsStudentSelectorView,
+    InternshipApplicationDetailView,
+    InternshipApplicationListCreateView,
+    InternshipOpportunityDetailView,
+    InternshipOpportunityListCreateView,
     MouDetailView,
     MouExpiringListView,
     MouListCreateView,
@@ -22,6 +27,10 @@ from apps.industryops.views import (
     MouSignedDocumentDownloadUrlView,
     MouSignedDocumentUploadUrlView,
     MouStatusHistoryListView,
+    StudentInternshipCertificateDownloadUrlView,
+    StudentInternshipCertificateUploadUrlView,
+    StudentInternshipDetailView,
+    StudentInternshipListCreateView,
 )
 
 urlpatterns = [
@@ -109,5 +118,50 @@ urlpatterns = [
         "mous/<uuid:mou_id>/signed-document/download-url/",
         MouSignedDocumentDownloadUrlView.as_view(),
         name="industryops-mou-signed-document-download-url",
+    ),
+    path(
+        "students/",
+        IndustryOpsStudentSelectorView.as_view(),
+        name="industryops-students",
+    ),
+    path(
+        "internships/",
+        InternshipOpportunityListCreateView.as_view(),
+        name="industryops-internships",
+    ),
+    path(
+        "internships/<uuid:opportunity_id>/",
+        InternshipOpportunityDetailView.as_view(),
+        name="industryops-internship-detail",
+    ),
+    path(
+        "internship-applications/",
+        InternshipApplicationListCreateView.as_view(),
+        name="industryops-internship-applications",
+    ),
+    path(
+        "internship-applications/<uuid:application_id>/",
+        InternshipApplicationDetailView.as_view(),
+        name="industryops-internship-application-detail",
+    ),
+    path(
+        "student-internships/",
+        StudentInternshipListCreateView.as_view(),
+        name="industryops-student-internships",
+    ),
+    path(
+        "student-internships/<uuid:internship_id>/",
+        StudentInternshipDetailView.as_view(),
+        name="industryops-student-internship-detail",
+    ),
+    path(
+        "student-internships/<uuid:internship_id>/certificate/upload-url/",
+        StudentInternshipCertificateUploadUrlView.as_view(),
+        name="industryops-student-internship-certificate-upload-url",
+    ),
+    path(
+        "student-internships/<uuid:internship_id>/certificate/download-url/",
+        StudentInternshipCertificateDownloadUrlView.as_view(),
+        name="industryops-student-internship-certificate-download-url",
     ),
 ]

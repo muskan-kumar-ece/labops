@@ -773,7 +773,7 @@ class StudentInternship(TenantScopedModel):
     status: models.CharField[str, str] = models.CharField(
         max_length=20,
         choices=StudentInternshipStatus.choices,
-        default=StudentInternshipStatus.IN_PROGRESS,
+        default=StudentInternshipStatus.OFFERED,
     )
     converted_to_full_time: models.BooleanField[bool, bool] = models.BooleanField(
         default=False

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from rest_framework import serializers
@@ -9,8 +10,12 @@ from rest_framework import serializers
 from apps.industryops.enums import (
     CompanyStatus,
     InteractionType,
+    InternshipApplicationStatus,
+    InternshipOpportunityStatus,
+    InternshipSourceChannel,
     MouRenewalStatus,
     MouStatus,
+    StudentInternshipStatus,
 )
 from apps.industryops.services import (
     ALLOWED_COMPANY_CREATE_STATUSES,
@@ -23,11 +28,15 @@ from apps.industryops.services import (
     MAX_CONTACT_PHONE_LENGTH,
     MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH,
     MAX_INTERACTION_SUBJECT_LENGTH,
+    MAX_INTERNSHIP_ROLE_TITLE_LENGTH,
     MAX_MOU_REFERENCE_LENGTH,
     MAX_MOU_TITLE_LENGTH,
+    MAX_OPPORTUNITY_TITLE_LENGTH,
     MAX_SECTOR_LENGTH,
     MAX_WEBSITE_LENGTH,
+    PROHIBITED_GOV024_INPUT_FIELDS,
 )
+from apps.researchops.enums import StudentProfileStatus
 
 
 def _strip_text(value: str, *, field_label: str, allow_blank: bool = True) -> str:
@@ -513,6 +522,344 @@ class MouSignedDocumentUploadUrlRequestSerializer(
 
 class MouSignedDocumentDownloadUrlResponseSerializer(serializers.Serializer[Any]):
     """Short-lived signed PDF download URL payload (restricted to mous.manage)."""
+
+    file_record_id = serializers.UUIDField(read_only=True)
+    download_url = serializers.CharField(read_only=True)
+    expires_in = serializers.IntegerField(read_only=True)
+    expires_in_seconds = serializers.IntegerField(read_only=True)
+    original_filename = serializers.CharField(read_only=True)
+    mime_type = serializers.CharField(read_only=True)
+
+
+# ---------------------------------------------------------------------------
+# M6.4: Student Selector, Opportunities, Applications & Placements
+# ---------------------------------------------------------------------------
+
+
+def _reject_prohibited_m64_fields(raw_data: Any) -> None:
+    if not isinstance(raw_data, Mapping):
+        return
+    present = {
+        str(k): (
+            "Prohibited student contact/age/eligibility field under GOV-024 "
+            "and M6-PO-08-A."
+        )
+        for k in raw_data
+        if str(k).strip().lower() in PROHIBITED_GOV024_INPUT_FIELDS
+    }
+    if present:
+        raise serializers.ValidationError(present)
+
+
+def _reject_non_int_raw(raw_val: Any, field_label: str) -> None:
+    if raw_val is None:
+        return
+    if isinstance(raw_val, bool) or not isinstance(raw_val, int):
+        raise serializers.ValidationError(
+            {field_label: f"{field_label} must be an integer."}
+        )
+
+
+class IndustryOpsStudentSelectorSerializer(serializers.Serializer[Any]):
+    """Strictly 9-field non-login student academic selector (M6-PO-06, D-03)."""
+
+    id = serializers.UUIDField(read_only=True)
+    roll_number = serializers.CharField(read_only=True)
+    full_name = serializers.CharField(read_only=True)
+    campus_id = serializers.UUIDField(read_only=True)
+    department_id = serializers.UUIDField(read_only=True)
+    program = serializers.CharField(read_only=True)
+    current_semester = serializers.IntegerField(allow_null=True, read_only=True)
+    graduation_year = serializers.IntegerField(allow_null=True, read_only=True)
+    status = serializers.ChoiceField(
+        choices=StudentProfileStatus.choices, read_only=True
+    )
+
+
+class InternshipOpportunitySerializer(serializers.Serializer[Any]):
+    """Enriched read representation of an InternshipOpportunity (zero student PII)."""
+
+    id = serializers.UUIDField(read_only=True)
+    tenant_id = serializers.UUIDField(read_only=True)
+    company_id = serializers.UUIDField(read_only=True)
+    company_name = serializers.CharField(allow_null=True, read_only=True)
+    company_status = serializers.ChoiceField(
+        choices=CompanyStatus.choices, allow_null=True, read_only=True
+    )
+    mou_id = serializers.UUIDField(allow_null=True, read_only=True)
+    mou_reference_number = serializers.CharField(allow_null=True, read_only=True)
+    department_id = serializers.UUIDField(allow_null=True, read_only=True)
+    department_name = serializers.CharField(allow_null=True, read_only=True)
+    campus_id = serializers.UUIDField(allow_null=True, read_only=True)
+    title = serializers.CharField(read_only=True)
+    description = serializers.CharField(read_only=True)
+    openings_count = serializers.IntegerField(read_only=True)
+    selected_count = serializers.IntegerField(read_only=True)
+    remaining_openings = serializers.IntegerField(read_only=True)
+    stipend_paise = serializers.IntegerField(allow_null=True, read_only=True)
+    application_deadline = serializers.DateField(allow_null=True, read_only=True)
+    source_channel = serializers.ChoiceField(
+        choices=InternshipSourceChannel.choices, read_only=True
+    )
+    status = serializers.ChoiceField(
+        choices=InternshipOpportunityStatus.choices, read_only=True
+    )
+    created_by_membership_id = serializers.UUIDField(read_only=True)
+    applications_count = serializers.IntegerField(read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+
+
+class InternshipOpportunityCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create payload for an INTERNAL_OFFICER internship opportunity."""
+
+    company_id = serializers.UUIDField()
+    mou_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    department_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    title = serializers.CharField(max_length=MAX_OPPORTUNITY_TITLE_LENGTH)
+    description = serializers.CharField(required=False, allow_blank=True, default="")
+    openings_count = serializers.IntegerField(required=False, min_value=1, default=1)
+    stipend_paise = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0, default=None
+    )
+    application_deadline = serializers.DateField(
+        required=False, allow_null=True, default=None
+    )
+    status = serializers.ChoiceField(
+        required=False,
+        choices=InternshipOpportunityStatus.choices,
+        default=InternshipOpportunityStatus.OPEN,
+    )
+
+    def validate_title(self, value: str) -> str:
+        return _strip_text(value, field_label="Opportunity title", allow_blank=False)
+
+    def validate_status(self, value: str) -> str:
+        if value != InternshipOpportunityStatus.OPEN:
+            raise serializers.ValidationError(
+                "New internship opportunities must start in OPEN status."
+            )
+        return value
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        if "openings_count" in self.initial_data:
+            _reject_non_int_raw(
+                self.initial_data.get("openings_count"), "openings_count"
+            )
+        if "stipend_paise" in self.initial_data:
+            _reject_non_int_raw(self.initial_data.get("stipend_paise"), "stipend_paise")
+        return attrs
+
+
+class InternshipOpportunityUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Partial update / explicit reopen payload for an InternshipOpportunity."""
+
+    mou_id = serializers.UUIDField(required=False, allow_null=True)
+    department_id = serializers.UUIDField(required=False, allow_null=True)
+    title = serializers.CharField(
+        required=False, max_length=MAX_OPPORTUNITY_TITLE_LENGTH
+    )
+    description = serializers.CharField(required=False, allow_blank=True)
+    openings_count = serializers.IntegerField(required=False, min_value=1)
+    stipend_paise = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0
+    )
+    application_deadline = serializers.DateField(required=False, allow_null=True)
+    status = serializers.ChoiceField(
+        required=False, choices=InternshipOpportunityStatus.choices
+    )
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_title(self, value: str) -> str:
+        return _strip_text(value, field_label="Opportunity title", allow_blank=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        if "openings_count" in self.initial_data:
+            _reject_non_int_raw(
+                self.initial_data.get("openings_count"), "openings_count"
+            )
+        if "stipend_paise" in self.initial_data:
+            _reject_non_int_raw(self.initial_data.get("stipend_paise"), "stipend_paise")
+        return attrs
+
+
+class InternshipApplicationSerializer(serializers.Serializer[Any]):
+    """Enriched InternshipApplication read payload (student_profile_id UUID only)."""
+
+    id = serializers.UUIDField(read_only=True)
+    tenant_id = serializers.UUIDField(read_only=True)
+    opportunity_id = serializers.UUIDField(read_only=True)
+    opportunity_title = serializers.CharField(allow_null=True, read_only=True)
+    opportunity_status = serializers.ChoiceField(
+        choices=InternshipOpportunityStatus.choices, allow_null=True, read_only=True
+    )
+    company_id = serializers.UUIDField(allow_null=True, read_only=True)
+    company_name = serializers.CharField(allow_null=True, read_only=True)
+    department_id = serializers.UUIDField(allow_null=True, read_only=True)
+    campus_id = serializers.UUIDField(allow_null=True, read_only=True)
+    student_profile_id = serializers.UUIDField(read_only=True)
+    status = serializers.ChoiceField(
+        choices=InternshipApplicationStatus.choices, read_only=True
+    )
+    applied_at = serializers.DateTimeField(read_only=True)
+    recorded_by_membership_id = serializers.UUIDField(read_only=True)
+    notes = serializers.CharField(read_only=True)
+    student_internship_id = serializers.UUIDField(allow_null=True, read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+
+
+class InternshipApplicationCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create nomination payload (rejects student contact & age-verification fields)."""
+
+    opportunity_id = serializers.UUIDField()
+    student_profile_id = serializers.UUIDField()
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        return attrs
+
+
+class InternshipApplicationUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Stage transition / notes payload for InternshipApplication."""
+
+    status = serializers.ChoiceField(
+        required=False, choices=InternshipApplicationStatus.choices
+    )
+    notes = serializers.CharField(required=False, allow_blank=True)
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        return attrs
+
+
+class StudentInternshipSerializer(serializers.Serializer[Any]):
+    """Enriched StudentInternship placement payload (UUID student reference only)."""
+
+    id = serializers.UUIDField(read_only=True)
+    tenant_id = serializers.UUIDField(read_only=True)
+    student_profile_id = serializers.UUIDField(read_only=True)
+    company_id = serializers.UUIDField(read_only=True)
+    company_name = serializers.CharField(allow_null=True, read_only=True)
+    opportunity_id = serializers.UUIDField(allow_null=True, read_only=True)
+    opportunity_title = serializers.CharField(allow_null=True, read_only=True)
+    application_id = serializers.UUIDField(allow_null=True, read_only=True)
+    faculty_mentor_membership_id = serializers.UUIDField(
+        allow_null=True, read_only=True
+    )
+    faculty_mentor_name = serializers.CharField(allow_null=True, read_only=True)
+    role_title = serializers.CharField(read_only=True)
+    start_date = serializers.DateField(read_only=True)
+    end_date = serializers.DateField(allow_null=True, read_only=True)
+    status = serializers.ChoiceField(
+        choices=StudentInternshipStatus.choices, read_only=True
+    )
+    converted_to_full_time = serializers.BooleanField(read_only=True)
+    certificate_file_id = serializers.UUIDField(allow_null=True, read_only=True)
+    has_certificate = serializers.BooleanField(read_only=True)
+    certificate_filename = serializers.CharField(allow_null=True, read_only=True)
+    certificate_upload_status = serializers.CharField(allow_null=True, read_only=True)
+    department_id = serializers.UUIDField(allow_null=True, read_only=True)
+    campus_id = serializers.UUIDField(allow_null=True, read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+
+
+class StudentInternshipCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Explicit post-selection creation payload starting strictly in OFFERED."""
+
+    student_profile_id = serializers.UUIDField()
+    company_id = serializers.UUIDField()
+    opportunity_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    application_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    faculty_mentor_membership_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    role_title = serializers.CharField(max_length=MAX_INTERNSHIP_ROLE_TITLE_LENGTH)
+    start_date = serializers.DateField()
+    end_date = serializers.DateField(required=False, allow_null=True, default=None)
+    status = serializers.ChoiceField(
+        required=False,
+        choices=StudentInternshipStatus.choices,
+        default=StudentInternshipStatus.OFFERED,
+    )
+    converted_to_full_time = serializers.BooleanField(required=False, default=False)
+    certificate_file_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_role_title(self, value: str) -> str:
+        return _strip_text(value, field_label="Role title", allow_blank=False)
+
+    def validate_status(self, value: str) -> str:
+        if value != StudentInternshipStatus.OFFERED:
+            raise serializers.ValidationError(
+                "New student internships must start strictly in OFFERED status."
+            )
+        return value
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        start_dt = attrs.get("start_date")
+        end_dt = attrs.get("end_date")
+        if end_dt is not None and start_dt is not None and end_dt < start_dt:
+            raise serializers.ValidationError(
+                {"end_date": "end_date cannot be earlier than start_date."}
+            )
+        return attrs
+
+
+class StudentInternshipUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Lifecycle, PPO conversion & PDF certificate linking payload."""
+
+    faculty_mentor_membership_id = serializers.UUIDField(
+        required=False, allow_null=True
+    )
+    role_title = serializers.CharField(
+        required=False, max_length=MAX_INTERNSHIP_ROLE_TITLE_LENGTH
+    )
+    end_date = serializers.DateField(required=False, allow_null=True)
+    status = serializers.ChoiceField(
+        required=False, choices=StudentInternshipStatus.choices
+    )
+    converted_to_full_time = serializers.BooleanField(required=False)
+    certificate_file_id = serializers.UUIDField(required=False, allow_null=True)
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_role_title(self, value: str) -> str:
+        return _strip_text(value, field_label="Role title", allow_blank=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        return attrs
+
+
+class InternshipCertificateUploadUrlRequestSerializer(
+    serializers.Serializer[dict[str, Any]]
+):
+    """Presign PDF-only upload request for an internship completion certificate."""
+
+    original_filename = serializers.CharField(max_length=255)
+    mime_type = serializers.CharField(max_length=120)
+    size_bytes = serializers.IntegerField(min_value=1)
+
+
+class InternshipCertificateDownloadUrlResponseSerializer(serializers.Serializer[Any]):
+    """Short-lived signed PDF download payload for internships.manage only."""
 
     file_record_id = serializers.UUIDField(read_only=True)
     download_url = serializers.CharField(read_only=True)

@@ -19,23 +19,37 @@ from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainEr
 from apps.core.pagination import LabOpsPagination
 from apps.core.tenancy import coerce_uuid
 from apps.documents.services import DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
-from apps.industryops.enums import CompanyStatus, InteractionType, MouStatus
+from apps.industryops.enums import (
+    CompanyStatus,
+    InteractionType,
+    InternshipApplicationStatus,
+    InternshipOpportunityStatus,
+    MouStatus,
+    StudentInternshipStatus,
+)
 from apps.industryops.quota_guards import get_company_quota_status
 from apps.industryops.selectors import (
     enrich_companies,
     enrich_company_documents,
     enrich_company_interactions,
     enrich_industryops_candidate_members,
+    enrich_internship_applications,
+    enrich_internship_opportunities,
     enrich_mou_status_history,
     enrich_mous,
+    enrich_student_internships,
     list_companies_queryset,
     list_company_contacts_queryset,
     list_company_documents_queryset,
     list_company_interactions_queryset,
     list_expiring_mous_queryset,
     list_industryops_candidate_members_queryset,
+    list_industryops_students_queryset,
+    list_internship_applications_queryset,
+    list_internship_opportunities_queryset,
     list_mou_status_history_queryset,
     list_mous_queryset,
+    list_student_internships_queryset,
 )
 from apps.industryops.serializers import (
     CompanyContactCreateSerializer,
@@ -53,6 +67,15 @@ from apps.industryops.serializers import (
     CompanySerializer,
     CompanyUpdateSerializer,
     IndustryOpsMemberCandidateSerializer,
+    IndustryOpsStudentSelectorSerializer,
+    InternshipApplicationCreateSerializer,
+    InternshipApplicationSerializer,
+    InternshipApplicationUpdateSerializer,
+    InternshipCertificateDownloadUrlResponseSerializer,
+    InternshipCertificateUploadUrlRequestSerializer,
+    InternshipOpportunityCreateSerializer,
+    InternshipOpportunitySerializer,
+    InternshipOpportunityUpdateSerializer,
     MouAgreementSerializer,
     MouCreateSerializer,
     MouRenewResponseSerializer,
@@ -61,12 +84,17 @@ from apps.industryops.serializers import (
     MouSignedDocumentUploadUrlRequestSerializer,
     MouStatusHistorySerializer,
     MouUpdateSerializer,
+    StudentInternshipCreateSerializer,
+    StudentInternshipSerializer,
+    StudentInternshipUpdateSerializer,
 )
 from apps.industryops.services import (
     COMPANY_DOCUMENT_VIEW_PERMISSIONS,
     COMPANY_DOCUMENT_WRITE_PERMISSIONS,
     COMPANY_VIEW_PERMISSIONS,
     COMPANY_WRITE_PERMISSIONS,
+    INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS,
+    INTERNSHIP_MANAGE_PERMISSIONS,
     MAX_MOU_EXPIRY_LOOKAHEAD_DAYS,
     MOU_DOCUMENT_MANAGE_PERMISSIONS,
     MOU_VIEW_PERMISSIONS,
@@ -77,16 +105,27 @@ from apps.industryops.services import (
     create_company_contact,
     create_company_document_download_url,
     create_company_document_upload_url,
+    create_internship_application,
+    create_internship_certificate_download_url,
+    create_internship_certificate_upload_url,
+    create_internship_opportunity,
     create_mou,
     create_mou_signed_document_download_url,
     create_mou_signed_document_upload_url,
+    create_student_internship,
     get_company_for_scope,
+    get_internship_application_for_scope,
+    get_internship_opportunity_for_scope,
     get_mou_for_scope,
+    get_student_internship_for_scope,
     log_company_interaction,
     renew_mou,
     update_company,
     update_company_contact,
+    update_internship_application,
+    update_internship_opportunity,
     update_mou,
+    update_student_internship,
 )
 from apps.permissions.evaluator import (
     EvaluatedRBAC,
@@ -1575,6 +1614,839 @@ class MouSignedDocumentDownloadUrlView(TenantBoundAPIView):
         res = create_mou_signed_document_download_url(
             tenant_id=tenant_id,
             mou_id=mou_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            caller_membership_id=member_id,
+            expires_in=expires_in,
+        )
+        return Response(
+            {
+                "file_record_id": str(res.file_record.id),
+                "download_url": res.download_url,
+                "expires_in": res.expires_in,
+                "expires_in_seconds": res.expires_in,
+                "original_filename": res.file_record.original_filename,
+                "mime_type": res.file_record.mime_type,
+            },
+            status=200,
+        )
+
+
+# ---------------------------------------------------------------------------
+# M6.4: Student Selector, Internships, Applications & Certificates
+# ---------------------------------------------------------------------------
+
+
+class IndustryOpsStudentSelectorView(TenantBoundAPIView):
+    """Read-only scoped 9-field student selector (M6-PO-06, D-03)."""
+
+    serializer_class = IndustryOpsStudentSelectorSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=INTERNSHIP_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param("campus_id", OpenApiTypes.UUID, "Filter by campus UUID."),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Filter by department UUID."
+            ),
+            _query_param(
+                "graduation_year",
+                OpenApiTypes.INT,
+                "Filter by expected graduation year.",
+            ),
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter by academic profile status (WITHDRAWN always excluded).",
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Search roll_number, full_name, or program only.",
+            ),
+        ],
+        responses={200: IndustryOpsStudentSelectorSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "campus_id",
+                "department_id",
+                "graduation_year",
+                "status",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        raw_grad = request.query_params.get("graduation_year")
+        grad_year: int | None = None
+        if raw_grad is not None and raw_grad.strip():
+            try:
+                grad_year = int(raw_grad.strip())
+            except ValueError as exc:
+                raise ValidationDomainError(
+                    "Invalid integer for query parameter 'graduation_year'."
+                ) from exc
+        qs = list_industryops_students_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            graduation_year=grad_year,
+            status=(request.query_params.get("status") or "").strip() or None,
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = IndustryOpsStudentSelectorSerializer(rows, many=True).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+
+class InternshipOpportunityListCreateView(TenantBoundAPIView):
+    """List or create officer-logged InternshipOpportunity openings."""
+
+    serializer_class = InternshipOpportunitySerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(
+                read=INTERNSHIP_MANAGE_PERMISSIONS,
+                write=INTERNSHIP_MANAGE_PERMISSIONS,
+            )(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param("company_id", OpenApiTypes.UUID, "Filter by partner UUID."),
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter by opportunity status.",
+                enum=list(InternshipOpportunityStatus.values),
+            ),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Filter by department UUID."
+            ),
+            _query_param("search", OpenApiTypes.STR, "Search title or description."),
+        ],
+        responses={200: InternshipOpportunitySerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "company_id",
+                "status",
+                "department_id",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_internship_opportunities_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            company_id=_coerce_optional_uuid(
+                request.query_params.get("company_id"), param_name="company_id"
+            ),
+            status=(request.query_params.get("status") or "").strip() or None,
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = InternshipOpportunitySerializer(
+            enrich_internship_opportunities(tenant_id=tenant_id, rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=InternshipOpportunityCreateSerializer,
+        responses={
+            201: InternshipOpportunitySerializer,
+            400: OpenApiResponse(description="Validation error or INACTIVE company"),
+            403: OpenApiResponse(
+                description="Missing .internships.manage or OWNED_ONLY"
+            ),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = InternshipOpportunityCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+        deadline_dt = data.get("application_deadline")
+        payload = {
+            "company_id": str(data["company_id"]),
+            "mou_id": str(data["mou_id"]) if data.get("mou_id") else None,
+            "department_id": (
+                str(data["department_id"]) if data.get("department_id") else None
+            ),
+            "title": str(data["title"]),
+            "description": str(data.get("description") or ""),
+            "openings_count": int(data.get("openings_count", 1)),
+            "stipend_paise": data.get("stipend_paise"),
+            "application_deadline": (
+                deadline_dt.isoformat() if deadline_dt is not None else None
+            ),
+            "status": str(data.get("status") or InternshipOpportunityStatus.OPEN),
+        }
+
+        def _create_action() -> tuple[int, dict[str, Any]]:
+            opp = create_internship_opportunity(
+                tenant_id=tenant_id,
+                company_id=data["company_id"],
+                title=str(data["title"]),
+                created_by_membership_id=actor_member_id,
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                description=str(data.get("description") or ""),
+                mou_id=data.get("mou_id"),
+                department_id=data.get("department_id"),
+                department_provided="department_id" in request.data,
+                openings_count=int(data.get("openings_count", 1)),
+                stipend_paise=data.get("stipend_paise"),
+                application_deadline=deadline_dt,
+                status=str(data.get("status") or InternshipOpportunityStatus.OPEN),
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_internship_opportunities(tenant_id=tenant_id, rows=[opp])
+            return 201, dict(InternshipOpportunitySerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/industryops/internships/",
+            request_payload=payload,
+            handler=_create_action,
+        )
+
+
+class InternshipOpportunityDetailView(TenantBoundAPIView):
+    """Retrieve or update a scoped InternshipOpportunity opening."""
+
+    serializer_class = InternshipOpportunitySerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(
+                read=INTERNSHIP_MANAGE_PERMISSIONS,
+                write=INTERNSHIP_MANAGE_PERMISSIONS,
+            )(),
+        ]
+
+    @extend_schema(responses={200: InternshipOpportunitySerializer})
+    def get(self, request: Request, opportunity_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed=frozenset())
+        tenant_id, _, _ = _ctx_ids(request)
+        assert_has_any_permission(
+            _caller_permissions(request),
+            INTERNSHIP_MANAGE_PERMISSIONS,
+            detail=(
+                "Viewing internship opportunities requires "
+                "industryops.internships.manage permission."
+            ),
+        )
+        opp = get_internship_opportunity_for_scope(
+            tenant_id=tenant_id,
+            opportunity_id=opportunity_id,
+            scope=_scope_obj(request),
+            action_label="Viewing this internship opportunity",
+        )
+        enriched = enrich_internship_opportunities(tenant_id=tenant_id, rows=[opp])
+        return Response(InternshipOpportunitySerializer(enriched[0]).data, status=200)
+
+    @extend_schema(
+        request=InternshipOpportunityUpdateSerializer,
+        responses={200: InternshipOpportunitySerializer},
+    )
+    def patch(self, request: Request, opportunity_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = InternshipOpportunityUpdateSerializer(
+            data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+        opp = update_internship_opportunity(
+            tenant_id=tenant_id,
+            opportunity_id=opportunity_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            title=data.get("title"),
+            description=data.get("description"),
+            mou_id=data.get("mou_id"),
+            mou_provided="mou_id" in request.data,
+            department_id=data.get("department_id"),
+            department_provided="department_id" in request.data,
+            openings_count=data.get("openings_count"),
+            stipend_paise=data.get("stipend_paise"),
+            stipend_provided="stipend_paise" in request.data,
+            application_deadline=data.get("application_deadline"),
+            deadline_provided="application_deadline" in request.data,
+            status=data.get("status"),
+            expected_updated_at=data.get("expected_updated_at"),
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        enriched = enrich_internship_opportunities(tenant_id=tenant_id, rows=[opp])
+        return Response(InternshipOpportunitySerializer(enriched[0]).data, status=200)
+
+
+class InternshipApplicationListCreateView(TenantBoundAPIView):
+    """List or nominate students (POST fail-closed pending GOV-024)."""
+
+    serializer_class = InternshipApplicationSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(
+                read=INTERNSHIP_MANAGE_PERMISSIONS,
+                write=INTERNSHIP_MANAGE_PERMISSIONS,
+            )(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "opportunity_id", OpenApiTypes.UUID, "Filter by opportunity UUID."
+            ),
+            _query_param("company_id", OpenApiTypes.UUID, "Filter by partner UUID."),
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter by application status.",
+                enum=list(InternshipApplicationStatus.values),
+            ),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Filter by student department UUID."
+            ),
+        ],
+        responses={200: InternshipApplicationSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "opportunity_id",
+                "company_id",
+                "status",
+                "department_id",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_internship_applications_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            opportunity_id=_coerce_optional_uuid(
+                request.query_params.get("opportunity_id"), param_name="opportunity_id"
+            ),
+            company_id=_coerce_optional_uuid(
+                request.query_params.get("company_id"), param_name="company_id"
+            ),
+            status=(request.query_params.get("status") or "").strip() or None,
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = InternshipApplicationSerializer(
+            enrich_internship_applications(tenant_id=tenant_id, rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=InternshipApplicationCreateSerializer,
+        responses={
+            201: InternshipApplicationSerializer,
+            400: OpenApiResponse(
+                description="Prohibited age/contact/WITHDRAWN/INACTIVE"
+            ),
+            403: OpenApiResponse(
+                description="Blocked by GOV-024 fail-closed gate or RBAC"
+            ),
+            409: OpenApiResponse(description="Duplicate nomination or capacity race"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = InternshipApplicationCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+        payload = {
+            "opportunity_id": str(data["opportunity_id"]),
+            "student_profile_id": str(data["student_profile_id"]),
+            "notes": str(data.get("notes") or ""),
+        }
+
+        def _create_action() -> tuple[int, dict[str, Any]]:
+            row = create_internship_application(
+                tenant_id=tenant_id,
+                opportunity_id=data["opportunity_id"],
+                student_profile_id=data["student_profile_id"],
+                recorded_by_membership_id=actor_member_id,
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                notes=str(data.get("notes") or ""),
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_internship_applications(tenant_id=tenant_id, rows=[row])
+            return 201, dict(InternshipApplicationSerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/industryops/internship-applications/",
+            request_payload=payload,
+            handler=_create_action,
+        )
+
+
+class InternshipApplicationDetailView(TenantBoundAPIView):
+    """Retrieve or update an InternshipApplication (mutations gated by GOV-024)."""
+
+    serializer_class = InternshipApplicationSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(
+                read=INTERNSHIP_MANAGE_PERMISSIONS,
+                write=INTERNSHIP_MANAGE_PERMISSIONS,
+            )(),
+        ]
+
+    @extend_schema(responses={200: InternshipApplicationSerializer})
+    def get(self, request: Request, application_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed=frozenset())
+        tenant_id, _, _ = _ctx_ids(request)
+        assert_has_any_permission(
+            _caller_permissions(request),
+            INTERNSHIP_MANAGE_PERMISSIONS,
+            detail=(
+                "Viewing internship applications requires "
+                "industryops.internships.manage permission."
+            ),
+        )
+        row = get_internship_application_for_scope(
+            tenant_id=tenant_id,
+            application_id=application_id,
+            scope=_scope_obj(request),
+            action_label="Viewing this internship application",
+        )
+        enriched = enrich_internship_applications(tenant_id=tenant_id, rows=[row])
+        return Response(InternshipApplicationSerializer(enriched[0]).data, status=200)
+
+    @extend_schema(
+        request=InternshipApplicationUpdateSerializer,
+        responses={
+            200: InternshipApplicationSerializer,
+            403: OpenApiResponse(description="Blocked by GOV-024 gate or RBAC/scope"),
+            409: OpenApiResponse(description="Capacity FILLED or invalid transition"),
+        },
+    )
+    def patch(self, request: Request, application_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = InternshipApplicationUpdateSerializer(
+            data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+        row = update_internship_application(
+            tenant_id=tenant_id,
+            application_id=application_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            status=data.get("status"),
+            notes=data.get("notes"),
+            expected_updated_at=data.get("expected_updated_at"),
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        enriched = enrich_internship_applications(tenant_id=tenant_id, rows=[row])
+        return Response(InternshipApplicationSerializer(enriched[0]).data, status=200)
+
+
+class StudentInternshipListCreateView(TenantBoundAPIView):
+    """List or explicitly create OFFERED StudentInternship rows (GOV-024 gated)."""
+
+    serializer_class = StudentInternshipSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(
+                read=INTERNSHIP_MANAGE_PERMISSIONS,
+                write=INTERNSHIP_MANAGE_PERMISSIONS,
+            )(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param("company_id", OpenApiTypes.UUID, "Filter by partner UUID."),
+            _query_param(
+                "opportunity_id", OpenApiTypes.UUID, "Filter by opportunity UUID."
+            ),
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter by placement status.",
+                enum=list(StudentInternshipStatus.values),
+            ),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Filter by student department UUID."
+            ),
+            _query_param(
+                "converted_to_full_time",
+                OpenApiTypes.BOOL,
+                "Filter by PPO conversion flag.",
+            ),
+        ],
+        responses={200: StudentInternshipSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "company_id",
+                "opportunity_id",
+                "status",
+                "department_id",
+                "converted_to_full_time",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_student_internships_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            company_id=_coerce_optional_uuid(
+                request.query_params.get("company_id"), param_name="company_id"
+            ),
+            opportunity_id=_coerce_optional_uuid(
+                request.query_params.get("opportunity_id"), param_name="opportunity_id"
+            ),
+            status=(request.query_params.get("status") or "").strip() or None,
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            converted_to_full_time=_coerce_optional_bool(
+                request.query_params.get("converted_to_full_time"),
+                param_name="converted_to_full_time",
+            ),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = StudentInternshipSerializer(
+            enrich_student_internships(tenant_id=tenant_id, rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=StudentInternshipCreateSerializer,
+        responses={
+            201: StudentInternshipSerializer,
+            400: OpenApiResponse(
+                description="Non-OFFERED status, prohibited PII/DOB, or bad dates"
+            ),
+            403: OpenApiResponse(description="Blocked by GOV-024 gate or RBAC/scope"),
+            409: OpenApiResponse(
+                description="Duplicate application link or invalid state"
+            ),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = StudentInternshipCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+        end_dt = data.get("end_date")
+        payload = {
+            "student_profile_id": str(data["student_profile_id"]),
+            "company_id": str(data["company_id"]),
+            "opportunity_id": (
+                str(data["opportunity_id"]) if data.get("opportunity_id") else None
+            ),
+            "application_id": (
+                str(data["application_id"]) if data.get("application_id") else None
+            ),
+            "faculty_mentor_membership_id": (
+                str(data["faculty_mentor_membership_id"])
+                if data.get("faculty_mentor_membership_id")
+                else None
+            ),
+            "role_title": str(data["role_title"]),
+            "start_date": data["start_date"].isoformat(),
+            "end_date": end_dt.isoformat() if end_dt is not None else None,
+            "status": str(data.get("status") or StudentInternshipStatus.OFFERED),
+            "converted_to_full_time": bool(data.get("converted_to_full_time", False)),
+            "certificate_file_id": (
+                str(data["certificate_file_id"])
+                if data.get("certificate_file_id")
+                else None
+            ),
+        }
+
+        def _create_action() -> tuple[int, dict[str, Any]]:
+            row = create_student_internship(
+                tenant_id=tenant_id,
+                student_profile_id=data["student_profile_id"],
+                company_id=data["company_id"],
+                role_title=str(data["role_title"]),
+                start_date=data["start_date"],
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                opportunity_id=data.get("opportunity_id"),
+                application_id=data.get("application_id"),
+                faculty_mentor_membership_id=data.get("faculty_mentor_membership_id"),
+                end_date=end_dt,
+                status=str(data.get("status") or StudentInternshipStatus.OFFERED),
+                converted_to_full_time=bool(data.get("converted_to_full_time", False)),
+                certificate_file_id=data.get("certificate_file_id"),
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_student_internships(tenant_id=tenant_id, rows=[row])
+            return 201, dict(StudentInternshipSerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/industryops/student-internships/",
+            request_payload=payload,
+            handler=_create_action,
+        )
+
+
+class StudentInternshipDetailView(TenantBoundAPIView):
+    """Retrieve or update a StudentInternship placement record."""
+
+    serializer_class = StudentInternshipSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(
+                read=INTERNSHIP_MANAGE_PERMISSIONS,
+                write=INTERNSHIP_MANAGE_PERMISSIONS,
+            )(),
+        ]
+
+    @extend_schema(responses={200: StudentInternshipSerializer})
+    def get(self, request: Request, internship_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed=frozenset())
+        tenant_id, _, _ = _ctx_ids(request)
+        assert_has_any_permission(
+            _caller_permissions(request),
+            INTERNSHIP_MANAGE_PERMISSIONS,
+            detail=(
+                "Viewing student internships requires "
+                "industryops.internships.manage permission."
+            ),
+        )
+        row = get_student_internship_for_scope(
+            tenant_id=tenant_id,
+            internship_id=internship_id,
+            scope=_scope_obj(request),
+            action_label="Viewing this student internship",
+        )
+        enriched = enrich_student_internships(tenant_id=tenant_id, rows=[row])
+        return Response(StudentInternshipSerializer(enriched[0]).data, status=200)
+
+    @extend_schema(
+        request=StudentInternshipUpdateSerializer,
+        responses={200: StudentInternshipSerializer},
+    )
+    def patch(self, request: Request, internship_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = StudentInternshipUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+        row = update_student_internship(
+            tenant_id=tenant_id,
+            internship_id=internship_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            role_title=data.get("role_title"),
+            end_date=data.get("end_date"),
+            end_date_provided="end_date" in request.data,
+            faculty_mentor_membership_id=data.get("faculty_mentor_membership_id"),
+            mentor_provided="faculty_mentor_membership_id" in request.data,
+            status=data.get("status"),
+            converted_to_full_time=data.get("converted_to_full_time"),
+            certificate_file_id=data.get("certificate_file_id"),
+            certificate_provided="certificate_file_id" in request.data,
+            expected_updated_at=data.get("expected_updated_at"),
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        enriched = enrich_student_internships(tenant_id=tenant_id, rows=[row])
+        return Response(StudentInternshipSerializer(enriched[0]).data, status=200)
+
+
+class StudentInternshipCertificateUploadUrlView(TenantBoundAPIView):
+    """Issue PDF-only presigned upload URL for an internship completion certificate."""
+
+    serializer_class = CompanyDocumentUploadUrlResponseSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=INTERNSHIP_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        request=InternshipCertificateUploadUrlRequestSerializer,
+        responses={
+            201: CompanyDocumentUploadUrlResponseSerializer,
+            403: OpenApiResponse(
+                description="Requires .internships.manage + org scope"
+            ),
+            415: OpenApiResponse(description="Non-PDF extension or MIME rejected"),
+        },
+    )
+    def post(self, request: Request, internship_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        enforce_rate_limit(
+            scope="documents_presign",
+            identifier=f"{tenant_id}:{user_id}",
+            max_attempts=20,
+            window_seconds=60,
+        )
+        serializer = InternshipCertificateUploadUrlRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        result = create_internship_certificate_upload_url(
+            tenant_id=tenant_id,
+            internship_id=internship_id,
+            original_filename=str(data["original_filename"]),
+            mime_type=str(data["mime_type"]),
+            size_bytes=int(data["size_bytes"]),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            uploaded_by_membership_id=actor_member_id,
+            actor_user_id=user_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            {
+                "file_record_id": str(result.file_record.id),
+                "upload_url": result.upload_url,
+                "headers": result.headers,
+                "expires_in": result.expires_in,
+                "s3_key": result.file_record.s3_key,
+            },
+            status=201,
+        )
+
+
+class StudentInternshipCertificateDownloadUrlView(TenantBoundAPIView):
+    """Issue short-lived download URL for an internship completion certificate."""
+
+    serializer_class = InternshipCertificateDownloadUrlResponseSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "expires_in",
+                OpenApiTypes.INT,
+                "Requested signed TTL clamped to 60-300 seconds.",
+            )
+        ],
+        responses={
+            200: InternshipCertificateDownloadUrlResponseSerializer,
+            403: OpenApiResponse(
+                description="Restricted to .internships.manage + org scope; quarantined"
+            ),
+            404: OpenApiResponse(
+                description="Internship or certificate missing / cross-tenant"
+            ),
+        },
+    )
+    def get(self, request: Request, internship_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed={"expires_in"})
+        tenant_id, _, member_id = _ctx_ids(request)
+        raw_ttl = request.query_params.get("expires_in")
+        expires_in = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
+        if raw_ttl is not None and raw_ttl != "":
+            try:
+                expires_in = int(raw_ttl)
+            except ValueError as exc:
+                raise ValidationDomainError(
+                    "expires_in must be an integer between 60 and 300 seconds."
+                ) from exc
+
+        res = create_internship_certificate_download_url(
+            tenant_id=tenant_id,
+            internship_id=internship_id,
             scope=_scope_obj(request),
             caller_permissions=_caller_permissions(request),
             caller_membership_id=member_id,

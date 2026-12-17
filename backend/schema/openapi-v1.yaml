@@ -1158,6 +1158,310 @@ paths:
               schema:
                 $ref: '#/components/schemas/CompanyQuota'
           description: ''
+  /api/v1/industryops/internship-applications/:
+    get:
+      operationId: api_v1_industryops_internship_applications_list
+      description: List or nominate students (POST fail-closed pending GOV-024).
+      parameters:
+      - in: query
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by partner UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by student department UUID.
+      - in: query
+        name: opportunity_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by opportunity UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - APPLIED
+          - REJECTED
+          - SELECTED
+          - SHORTLISTED
+          - WITHDRAWN
+        description: Filter by application status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInternshipApplicationList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_internship_applications_create
+      description: List or nominate students (POST fail-closed pending GOV-024).
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InternshipApplicationCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InternshipApplicationCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InternshipApplicationCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipApplication'
+          description: ''
+        '400':
+          description: Prohibited age/contact/WITHDRAWN/INACTIVE
+        '403':
+          description: Blocked by GOV-024 fail-closed gate or RBAC
+        '409':
+          description: Duplicate nomination or capacity race
+  /api/v1/industryops/internship-applications/{application_id}/:
+    get:
+      operationId: api_v1_industryops_internship_applications_retrieve
+      description: Retrieve or update an InternshipApplication (mutations gated by
+        GOV-024).
+      parameters:
+      - in: path
+        name: application_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipApplication'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_internship_applications_partial_update
+      description: Retrieve or update an InternshipApplication (mutations gated by
+        GOV-024).
+      parameters:
+      - in: path
+        name: application_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedInternshipApplicationUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedInternshipApplicationUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedInternshipApplicationUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipApplication'
+          description: ''
+        '403':
+          description: Blocked by GOV-024 gate or RBAC/scope
+        '409':
+          description: Capacity FILLED or invalid transition
+  /api/v1/industryops/internships/:
+    get:
+      operationId: api_v1_industryops_internships_list
+      description: List or create officer-logged InternshipOpportunity openings.
+      parameters:
+      - in: query
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by partner UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by department UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search title or description.
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - CANCELLED
+          - CLOSED
+          - FILLED
+          - OPEN
+        description: Filter by opportunity status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInternshipOpportunityList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_internships_create
+      description: List or create officer-logged InternshipOpportunity openings.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InternshipOpportunityCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InternshipOpportunityCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InternshipOpportunityCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipOpportunity'
+          description: ''
+        '400':
+          description: Validation error or INACTIVE company
+        '403':
+          description: Missing .internships.manage or OWNED_ONLY
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/industryops/internships/{opportunity_id}/:
+    get:
+      operationId: api_v1_industryops_internships_retrieve
+      description: Retrieve or update a scoped InternshipOpportunity opening.
+      parameters:
+      - in: path
+        name: opportunity_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipOpportunity'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_internships_partial_update
+      description: Retrieve or update a scoped InternshipOpportunity opening.
+      parameters:
+      - in: path
+        name: opportunity_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedInternshipOpportunityUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedInternshipOpportunityUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedInternshipOpportunityUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipOpportunity'
+          description: ''
   /api/v1/industryops/members/:
     get:
       operationId: api_v1_industryops_members_list
@@ -1539,6 +1843,287 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaginatedMouAgreementList'
+          description: ''
+  /api/v1/industryops/student-internships/:
+    get:
+      operationId: api_v1_industryops_student_internships_list
+      description: List or explicitly create OFFERED StudentInternship rows (GOV-024
+        gated).
+      parameters:
+      - in: query
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by partner UUID.
+      - in: query
+        name: converted_to_full_time
+        schema:
+          type: boolean
+        description: Filter by PPO conversion flag.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by student department UUID.
+      - in: query
+        name: opportunity_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by opportunity UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - COMPLETED
+          - DROPPED
+          - IN_PROGRESS
+          - OFFERED
+        description: Filter by placement status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStudentInternshipList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_student_internships_create
+      description: List or explicitly create OFFERED StudentInternship rows (GOV-024
+        gated).
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudentInternshipCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/StudentInternshipCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/StudentInternshipCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentInternship'
+          description: ''
+        '400':
+          description: Non-OFFERED status, prohibited PII/DOB, or bad dates
+        '403':
+          description: Blocked by GOV-024 gate or RBAC/scope
+        '409':
+          description: Duplicate application link or invalid state
+  /api/v1/industryops/student-internships/{internship_id}/:
+    get:
+      operationId: api_v1_industryops_student_internships_retrieve
+      description: Retrieve or update a StudentInternship placement record.
+      parameters:
+      - in: path
+        name: internship_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentInternship'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_student_internships_partial_update
+      description: Retrieve or update a StudentInternship placement record.
+      parameters:
+      - in: path
+        name: internship_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedStudentInternshipUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedStudentInternshipUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedStudentInternshipUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentInternship'
+          description: ''
+  /api/v1/industryops/student-internships/{internship_id}/certificate/download-url/:
+    get:
+      operationId: api_v1_industryops_student_internships_certificate_download_url_retrieve
+      description: Issue short-lived download URL for an internship completion certificate.
+      parameters:
+      - in: query
+        name: expires_in
+        schema:
+          type: integer
+        description: Requested signed TTL clamped to 60-300 seconds.
+      - in: path
+        name: internship_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipCertificateDownloadUrlResponse'
+          description: ''
+        '403':
+          description: Restricted to .internships.manage + org scope; quarantined
+        '404':
+          description: Internship or certificate missing / cross-tenant
+  /api/v1/industryops/student-internships/{internship_id}/certificate/upload-url/:
+    post:
+      operationId: api_v1_industryops_student_internships_certificate_upload_url_create
+      description: Issue PDF-only presigned upload URL for an internship completion
+        certificate.
+      parameters:
+      - in: path
+        name: internship_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InternshipCertificateUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InternshipCertificateUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InternshipCertificateUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyDocumentUploadUrlResponse'
+          description: ''
+        '403':
+          description: Requires .internships.manage + org scope
+        '415':
+          description: Non-PDF extension or MIME rejected
+  /api/v1/industryops/students/:
+    get:
+      operationId: api_v1_industryops_students_list
+      description: Read-only scoped 9-field student selector (M6-PO-06, D-03).
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by campus UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by department UUID.
+      - in: query
+        name: graduation_year
+        schema:
+          type: integer
+        description: Filter by expected graduation year.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search roll_number, full_name, or program only.
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filter by academic profile status (WITHDRAWN always excluded).
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedIndustryOpsStudentSelectorList'
           description: ''
   /api/v1/labops/asset-categories/:
     get:
@@ -12565,6 +13150,54 @@ components:
       - id
       - primary_campus_id
       - primary_department_id
+    IndustryOpsStudentSelector:
+      type: object
+      description: Strictly 9-field non-login student academic selector (M6-PO-06,
+        D-03).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        roll_number:
+          type: string
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        program:
+          type: string
+          readOnly: true
+        current_semester:
+          type: integer
+          readOnly: true
+          nullable: true
+        graduation_year:
+          type: integer
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StudentProfileStatusEnum'
+          readOnly: true
+      required:
+      - campus_id
+      - current_semester
+      - department_id
+      - full_name
+      - graduation_year
+      - id
+      - program
+      - roll_number
+      - status
     InnovationProject:
       type: object
       description: Read representation of 1:1 InnovationProject TRL & incubation extension.
@@ -12756,6 +13389,365 @@ components:
         * `MEETING` - Meeting
         * `CAMPUS_VISIT` - Campus Visit
         * `FOLLOW_UP` - Follow Up
+    InternshipApplication:
+      type: object
+      description: Enriched InternshipApplication read payload (student_profile_id
+        UUID only).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        opportunity_id:
+          type: string
+          format: uuid
+          readOnly: true
+        opportunity_title:
+          type: string
+          readOnly: true
+          nullable: true
+        opportunity_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/InternshipOpportunityStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        student_profile_id:
+          type: string
+          format: uuid
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/InternshipApplicationStatusEnum'
+          readOnly: true
+        applied_at:
+          type: string
+          format: date-time
+          readOnly: true
+        recorded_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        notes:
+          type: string
+          readOnly: true
+        student_internship_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - applied_at
+      - campus_id
+      - company_id
+      - company_name
+      - created_at
+      - department_id
+      - id
+      - notes
+      - opportunity_id
+      - opportunity_status
+      - opportunity_title
+      - recorded_by_membership_id
+      - status
+      - student_internship_id
+      - student_profile_id
+      - tenant_id
+      - updated_at
+    InternshipApplicationCreateRequest:
+      type: object
+      description: Create nomination payload (rejects student contact & age-verification
+        fields).
+      properties:
+        opportunity_id:
+          type: string
+          format: uuid
+        student_profile_id:
+          type: string
+          format: uuid
+        notes:
+          type: string
+          default: ''
+      required:
+      - opportunity_id
+      - student_profile_id
+    InternshipApplicationStatusEnum:
+      enum:
+      - APPLIED
+      - SHORTLISTED
+      - SELECTED
+      - REJECTED
+      - WITHDRAWN
+      type: string
+      description: |-
+        * `APPLIED` - Applied
+        * `SHORTLISTED` - Shortlisted
+        * `SELECTED` - Selected
+        * `REJECTED` - Rejected
+        * `WITHDRAWN` - Withdrawn
+    InternshipCertificateDownloadUrlResponse:
+      type: object
+      description: Short-lived signed PDF download payload for internships.manage
+        only.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        download_url:
+          type: string
+          readOnly: true
+        expires_in:
+          type: integer
+          readOnly: true
+        expires_in_seconds:
+          type: integer
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+      required:
+      - download_url
+      - expires_in
+      - expires_in_seconds
+      - file_record_id
+      - mime_type
+      - original_filename
+    InternshipCertificateUploadUrlRequestRequest:
+      type: object
+      description: Presign PDF-only upload request for an internship completion certificate.
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+      required:
+      - mime_type
+      - original_filename
+      - size_bytes
+    InternshipOpportunity:
+      type: object
+      description: Enriched read representation of an InternshipOpportunity (zero
+        student PII).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        company_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/CompanyStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        mou_reference_number:
+          type: string
+          readOnly: true
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        department_name:
+          type: string
+          readOnly: true
+          nullable: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        title:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        openings_count:
+          type: integer
+          readOnly: true
+        selected_count:
+          type: integer
+          readOnly: true
+        remaining_openings:
+          type: integer
+          readOnly: true
+        stipend_paise:
+          type: integer
+          readOnly: true
+          nullable: true
+        application_deadline:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        source_channel:
+          allOf:
+          - $ref: '#/components/schemas/InternshipSourceChannelEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/InternshipOpportunityStatusEnum'
+          readOnly: true
+        created_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        applications_count:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - application_deadline
+      - applications_count
+      - campus_id
+      - company_id
+      - company_name
+      - company_status
+      - created_at
+      - created_by_membership_id
+      - department_id
+      - department_name
+      - description
+      - id
+      - mou_id
+      - mou_reference_number
+      - openings_count
+      - remaining_openings
+      - selected_count
+      - source_channel
+      - status
+      - stipend_paise
+      - tenant_id
+      - title
+      - updated_at
+    InternshipOpportunityCreateRequest:
+      type: object
+      description: Create payload for an INTERNAL_OFFICER internship opportunity.
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        mou_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          default: ''
+        openings_count:
+          type: integer
+          minimum: 1
+          default: 1
+        stipend_paise:
+          type: integer
+          minimum: 0
+          nullable: true
+        application_deadline:
+          type: string
+          format: date
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/InternshipOpportunityStatusEnum'
+          default: OPEN
+      required:
+      - company_id
+      - title
+    InternshipOpportunityStatusEnum:
+      enum:
+      - OPEN
+      - CLOSED
+      - FILLED
+      - CANCELLED
+      type: string
+      description: |-
+        * `OPEN` - Open
+        * `CLOSED` - Closed
+        * `FILLED` - Filled
+        * `CANCELLED` - Cancelled
+    InternshipSourceChannelEnum:
+      enum:
+      - INTERNAL_OFFICER
+      - PARTNER_PORTAL
+      type: string
+      description: |-
+        * `INTERNAL_OFFICER` - Internal Officer
+        * `PARTNER_PORTAL` - Partner Portal
     InventoryBalance:
       type: object
       description: Scoped per-location stock balance projection.
@@ -15293,6 +16285,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/IndustryOpsMemberCandidate'
+    PaginatedIndustryOpsStudentSelectorList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndustryOpsStudentSelector'
     PaginatedInstitutionRelationshipList:
       type: object
       required:
@@ -15316,6 +16331,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/InstitutionRelationship'
+    PaginatedInternshipApplicationList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/InternshipApplication'
+    PaginatedInternshipOpportunityList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/InternshipOpportunity'
     PaginatedInventoryBalanceList:
       type: object
       required:
@@ -16053,6 +17114,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StockTransaction'
+    PaginatedStudentInternshipList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudentInternship'
     PaginatedStudentProfileList:
       type: object
       required:
@@ -16499,6 +17583,53 @@ components:
         target_sector:
           type: string
           maxLength: 100
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    PatchedInternshipApplicationUpdateRequest:
+      type: object
+      description: Stage transition / notes payload for InternshipApplication.
+      properties:
+        status:
+          $ref: '#/components/schemas/InternshipApplicationStatusEnum'
+        notes:
+          type: string
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    PatchedInternshipOpportunityUpdateRequest:
+      type: object
+      description: Partial update / explicit reopen payload for an InternshipOpportunity.
+      properties:
+        mou_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+        openings_count:
+          type: integer
+          minimum: 1
+        stipend_paise:
+          type: integer
+          minimum: 0
+          nullable: true
+        application_deadline:
+          type: string
+          format: date
+          nullable: true
+        status:
+          $ref: '#/components/schemas/InternshipOpportunityStatusEnum'
         expected_updated_at:
           type: string
           format: date-time
@@ -16975,6 +18106,34 @@ components:
           items:
             type: string
             minLength: 1
+    PatchedStudentInternshipUpdateRequest:
+      type: object
+      description: Lifecycle, PPO conversion & PDF certificate linking payload.
+      properties:
+        faculty_mentor_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        role_title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        status:
+          $ref: '#/components/schemas/StudentInternshipStatusEnum'
+        converted_to_full_time:
+          type: boolean
+        certificate_file_id:
+          type: string
+          format: uuid
+          nullable: true
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedStudentProfileUpdateRequest:
       type: object
       description: 'Partial update payload for StudentProfile rejecting email/phone
@@ -20177,6 +21336,192 @@ components:
         * `ADJUSTMENT_OUT` - Adjustment (-)
         * `TRANSFER_IN` - Transfer In
         * `TRANSFER_OUT` - Transfer Out
+    StudentInternship:
+      type: object
+      description: Enriched StudentInternship placement payload (UUID student reference
+        only).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        student_profile_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        opportunity_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        opportunity_title:
+          type: string
+          readOnly: true
+          nullable: true
+        application_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        faculty_mentor_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        faculty_mentor_name:
+          type: string
+          readOnly: true
+          nullable: true
+        role_title:
+          type: string
+          readOnly: true
+        start_date:
+          type: string
+          format: date
+          readOnly: true
+        end_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StudentInternshipStatusEnum'
+          readOnly: true
+        converted_to_full_time:
+          type: boolean
+          readOnly: true
+        certificate_file_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        has_certificate:
+          type: boolean
+          readOnly: true
+        certificate_filename:
+          type: string
+          readOnly: true
+          nullable: true
+        certificate_upload_status:
+          type: string
+          readOnly: true
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - application_id
+      - campus_id
+      - certificate_file_id
+      - certificate_filename
+      - certificate_upload_status
+      - company_id
+      - company_name
+      - converted_to_full_time
+      - created_at
+      - department_id
+      - end_date
+      - faculty_mentor_membership_id
+      - faculty_mentor_name
+      - has_certificate
+      - id
+      - opportunity_id
+      - opportunity_title
+      - role_title
+      - start_date
+      - status
+      - student_profile_id
+      - tenant_id
+      - updated_at
+    StudentInternshipCreateRequest:
+      type: object
+      description: Explicit post-selection creation payload starting strictly in OFFERED.
+      properties:
+        student_profile_id:
+          type: string
+          format: uuid
+        company_id:
+          type: string
+          format: uuid
+        opportunity_id:
+          type: string
+          format: uuid
+          nullable: true
+        application_id:
+          type: string
+          format: uuid
+          nullable: true
+        faculty_mentor_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        role_title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StudentInternshipStatusEnum'
+          default: OFFERED
+        converted_to_full_time:
+          type: boolean
+          default: false
+        certificate_file_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - company_id
+      - role_title
+      - start_date
+      - student_profile_id
+    StudentInternshipStatusEnum:
+      enum:
+      - OFFERED
+      - IN_PROGRESS
+      - COMPLETED
+      - DROPPED
+      type: string
+      description: |-
+        * `OFFERED` - Offered
+        * `IN_PROGRESS` - In Progress
+        * `COMPLETED` - Completed
+        * `DROPPED` - Dropped
     StudentParticipationBrief:
       type: object
       description: Scoped ResearchProject participation entry on StudentProfile detail.

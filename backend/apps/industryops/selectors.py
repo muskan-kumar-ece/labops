@@ -14,23 +14,38 @@ from apps.accounts.models import User, UserStatus
 from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainError
 from apps.core.tenancy import coerce_uuid
 from apps.documents.models import FileRecord
-from apps.industryops.enums import CompanyStatus, InteractionType, MouStatus
+from apps.industryops.enums import (
+    CompanyStatus,
+    InteractionType,
+    InternshipApplicationStatus,
+    InternshipOpportunityStatus,
+    MouStatus,
+    StudentInternshipStatus,
+)
 from apps.industryops.models import (
     Company,
     CompanyContact,
     CompanyInteraction,
     IndustryDocument,
+    InternshipApplication,
+    InternshipOpportunity,
     MouAgreement,
     MouStatusHistory,
+    StudentInternship,
 )
 from apps.industryops.services.access import (
     COMPANY_DOCUMENT_VIEW_PERMISSIONS,
     COMPANY_VIEW_PERMISSIONS,
+    INTERNSHIP_MANAGE_PERMISSIONS,
     MOU_VIEW_PERMISSIONS,
     assert_has_any_permission,
+    assert_no_owned_only_internship_scope,
     build_member_scope_filter,
     filter_companies_by_scope,
+    filter_internship_applications_by_scope,
+    filter_internship_opportunities_by_scope,
     filter_mous_by_scope,
+    filter_student_internships_by_scope,
     get_company_for_scope,
     get_mou_for_scope,
     require_matching_tenant,
@@ -41,22 +56,33 @@ from apps.industryops.services.mous import (
 )
 from apps.organizations.models import Campus, Department, Membership, MembershipStatus
 from apps.permissions.evaluator import ScopeResolver
+from apps.researchops.selectors import (
+    list_student_profiles_for_industryops_queryset,
+    map_student_profiles_scope_info_for_industryops,
+)
 
 __all__ = [
     "enrich_companies",
     "enrich_company_documents",
     "enrich_company_interactions",
     "enrich_industryops_candidate_members",
+    "enrich_internship_applications",
+    "enrich_internship_opportunities",
     "enrich_mou_status_history",
     "enrich_mous",
+    "enrich_student_internships",
     "list_companies_queryset",
     "list_company_contacts_queryset",
     "list_company_documents_queryset",
     "list_company_interactions_queryset",
     "list_expiring_mous_queryset",
     "list_industryops_candidate_members_queryset",
+    "list_industryops_students_queryset",
+    "list_internship_applications_queryset",
+    "list_internship_opportunities_queryset",
     "list_mou_status_history_queryset",
     "list_mous_queryset",
+    "list_student_internships_queryset",
 ]
 
 
@@ -843,3 +869,481 @@ def enrich_mou_status_history(
         }
         for row in items
     ]
+
+
+# ---------------------------------------------------------------------------
+# M6.4: Internship Selector, Opportunities, Applications & Placements
+# ---------------------------------------------------------------------------
+
+
+def list_industryops_students_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    graduation_year: int | None = None,
+    status: str | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[Any]:
+    """Return scoped 9-field StudentProfile queryset for internships.manage."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        INTERNSHIP_MANAGE_PERMISSIONS,
+        detail=(
+            "Viewing the IndustryOps student selector requires "
+            "industryops.internships.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    assert_no_owned_only_internship_scope(
+        scope=scope,
+        action_label="Viewing IndustryOps students",
+        trusted_internal=trusted_internal,
+    )
+    return list_student_profiles_for_industryops_queryset(
+        tenant_id=validated_tenant,
+        scope=scope,
+        campus_id=campus_id,
+        department_id=department_id,
+        graduation_year=graduation_year,
+        status=status,
+        search=search,
+        trusted_internal=trusted_internal,
+    )
+
+
+def list_internship_opportunities_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    company_id: uuid.UUID | None = None,
+    status: str | None = None,
+    department_id: uuid.UUID | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[InternshipOpportunity]:
+    """Return strictly scoped internship opportunities matching filters."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        INTERNSHIP_MANAGE_PERMISSIONS,
+        detail=(
+            "Viewing internship opportunities requires "
+            "industryops.internships.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    qs = filter_internship_opportunities_by_scope(
+        tenant_id=validated_tenant,
+        queryset=InternshipOpportunity.objects.for_tenant(validated_tenant),
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    if company_id is not None:
+        qs = qs.filter(company_id=coerce_uuid(company_id))
+    if status:
+        if status not in InternshipOpportunityStatus.values:
+            raise ValidationDomainError(f"Unsupported opportunity status '{status}'.")
+        qs = qs.filter(status=status)
+    if department_id is not None:
+        qs = qs.filter(department_id=coerce_uuid(department_id))
+    clean_search = (search or "").strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(title__icontains=clean_search) | Q(description__icontains=clean_search)
+        )
+    return qs.order_by("-created_at", "id")
+
+
+def enrich_internship_opportunities(
+    *, tenant_id: uuid.UUID, rows: Iterable[InternshipOpportunity]
+) -> list[dict[str, Any]]:
+    """Enrich opportunities with company, org, capacity, and counts (zero PII)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    opps = list(rows)
+    if not opps:
+        return []
+
+    opp_ids = {opp.id for opp in opps}
+    company_ids = {opp.company_id for opp in opps}
+    mou_ids = {opp.mou_id for opp in opps if opp.mou_id is not None}
+    dept_ids = {opp.department_id for opp in opps if opp.department_id is not None}
+
+    companies_map: dict[uuid.UUID, tuple[str, str]] = {
+        cid: (str(name), str(st))
+        for cid, name, st in Company.objects.for_tenant(validated_tenant)
+        .filter(id__in=company_ids)
+        .values_list("id", "name", "status")
+    }
+    mou_refs: dict[uuid.UUID, str] = (
+        dict(
+            MouAgreement.objects.for_tenant(validated_tenant)
+            .filter(id__in=mou_ids)
+            .values_list("id", "reference_number")
+        )
+        if mou_ids
+        else {}
+    )
+    depts_map: dict[uuid.UUID, tuple[str, uuid.UUID]] = (
+        {
+            did: (str(name), cid)
+            for did, name, cid in Department.objects.for_tenant(validated_tenant)
+            .filter(id__in=dept_ids)
+            .values_list("id", "name", "campus_id")
+        }
+        if dept_ids
+        else {}
+    )
+    total_apps_map: dict[uuid.UUID, int] = dict(
+        InternshipApplication.objects.for_tenant(validated_tenant)
+        .filter(opportunity_id__in=opp_ids)
+        .values("opportunity_id")
+        .annotate(cnt=Count("id"))
+        .values_list("opportunity_id", "cnt")
+    )
+    selected_apps_map: dict[uuid.UUID, int] = dict(
+        InternshipApplication.objects.for_tenant(validated_tenant)
+        .filter(
+            opportunity_id__in=opp_ids,
+            status=InternshipApplicationStatus.SELECTED,
+        )
+        .values("opportunity_id")
+        .annotate(cnt=Count("id"))
+        .values_list("opportunity_id", "cnt")
+    )
+    standalone_map: dict[uuid.UUID, int] = dict(
+        StudentInternship.objects.for_tenant(validated_tenant)
+        .filter(opportunity_id__in=opp_ids, application_id__isnull=True)
+        .values("opportunity_id")
+        .annotate(cnt=Count("id"))
+        .values_list("opportunity_id", "cnt")
+    )
+
+    result: list[dict[str, Any]] = []
+    for opp in opps:
+        comp_name, comp_status = companies_map.get(opp.company_id, ("", ""))
+        dept_name, campus_id = (
+            depts_map.get(opp.department_id, (None, None))
+            if opp.department_id is not None
+            else (None, None)
+        )
+        occupied = int(selected_apps_map.get(opp.id, 0)) + int(
+            standalone_map.get(opp.id, 0)
+        )
+        remaining = max(0, int(opp.openings_count) - occupied)
+        result.append(
+            {
+                "id": opp.id,
+                "tenant_id": opp.tenant_id,
+                "company_id": opp.company_id,
+                "company_name": comp_name or None,
+                "company_status": comp_status or None,
+                "mou_id": opp.mou_id,
+                "mou_reference_number": (
+                    mou_refs.get(opp.mou_id) if opp.mou_id is not None else None
+                ),
+                "department_id": opp.department_id,
+                "department_name": dept_name,
+                "campus_id": campus_id,
+                "title": opp.title,
+                "description": opp.description,
+                "openings_count": opp.openings_count,
+                "selected_count": occupied,
+                "remaining_openings": remaining,
+                "stipend_paise": opp.stipend_paise,
+                "application_deadline": opp.application_deadline,
+                "source_channel": opp.source_channel,
+                "status": opp.status,
+                "created_by_membership_id": opp.created_by_membership_id,
+                "applications_count": int(total_apps_map.get(opp.id, 0)),
+                "created_at": opp.created_at,
+                "updated_at": opp.updated_at,
+            }
+        )
+    return result
+
+
+def list_internship_applications_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    opportunity_id: uuid.UUID | None = None,
+    company_id: uuid.UUID | None = None,
+    status: str | None = None,
+    department_id: uuid.UUID | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[InternshipApplication]:
+    """Return scoped InternshipApplication queryset matching filters (UUID-only)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        INTERNSHIP_MANAGE_PERMISSIONS,
+        detail=(
+            "Viewing internship applications requires "
+            "industryops.internships.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    qs = filter_internship_applications_by_scope(
+        tenant_id=validated_tenant,
+        queryset=InternshipApplication.objects.for_tenant(validated_tenant),
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    if opportunity_id is not None:
+        qs = qs.filter(opportunity_id=coerce_uuid(opportunity_id))
+    if company_id is not None:
+        comp_opps = InternshipOpportunity.objects.for_tenant(validated_tenant).filter(
+            company_id=coerce_uuid(company_id)
+        )
+        qs = qs.filter(opportunity_id__in=Subquery(comp_opps.values("id")))
+    if department_id is not None:
+        did = coerce_uuid(department_id)
+        dept_student_ids = [
+            sid
+            for sid, (_, stu_did) in map_student_profiles_scope_info_for_industryops(
+                tenant_id=validated_tenant,
+                student_profile_ids=set(
+                    qs.values_list("student_profile_id", flat=True)
+                ),
+            ).items()
+            if stu_did == did
+        ]
+        qs = qs.filter(student_profile_id__in=dept_student_ids)
+    if status:
+        if status not in InternshipApplicationStatus.values:
+            raise ValidationDomainError(f"Unsupported application status '{status}'.")
+        qs = qs.filter(status=status)
+    return qs.order_by("-applied_at", "id")
+
+
+def enrich_internship_applications(
+    *, tenant_id: uuid.UUID, rows: Iterable[InternshipApplication]
+) -> list[dict[str, Any]]:
+    """Enrich applications with partner/opportunity metadata (UUID student ID only)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    apps = list(rows)
+    if not apps:
+        return []
+
+    app_ids = {a.id for a in apps}
+    opp_ids = {a.opportunity_id for a in apps}
+    student_ids = {a.student_profile_id for a in apps}
+
+    opps_map = {
+        opp.id: opp
+        for opp in InternshipOpportunity.objects.for_tenant(validated_tenant).filter(
+            id__in=opp_ids
+        )
+    }
+    comp_ids = {opp.company_id for opp in opps_map.values()}
+    company_names: dict[uuid.UUID, str] = (
+        dict(
+            Company.objects.for_tenant(validated_tenant)
+            .filter(id__in=comp_ids)
+            .values_list("id", "name")
+        )
+        if comp_ids
+        else {}
+    )
+    student_loc_map = map_student_profiles_scope_info_for_industryops(
+        tenant_id=validated_tenant, student_profile_ids=student_ids
+    )
+    linked_internship_map: dict[uuid.UUID, uuid.UUID] = {
+        cast(uuid.UUID, app_id): intern_id
+        for app_id, intern_id in StudentInternship.objects.for_tenant(validated_tenant)
+        .filter(application_id__in=app_ids)
+        .values_list("application_id", "id")
+        if app_id is not None
+    }
+
+    result: list[dict[str, Any]] = []
+    for row in apps:
+        opp = opps_map.get(row.opportunity_id)
+        cid, did = student_loc_map.get(row.student_profile_id, (None, None))
+        result.append(
+            {
+                "id": row.id,
+                "tenant_id": row.tenant_id,
+                "opportunity_id": row.opportunity_id,
+                "opportunity_title": opp.title if opp else None,
+                "opportunity_status": opp.status if opp else None,
+                "company_id": opp.company_id if opp else None,
+                "company_name": (company_names.get(opp.company_id) if opp else None),
+                "department_id": opp.department_id
+                if opp and opp.department_id
+                else did,
+                "campus_id": cid,
+                "student_profile_id": row.student_profile_id,
+                "status": row.status,
+                "applied_at": row.applied_at,
+                "recorded_by_membership_id": row.recorded_by_membership_id,
+                "notes": row.notes,
+                "student_internship_id": linked_internship_map.get(row.id),
+                "created_at": row.created_at,
+                "updated_at": row.updated_at,
+            }
+        )
+    return result
+
+
+def list_student_internships_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    company_id: uuid.UUID | None = None,
+    opportunity_id: uuid.UUID | None = None,
+    status: str | None = None,
+    department_id: uuid.UUID | None = None,
+    converted_to_full_time: bool | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[StudentInternship]:
+    """Return scoped StudentInternship queryset (UUID-only student ID)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        INTERNSHIP_MANAGE_PERMISSIONS,
+        detail=(
+            "Viewing student internships requires "
+            "industryops.internships.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    qs = filter_student_internships_by_scope(
+        tenant_id=validated_tenant,
+        queryset=StudentInternship.objects.for_tenant(validated_tenant),
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    if company_id is not None:
+        qs = qs.filter(company_id=coerce_uuid(company_id))
+    if opportunity_id is not None:
+        qs = qs.filter(opportunity_id=coerce_uuid(opportunity_id))
+    if status:
+        if status not in StudentInternshipStatus.values:
+            raise ValidationDomainError(f"Unsupported internship status '{status}'.")
+        qs = qs.filter(status=status)
+    if converted_to_full_time is not None:
+        qs = qs.filter(converted_to_full_time=converted_to_full_time)
+    if department_id is not None:
+        did = coerce_uuid(department_id)
+        dept_student_ids = [
+            sid
+            for sid, (_, stu_did) in map_student_profiles_scope_info_for_industryops(
+                tenant_id=validated_tenant,
+                student_profile_ids=set(
+                    qs.values_list("student_profile_id", flat=True)
+                ),
+            ).items()
+            if stu_did == did
+        ]
+        qs = qs.filter(student_profile_id__in=dept_student_ids)
+    return qs.order_by("-start_date", "-created_at", "id")
+
+
+def enrich_student_internships(
+    *, tenant_id: uuid.UUID, rows: Iterable[StudentInternship]
+) -> list[dict[str, Any]]:
+    """Enrich placements with company, opportunity & cert metadata (zero PII)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    internships = list(rows)
+    if not internships:
+        return []
+
+    comp_ids = {r.company_id for r in internships}
+    opp_ids = {r.opportunity_id for r in internships if r.opportunity_id is not None}
+    mentor_ids = {
+        r.faculty_mentor_membership_id
+        for r in internships
+        if r.faculty_mentor_membership_id is not None
+    }
+    cert_ids = {
+        r.certificate_file_id for r in internships if r.certificate_file_id is not None
+    }
+    student_ids = {r.student_profile_id for r in internships}
+
+    company_names: dict[uuid.UUID, str] = dict(
+        Company.objects.for_tenant(validated_tenant)
+        .filter(id__in=comp_ids)
+        .values_list("id", "name")
+    )
+    opp_titles: dict[uuid.UUID, str] = (
+        dict(
+            InternshipOpportunity.objects.for_tenant(validated_tenant)
+            .filter(id__in=opp_ids)
+            .values_list("id", "title")
+        )
+        if opp_ids
+        else {}
+    )
+    mentor_map = (
+        _member_name_map(tenant_id=validated_tenant, membership_ids=mentor_ids)
+        if mentor_ids
+        else {}
+    )
+    cert_docs_map: dict[uuid.UUID, tuple[str, str]] = (
+        {
+            fid: (str(fname), str(st))
+            for fid, fname, st in FileRecord.objects.for_tenant(validated_tenant)
+            .filter(id__in=cert_ids)
+            .values_list("id", "original_filename", "upload_status")
+        }
+        if cert_ids
+        else {}
+    )
+    student_loc_map = map_student_profiles_scope_info_for_industryops(
+        tenant_id=validated_tenant, student_profile_ids=student_ids
+    )
+
+    result: list[dict[str, Any]] = []
+    for row in internships:
+        cid, did = student_loc_map.get(row.student_profile_id, (None, None))
+        cert_fname, cert_status = (
+            cert_docs_map.get(row.certificate_file_id, ("", ""))
+            if row.certificate_file_id is not None
+            else ("", "")
+        )
+        mentor_name = (
+            mentor_map.get(row.faculty_mentor_membership_id, ("", ""))[0]
+            if row.faculty_mentor_membership_id is not None
+            else ""
+        )
+        result.append(
+            {
+                "id": row.id,
+                "tenant_id": row.tenant_id,
+                "student_profile_id": row.student_profile_id,
+                "company_id": row.company_id,
+                "company_name": company_names.get(row.company_id),
+                "opportunity_id": row.opportunity_id,
+                "opportunity_title": (
+                    opp_titles.get(row.opportunity_id)
+                    if row.opportunity_id is not None
+                    else None
+                ),
+                "application_id": row.application_id,
+                "faculty_mentor_membership_id": row.faculty_mentor_membership_id,
+                "faculty_mentor_name": mentor_name or None,
+                "role_title": row.role_title,
+                "start_date": row.start_date,
+                "end_date": row.end_date,
+                "status": row.status,
+                "converted_to_full_time": row.converted_to_full_time,
+                "certificate_file_id": row.certificate_file_id,
+                "has_certificate": row.certificate_file_id is not None,
+                "certificate_filename": cert_fname or None,
+                "certificate_upload_status": cert_status or None,
+                "department_id": did,
+                "campus_id": cid,
+                "created_at": row.created_at,
+                "updated_at": row.updated_at,
+            }
+        )
+    return result

@@ -50,12 +50,17 @@ from apps.industryops.models import (
 from apps.industryops.services.access import (
     COMPANY_VIEW_PERMISSIONS,
     COMPANY_WRITE_PERMISSIONS,
+    INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS,
+    INTERNSHIP_MANAGE_PERMISSIONS,
     MOU_DOCUMENT_MANAGE_PERMISSIONS,
     MOU_WRITE_PERMISSIONS,
     assert_has_any_permission,
     assert_mou_in_scope,
+    assert_no_owned_only_internship_scope,
+    assert_student_internship_in_scope,
     get_company_for_scope,
     get_mou_for_scope,
+    get_student_internship_for_scope,
     require_active_membership,
     require_matching_tenant,
     require_writable_subscription,
@@ -67,6 +72,7 @@ from apps.permissions.evaluator import ScopeResolver
 MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH: Final[int] = 160
 COMPANY_DOC_RESOURCE_TYPE: Final[str] = "company"
 MOU_SIGNED_DOCUMENT_RESOURCE_TYPE: Final[str] = "mou"
+INTERNSHIP_CERTIFICATE_RESOURCE_TYPE: Final[str] = "student_internship"
 _PDF_ALLOWED_MIME_TYPES: Final[frozenset[str]] = frozenset({"application/pdf"})
 _ALLOWED_COMPANY_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(
     {"company", "companies", "industry_document", "industry_documents"}
@@ -90,6 +96,7 @@ _INTERNSHIP_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(
 __all__ = [
     "COMPANY_DOC_RESOURCE_TYPE",
     "CompanyDocumentDownloadResult",
+    "INTERNSHIP_CERTIFICATE_RESOURCE_TYPE",
     "MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH",
     "MOU_SIGNED_DOCUMENT_RESOURCE_TYPE",
     "assert_pdf_only_upload_metadata",
@@ -97,14 +104,22 @@ __all__ = [
     "authorize_industryops_document_access",
     "create_company_document_download_url",
     "create_company_document_upload_url",
+    "create_internship_certificate_download_url",
+    "create_internship_certificate_upload_url",
     "create_mou_signed_document_download_url",
     "create_mou_signed_document_upload_url",
     "validate_industryops_file_for_linking",
+    "validate_internship_certificate_pdf_for_linking",
     "validate_signed_mou_pdf_for_linking",
 ]
 
 
-def assert_pdf_only_upload_metadata(*, original_filename: str, mime_type: str) -> None:
+def assert_pdf_only_upload_metadata(
+    *,
+    original_filename: str,
+    mime_type: str,
+    document_label: str = "Signed MoU agreements",
+) -> None:
     """Enforce strict PDF-only rule (.pdf extension + application/pdf MIME)."""
     clean_name = original_filename.strip() if isinstance(original_filename, str) else ""
     ext = Path(clean_name).suffix.lower() if clean_name else ""
@@ -113,11 +128,11 @@ def assert_pdf_only_upload_metadata(*, original_filename: str, mime_type: str) -
     )
     if ext != ".pdf":
         raise UnsupportedFileTypeError(
-            "Signed MoU agreements must be uploaded as PDF files (.pdf extension)."
+            f"{document_label} must be uploaded as PDF files (.pdf extension)."
         )
     if clean_mime not in _PDF_ALLOWED_MIME_TYPES:
         raise UnsupportedFileTypeError(
-            "Signed MoU agreements must carry the application/pdf MIME type."
+            f"{document_label} must carry the application/pdf MIME type."
         )
 
 
@@ -228,13 +243,29 @@ def _collect_linked_mou_records(
     return is_mou_doc, list(mous_by_id.values())
 
 
+def _collect_linked_internship_certificate_records(
+    *,
+    tenant_id: uuid.UUID,
+    record: FileRecord,
+) -> tuple[bool, list[StudentInternship]]:
+    """Return `(is_certificate_doc, linked_internships)` for certificate PDFs."""
+    linked_internships = list(
+        StudentInternship.objects.for_tenant(tenant_id).filter(
+            certificate_file_id=record.id
+        )
+    )
+    s3_rtype = _extract_s3_resource_type(record, expected_tenant_id=tenant_id).lower()
+    is_cert_doc = bool(linked_internships) or (s3_rtype in _INTERNSHIP_RESOURCE_TYPES)
+    return is_cert_doc, linked_internships
+
+
 def _authorize_linked_company_records(
     *,
     tenant_id: uuid.UUID,
     record: FileRecord,
     scope: ScopeResolver,
 ) -> bool:
-    """Enforce company scope on non-MoU IndustryDocument and internship rows."""
+    """Enforce company scope on non-MoU IndustryDocument rows."""
     matched_any = False
     linked_docs = list(
         IndustryDocument.objects.for_tenant(tenant_id).filter(
@@ -262,21 +293,6 @@ def _authorize_linked_company_records(
                 company_id=cid,
                 scope=scope,
                 action_label="Accessing this partner document",
-            )
-
-    cert_company_ids = list(
-        StudentInternship.objects.for_tenant(tenant_id)
-        .filter(certificate_file_id=record.id)
-        .values_list("company_id", flat=True)
-    )
-    if cert_company_ids:
-        matched_any = True
-        for cid in set(cert_company_ids):
-            get_company_for_scope(
-                tenant_id=tenant_id,
-                company_id=cid,
-                scope=scope,
-                action_label="Accessing this internship certificate",
             )
     return matched_any
 
@@ -388,12 +404,28 @@ def authorize_industryops_document_access(
         elif rtype in _INTERNSHIP_RESOURCE_TYPES:
             assert_has_any_permission(
                 auth_ctx.caller_permissions,
-                ("industryops.internships.manage",),
+                INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS,
                 detail=(
                     "Uploading internship documents requires "
                     "industryops.internships.manage permission."
                 ),
             )
+            assert_no_owned_only_internship_scope(
+                scope=cast(ScopeResolver | None, auth_ctx.caller_scope),
+                action_label="Uploading internship completion certificates",
+            )
+            if auth_ctx.file_record is not None:
+                assert_pdf_only_upload_metadata(
+                    original_filename=auth_ctx.file_record.original_filename,
+                    mime_type=auth_ctx.file_record.mime_type,
+                    document_label="Internship completion certificates",
+                )
+            elif auth_ctx.original_filename or auth_ctx.mime_type:
+                assert_pdf_only_upload_metadata(
+                    original_filename=auth_ctx.original_filename,
+                    mime_type=auth_ctx.mime_type,
+                    document_label="Internship completion certificates",
+                )
         elif rtype in _ALLOWED_COMPANY_RESOURCE_TYPES:
             assert_has_any_permission(
                 auth_ctx.caller_permissions,
@@ -429,6 +461,19 @@ def authorize_industryops_document_access(
                 scope=scope,
                 action_label="Uploading signed documents for this MoU",
             )
+        if (
+            not auth_ctx.trusted_internal
+            and target_resource_id is not None
+            and rtype in _INTERNSHIP_RESOURCE_TYPES
+        ):
+            get_student_internship_for_scope(
+                tenant_id=validated_tenant,
+                internship_id=target_resource_id,
+                scope=scope,
+                action_label=(
+                    "Uploading completion certificates for this student internship"
+                ),
+            )
         if scope is None or scope.scope_level == ScopeLevel.TENANT:
             return
         if (
@@ -447,6 +492,22 @@ def authorize_industryops_document_access(
                         mou=mou,
                         scope=scope,
                         action_label="Modifying signed documents for this MoU",
+                    )
+            linked_cert, linked_internships = (
+                _collect_linked_internship_certificate_records(
+                    tenant_id=validated_tenant,
+                    record=auth_ctx.file_record,
+                )
+            )
+            if linked_cert:
+                for internship in linked_internships:
+                    assert_student_internship_in_scope(
+                        tenant_id=validated_tenant,
+                        internship=internship,
+                        scope=scope,
+                        action_label=(
+                            "Modifying completion certificates for this internship"
+                        ),
                     )
             _authorize_linked_company_records(
                 tenant_id=validated_tenant,
@@ -528,6 +589,45 @@ def authorize_industryops_document_access(
             record=record,
             scope=scope,
         )
+        return
+
+    is_cert_doc, linked_internships = _collect_linked_internship_certificate_records(
+        tenant_id=validated_tenant,
+        record=record,
+    )
+    if is_cert_doc:
+        if not auth_ctx.trusted_internal:
+            assert_has_any_permission(
+                auth_ctx.caller_permissions,
+                INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS,
+                detail=(
+                    "Accessing internship completion certificates requires "
+                    "industryops.internships.manage permission."
+                ),
+            )
+            assert_no_owned_only_internship_scope(
+                scope=scope,
+                action_label="Accessing this internship completion certificate",
+            )
+            for internship in linked_internships:
+                assert_student_internship_in_scope(
+                    tenant_id=validated_tenant,
+                    internship=internship,
+                    scope=scope,
+                    action_label="Accessing this internship completion certificate",
+                )
+            if (
+                not linked_internships
+                and (scope is None or scope.scope_level != ScopeLevel.TENANT)
+                and (
+                    auth_ctx.caller_membership_id is None
+                    or record.uploaded_by_membership_id != auth_ctx.caller_membership_id
+                )
+            ):
+                raise PermissionDeniedDomainError(
+                    "Only TENANT internship managers or the initiating uploader may "
+                    "access an unattached internship certificate file."
+                )
         return
 
     if scope is None or scope.scope_level == ScopeLevel.TENANT:
@@ -1101,6 +1201,200 @@ def create_mou_signed_document_download_url(
     return create_download_url(
         tenant_id=validated_tenant,
         file_record_id=mou.signed_document_id,
+        caller_permissions=(
+            frozenset(caller_permissions) if caller_permissions is not None else None
+        ),
+        expires_in=expires_in,
+        required_module=DocumentModule.INDUSTRYOPS,
+        caller_scope=scope,
+        caller_membership_id=caller_membership_id,
+        trusted_internal=trusted_internal,
+    )
+
+
+def validate_internship_certificate_pdf_for_linking(
+    *,
+    tenant_id: uuid.UUID,
+    file_record_id: uuid.UUID,
+    lock_for_update: bool = False,
+    scope: ScopeResolver | None = None,
+    caller_membership_id: uuid.UUID | None = None,
+    exclude_internship_id: uuid.UUID | None = None,
+    trusted_internal: bool = False,
+) -> FileRecord:
+    """Validate an AVAILABLE IndustryOps PDF FileRecord for certificate linking."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_no_owned_only_internship_scope(
+        scope=scope,
+        action_label="Linking internship completion certificates",
+        trusted_internal=trusted_internal,
+    )
+    record = validate_industryops_file_for_linking(
+        tenant_id=validated_tenant,
+        file_record_id=file_record_id,
+        lock_for_update=lock_for_update,
+        scope=scope,
+        caller_membership_id=caller_membership_id,
+        check_unlinked_ownership=False,
+        allowed_resource_types=_INTERNSHIP_RESOURCE_TYPES,
+        ensure_unattached=False,
+        trusted_internal=trusted_internal,
+    )
+    assert_pdf_only_upload_metadata(
+        original_filename=record.original_filename,
+        mime_type=record.mime_type,
+        document_label="Internship completion certificates",
+    )
+    if (record.size_bytes or 0) <= 0:
+        raise ValidationDomainError(
+            "Internship completion certificate PDF cannot be empty."
+        )
+
+    other_intern_qs = StudentInternship.objects.for_tenant(validated_tenant).filter(
+        certificate_file_id=record.id
+    )
+    if exclude_internship_id is not None:
+        other_intern_qs = other_intern_qs.exclude(id=coerce_uuid(exclude_internship_id))
+    if other_intern_qs.exists():
+        raise DuplicateResourceError(
+            "This PDF file is already linked as the certificate of another internship."
+        )
+
+    if (
+        MouAgreement.objects.for_tenant(validated_tenant)
+        .filter(signed_document_id=record.id)
+        .exists()
+        or IndustryDocument.objects.for_tenant(validated_tenant)
+        .filter(file_record_id=record.id)
+        .exists()
+    ):
+        raise DuplicateResourceError(
+            "This file record is already attached to another IndustryOps record."
+        )
+
+    if (
+        not trusted_internal
+        and scope is not None
+        and scope.scope_level != ScopeLevel.TENANT
+    ):
+        already_this_internship = exclude_internship_id is not None and (
+            StudentInternship.objects.for_tenant(validated_tenant)
+            .filter(
+                id=coerce_uuid(exclude_internship_id),
+                certificate_file_id=record.id,
+            )
+            .exists()
+        )
+        if not already_this_internship and (
+            caller_membership_id is None
+            or record.uploaded_by_membership_id != coerce_uuid(caller_membership_id)
+        ):
+            raise PermissionDeniedDomainError(
+                "Certificate PDFs uploaded outside this internship cannot be linked "
+                "across users without TENANT scope."
+            )
+    return record
+
+
+def create_internship_certificate_upload_url(
+    *,
+    tenant_id: uuid.UUID,
+    internship_id: uuid.UUID,
+    original_filename: str,
+    mime_type: str,
+    size_bytes: int,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    uploaded_by_membership_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    ip_address: str | None = None,
+    user_agent: str = "",
+    trusted_internal: bool = False,
+) -> PresignedUploadResult:
+    """Issue a scoped PDF-only presigned upload URL for an internship certificate."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        INTERNSHIP_MANAGE_PERMISSIONS,
+        detail=(
+            "Uploading internship completion certificates requires "
+            "industryops.internships.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    require_writable_subscription(tenant_id=validated_tenant)
+    actor = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=uploaded_by_membership_id,
+        field_label="Uploader membership",
+    )
+    assert_pdf_only_upload_metadata(
+        original_filename=original_filename,
+        mime_type=mime_type,
+        document_label="Internship completion certificates",
+    )
+    internship = get_student_internship_for_scope(
+        tenant_id=validated_tenant,
+        internship_id=internship_id,
+        scope=scope,
+        action_label="Uploading completion certificates for this student internship",
+        trusted_internal=trusted_internal,
+    )
+    return create_presigned_upload(
+        tenant_id=validated_tenant,
+        module=DocumentModule.INDUSTRYOPS,
+        resource_type=INTERNSHIP_CERTIFICATE_RESOURCE_TYPE,
+        original_filename=original_filename,
+        mime_type=mime_type,
+        size_bytes=size_bytes,
+        uploaded_by_membership_id=actor.id,
+        resource_id=internship.id,
+        caller_scope=scope,
+        caller_permissions=(
+            frozenset(caller_permissions) if caller_permissions is not None else None
+        ),
+        actor_user_id=actor_user_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+        trusted_internal=trusted_internal,
+    )
+
+
+def create_internship_certificate_download_url(
+    *,
+    tenant_id: uuid.UUID,
+    internship_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    caller_membership_id: uuid.UUID | None = None,
+    expires_in: int = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
+    trusted_internal: bool = False,
+) -> PresignedDownloadResult:
+    """Issue a short-lived private S3 download URL for an internship certificate."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS,
+        detail=(
+            "Downloading internship completion certificates requires "
+            "industryops.internships.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    internship = get_student_internship_for_scope(
+        tenant_id=validated_tenant,
+        internship_id=internship_id,
+        scope=scope,
+        action_label="Downloading the completion certificate for this internship",
+        trusted_internal=trusted_internal,
+    )
+    if internship.certificate_file_id is None:
+        raise ResourceNotFoundDomainError(
+            "No completion certificate PDF is attached to this internship record."
+        )
+    return create_download_url(
+        tenant_id=validated_tenant,
+        file_record_id=internship.certificate_file_id,
         caller_permissions=(
             frozenset(caller_permissions) if caller_permissions is not None else None
         ),

@@ -3,6 +3,7 @@
 import {
   Activity,
   Bell,
+  Briefcase,
   Building2,
   CalendarDays,
   ClipboardCheck,
@@ -124,6 +125,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "MoU Agreements",
       icon: FileText,
       visible: canAny("industryops.mous.manage", "industryops.companies.view"),
+    },
+    {
+      href: "/industryops/internships",
+      label: "Internships",
+      icon: Briefcase,
+      visible: can("industryops.internships.manage"),
     },
     {
       href: "/labops/laboratories",

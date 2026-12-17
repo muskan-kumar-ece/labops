@@ -119,6 +119,20 @@ MODULE_VIEW_PERMISSIONS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+_COMPLETE_PDF_INDUSTRYOPS_RESOURCE_TYPES: frozenset[str] = frozenset(
+    {
+        "mou",
+        "mous",
+        "mou_agreement",
+        "mou_agreements",
+        "internship",
+        "internships",
+        "student_internship",
+        "student_internships",
+        "certificate",
+    }
+)
+
 
 @dataclass(frozen=True, slots=True)
 class PresignedUploadResult:
@@ -553,7 +567,7 @@ def confirm_uploaded_document(
     require_complete_pdf = (
         ext == ".pdf"
         and record.module == DocumentModule.INDUSTRYOPS
-        and extracted_rtype == "mou"
+        and extracted_rtype in _COMPLETE_PDF_INDUSTRYOPS_RESOURCE_TYPES
     )
     if require_complete_pdf:
         head_ctype = (

@@ -1074,6 +1074,142 @@ jobs:
           PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d labops_mig0004_test -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'labops' AND name = '0004_labops_m45_partial_receipts_and_maker_checker') THEN RAISE EXCEPTION 'REGRESSION: labops/0004 dropped on fail-closed rollback'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.stock_adjustments'::regclass AND conname = 'chk_stock_adj_distinct_approver') THEN RAISE EXCEPTION 'REGRESSION: chk_stock_adj_distinct_approver missing after aborted rollback'; END IF; IF EXISTS (SELECT 1 FROM pg_policies WHERE policyname LIKE '_tmp_migrator_%') THEN RAISE EXCEPTION 'REGRESSION: temporary migrator policy leaked'; END IF; END \$\$;"
           PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS labops_mig0004_test WITH (FORCE);"
 
+          # 7. Verify industryops/0004 PG16 forward, clean reverse (0004 -> 0003), and forward re-apply (0003 -> 0004) as labops_migrator
+          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS industryops_mig0004_test WITH (FORCE);" -c "CREATE DATABASE industryops_mig0004_test;"
+          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d industryops_mig0004_test -v ON_ERROR_STOP=1 -f ../infra/postgres/init/01-init-roles-and-extensions.sql
+          DATABASE_NAME=industryops_mig0004_test python manage.py migrate --noinput
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d industryops_mig0004_test -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'industryops' AND name = '0003_mou_predecessor_and_org_scope') OR NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'industryops' AND name = '0004_student_internship_offered_default') THEN RAISE EXCEPTION 'REGRESSION: expected industryops/0003 and 0004 in django_migrations'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'student_internships' AND tableowner = 'labops_migrator') THEN RAISE EXCEPTION 'REGRESSION: student_internships owner is not labops_migrator'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'student_internships' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing on student_internships'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.student_internships'::regclass AND conname = 'uq_student_internships_tenant_id_id') OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.student_internships'::regclass AND conname = 'chk_student_internships_status') THEN RAISE EXCEPTION 'REGRESSION: expected constraints missing on student_internships'; END IF; END \$\$;"
+          DATABASE_NAME=industryops_mig0004_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          from datetime import date
+          import django
+          from django.db import connections
+          from django.db.migrations.loader import MigrationLoader
+
+          django.setup()
+          from apps.core.tenancy import tenant_context
+          from apps.industryops.enums import CompanyStatus, StudentInternshipStatus
+          from apps.industryops.models import Company, StudentInternship
+          from apps.organizations.models import Campus, Department, InstitutionType, Tenant, TenantStatus
+          from apps.researchops.enums import StudentProfileStatus
+          from apps.researchops.models import StudentProfile
+          from config.db_routers import platform_admin_db_context
+
+          loader = MigrationLoader(connections["default"])
+          assert ("industryops", "0003_mou_predecessor_and_org_scope") in loader.applied_migrations
+          assert ("industryops", "0004_student_internship_offered_default") in loader.applied_migrations
+          hist_0003 = loader.project_state(("industryops", "0003_mou_predecessor_and_org_scope")).apps.get_model("industryops", "StudentInternship")
+          hist_0004 = loader.project_state(list(loader.applied_migrations)).apps.get_model("industryops", "StudentInternship")
+          assert hist_0003._meta.get_field("status").default == StudentInternshipStatus.IN_PROGRESS
+          assert hist_0004._meta.get_field("status").default == StudentInternshipStatus.OFFERED
+          assert StudentInternship._meta.get_field("status").default == StudentInternshipStatus.OFFERED
+
+          with platform_admin_db_context():
+              t = Tenant.objects.create(
+                  name="Ind0004 Guard Tenant",
+                  slug="ind0004-guard-tenant",
+                  institution_type=InstitutionType.PRIVATE_UNIVERSITY,
+                  legal_name="Ind0004 Trust",
+                  billing_email="ind0004@labops.internal",
+                  status=TenantStatus.PILOT,
+              )
+          with tenant_context(t.id):
+              c = Campus.objects.create(tenant_id=t.id, name="Main", code="M1", is_default=True)
+              d = Department.objects.create(tenant_id=t.id, campus_id=c.id, name="CSE", code="CSE")
+              stu = StudentProfile.objects.create(
+                  tenant_id=t.id,
+                  campus_id=c.id,
+                  department_id=d.id,
+                  roll_number="IND0004-001",
+                  full_name="Mig Guard Student",
+                  program="BTech",
+                  status=StudentProfileStatus.ACTIVE,
+              )
+              comp = Company.objects.create(tenant_id=t.id, name="Ind0004 Partner", status=CompanyStatus.ACTIVE)
+              legacy_row = StudentInternship.objects.create(
+                  tenant_id=t.id,
+                  student_profile_id=stu.id,
+                  company_id=comp.id,
+                  role_title="Historical In-Progress Row",
+                  start_date=date(2026, 1, 10),
+                  status=StudentInternshipStatus.IN_PROGRESS,
+              )
+              offered_row = StudentInternship.objects.create(
+                  tenant_id=t.id,
+                  student_profile_id=stu.id,
+                  company_id=comp.id,
+                  role_title="Default Offered Row",
+                  start_date=date(2026, 6, 1),
+              )
+              assert legacy_row.status == StudentInternshipStatus.IN_PROGRESS
+              assert offered_row.status == StudentInternshipStatus.OFFERED
+          PY
+          DATABASE_NAME=industryops_mig0004_test python manage.py migrate industryops 0003 --noinput
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d industryops_mig0004_test -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF EXISTS (SELECT 1 FROM django_migrations WHERE app = 'industryops' AND name = '0004_student_internship_offered_default') THEN RAISE EXCEPTION 'REGRESSION: industryops/0004 still recorded after reverse to 0003'; END IF; IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'industryops' AND name = '0003_mou_predecessor_and_org_scope') THEN RAISE EXCEPTION 'REGRESSION: industryops/0003 missing after reverse'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'student_internships' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS disabled on student_internships after reverse to 0003'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.student_internships'::regclass AND conname = 'uq_student_internships_tenant_id_id') OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.student_internships'::regclass AND conname = 'chk_student_internships_status') THEN RAISE EXCEPTION 'REGRESSION: expected constraints missing on student_internships after reverse to 0003'; END IF; END \$\$;"
+          DATABASE_NAME=industryops_mig0004_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import django
+          from django.db import connections
+          from django.db.migrations.loader import MigrationLoader
+
+          django.setup()
+          from apps.core.tenancy import tenant_context
+          from apps.industryops.enums import StudentInternshipStatus
+          from apps.industryops.models import StudentInternship
+          from apps.organizations.models import Tenant
+          from config.db_routers import platform_admin_db_context
+
+          loader = MigrationLoader(connections["default"])
+          assert ("industryops", "0003_mou_predecessor_and_org_scope") in loader.applied_migrations
+          assert ("industryops", "0004_student_internship_offered_default") not in loader.applied_migrations
+          hist_model = loader.project_state(list(loader.applied_migrations)).apps.get_model("industryops", "StudentInternship")
+          assert hist_model._meta.get_field("status").default == StudentInternshipStatus.IN_PROGRESS
+
+          with platform_admin_db_context():
+              t = Tenant.objects.get(slug="ind0004-guard-tenant")
+          with tenant_context(t.id):
+              assert StudentInternship.objects.for_tenant(t.id).filter(role_title="Historical In-Progress Row", status=StudentInternshipStatus.IN_PROGRESS).count() == 1
+              assert StudentInternship.objects.for_tenant(t.id).filter(role_title="Default Offered Row", status=StudentInternshipStatus.OFFERED).count() == 1
+          PY
+          DATABASE_NAME=industryops_mig0004_test python manage.py migrate industryops 0004 --noinput
+          PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d industryops_mig0004_test -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'industryops' AND name = '0004_student_internship_offered_default') THEN RAISE EXCEPTION 'REGRESSION: industryops/0004 missing after re-apply'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'student_internships' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS disabled on student_internships after 0004 re-apply'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.student_internships'::regclass AND conname = 'uq_student_internships_tenant_id_id') OR NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.student_internships'::regclass AND conname = 'chk_student_internships_status') THEN RAISE EXCEPTION 'REGRESSION: expected constraints missing after 0004 re-apply'; END IF; END \$\$;"
+          DATABASE_NAME=industryops_mig0004_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          from datetime import date
+          import django
+          from django.db import connections
+          from django.db.migrations.loader import MigrationLoader
+
+          django.setup()
+          from apps.core.tenancy import tenant_context
+          from apps.industryops.enums import StudentInternshipStatus
+          from apps.industryops.models import Company, StudentInternship
+          from apps.organizations.models import Tenant
+          from apps.researchops.models import StudentProfile
+          from config.db_routers import platform_admin_db_context
+
+          loader = MigrationLoader(connections["default"])
+          assert ("industryops", "0004_student_internship_offered_default") in loader.applied_migrations
+          hist_model = loader.project_state(list(loader.applied_migrations)).apps.get_model("industryops", "StudentInternship")
+          assert hist_model._meta.get_field("status").default == StudentInternshipStatus.OFFERED
+          assert StudentInternship._meta.get_field("status").default == StudentInternshipStatus.OFFERED
+
+          with platform_admin_db_context():
+              t = Tenant.objects.get(slug="ind0004-guard-tenant")
+          with tenant_context(t.id):
+              assert StudentInternship.objects.for_tenant(t.id).filter(role_title="Historical In-Progress Row", status=StudentInternshipStatus.IN_PROGRESS).count() == 1
+              assert StudentInternship.objects.for_tenant(t.id).filter(role_title="Default Offered Row", status=StudentInternshipStatus.OFFERED).count() == 1
+              stu = StudentProfile.objects.for_tenant(t.id).first()
+              comp = Company.objects.for_tenant(t.id).first()
+              assert stu is not None and comp is not None
+              post_reapply_row = StudentInternship.objects.create(
+                  tenant_id=t.id,
+                  student_profile_id=stu.id,
+                  company_id=comp.id,
+                  role_title="Post Reapply Offered Row",
+                  start_date=date(2026, 7, 1),
+              )
+              assert post_reapply_row.status == StudentInternshipStatus.OFFERED
+          PY
+          PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS industryops_mig0004_test WITH (FORCE);"
+
       - name: Stage 7b — Verify OpenAPI schema & live PG/Redis connectivity as labops_app
         working-directory: backend
         env:

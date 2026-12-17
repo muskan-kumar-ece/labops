@@ -61,6 +61,44 @@ export type MouSignedDocumentUploadUrlRequest =
 export type MouSignedDocumentDownloadUrlResponse =
   components["schemas"]["MouSignedDocumentDownloadUrlResponse"];
 
+export type InternshipSourceChannel =
+  components["schemas"]["InternshipSourceChannelEnum"];
+export type InternshipOpportunityStatus =
+  components["schemas"]["InternshipOpportunityStatusEnum"];
+export type InternshipApplicationStatus =
+  components["schemas"]["InternshipApplicationStatusEnum"];
+export type StudentInternshipStatus =
+  components["schemas"]["StudentInternshipStatusEnum"];
+export type IndustryOpsStudentSelectorRecord =
+  components["schemas"]["IndustryOpsStudentSelector"];
+export type InternshipOpportunityRecord = components["schemas"]["InternshipOpportunity"];
+export type InternshipOpportunityCreatePayload =
+  components["schemas"]["InternshipOpportunityCreateRequest"];
+export type InternshipOpportunityCreateInput = Omit<
+  InternshipOpportunityCreatePayload,
+  "description" | "openings_count" | "status"
+> & {
+  description?: string;
+  openings_count?: number;
+  status?: InternshipOpportunityStatus;
+};
+export type InternshipOpportunityUpdateInput =
+  components["schemas"]["PatchedInternshipOpportunityUpdateRequest"];
+export type InternshipApplicationRecord = components["schemas"]["InternshipApplication"];
+export type InternshipApplicationCreateInput =
+  components["schemas"]["InternshipApplicationCreateRequest"];
+export type InternshipApplicationUpdateInput =
+  components["schemas"]["PatchedInternshipApplicationUpdateRequest"];
+export type StudentInternshipRecord = components["schemas"]["StudentInternship"];
+export type StudentInternshipCreateInput =
+  components["schemas"]["StudentInternshipCreateRequest"];
+export type StudentInternshipUpdateInput =
+  components["schemas"]["PatchedStudentInternshipUpdateRequest"];
+export type InternshipCertificateUploadUrlRequest =
+  components["schemas"]["InternshipCertificateUploadUrlRequestRequest"];
+export type InternshipCertificateDownloadUrlResponse =
+  components["schemas"]["InternshipCertificateDownloadUrlResponse"];
+
 export type MouCreateInput = Omit<
   MouCreateRequestPayload,
   "scope_summary" | "renewal_status" | "status" | "remarks"
@@ -674,5 +712,277 @@ export function getMouSignedDocumentDownloadUrl(
 ): Promise<MouSignedDocumentDownloadUrlResponse> {
   return apiFetch<MouSignedDocumentDownloadUrlResponse>(
     `/industryops/mous/${mouId}/signed-document/download-url/`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// M6.4: Internships, Restricted Student Selector, Applications & Certificates
+// ---------------------------------------------------------------------------
+
+export function validateInternshipCertificatePdfFile(
+  file: File
+): { mimeType: string } | { error: string } {
+  const dotIdx = file.name.lastIndexOf(".");
+  const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
+  const cleanMime = (file.type || "").split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (ext !== ".pdf") {
+    return {
+      error: "Internship completion certificates must be PDF files (.pdf extension).",
+    };
+  }
+  if (cleanMime && cleanMime !== "application/pdf") {
+    return {
+      error:
+        "Internship completion certificates must carry the application/pdf MIME type.",
+    };
+  }
+  if (file.size <= 0 || file.size > MAX_INDUSTRYOPS_UPLOAD_BYTES) {
+    return { error: "Certificate PDF size must be between 1 byte and 25 MB." };
+  }
+  return { mimeType: "application/pdf" };
+}
+
+export function listIndustryOpsStudents(
+  params: {
+    campus_id?: string;
+    department_id?: string;
+    graduation_year?: number;
+    status?: string;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  } = {}
+): Promise<PaginatedResult<IndustryOpsStudentSelectorRecord>> {
+  const qs = buildQuery({
+    campus_id: params.campus_id,
+    department_id: params.department_id,
+    graduation_year: params.graduation_year,
+    status: params.status,
+    search: params.search,
+    page: params.page,
+    page_size: params.page_size,
+  });
+  return apiFetch<PaginatedResult<IndustryOpsStudentSelectorRecord>>(
+    `/industryops/students/${qs}`
+  );
+}
+
+export function listInternshipOpportunities(
+  params: {
+    company_id?: string;
+    status?: InternshipOpportunityStatus;
+    department_id?: string;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  } = {}
+): Promise<PaginatedResult<InternshipOpportunityRecord>> {
+  const qs = buildQuery({
+    company_id: params.company_id,
+    status: params.status,
+    department_id: params.department_id,
+    search: params.search,
+    page: params.page,
+    page_size: params.page_size,
+  });
+  return apiFetch<PaginatedResult<InternshipOpportunityRecord>>(
+    `/industryops/internships/${qs}`
+  );
+}
+
+export function getInternshipOpportunity(
+  opportunityId: string
+): Promise<InternshipOpportunityRecord> {
+  return apiFetch<InternshipOpportunityRecord>(
+    `/industryops/internships/${opportunityId}/`
+  );
+}
+
+export function createInternshipOpportunity(
+  payload: InternshipOpportunityCreateInput,
+  options?: { idempotencyKey?: string }
+): Promise<InternshipOpportunityRecord> {
+  return apiFetch<InternshipOpportunityRecord>("/industryops/internships/", {
+    method: "POST",
+    body: {
+      description: "",
+      openings_count: 1,
+      status: "OPEN",
+      ...payload,
+    },
+    headers: buildOptionalIdempotencyHeaders(options?.idempotencyKey),
+  });
+}
+
+export function updateInternshipOpportunity(
+  opportunityId: string,
+  payload: InternshipOpportunityUpdateInput
+): Promise<InternshipOpportunityRecord> {
+  return apiFetch<InternshipOpportunityRecord>(
+    `/industryops/internships/${opportunityId}/`,
+    {
+      method: "PATCH",
+      body: payload,
+    }
+  );
+}
+
+export function listInternshipApplications(
+  params: {
+    opportunity_id?: string;
+    company_id?: string;
+    status?: InternshipApplicationStatus;
+    department_id?: string;
+    page?: number;
+    page_size?: number;
+  } = {}
+): Promise<PaginatedResult<InternshipApplicationRecord>> {
+  const qs = buildQuery({
+    opportunity_id: params.opportunity_id,
+    company_id: params.company_id,
+    status: params.status,
+    department_id: params.department_id,
+    page: params.page,
+    page_size: params.page_size,
+  });
+  return apiFetch<PaginatedResult<InternshipApplicationRecord>>(
+    `/industryops/internship-applications/${qs}`
+  );
+}
+
+export function createInternshipApplication(
+  payload: InternshipApplicationCreateInput,
+  options?: { idempotencyKey?: string }
+): Promise<InternshipApplicationRecord> {
+  return apiFetch<InternshipApplicationRecord>("/industryops/internship-applications/", {
+    method: "POST",
+    body: payload,
+    headers: buildOptionalIdempotencyHeaders(options?.idempotencyKey),
+  });
+}
+
+export function updateInternshipApplication(
+  applicationId: string,
+  payload: InternshipApplicationUpdateInput
+): Promise<InternshipApplicationRecord> {
+  return apiFetch<InternshipApplicationRecord>(
+    `/industryops/internship-applications/${applicationId}/`,
+    {
+      method: "PATCH",
+      body: payload,
+    }
+  );
+}
+
+export function listStudentInternships(
+  params: {
+    company_id?: string;
+    opportunity_id?: string;
+    status?: StudentInternshipStatus;
+    department_id?: string;
+    converted_to_full_time?: boolean;
+    page?: number;
+    page_size?: number;
+  } = {}
+): Promise<PaginatedResult<StudentInternshipRecord>> {
+  const qs = buildQuery({
+    company_id: params.company_id,
+    opportunity_id: params.opportunity_id,
+    status: params.status,
+    department_id: params.department_id,
+    converted_to_full_time: params.converted_to_full_time,
+    page: params.page,
+    page_size: params.page_size,
+  });
+  return apiFetch<PaginatedResult<StudentInternshipRecord>>(
+    `/industryops/student-internships/${qs}`
+  );
+}
+
+export function createStudentInternship(
+  payload: StudentInternshipCreateInput,
+  options?: { idempotencyKey?: string }
+): Promise<StudentInternshipRecord> {
+  return apiFetch<StudentInternshipRecord>("/industryops/student-internships/", {
+    method: "POST",
+    body: payload,
+    headers: buildOptionalIdempotencyHeaders(options?.idempotencyKey),
+  });
+}
+
+export function updateStudentInternship(
+  internshipId: string,
+  payload: StudentInternshipUpdateInput
+): Promise<StudentInternshipRecord> {
+  return apiFetch<StudentInternshipRecord>(
+    `/industryops/student-internships/${internshipId}/`,
+    {
+      method: "PATCH",
+      body: payload,
+    }
+  );
+}
+
+export function requestInternshipCertificateUploadUrl(
+  internshipId: string,
+  payload: InternshipCertificateUploadUrlRequest
+): Promise<CompanyDocumentUploadUrlResponse> {
+  return apiFetch<CompanyDocumentUploadUrlResponse>(
+    `/industryops/student-internships/${internshipId}/certificate/upload-url/`,
+    {
+      method: "POST",
+      body: payload,
+    }
+  );
+}
+
+export async function uploadAndLinkInternshipCertificatePdf(params: {
+  internshipId: string;
+  file: File;
+  expectedUpdatedAt?: string | null;
+  onPhaseChange?: (phase: string) => void;
+}): Promise<StudentInternshipRecord> {
+  const checked = validateInternshipCertificatePdfFile(params.file);
+  if ("error" in checked) {
+    throw new Error(checked.error);
+  }
+  params.onPhaseChange?.("Requesting certificate PDF upload slot...");
+  const presign = await requestInternshipCertificateUploadUrl(params.internshipId, {
+    original_filename: params.file.name,
+    mime_type: checked.mimeType,
+    size_bytes: params.file.size,
+  });
+
+  params.onPhaseChange?.("Uploading certificate PDF to private storage...");
+  const putRes = await fetch(presign.upload_url, {
+    method: "PUT",
+    headers: presign.headers,
+    body: params.file,
+  });
+  if (!putRes.ok) {
+    throw new Error(`Object storage upload failed (${putRes.status}).`);
+  }
+
+  params.onPhaseChange?.("Verifying PDF structure and antivirus scan...");
+  await apiFetch<FileRecordItem>(`/documents/${presign.file_record_id}/confirm/`, {
+    method: "POST",
+    body: {},
+  });
+
+  params.onPhaseChange?.("Linking certificate PDF to placement record...");
+  const updatePayload: StudentInternshipUpdateInput = {
+    certificate_file_id: presign.file_record_id,
+  };
+  if (params.expectedUpdatedAt) {
+    updatePayload.expected_updated_at = params.expectedUpdatedAt;
+  }
+  return updateStudentInternship(params.internshipId, updatePayload);
+}
+
+export function getInternshipCertificateDownloadUrl(
+  internshipId: string
+): Promise<InternshipCertificateDownloadUrlResponse> {
+  return apiFetch<InternshipCertificateDownloadUrlResponse>(
+    `/industryops/student-internships/${internshipId}/certificate/download-url/`
   );
 }

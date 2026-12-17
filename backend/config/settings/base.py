@@ -295,6 +295,7 @@ CELERY_TASK_ROUTES = {
     "researchops.run_daily_milestone_deadline_sweep": {"queue": "scheduled"},
     "researchops.*": {"queue": "imports_exports"},
     "industryops.run_daily_mou_expiry_sweep": {"queue": "scheduled"},
+    "industryops.run_daily_internship_deadline_sweep": {"queue": "scheduled"},
     "industryops.*": {"queue": "imports_exports"},
 }
 CELERY_BEAT_SCHEDULE = {
@@ -335,6 +336,11 @@ CELERY_BEAT_SCHEDULE = {
     },
     "industryops-daily-mou-expiry": {
         "task": "industryops.run_daily_mou_expiry_sweep",
+        "schedule": 86400.0,
+        "options": {"queue": "scheduled"},
+    },
+    "industryops-daily-internship-deadlines": {
+        "task": "industryops.run_daily_internship_deadline_sweep",
         "schedule": 86400.0,
         "options": {"queue": "scheduled"},
     },
@@ -498,6 +504,18 @@ SPECTACULAR_SETTINGS = {
         "InteractionTypeEnum": "apps.industryops.enums.InteractionType.choices",
         "MouStatusEnum": "apps.industryops.enums.MouStatus.choices",
         "MouRenewalStatusEnum": "apps.industryops.enums.MouRenewalStatus.choices",
+        "InternshipSourceChannelEnum": (
+            "apps.industryops.enums.InternshipSourceChannel.choices"
+        ),
+        "InternshipOpportunityStatusEnum": (
+            "apps.industryops.enums.InternshipOpportunityStatus.choices"
+        ),
+        "InternshipApplicationStatusEnum": (
+            "apps.industryops.enums.InternshipApplicationStatus.choices"
+        ),
+        "StudentInternshipStatusEnum": (
+            "apps.industryops.enums.StudentInternshipStatus.choices"
+        ),
     },
 }
 

@@ -556,6 +556,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/industryops/internship-applications/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or nominate students (POST fail-closed pending GOV-024). */
+        get: operations["api_v1_industryops_internship_applications_list"];
+        put?: never;
+        /** @description List or nominate students (POST fail-closed pending GOV-024). */
+        post: operations["api_v1_industryops_internship_applications_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/internship-applications/{application_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update an InternshipApplication (mutations gated by GOV-024). */
+        get: operations["api_v1_industryops_internship_applications_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update an InternshipApplication (mutations gated by GOV-024). */
+        patch: operations["api_v1_industryops_internship_applications_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/industryops/internships/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or create officer-logged InternshipOpportunity openings. */
+        get: operations["api_v1_industryops_internships_list"];
+        put?: never;
+        /** @description List or create officer-logged InternshipOpportunity openings. */
+        post: operations["api_v1_industryops_internships_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/internships/{opportunity_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update a scoped InternshipOpportunity opening. */
+        get: operations["api_v1_industryops_internships_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update a scoped InternshipOpportunity opening. */
+        patch: operations["api_v1_industryops_internships_partial_update"];
+        trace?: never;
+    };
     "/api/v1/industryops/members/": {
         parameters: {
             query?: never;
@@ -686,6 +758,93 @@ export interface paths {
         };
         /** @description Query scoped active/expiring MoUs within tenant-local day horizon. */
         get: operations["api_v1_industryops_mous_expiring_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/student-internships/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or explicitly create OFFERED StudentInternship rows (GOV-024 gated). */
+        get: operations["api_v1_industryops_student_internships_list"];
+        put?: never;
+        /** @description List or explicitly create OFFERED StudentInternship rows (GOV-024 gated). */
+        post: operations["api_v1_industryops_student_internships_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/student-internships/{internship_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update a StudentInternship placement record. */
+        get: operations["api_v1_industryops_student_internships_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update a StudentInternship placement record. */
+        patch: operations["api_v1_industryops_student_internships_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/industryops/student-internships/{internship_id}/certificate/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue short-lived download URL for an internship completion certificate. */
+        get: operations["api_v1_industryops_student_internships_certificate_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/student-internships/{internship_id}/certificate/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue PDF-only presigned upload URL for an internship completion certificate. */
+        post: operations["api_v1_industryops_student_internships_certificate_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/students/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read-only scoped 9-field student selector (M6-PO-06, D-03). */
+        get: operations["api_v1_industryops_students_list"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4735,6 +4894,21 @@ export interface components {
             /** Format: uuid */
             readonly primary_department_id: string | null;
         };
+        /** @description Strictly 9-field non-login student academic selector (M6-PO-06, D-03). */
+        IndustryOpsStudentSelector: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly roll_number: string;
+            readonly full_name: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            readonly program: string;
+            readonly current_semester: number | null;
+            readonly graduation_year: number | null;
+            readonly status: components["schemas"]["StudentProfileStatusEnum"];
+        };
         /** @description Read representation of 1:1 InnovationProject TRL & incubation extension. */
         InnovationProject: {
             /** Format: uuid */
@@ -4821,6 +4995,141 @@ export interface components {
          * @enum {string}
          */
         InteractionTypeEnum: "CALL" | "EMAIL" | "MEETING" | "CAMPUS_VISIT" | "FOLLOW_UP";
+        /** @description Enriched InternshipApplication read payload (student_profile_id UUID only). */
+        InternshipApplication: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly opportunity_id: string;
+            readonly opportunity_title: string | null;
+            readonly opportunity_status: (components["schemas"]["InternshipOpportunityStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: uuid */
+            readonly company_id: string | null;
+            readonly company_name: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            /** Format: uuid */
+            readonly student_profile_id: string;
+            readonly status: components["schemas"]["InternshipApplicationStatusEnum"];
+            /** Format: date-time */
+            readonly applied_at: string;
+            /** Format: uuid */
+            readonly recorded_by_membership_id: string;
+            readonly notes: string;
+            /** Format: uuid */
+            readonly student_internship_id: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create nomination payload (rejects student contact & age-verification fields). */
+        InternshipApplicationCreateRequest: {
+            /** Format: uuid */
+            opportunity_id: string;
+            /** Format: uuid */
+            student_profile_id: string;
+            /** @default  */
+            notes: string;
+        };
+        /**
+         * @description * `APPLIED` - Applied
+         *     * `SHORTLISTED` - Shortlisted
+         *     * `SELECTED` - Selected
+         *     * `REJECTED` - Rejected
+         *     * `WITHDRAWN` - Withdrawn
+         * @enum {string}
+         */
+        InternshipApplicationStatusEnum: "APPLIED" | "SHORTLISTED" | "SELECTED" | "REJECTED" | "WITHDRAWN";
+        /** @description Short-lived signed PDF download payload for internships.manage only. */
+        InternshipCertificateDownloadUrlResponse: {
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly download_url: string;
+            readonly expires_in: number;
+            readonly expires_in_seconds: number;
+            readonly original_filename: string;
+            readonly mime_type: string;
+        };
+        /** @description Presign PDF-only upload request for an internship completion certificate. */
+        InternshipCertificateUploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+        };
+        /** @description Enriched read representation of an InternshipOpportunity (zero student PII). */
+        InternshipOpportunity: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            readonly company_name: string | null;
+            readonly company_status: (components["schemas"]["CompanyStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: uuid */
+            readonly mou_id: string | null;
+            readonly mou_reference_number: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            readonly department_name: string | null;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            readonly title: string;
+            readonly description: string;
+            readonly openings_count: number;
+            readonly selected_count: number;
+            readonly remaining_openings: number;
+            readonly stipend_paise: number | null;
+            /** Format: date */
+            readonly application_deadline: string | null;
+            readonly source_channel: components["schemas"]["InternshipSourceChannelEnum"];
+            readonly status: components["schemas"]["InternshipOpportunityStatusEnum"];
+            /** Format: uuid */
+            readonly created_by_membership_id: string;
+            readonly applications_count: number;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create payload for an INTERNAL_OFFICER internship opportunity. */
+        InternshipOpportunityCreateRequest: {
+            /** Format: uuid */
+            company_id: string;
+            /** Format: uuid */
+            mou_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            title: string;
+            /** @default  */
+            description: string;
+            /** @default 1 */
+            openings_count: number;
+            stipend_paise?: number | null;
+            /** Format: date */
+            application_deadline?: string | null;
+            /** @default OPEN */
+            status: components["schemas"]["InternshipOpportunityStatusEnum"];
+        };
+        /**
+         * @description * `OPEN` - Open
+         *     * `CLOSED` - Closed
+         *     * `FILLED` - Filled
+         *     * `CANCELLED` - Cancelled
+         * @enum {string}
+         */
+        InternshipOpportunityStatusEnum: "OPEN" | "CLOSED" | "FILLED" | "CANCELLED";
+        /**
+         * @description * `INTERNAL_OFFICER` - Internal Officer
+         *     * `PARTNER_PORTAL` - Partner Portal
+         * @enum {string}
+         */
+        InternshipSourceChannelEnum: "INTERNAL_OFFICER" | "PARTNER_PORTAL";
         /** @description Scoped per-location stock balance projection. */
         InventoryBalance: {
             /** Format: uuid */
@@ -5940,6 +6249,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["IndustryOpsMemberCandidate"][];
         };
+        PaginatedIndustryOpsStudentSelectorList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["IndustryOpsStudentSelector"][];
+        };
         PaginatedInstitutionRelationshipList: {
             /** @example 123 */
             count: number;
@@ -5954,6 +6278,36 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["InstitutionRelationship"][];
+        };
+        PaginatedInternshipApplicationList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["InternshipApplication"][];
+        };
+        PaginatedInternshipOpportunityList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["InternshipOpportunity"][];
         };
         PaginatedInventoryBalanceList: {
             /** @example 123 */
@@ -6430,6 +6784,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["StockTransaction"][];
         };
+        PaginatedStudentInternshipList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["StudentInternship"][];
+        };
         PaginatedStudentProfileList: {
             /** @example 123 */
             count: number;
@@ -6654,6 +7023,29 @@ export interface components {
             /** Format: date-time */
             expected_updated_at?: string | null;
         };
+        /** @description Stage transition / notes payload for InternshipApplication. */
+        PatchedInternshipApplicationUpdateRequest: {
+            status?: components["schemas"]["InternshipApplicationStatusEnum"];
+            notes?: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /** @description Partial update / explicit reopen payload for an InternshipOpportunity. */
+        PatchedInternshipOpportunityUpdateRequest: {
+            /** Format: uuid */
+            mou_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            title?: string;
+            description?: string;
+            openings_count?: number;
+            stipend_paise?: number | null;
+            /** Format: date */
+            application_deadline?: string | null;
+            status?: components["schemas"]["InternshipOpportunityStatusEnum"];
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
         /** @description Input payload for creating or updating an InventoryCategory. */
         PatchedInventoryCategoryWriteRequest: {
             code?: string;
@@ -6868,6 +7260,20 @@ export interface components {
             default_scope?: components["schemas"]["ScopeLevelEnum"];
             is_active?: boolean;
             permission_codes?: string[];
+        };
+        /** @description Lifecycle, PPO conversion & PDF certificate linking payload. */
+        PatchedStudentInternshipUpdateRequest: {
+            /** Format: uuid */
+            faculty_mentor_membership_id?: string | null;
+            role_title?: string;
+            /** Format: date */
+            end_date?: string | null;
+            status?: components["schemas"]["StudentInternshipStatusEnum"];
+            converted_to_full_time?: boolean;
+            /** Format: uuid */
+            certificate_file_id?: string | null;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
         };
         /** @description Partial update payload for StudentProfile rejecting email/phone (Gate #1). */
         PatchedStudentProfileUpdateRequest: {
@@ -8143,6 +8549,78 @@ export interface components {
          * @enum {string}
          */
         StockTransactionTransactionTypeEnum: "OPENING" | "RECEIPT" | "ISSUE" | "RETURN" | "ADJUSTMENT_IN" | "ADJUSTMENT_OUT" | "TRANSFER_IN" | "TRANSFER_OUT";
+        /** @description Enriched StudentInternship placement payload (UUID student reference only). */
+        StudentInternship: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly student_profile_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            readonly company_name: string | null;
+            /** Format: uuid */
+            readonly opportunity_id: string | null;
+            readonly opportunity_title: string | null;
+            /** Format: uuid */
+            readonly application_id: string | null;
+            /** Format: uuid */
+            readonly faculty_mentor_membership_id: string | null;
+            readonly faculty_mentor_name: string | null;
+            readonly role_title: string;
+            /** Format: date */
+            readonly start_date: string;
+            /** Format: date */
+            readonly end_date: string | null;
+            readonly status: components["schemas"]["StudentInternshipStatusEnum"];
+            readonly converted_to_full_time: boolean;
+            /** Format: uuid */
+            readonly certificate_file_id: string | null;
+            readonly has_certificate: boolean;
+            readonly certificate_filename: string | null;
+            readonly certificate_upload_status: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Explicit post-selection creation payload starting strictly in OFFERED. */
+        StudentInternshipCreateRequest: {
+            /** Format: uuid */
+            student_profile_id: string;
+            /** Format: uuid */
+            company_id: string;
+            /** Format: uuid */
+            opportunity_id?: string | null;
+            /** Format: uuid */
+            application_id?: string | null;
+            /** Format: uuid */
+            faculty_mentor_membership_id?: string | null;
+            role_title: string;
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date?: string | null;
+            /** @default OFFERED */
+            status: components["schemas"]["StudentInternshipStatusEnum"];
+            /** @default false */
+            converted_to_full_time: boolean;
+            /** Format: uuid */
+            certificate_file_id?: string | null;
+        };
+        /**
+         * @description * `OFFERED` - Offered
+         *     * `IN_PROGRESS` - In Progress
+         *     * `COMPLETED` - Completed
+         *     * `DROPPED` - Dropped
+         * @enum {string}
+         */
+        StudentInternshipStatusEnum: "OFFERED" | "IN_PROGRESS" | "COMPLETED" | "DROPPED";
         /** @description Scoped ResearchProject participation entry on StudentProfile detail. */
         StudentParticipationBrief: {
             /** Format: uuid */
@@ -9671,6 +10149,278 @@ export interface operations {
             };
         };
     };
+    api_v1_industryops_internship_applications_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by partner UUID. */
+                company_id?: string;
+                /** @description Filter by student department UUID. */
+                department_id?: string;
+                /** @description Filter by opportunity UUID. */
+                opportunity_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter by application status. */
+                status?: "APPLIED" | "REJECTED" | "SELECTED" | "SHORTLISTED" | "WITHDRAWN";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedInternshipApplicationList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_internship_applications_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternshipApplicationCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["InternshipApplicationCreateRequest"];
+                "multipart/form-data": components["schemas"]["InternshipApplicationCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipApplication"];
+                };
+            };
+            /** @description Prohibited age/contact/WITHDRAWN/INACTIVE */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Blocked by GOV-024 fail-closed gate or RBAC */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Duplicate nomination or capacity race */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_internship_applications_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipApplication"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_internship_applications_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedInternshipApplicationUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedInternshipApplicationUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedInternshipApplicationUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipApplication"];
+                };
+            };
+            /** @description Blocked by GOV-024 gate or RBAC/scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Capacity FILLED or invalid transition */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_internships_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by partner UUID. */
+                company_id?: string;
+                /** @description Filter by department UUID. */
+                department_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search title or description. */
+                search?: string;
+                /** @description Filter by opportunity status. */
+                status?: "CANCELLED" | "CLOSED" | "FILLED" | "OPEN";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedInternshipOpportunityList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_internships_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternshipOpportunityCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["InternshipOpportunityCreateRequest"];
+                "multipart/form-data": components["schemas"]["InternshipOpportunityCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipOpportunity"];
+                };
+            };
+            /** @description Validation error or INACTIVE company */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing .internships.manage or OWNED_ONLY */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_internships_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                opportunity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipOpportunity"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_internships_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                opportunity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedInternshipOpportunityUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedInternshipOpportunityUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedInternshipOpportunityUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipOpportunity"];
+                };
+            };
+        };
+    };
     api_v1_industryops_members_list: {
         parameters: {
             query?: {
@@ -10034,6 +10784,250 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaginatedMouAgreementList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_student_internships_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by partner UUID. */
+                company_id?: string;
+                /** @description Filter by PPO conversion flag. */
+                converted_to_full_time?: boolean;
+                /** @description Filter by student department UUID. */
+                department_id?: string;
+                /** @description Filter by opportunity UUID. */
+                opportunity_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter by placement status. */
+                status?: "COMPLETED" | "DROPPED" | "IN_PROGRESS" | "OFFERED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedStudentInternshipList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_student_internships_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudentInternshipCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["StudentInternshipCreateRequest"];
+                "multipart/form-data": components["schemas"]["StudentInternshipCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentInternship"];
+                };
+            };
+            /** @description Non-OFFERED status, prohibited PII/DOB, or bad dates */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Blocked by GOV-024 gate or RBAC/scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Duplicate application link or invalid state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_student_internships_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                internship_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentInternship"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_student_internships_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                internship_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedStudentInternshipUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedStudentInternshipUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedStudentInternshipUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentInternship"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_student_internships_certificate_download_url_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Requested signed TTL clamped to 60-300 seconds. */
+                expires_in?: number;
+            };
+            header?: never;
+            path: {
+                internship_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipCertificateDownloadUrlResponse"];
+                };
+            };
+            /** @description Restricted to .internships.manage + org scope; quarantined */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internship or certificate missing / cross-tenant */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_student_internships_certificate_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                internship_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternshipCertificateUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["InternshipCertificateUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["InternshipCertificateUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDocumentUploadUrlResponse"];
+                };
+            };
+            /** @description Requires .internships.manage + org scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non-PDF extension or MIME rejected */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_students_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by campus UUID. */
+                campus_id?: string;
+                /** @description Filter by department UUID. */
+                department_id?: string;
+                /** @description Filter by expected graduation year. */
+                graduation_year?: number;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search roll_number, full_name, or program only. */
+                search?: string;
+                /** @description Filter by academic profile status (WITHDRAWN always excluded). */
+                status?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedIndustryOpsStudentSelectorList"];
                 };
             };
         };
