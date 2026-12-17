@@ -1,6 +1,6 @@
 # IndustryOps Module — Functional Specification
 
-**Document Status:** Active (Wave 4 — Core Operational Modules; `M6.2`–`M6.4` Delivered on PR #19, **`M6.5` Reconciled via `M6-PO-09`**)
+**Document Status:** Active (Wave 4 — Core Operational Modules; `M6.2`–`M6.4` Merged on `main` [PR #19], **`M6.5` Reconciled via `M6-PO-09`**)
 **Primary Source of Truth:** [labops-master-prd-architecture.md](../labops-master-prd-architecture.md) (`Sec 4.1C`, `Sec 5`, `Sec 6`, `Sec 10.5`)  
 **Architecture & DB Contracts:** [SYSTEM_ARCHITECTURE.md](../01-architecture/SYSTEM_ARCHITECTURE.md) | [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) | [INTEGRATION_ARCHITECTURE.md](../01-architecture/INTEGRATION_ARCHITECTURE.md)  
 **Security & Business Rules:** [AUTHENTICATION_AUTHORIZATION.md](../03-security/AUTHENTICATION_AUTHORIZATION.md) | [BUSINESS_LOGIC_SPECIFICATION.md](../06-business/BUSINESS_LOGIC_SPECIFICATION.md)
