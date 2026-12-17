@@ -669,7 +669,7 @@ class TestPhase6M64PostgresIntegration(TransactionTestCase):
                 format="json",
             )
             assert r_bad_presign.status_code == 201
-            bad_fid = r_bad_presign.json()["file_record"]["id"]
+            bad_fid = r_bad_presign.json()["file_record_id"]
         with patch(
             "apps.documents.services._require_configured_s3",
             return_value=(_fake_s3_client(b"MZ_NOT_A_PDF"), "labops-test-bucket"),
@@ -691,7 +691,9 @@ class TestPhase6M64PostgresIntegration(TransactionTestCase):
         stu_a, stu_b, _ = env["students"]
         comp_active, _ = env["companies"]
         m_po = env["members"]["po"]
+        m_iro = env["members"]["iro"]
         m_dept_a = env["members"]["dept_a"]
+        m_own = env["members"]["own"]
         u_po = env["users"]["po"]
 
         with tenant_context(tenant.id):
@@ -905,6 +907,10 @@ class TestPhase6M64PostgresIntegration(TransactionTestCase):
                     dedup_key__startswith=expected_key
                 )
             )
-            assert [n.recipient_membership_id for n in notifs] == [m_po.id]
-            assert notifs[0].category == NotificationCategory.INDUSTRY_MOUS
-            assert "Expiring Window Opening" in notifs[0].title
+            recipient_ids = {n.recipient_membership_id for n in notifs}
+            assert recipient_ids == {m_po.id, m_iro.id}
+            assert len(notifs) == 2
+            assert m_dept_a.id not in recipient_ids
+            assert m_own.id not in recipient_ids
+            assert all(n.category == NotificationCategory.INDUSTRY_MOUS for n in notifs)
+            assert all("Expiring Window Opening" in n.title for n in notifs)
