@@ -80,8 +80,8 @@ frontend/
         mous/page.tsx
         internships/page.tsx
         sponsored-projects/page.tsx
-        visits/page.tsx
-        expert-sessions/page.tsx
+        visits/page.tsx                 # M6.5 Faculty Industrial Visits (`M6-PO-09`; reads `.visits.manage || .companies.view`)
+        expert-sessions/page.tsx        # M6.5 Industry Expert Sessions (`M6-PO-09`; reads `.visits.manage || .companies.manage || .companies.view`)
         outcomes/page.tsx
 
     (platform-admin)/platform/          # Isolated Super Admin Control Plane
@@ -132,7 +132,7 @@ frontend/
    - If `401`, Next.js server layout redirects cleanly to `/login` (or triggers safe refresh flow); if `MFA_ENROLLMENT_REQUIRED`, redirects to `/mfa`.
    - Passes strictly non-secret session metadata (`user`, `active_tenant`, `permissions`, `subscription`) into an in-memory client `AuthContext`.
 3. **Tenant Switching Integrity:** When the user picks another institution in `WorkspaceSwitcher`, frontend calls `POST /api/v1/auth/switch-tenant/`, which sets fresh `HttpOnly` cookies server-side, then triggers full query cache reset (`queryClient.clear()`) and `router.refresh()` so zero stale data from Tenant A remains in memory.
-4. **UI Permission Gating vs. Server Enforcement:** Helper `<PermissionGate permission="...">` and `can(permission)` / `canAll(...)` control sidebar visibility and disabled buttons for UX clarity (e.g., `/researchops` navigation requires `can("analytics.dashboard.view") && can("researchops.projects.view")` per Gate #3; Lab workspace links check caller LabOps read permissions per `PO-M57-05`); backend DRF permission classes + PostgreSQL RLS remain the sole security authority.
+4. **UI Permission Gating vs. Server Enforcement:** Helper `<PermissionGate permission="...">` and `can(permission)` / `canAll(...)` control sidebar visibility and disabled buttons for UX clarity (e.g., `/researchops` navigation requires `can("analytics.dashboard.view") && can("researchops.projects.view")` per Gate #3; Lab workspace links check caller LabOps read permissions per `PO-M57-05`; `/industryops/visits` nav/view gates on `industryops.visits.manage || industryops.companies.view` and `/industryops/expert-sessions` gates on `industryops.visits.manage || industryops.companies.manage || industryops.companies.view`, hiding create/edit/correction actions when write permissions or `GOV-005` writable subscription are absent per `M6-PO-09-A`/`H`); backend DRF permission classes + PostgreSQL RLS remain the sole security authority.
 
 ---
 

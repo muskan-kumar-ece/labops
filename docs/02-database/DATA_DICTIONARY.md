@@ -1390,7 +1390,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 6.9 `faculty_industry_visits`
 - **Domain / Module:** IndustryOps (`industryops.visits`)
-- **Purpose:** Records faculty & institutional industrial visits to partner facilities.
+- **Purpose:** Records faculty & institutional industrial visits to partner facilities *(zero schema change needed for M6.5; preserves `GOV-010` `PSC-07` deferral and zero student PII per `GOV-024`)*.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
 - **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `participant_count >= 0`; `status IN ('PLANNED', 'COMPLETED', 'CANCELLED')`
 - **Index:** `(tenant_id, company_id, visit_date DESC)`
@@ -1399,14 +1399,14 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 |---|---|---|---|---|---|
 | `id` | `UUID` | NOT NULL | `uuid7()` | PK | Visit ID |
 | `tenant_id` | `UUID` | NOT NULL | — | FK → `tenants(id)` | Owning tenant |
-| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Visited company |
-| `department_id` | `UUID` | NOT NULL | — | Composite FK → `departments(tenant_id, id)` | Organizing department |
-| `lead_faculty_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Lead faculty organizer |
-| `visit_date` | `DATE` | NOT NULL | — | — | Visit date |
+| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Visited non-`INACTIVE` company (`M6-PO-09-B`/`E`: historical records preserved if later `INACTIVE`) |
+| `department_id` | `UUID` | NOT NULL | — | Composite FK → `departments(tenant_id, id)` | Organizing department (`Department.campus_id` used for indirect `CAMPUS` scoping) |
+| `lead_faculty_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Lead organizer (`M6-PO-09-D`: active `Membership`/`User`; zero `FacultyProfile` required) |
+| `visit_date` | `DATE` | NOT NULL | — | — | Visit date (`PLANNED` >= `tenant_local_today`; past dates require direct `COMPLETED` backfill per `M6-PO-09-E`/`F`) |
 | `purpose` | `VARCHAR(220)` | NOT NULL | — | — | Visit objective |
-| `participant_count` | `INTEGER` | NOT NULL | `1` | Check | Faculty/student attendees |
-| `summary` | `TEXT` | NOT NULL | `''` | — | Key takeaways |
-| `status` | `VARCHAR(20)` | NOT NULL | `'PLANNED'` | Check | Visit status |
+| `participant_count` | `INTEGER` | NOT NULL | `1` | Check (`>= 0`) | Aggregate faculty/student count (`participant_count = 0` valid across all states incl. `COMPLETED` per `M6-PO-09-E`) |
+| `summary` | `TEXT` | NOT NULL | `''` | — | Key takeaways (required non-blank for direct `COMPLETED` backfill & `PLANNED -> COMPLETED` per `M6-PO-09-E`) |
+| `status` | `VARCHAR(20)` | NOT NULL | `'PLANNED'` | Check | Visit status (`PLANNED` or `COMPLETED` backfill on create; `COMPLETED`/`CANCELLED` terminal) |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency / update timestamp (`D-06`) |
 
@@ -1436,7 +1436,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 6.11 `expert_sessions`
 - **Domain / Module:** IndustryOps (`industryops.sessions`)
-- **Purpose:** Guest lectures, workshops, and technical sessions delivered by industry practitioners.
+- **Purpose:** Guest lectures, workshops, and technical sessions delivered by industry practitioners *(zero schema change needed for M6.5; preserves `GOV-010` `PSC-08` deferral and `ADR-009` zero external speaker logins)*.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
 - **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `attendee_count >= 0`; `status IN ('SCHEDULED', 'COMPLETED', 'CANCELLED')`
 - **Index:** `(tenant_id, company_id, session_date DESC)`
@@ -1445,15 +1445,15 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 |---|---|---|---|---|---|
 | `id` | `UUID` | NOT NULL | `uuid7()` | PK | Session ID |
 | `tenant_id` | `UUID` | NOT NULL | — | FK → `tenants(id)` | Owning tenant |
-| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Speaker's company |
-| `department_id` | `UUID` | NOT NULL | — | Composite FK → `departments(tenant_id, id)` | Hosting department |
-| `speaker_name` | `VARCHAR(150)` | NOT NULL | — | — | Industry speaker |
+| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Speaker's non-`INACTIVE` company (`M6-PO-09-B`/`E`) |
+| `department_id` | `UUID` | NOT NULL | — | Composite FK → `departments(tenant_id, id)` | Hosting department (`Department.campus_id` used for indirect `CAMPUS` scoping) |
+| `speaker_name` | `VARCHAR(150)` | NOT NULL | — | — | Industry speaker name (no login/email/phone) |
 | `speaker_designation` | `VARCHAR(120)` | NOT NULL | `''` | — | Speaker role |
 | `topic` | `VARCHAR(220)` | NOT NULL | — | — | Session title |
-| `session_date` | `TIMESTAMPTZ` | NOT NULL | — | — | Scheduled date & time |
-| `attendee_count` | `INTEGER` | NOT NULL | `0` | Check | Participant headcount |
-| `status` | `VARCHAR(20)` | NOT NULL | `'SCHEDULED'` | Check | Lifecycle status |
-| `coordinator_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Host coordinator |
+| `session_date` | `TIMESTAMPTZ` | NOT NULL | — | — | Scheduled date & time (`M6-PO-09-F`: API rejects naive timestamps, requires explicit UTC offset/`Z`, evaluates date filters in `tenants.timezone`; past requires `COMPLETED` backfill) |
+| `attendee_count` | `INTEGER` | NOT NULL | `0` | Check (`>= 0`) | Participant headcount (`0` valid across all states incl. `COMPLETED` per `M6-PO-09-E`) |
+| `status` | `VARCHAR(20)` | NOT NULL | `'SCHEDULED'` | Check | Lifecycle status (`SCHEDULED` or `COMPLETED` backfill on create; `COMPLETED`/`CANCELLED` terminal) |
+| `coordinator_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Host coordinator (`M6-PO-09-D`: active `Membership`/`User`; zero `FacultyProfile` required) |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Record creation timestamp (`D-06`) |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency / update timestamp (`D-06`) |
 

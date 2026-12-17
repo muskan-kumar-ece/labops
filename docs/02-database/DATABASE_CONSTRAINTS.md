@@ -183,6 +183,10 @@ ALTER TABLE expert_sessions
 
 ALTER TABLE industry_documents
     ADD CONSTRAINT chk_industry_documents_target CHECK (num_nonnulls(company_id, mou_id, sponsored_project_id) >= 1);
+-- M6.5 Zero-Migration Boundary (GOV-010 & M6-PO-09-C/E): Existing M6.1 constraints already permit
+-- `participant_count = 0` and `attendee_count = 0` (including on `COMPLETED` records) and restrict
+-- `industry_documents` strictly to `(company_id, mou_id, sponsored_project_id)`. Zero DB migration
+-- is required for M6.5; `PSC-07` (`visit_participants` / `visit_id`) and `PSC-08` (`report_file_id`) remain deferred `P1`.
 ```
 
 ---
