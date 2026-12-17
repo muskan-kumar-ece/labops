@@ -209,6 +209,7 @@ erDiagram
     companies ||--o{ company_interactions : "logs interactions"
     companies ||--o{ mou_agreements : "signs MoUs"
     mou_agreements ||--o{ mou_status_history : "MoU lifecycle"
+    mou_agreements o|--o| mou_agreements : "predecessor renewal (M6.3)"
 
     companies ||--o{ internship_opportunities : "offers"
     mou_agreements o|--o{ internship_opportunities : "under MoU"

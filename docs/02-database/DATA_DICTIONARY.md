@@ -1224,7 +1224,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `city` | `VARCHAR(100)` | NOT NULL | `''` | — | City |
 | `address` | `TEXT` | NOT NULL | `''` | — | Corporate address |
 | `status` | `VARCHAR(20)` | NOT NULL | `'ACTIVE'` | Check | Relationship status |
-| `owner_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` | Account relationship officer |
+| `owner_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` `ON DELETE SET NULL (owner_membership_id)` | Account relationship officer |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Update timestamp |
 
@@ -1271,34 +1271,35 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 6.4 `mou_agreements`
 - **Domain / Module:** IndustryOps (`industryops.mous`)
-- **Purpose:** Memoranda of Understanding registry with validity windows and renewal tracking.
+- **Purpose:** Memoranda of Understanding registry with validity windows, strict organizational scope (`D-07`), and predecessor/successor renewal lineage (`M6-PO-07`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
-- **PK:** `id` | **Unique:** `(tenant_id, id)`, `uq_mou_tenant_ref_lower` on `(tenant_id, LOWER(BTRIM(reference_number)))` *(normalized case- and leading/trailing-whitespace-insensitive uniqueness within tenant; identical references permitted across distinct tenants; historical MoUs preserved)*
-- **Check:** `BTRIM(reference_number) <> ''` (`chk_mou_ref_nonblank` — mandatory `reference_number`, blank/whitespace-only rejected); `end_date IS NULL OR end_date >= start_date`; `status IN ('DRAFT', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'RENEWED', 'TERMINATED')`
-- **Index:** `(tenant_id, end_date) WHERE status IN ('ACTIVE', 'EXPIRING_SOON')`; `(tenant_id, company_id)`
+- **PK:** `id` | **Unique:** `(tenant_id, id)`, `uq_mou_tenant_ref_lower` on `(tenant_id, LOWER(BTRIM(reference_number)))` *(normalized case- and leading/trailing-whitespace-insensitive uniqueness within tenant; identical references permitted across distinct tenants; historical MoUs preserved)*, **`uq_mou_predecessor`** *(Additive M6.3 migration prerequisite)* on `(tenant_id, predecessor_mou_id) WHERE predecessor_mou_id IS NOT NULL` *(enforces 1:1 linear renewal chain and blocks concurrent double-renewal races)*
+- **Check:** `BTRIM(reference_number) <> ''` (`chk_mou_ref_nonblank` — mandatory `reference_number`, blank/whitespace-only rejected); `end_date IS NULL OR end_date >= start_date`; `status IN ('DRAFT', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'RENEWED', 'TERMINATED')`; **`chk_mou_dept_requires_campus`** *(Additive M6.3 migration prerequisite — `D-07`)*: `department_id IS NULL OR campus_id IS NOT NULL`; **`chk_mou_no_self_predecessor`** *(Additive M6.3 migration prerequisite)*: `predecessor_mou_id IS NULL OR predecessor_mou_id <> id`
+- **Index:** `(tenant_id, end_date) WHERE status IN ('ACTIVE', 'EXPIRING_SOON')` (`idx_mous_active_end_date`); `(tenant_id, status, end_date)` (`idx_mous_expiry`); `(tenant_id, company_id)` (`idx_mous_company`); partial unique `uq_mou_predecessor` `(tenant_id, predecessor_mou_id) WHERE predecessor_mou_id IS NOT NULL` *(covers predecessor->successor lookups)*
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
 | `id` | `UUID` | NOT NULL | `uuid7()` | PK | MoU ID |
 | `tenant_id` | `UUID` | NOT NULL | — | FK → `tenants(id)` | Owning tenant |
-| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Signatory company |
-| `campus_id` | `UUID` | NULL | `NULL` | Composite FK → `campuses(tenant_id, id)` | Optional campus scope |
-| `department_id` | `UUID` | NULL | `NULL` | Composite FK → `departments(tenant_id, id)` | Optional primary department |
-| `reference_number` | `VARCHAR(80)` | NOT NULL | — | Unique w/ tenant (`LOWER(BTRIM)`) + non-blank CHECK | Mandatory non-blank MoU reference number (trimmed/case-insensitive unique per tenant) |
+| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` `ON DELETE RESTRICT` | Signatory partner company (`INACTIVE` rejected on create/renew) |
+| `campus_id` | `UUID` | NULL | `NULL` | Composite FK → `campuses(tenant_id, id)` `ON DELETE RESTRICT` | Optional campus scope (`NULL` only for institution-wide `(NULL, NULL)` MoUs; auto-resolved from `department_id` when omitted) |
+| `department_id` | `UUID` | NULL | `NULL` | Composite FK → `departments(tenant_id, id)` `ON DELETE RESTRICT` + `fk_mous_campus_department (tenant_id, campus_id, department_id)` → `departments(tenant_id, campus_id, id)` (`MATCH SIMPLE`) + `chk_mou_dept_requires_campus` *(M6.3)* | Optional primary department (`D-07`: requires non-NULL matching `campus_id`) |
+| `predecessor_mou_id` | `UUID` | NULL | `NULL` | **Planned Additive M6.3 Migration:** Self-referential Composite FK `fk_mous_predecessor` → `mou_agreements(tenant_id, id)` `ON DELETE RESTRICT` + partial unique `uq_mou_predecessor` + `chk_mou_no_self_predecessor` | Prior MoU replaced by this successor agreement upon renewal (`NULL` for initial MoUs; preserves M6.1 rows & independent histories/PDFs) |
+| `reference_number` | `VARCHAR(80)` | NOT NULL | — | Unique w/ tenant (`LOWER(BTRIM)`) + non-blank CHECK | Mandatory non-blank MoU reference number (trimmed/case-insensitive unique per tenant; distinct per successor) |
 | `title` | `VARCHAR(220)` | NOT NULL | — | — | Agreement title |
 | `scope_summary` | `TEXT` | NOT NULL | `''` | — | Collaboration scope |
 | `start_date` | `DATE` | NOT NULL | — | — | Effective start date |
 | `end_date` | `DATE` | NULL | `NULL` | Check | Expiry date |
-| `renewal_status` | `VARCHAR(24)` | NOT NULL | `'NOT_STARTED'` | Check (`NOT_STARTED`, `IN_RENEWAL`, `RENEWED`, `DECLINED`) | Renewal tracking |
-| `status` | `VARCHAR(24)` | NOT NULL | `'DRAFT'` | Check | MoU lifecycle |
-| `signed_document_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` | Signed MoU PDF |
-| `created_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Creator |
+| `renewal_status` | `VARCHAR(24)` | NOT NULL | `'NOT_STARTED'` | Check (`NOT_STARTED`, `IN_RENEWAL`, `RENEWED`, `DECLINED`) | Renewal workflow marker |
+| `status` | `VARCHAR(24)` | NOT NULL | `'DRAFT'` | Check | MoU lifecycle (`DRAFT` default on create) |
+| `signed_document_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` `ON DELETE SET NULL (signed_document_id)` | Signed MoU agreement (**PDF-only**: `.pdf` + `application/pdf`; mandatory for `DRAFT → ACTIVE`; download requires `industryops.mous.manage` per `D-02`) |
+| `created_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` `ON DELETE RESTRICT` | Creator |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Update timestamp |
 
 ### 6.5 `mou_status_history` *(Architectural Retention — Immutable Trail)*
 - **Domain / Module:** IndustryOps (`industryops.mous`)
-- **Purpose:** Immutable append-only history of MoU lifecycle transitions (`TenantBaseModel` inheritance matching `ProjectStatusHistory`: carries `changed_at`-only transition timestamp with zero redundant `created_at` or `updated_at` columns; ORM `AppendOnlyTenantManager` + `save()`/`delete()` guards; Tier-3 `SELECT`/`INSERT` `FORCE RLS` + `REVOKE UPDATE, DELETE` + `trg_mou_status_history_immutable` calling `prevent_immutable_mutation()`; composite tenant FKs `ON DELETE RESTRICT`).
+- **Purpose:** Immutable append-only history of MoU lifecycle transitions (`TenantBaseModel` inheritance matching `ProjectStatusHistory`: carries `changed_at`-only transition timestamp with zero redundant `created_at` or `updated_at` columns; ORM `AppendOnlyTenantManager` + `save()`/`delete()` guards; Tier-3 `SELECT`/`INSERT` `FORCE RLS` + `REVOKE UPDATE, DELETE, TRUNCATE` + `trg_mou_status_history_immutable` calling `prevent_immutable_mutation()`; composite tenant FKs `ON DELETE RESTRICT`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
 - **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `from_status IS NULL OR from_status IN ('DRAFT', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'RENEWED', 'TERMINATED')`; `to_status IN ('DRAFT', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'RENEWED', 'TERMINATED')` | **Index:** `(tenant_id, mou_id, changed_at DESC)`
 
@@ -1315,10 +1316,11 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 6.6 `internship_opportunities`
 - **Domain / Module:** IndustryOps (`industryops.internships`)
-- **Purpose:** Officer-recorded internship openings offered by industry partners (`ADR-009`).
+- **Purpose:** Officer-recorded internship openings offered by **non-`INACTIVE`** (`PROSPECT` / `ACTIVE`) industry partners (`ADR-009`, `M6-PO-08-D`; historical openings retained if company becomes `INACTIVE`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
 - **PK:** `id` | **Unique:** `(tenant_id, id)`
-- **Check:** `stipend_paise >= 0`; `openings_count >= 1`; `source_channel IN ('INTERNAL_OFFICER', 'PARTNER_PORTAL')`; `status IN ('OPEN', 'CLOSED', 'FILLED', 'CANCELLED')`
+- **Check:** `stipend_paise >= 0`; `openings_count >= 1` *(hard maximum capacity enforced concurrently with automatic `FILLED` transition & explicit officer reopen per `M6-PO-08-D`)*; `source_channel IN ('INTERNAL_OFFICER', 'PARTNER_PORTAL')`; `status IN ('OPEN', 'CLOSED', 'FILLED', 'CANCELLED')`
+- **Scope (`M6-PO-08-C`):** Nullable `department_id` with no direct `campus_id` column (`TENANT` sees all incl. `NULL` dept; `CAMPUS` sees linked depts in campus; `DEPARTMENT` sees assigned depts; `OWNED_ONLY` denied `403`).
 - **Index:** `(tenant_id, status, application_deadline)`; `(tenant_id, company_id)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1341,7 +1343,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 6.7 `internship_applications`
 - **Domain / Module:** IndustryOps (`industryops.internships`)
-- **Purpose:** Officer-tracked student nominations/applications against internship openings (`ADR-003`).
+- **Purpose:** Officer-tracked student nominations/applications against non-`INACTIVE` company openings (`ADR-003`; **student nomination blocked fail-closed under `M6-PO-08-A` until legally approved adult-eligibility verification clears under `GOV-024`**; selection does NOT auto-create `student_internships` and strictly enforces hard `openings_count` capacity per `M6-PO-08-D`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Personal Data (PII)`
 - **PK:** `id` | **Unique:** `(tenant_id, id)`, `(tenant_id, opportunity_id, student_profile_id)`
 - **Check:** `status IN ('APPLIED', 'SHORTLISTED', 'SELECTED', 'REJECTED', 'WITHDRAWN')`
@@ -1362,7 +1364,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 6.8 `student_internships`
 - **Domain / Module:** IndustryOps (`industryops.internships`)
-- **Purpose:** Active and completed student internship engagements & outcomes.
+- **Purpose:** Active and completed student internship engagements & PPO indicator (`converted_to_full_time`, separated cleanly from M6.6 `collaboration_outcomes` per `M6-PO-08-D`). Requires explicit post-selection creation and **starts in `OFFERED`** (`M6-PO-08-D`); onboarding remains blocked fail-closed under `M6-PO-08-A` pending `GOV-024`. All reads, writes & certificate downloads require `industryops.internships.manage` ONLY (`M6-PO-08-B`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Personal Data (PII)`
 - **PK:** `id` | **Unique:** `(tenant_id, id)`
 - **Check:** `end_date IS NULL OR end_date >= start_date`; `status IN ('OFFERED', 'IN_PROGRESS', 'COMPLETED', 'DROPPED')`
@@ -1376,13 +1378,13 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Host company |
 | `opportunity_id` | `UUID` | NULL | `NULL` | Composite FK → `internship_opportunities(tenant_id, id)` | Optional originating opening |
 | `application_id` | `UUID` | NULL | `NULL` | Composite FK → `internship_applications(tenant_id, id)` | Optional converted application |
-| `faculty_mentor_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` | Faculty coordinator/mentor |
+| `faculty_mentor_membership_id` | `UUID` | NULL | `NULL` | Composite FK → `memberships(tenant_id, id)` `ON DELETE SET NULL (faculty_mentor_membership_id)` | Faculty coordinator/mentor *(informational metadata only; confers zero M6.4 MVP access per `M6-PO-08-B`)* |
 | `role_title` | `VARCHAR(160)` | NOT NULL | — | — | Internship role |
 | `start_date` | `DATE` | NOT NULL | — | — | Start date |
 | `end_date` | `DATE` | NULL | `NULL` | Check | End date |
-| `status` | `VARCHAR(20)` | NOT NULL | `'IN_PROGRESS'` | Check | Completion status |
-| `converted_to_full_time` | `BOOLEAN` | NOT NULL | `false` | — | PPO / full-time conversion outcome |
-| `certificate_file_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` | Completion certificate |
+| `status` | `VARCHAR(20)` | NOT NULL | `'IN_PROGRESS'` *(M6.1 DB default; `chk_student_internships_status` already accepts both `'IN_PROGRESS'` & `'OFFERED'`; **`M6-PO-08-D` approves prospective `'OFFERED'` default via deferred M6.4 forward/reverse-safe migration without rewriting/backfilling existing `'IN_PROGRESS'` rows**)* | Check | Lifecycle status (`OFFERED → IN_PROGRESS → COMPLETED \| DROPPED`) |
+| `converted_to_full_time` | `BOOLEAN` | NOT NULL | `false` | — | Authoritative M6.4 PPO / full-time conversion indicator (`M6-PO-08-D`; distinct from M6.6 `collaboration_outcomes`) |
+| `certificate_file_id` | `UUID` | NULL | `NULL` | Composite FK → `file_records(tenant_id, id)` `ON DELETE SET NULL (certificate_file_id)` | Private S3 completion certificate (**PDF-only** `.pdf` + `application/pdf` + `confirm_uploaded_document` `require_complete_pdf=True` content/structure validation & `QUARANTINED`/`INFECTED` quarantine; `.internships.manage` ONLY per `M6-PO-08-B`) |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency / update timestamp (`D-06`) |
 

@@ -5,14 +5,16 @@ from __future__ import annotations
 import hashlib
 import posixpath
 import re
+import uuid
 from dataclasses import dataclass
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from apps.core.exceptions import (
     FileTooLargeError,
     UnsupportedFileTypeError,
     ValidationDomainError,
 )
+from apps.core.tenancy import coerce_uuid
 
 _MB = 1024 * 1024
 
@@ -112,7 +114,13 @@ USER_UPLOAD_EXTENSIONS: frozenset[str] = frozenset(
 )
 
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9._-]+")
-_SAFE_RESOURCE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+SAFE_RESOURCE_TYPE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+_SAFE_RESOURCE_RE = SAFE_RESOURCE_TYPE_RE
+_PDF_VERSION_HEADER_RE = re.compile(rb"^%PDF-(?:1\.[0-7]|2\.0)[\r\n\t %]")
+_PDF_INDIRECT_OBJ_RE = re.compile(
+    rb"(?:^|[\r\n\s\x00])\d+\s+\d+\s+obj(?=[\r\n\s<\[/(%])"
+)
+_PDF_ENDOBJ_RE = re.compile(rb"(?:^|[\r\n\s>\]\)])endobj(?=[\r\n\s%]|$)")
 
 _EXECUTABLE_OR_SCRIPT_SIGNATURES: tuple[bytes, ...] = (
     b"MZ",  # PE / Windows .exe / .dll
@@ -157,6 +165,18 @@ def normalize_resource_type(raw_resource: str) -> str:
             "resource_type must be 1-48 lowercase alphanumeric/underscore characters."
         )
     return cleaned
+
+
+def coerce_domain_uuid(value: Any, *, field_label: str) -> uuid.UUID:
+    """Validate UUID inputs and raise 400 ValidationDomainError when malformed."""
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str) or not value.strip():
+        raise ValidationDomainError(f"{field_label} must be a valid UUID.")
+    try:
+        return coerce_uuid(value.strip())
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise ValidationDomainError(f"{field_label} must be a valid UUID.") from exc
 
 
 def validate_upload_metadata(
@@ -214,9 +234,14 @@ def verify_magic_bytes(extension: str, header_bytes: bytes) -> tuple[bool, str]:
 
     ext = extension.lower()
     if ext == ".pdf":
-        if header_bytes.lstrip().startswith(b"%PDF-"):
+        preamble = header_bytes[:1024]
+        stripped = preamble.lstrip(b" \t\r\n\f")
+        if _PDF_VERSION_HEADER_RE.match(stripped):
             return True, "ok"
-        return False, "File bytes do not start with valid %PDF- signature."
+        return (
+            False,
+            "File bytes do not start with a valid %PDF-1.x/2.0 header signature.",
+        )
 
     if ext == ".png":
         if header_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -266,19 +291,67 @@ def verify_magic_bytes(extension: str, header_bytes: bytes) -> tuple[bool, str]:
     return False, f"Unsupported extension '{ext}'."
 
 
+def verify_pdf_structure(
+    *,
+    head_bytes: bytes,
+    tail_bytes: bytes,
+    last_obj_pos: int,
+    last_endobj_pos: int,
+) -> tuple[bool, str]:
+    """Validate non-truncated PDF structure (header version, objects, %%EOF tail)."""
+    header_ok, header_msg = verify_magic_bytes(".pdf", head_bytes)
+    if not header_ok:
+        return False, header_msg
+    if last_obj_pos < 0 or last_endobj_pos < 0:
+        return False, "Malformed PDF: missing valid indirect PDF object structure."
+    if last_obj_pos > last_endobj_pos:
+        return False, "Truncated PDF: unclosed PDF object block before end of file."
+    eof_idx = tail_bytes.rfind(b"%%EOF")
+    if eof_idx < 0:
+        return False, "Truncated or malformed PDF: missing %%EOF trailer marker."
+    trailing = tail_bytes[eof_idx + 5 :].strip(b" \t\r\n")
+    if trailing:
+        return False, "Malformed PDF: unexpected trailing content after final %%EOF."
+    return True, "ok"
+
+
 def inspect_stream_and_checksum(
-    stream: BinaryIO, *, extension: str, max_bytes: int
+    stream: BinaryIO,
+    *,
+    extension: str,
+    max_bytes: int,
+    require_complete_pdf: bool = False,
 ) -> tuple[bool, str, int, str]:
     """Stream object bytes in 64KB chunks, returning `(valid, msg, size, sha256)`."""
     digest = hashlib.sha256()
     head = bytearray()
+    tail = bytearray()
+    overlap = b""
     total_size = 0
+    last_obj_pos = -1
+    last_endobj_pos = -1
+    overlap_keep = 64
+
     while True:
         chunk = stream.read(65536)
         if not chunk:
             break
         if len(head) < 4096:
             head.extend(chunk[: 4096 - len(head)])
+        if require_complete_pdf:
+            base_offset = total_size - len(overlap)
+            window = overlap + chunk
+            for match in _PDF_INDIRECT_OBJ_RE.finditer(window):
+                last_obj_pos = max(last_obj_pos, base_offset + match.start())
+            for match in _PDF_ENDOBJ_RE.finditer(window):
+                last_endobj_pos = max(last_endobj_pos, base_offset + match.start())
+            overlap = window[-overlap_keep:]
+            if len(chunk) >= 4096:
+                tail = bytearray(chunk[-4096:])
+            else:
+                tail.extend(chunk)
+                if len(tail) > 4096:
+                    del tail[:-4096]
         total_size += len(chunk)
         if total_size > max_bytes:
             raise FileTooLargeError(
@@ -287,4 +360,11 @@ def inspect_stream_and_checksum(
         digest.update(chunk)
 
     valid, msg = verify_magic_bytes(extension, bytes(head))
+    if valid and require_complete_pdf and extension.lower() == ".pdf":
+        valid, msg = verify_pdf_structure(
+            head_bytes=bytes(head),
+            tail_bytes=bytes(tail),
+            last_obj_pos=last_obj_pos,
+            last_endobj_pos=last_endobj_pos,
+        )
     return valid, msg, total_size, digest.hexdigest()

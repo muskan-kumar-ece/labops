@@ -566,6 +566,1565 @@ paths:
           description: Unsupported or blocked extension/MIME
         '429':
           description: Rate limit exceeded
+  /api/v1/industryops/companies/:
+    get:
+      operationId: api_v1_industryops_companies_list
+      description: List scoped partner companies or register a PROSPECT/ACTIVE company.
+      parameters:
+      - in: query
+        name: industry_sector
+        schema:
+          type: string
+        description: Filter by industry sector (case-insensitive match).
+      - in: query
+        name: owner_membership_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by assigned institutional owner membership UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search company name, industry sector, or city.
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - INACTIVE
+          - PROSPECT
+        description: Filter by company status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCompanyList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_companies_create
+      description: List scoped partner companies or register a PROSPECT/ACTIVE company.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CompanyCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CompanyCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Company'
+          description: ''
+        '403':
+          description: RBAC, scope, subscription, or max_companies quota
+        '409':
+          description: Duplicate normalized company name
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/industryops/companies/{company_id}/:
+    get:
+      operationId: api_v1_industryops_companies_retrieve
+      description: Retrieve or update a scoped partner Company.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Company'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_companies_partial_update
+      description: Retrieve or update a scoped partner Company.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCompanyUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedCompanyUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedCompanyUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Company'
+          description: ''
+        '403':
+          description: RBAC, scope, or max_companies reactivation quota
+        '409':
+          description: Duplicate company name or concurrent conflict
+  /api/v1/industryops/companies/{company_id}/contacts/:
+    get:
+      operationId: api_v1_industryops_companies_contacts_list
+      description: List B2B company contacts or add a non-login point of contact.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
+        description: Optional filter for active (true) or deactivated (false) contacts.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search contact name, designation, or department.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCompanyContactList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_companies_contacts_create
+      description: List B2B company contacts or add a non-login point of contact.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyContactCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CompanyContactCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CompanyContactCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyContact'
+          description: ''
+        '409':
+          description: Active primary contact conflict
+  /api/v1/industryops/companies/{company_id}/contacts/{contact_id}/:
+    get:
+      operationId: api_v1_industryops_companies_contacts_retrieve
+      description: Retrieve or update/soft-deactivate a B2B CompanyContact.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: contact_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyContact'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_companies_contacts_partial_update
+      description: Retrieve or update/soft-deactivate a B2B CompanyContact.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: contact_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCompanyContactUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedCompanyContactUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedCompanyContactUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyContact'
+          description: ''
+        '409':
+          description: RESOURCE_IN_USE (referenced by interactions) or CONFLICT
+  /api/v1/industryops/companies/{company_id}/documents/:
+    get:
+      operationId: api_v1_industryops_companies_documents_list
+      description: List scoped partner company documents or attach a confirmed FileRecord.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter documents linked to a specific MoU.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: sponsored_project_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter documents linked to a sponsored project.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCompanyDocumentList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_companies_documents_create
+      description: List scoped partner company documents or attach a confirmed FileRecord.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyDocumentAttachRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CompanyDocumentAttachRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CompanyDocumentAttachRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyDocument'
+          description: ''
+        '403':
+          description: RBAC, scope, or quarantined file
+        '409':
+          description: FileRecord already attached
+  /api/v1/industryops/companies/{company_id}/documents/{document_id}/download-url/:
+    get:
+      operationId: api_v1_industryops_companies_documents_download_url_retrieve
+      description: Issue a short-lived private S3 attachment download URL for a company
+        document.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: path
+        name: document_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: expires_in
+        schema:
+          type: integer
+        description: Requested signed TTL clamped to 60-300 seconds.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyDocumentDownloadUrlResponse'
+          description: ''
+  /api/v1/industryops/companies/{company_id}/documents/upload-url/:
+    post:
+      operationId: api_v1_industryops_companies_documents_upload_url_create
+      description: Issue a scoped presigned S3 upload URL for a partner company document.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyDocumentUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CompanyDocumentUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CompanyDocumentUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyDocumentUploadUrlResponse'
+          description: ''
+        '403':
+          description: RBAC, scope, subscription, or storage quota
+        '413':
+          description: File too large
+        '415':
+          description: Unsupported or blocked extension/MIME
+        '429':
+          description: Rate limit exceeded
+  /api/v1/industryops/companies/{company_id}/interactions/:
+    get:
+      operationId: api_v1_industryops_companies_interactions_list
+      description: List chronological CompanyInteractions or append a create-only
+        interaction.
+      parameters:
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - in: query
+        name: contact_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter interactions referencing a specific company contact.
+      - in: query
+        name: interaction_type
+        schema:
+          type: string
+          enum:
+          - CALL
+          - CAMPUS_VISIT
+          - EMAIL
+          - FOLLOW_UP
+          - MEETING
+        description: Filter by InteractionType.
+      - in: query
+        name: occurred_from
+        schema:
+          type: string
+          format: date-time
+        description: Include interactions at or after this ISO datetime.
+      - in: query
+        name: occurred_to
+        schema:
+          type: string
+          format: date-time
+        description: Include interactions at or before this ISO datetime.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search subject or notes.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCompanyInteractionList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_companies_interactions_create
+      description: List chronological CompanyInteractions or append a create-only
+        interaction.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CompanyInteractionCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CompanyInteractionCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CompanyInteractionCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyInteraction'
+          description: ''
+  /api/v1/industryops/companies/quota/:
+    get:
+      operationId: api_v1_industryops_companies_quota_retrieve
+      description: Return read-only tenant max_companies usage and configured capacity.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyQuota'
+          description: ''
+  /api/v1/industryops/internship-applications/:
+    get:
+      operationId: api_v1_industryops_internship_applications_list
+      description: List or nominate students (POST fail-closed pending GOV-024).
+      parameters:
+      - in: query
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by partner UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by student department UUID.
+      - in: query
+        name: opportunity_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by opportunity UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - APPLIED
+          - REJECTED
+          - SELECTED
+          - SHORTLISTED
+          - WITHDRAWN
+        description: Filter by application status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInternshipApplicationList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_internship_applications_create
+      description: List or nominate students (POST fail-closed pending GOV-024).
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InternshipApplicationCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InternshipApplicationCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InternshipApplicationCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipApplication'
+          description: ''
+        '400':
+          description: Prohibited age/contact/WITHDRAWN/INACTIVE
+        '403':
+          description: Blocked by GOV-024 fail-closed gate or RBAC
+        '409':
+          description: Duplicate nomination or capacity race
+  /api/v1/industryops/internship-applications/{application_id}/:
+    get:
+      operationId: api_v1_industryops_internship_applications_retrieve
+      description: Retrieve or update an InternshipApplication (mutations gated by
+        GOV-024).
+      parameters:
+      - in: path
+        name: application_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipApplication'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_internship_applications_partial_update
+      description: Retrieve or update an InternshipApplication (mutations gated by
+        GOV-024).
+      parameters:
+      - in: path
+        name: application_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedInternshipApplicationUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedInternshipApplicationUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedInternshipApplicationUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipApplication'
+          description: ''
+        '403':
+          description: Blocked by GOV-024 gate or RBAC/scope
+        '409':
+          description: Capacity FILLED or invalid transition
+  /api/v1/industryops/internships/:
+    get:
+      operationId: api_v1_industryops_internships_list
+      description: List or create officer-logged InternshipOpportunity openings.
+      parameters:
+      - in: query
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by partner UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by department UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search title or description.
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - CANCELLED
+          - CLOSED
+          - FILLED
+          - OPEN
+        description: Filter by opportunity status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedInternshipOpportunityList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_internships_create
+      description: List or create officer-logged InternshipOpportunity openings.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InternshipOpportunityCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InternshipOpportunityCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InternshipOpportunityCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipOpportunity'
+          description: ''
+        '400':
+          description: Validation error or INACTIVE company
+        '403':
+          description: Missing .internships.manage or OWNED_ONLY
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/industryops/internships/{opportunity_id}/:
+    get:
+      operationId: api_v1_industryops_internships_retrieve
+      description: Retrieve or update a scoped InternshipOpportunity opening.
+      parameters:
+      - in: path
+        name: opportunity_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipOpportunity'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_internships_partial_update
+      description: Retrieve or update a scoped InternshipOpportunity opening.
+      parameters:
+      - in: path
+        name: opportunity_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedInternshipOpportunityUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedInternshipOpportunityUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedInternshipOpportunityUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipOpportunity'
+          description: ''
+  /api/v1/industryops/members/:
+    get:
+      operationId: api_v1_industryops_members_list
+      description: List scoped active institutional staff candidates for IndustryOps
+        selectors.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Filter staff by name or code.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedIndustryOpsMemberCandidateList'
+          description: ''
+  /api/v1/industryops/mous/:
+    get:
+      operationId: api_v1_industryops_mous_list
+      description: List D-07 scoped MoU agreements or register a new DRAFT MoU.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by assigned campus UUID.
+      - in: query
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by signatory partner company UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by assigned department UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search reference_number, title, scope_summary, or partner company.
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - DRAFT
+          - EXPIRED
+          - EXPIRING_SOON
+          - RENEWED
+          - TERMINATED
+        description: Filter by MoU status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMouAgreementList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_mous_create
+      description: List D-07 scoped MoU agreements or register a new DRAFT MoU.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MouCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MouCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MouCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MouAgreement'
+          description: ''
+        '400':
+          description: Validation, INACTIVE company, org error
+        '403':
+          description: RBAC, D-07 scope, or subscription
+        '409':
+          description: Duplicate normalized reference_number
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/industryops/mous/{mou_id}/:
+    get:
+      operationId: api_v1_industryops_mous_retrieve
+      description: Retrieve metadata for a D-07 scoped MoU or perform authorized updates.
+      parameters:
+      - in: path
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MouAgreement'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_mous_partial_update
+      description: Retrieve metadata for a D-07 scoped MoU or perform authorized updates.
+      parameters:
+      - in: path
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedMouUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedMouUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedMouUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MouAgreement'
+          description: ''
+        '403':
+          description: Requires .mous.manage + D-07 scope
+        '409':
+          description: Invalid transition, missing PDF, dup ref, or conflict
+  /api/v1/industryops/mous/{mou_id}/history/:
+    get:
+      operationId: api_v1_industryops_mous_history_list
+      description: Read immutable chronological status transition entries for an MoU.
+      parameters:
+      - in: path
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMouStatusHistoryList'
+          description: ''
+  /api/v1/industryops/mous/{mou_id}/renew/:
+    post:
+      operationId: api_v1_industryops_mous_renew_create
+      description: Atomically transition predecessor to RENEWED & create DRAFT successor
+        MoU.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      - in: path
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MouRenewRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MouRenewRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MouRenewRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MouRenewResponse'
+          description: ''
+        '400':
+          description: Validation, INACTIVE company, non-PDF
+        '403':
+          description: RBAC, D-07 scope, or subscription
+        '409':
+          description: Invalid transition or dup renewal/ref
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/industryops/mous/{mou_id}/signed-document/download-url/:
+    get:
+      operationId: api_v1_industryops_mous_signed_document_download_url_retrieve
+      description: Issue a short-lived download URL for a signed MoU PDF (.mous.manage).
+      parameters:
+      - in: query
+        name: expires_in
+        schema:
+          type: integer
+        description: Requested signed TTL clamped to 60-300 seconds.
+      - in: path
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MouSignedDocumentDownloadUrlResponse'
+          description: ''
+        '403':
+          description: Restricted to .mous.manage + D-07 scope; quarantined
+        '404':
+          description: MoU or PDF missing / cross-tenant
+  /api/v1/industryops/mous/{mou_id}/signed-document/upload-url/:
+    post:
+      operationId: api_v1_industryops_mous_signed_document_upload_url_create
+      description: Issue a scoped PDF-only presigned upload URL for a signed MoU agreement.
+      parameters:
+      - in: path
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MouSignedDocumentUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/MouSignedDocumentUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/MouSignedDocumentUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyDocumentUploadUrlResponse'
+          description: ''
+        '403':
+          description: Requires .mous.manage + D-07 scope
+        '415':
+          description: Non-PDF extension or MIME type rejected
+  /api/v1/industryops/mous/expiring/:
+    get:
+      operationId: api_v1_industryops_mous_expiring_list
+      description: Query scoped active/expiring MoUs within tenant-local day horizon.
+      parameters:
+      - in: query
+        name: days
+        schema:
+          type: integer
+        description: Non-negative lookahead days in tenants.timezone (default 60;
+          includes overdue active MoUs).
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMouAgreementList'
+          description: ''
+  /api/v1/industryops/student-internships/:
+    get:
+      operationId: api_v1_industryops_student_internships_list
+      description: List or explicitly create OFFERED StudentInternship rows (GOV-024
+        gated).
+      parameters:
+      - in: query
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by partner UUID.
+      - in: query
+        name: converted_to_full_time
+        schema:
+          type: boolean
+        description: Filter by PPO conversion flag.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by student department UUID.
+      - in: query
+        name: opportunity_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by opportunity UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - COMPLETED
+          - DROPPED
+          - IN_PROGRESS
+          - OFFERED
+        description: Filter by placement status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStudentInternshipList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_student_internships_create
+      description: List or explicitly create OFFERED StudentInternship rows (GOV-024
+        gated).
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StudentInternshipCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/StudentInternshipCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/StudentInternshipCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentInternship'
+          description: ''
+        '400':
+          description: Non-OFFERED status, prohibited PII/DOB, or bad dates
+        '403':
+          description: Blocked by GOV-024 gate or RBAC/scope
+        '409':
+          description: Duplicate application link or invalid state
+  /api/v1/industryops/student-internships/{internship_id}/:
+    get:
+      operationId: api_v1_industryops_student_internships_retrieve
+      description: Retrieve or update a StudentInternship placement record.
+      parameters:
+      - in: path
+        name: internship_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentInternship'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_student_internships_partial_update
+      description: Retrieve or update a StudentInternship placement record.
+      parameters:
+      - in: path
+        name: internship_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedStudentInternshipUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedStudentInternshipUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedStudentInternshipUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StudentInternship'
+          description: ''
+  /api/v1/industryops/student-internships/{internship_id}/certificate/download-url/:
+    get:
+      operationId: api_v1_industryops_student_internships_certificate_download_url_retrieve
+      description: Issue short-lived download URL for an internship completion certificate.
+      parameters:
+      - in: query
+        name: expires_in
+        schema:
+          type: integer
+        description: Requested signed TTL clamped to 60-300 seconds.
+      - in: path
+        name: internship_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InternshipCertificateDownloadUrlResponse'
+          description: ''
+        '403':
+          description: Restricted to .internships.manage + org scope; quarantined
+        '404':
+          description: Internship or certificate missing / cross-tenant
+  /api/v1/industryops/student-internships/{internship_id}/certificate/upload-url/:
+    post:
+      operationId: api_v1_industryops_student_internships_certificate_upload_url_create
+      description: Issue PDF-only presigned upload URL for an internship completion
+        certificate.
+      parameters:
+      - in: path
+        name: internship_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InternshipCertificateUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/InternshipCertificateUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/InternshipCertificateUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyDocumentUploadUrlResponse'
+          description: ''
+        '403':
+          description: Requires .internships.manage + org scope
+        '415':
+          description: Non-PDF extension or MIME rejected
+  /api/v1/industryops/students/:
+    get:
+      operationId: api_v1_industryops_students_list
+      description: Read-only scoped 9-field student selector (M6-PO-06, D-03).
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by campus UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by department UUID.
+      - in: query
+        name: graduation_year
+        schema:
+          type: integer
+        description: Filter by expected graduation year.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search roll_number, full_name, or program only.
+      - in: query
+        name: status
+        schema:
+          type: string
+        description: Filter by academic profile status (WITHDRAWN always excluded).
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedIndustryOpsStudentSelectorList'
+          description: ''
   /api/v1/labops/asset-categories/:
     get:
       operationId: api_v1_labops_asset_categories_list
@@ -9705,6 +11264,543 @@ components:
           type: boolean
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    Company:
+      type: object
+      description: Enriched read representation of a partner Company.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        industry_sector:
+          type: string
+          readOnly: true
+        website:
+          type: string
+          readOnly: true
+        city:
+          type: string
+          readOnly: true
+        address:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/CompanyStatusEnum'
+          readOnly: true
+        owner_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        owner_name:
+          type: string
+          readOnly: true
+          nullable: true
+        owner_employee_code:
+          type: string
+          readOnly: true
+          nullable: true
+        primary_contact_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        primary_contact_name:
+          type: string
+          readOnly: true
+          nullable: true
+        primary_contact_designation:
+          type: string
+          readOnly: true
+          nullable: true
+        contacts_count:
+          type: integer
+          readOnly: true
+        active_contacts_count:
+          type: integer
+          readOnly: true
+        interactions_count:
+          type: integer
+          readOnly: true
+        documents_count:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - active_contacts_count
+      - address
+      - city
+      - contacts_count
+      - created_at
+      - documents_count
+      - id
+      - industry_sector
+      - interactions_count
+      - name
+      - owner_employee_code
+      - owner_membership_id
+      - owner_name
+      - primary_contact_designation
+      - primary_contact_id
+      - primary_contact_name
+      - status
+      - tenant_id
+      - updated_at
+      - website
+    CompanyContact:
+      type: object
+      description: Read representation of a non-login B2B CompanyContact.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        designation:
+          type: string
+          readOnly: true
+        department:
+          type: string
+          readOnly: true
+        email:
+          type: string
+          readOnly: true
+        phone:
+          type: string
+          readOnly: true
+        is_primary:
+          type: boolean
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - company_id
+      - created_at
+      - department
+      - designation
+      - email
+      - full_name
+      - id
+      - is_active
+      - is_primary
+      - phone
+      - tenant_id
+      - updated_at
+    CompanyContactCreateRequest:
+      type: object
+      description: Create a B2B CompanyContact without user login credentials.
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        designation:
+          type: string
+          default: ''
+          maxLength: 100
+        department:
+          type: string
+          default: ''
+          maxLength: 100
+        email:
+          type: string
+          default: ''
+          maxLength: 254
+        phone:
+          type: string
+          default: ''
+          maxLength: 24
+        is_primary:
+          type: boolean
+          default: false
+        is_active:
+          type: boolean
+          default: true
+      required:
+      - full_name
+    CompanyCreateRequest:
+      type: object
+      description: Payload to register a new PROSPECT or ACTIVE partner company.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        industry_sector:
+          type: string
+          default: ''
+          maxLength: 100
+        website:
+          type: string
+          default: ''
+          maxLength: 255
+        city:
+          type: string
+          default: ''
+          maxLength: 100
+        address:
+          type: string
+          default: ''
+        status:
+          allOf:
+          - $ref: '#/components/schemas/CompanyStatusEnum'
+          default: ACTIVE
+        owner_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - name
+    CompanyDocument:
+      type: object
+      description: Enriched read representation of a private IndustryDocument attachment.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        sponsored_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+        size_bytes:
+          type: integer
+          readOnly: true
+        upload_status:
+          type: string
+          readOnly: true
+        scan_status:
+          type: string
+          readOnly: true
+        uploaded_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        uploaded_by_name:
+          type: string
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - company_id
+      - created_at
+      - file_record_id
+      - id
+      - mime_type
+      - mou_id
+      - original_filename
+      - scan_status
+      - size_bytes
+      - sponsored_project_id
+      - tenant_id
+      - title
+      - upload_status
+      - uploaded_by_membership_id
+      - uploaded_by_name
+    CompanyDocumentAttachRequest:
+      type: object
+      description: Attach a confirmed AVAILABLE FileRecord to a partner company.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+        mou_id:
+          type: string
+          format: uuid
+          nullable: true
+        sponsored_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 160
+      required:
+      - file_record_id
+      - title
+    CompanyDocumentDownloadUrlResponse:
+      type: object
+      description: Short-lived signed attachment download URL payload.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        download_url:
+          type: string
+          readOnly: true
+        expires_in:
+          type: integer
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+      required:
+      - download_url
+      - expires_in
+      - file_record_id
+      - mime_type
+      - original_filename
+    CompanyDocumentUploadUrlRequestRequest:
+      type: object
+      description: Presign upload request for a partner company document.
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+      required:
+      - mime_type
+      - original_filename
+      - size_bytes
+    CompanyDocumentUploadUrlResponse:
+      type: object
+      description: Presign S3 upload instructions returned for client PUT upload.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        upload_url:
+          type: string
+          readOnly: true
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+          readOnly: true
+        expires_in:
+          type: integer
+          readOnly: true
+        s3_key:
+          type: string
+          readOnly: true
+      required:
+      - expires_in
+      - file_record_id
+      - headers
+      - s3_key
+      - upload_url
+    CompanyInteraction:
+      type: object
+      description: Read representation of a chronological CompanyInteraction log entry.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        contact_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        contact_name:
+          type: string
+          readOnly: true
+          nullable: true
+        contact_designation:
+          type: string
+          readOnly: true
+          nullable: true
+        interaction_type:
+          allOf:
+          - $ref: '#/components/schemas/InteractionTypeEnum'
+          readOnly: true
+        subject:
+          type: string
+          readOnly: true
+        notes:
+          type: string
+          readOnly: true
+        occurred_at:
+          type: string
+          format: date-time
+          readOnly: true
+        logged_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        logged_by_name:
+          type: string
+          readOnly: true
+          nullable: true
+        logged_by_employee_code:
+          type: string
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - company_id
+      - contact_designation
+      - contact_id
+      - contact_name
+      - created_at
+      - id
+      - interaction_type
+      - logged_by_employee_code
+      - logged_by_membership_id
+      - logged_by_name
+      - notes
+      - occurred_at
+      - subject
+      - tenant_id
+    CompanyInteractionCreateRequest:
+      type: object
+      description: Create-only payload to record a partner interaction.
+      properties:
+        contact_id:
+          type: string
+          format: uuid
+          nullable: true
+        interaction_type:
+          $ref: '#/components/schemas/InteractionTypeEnum'
+        subject:
+          type: string
+          minLength: 1
+          maxLength: 200
+        notes:
+          type: string
+          default: ''
+        occurred_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - interaction_type
+      - subject
+    CompanyQuota:
+      type: object
+      description: Safe read-only summary of institutional max_companies capacity.
+      properties:
+        entitlement_key:
+          type: string
+          readOnly: true
+        current_usage:
+          type: integer
+          readOnly: true
+        limit_value:
+          type: integer
+          readOnly: true
+          nullable: true
+        is_unlimited:
+          type: boolean
+          readOnly: true
+        remaining:
+          type: integer
+          readOnly: true
+          nullable: true
+        is_configured:
+          type: boolean
+          readOnly: true
+        is_write_restricted:
+          type: boolean
+          readOnly: true
+      required:
+      - current_usage
+      - entitlement_key
+      - is_configured
+      - is_unlimited
+      - is_write_restricted
+      - limit_value
+      - remaining
+    CompanyStatusEnum:
+      enum:
+      - PROSPECT
+      - ACTIVE
+      - INACTIVE
+      type: string
+      description: |-
+        * `PROSPECT` - Prospect
+        * `ACTIVE` - Active
+        * `INACTIVE` - Inactive
     Consumable:
       type: object
       description: Master consumable catalog item enriched with current stock totals
@@ -11024,6 +13120,84 @@ components:
         * `PROTOTYPING` - Prototyping
         * `INCUBATED` - Incubated
         * `COMMERCIALIZED` - Commercialized
+    IndustryOpsMemberCandidate:
+      type: object
+      description: Minimal scoped institutional staff summary for partner owner selection.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        employee_code:
+          type: string
+          readOnly: true
+        primary_campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        primary_department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+      required:
+      - employee_code
+      - full_name
+      - id
+      - primary_campus_id
+      - primary_department_id
+    IndustryOpsStudentSelector:
+      type: object
+      description: Strictly 9-field non-login student academic selector (M6-PO-06,
+        D-03).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        roll_number:
+          type: string
+          readOnly: true
+        full_name:
+          type: string
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        program:
+          type: string
+          readOnly: true
+        current_semester:
+          type: integer
+          readOnly: true
+          nullable: true
+        graduation_year:
+          type: integer
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StudentProfileStatusEnum'
+          readOnly: true
+      required:
+      - campus_id
+      - current_semester
+      - department_id
+      - full_name
+      - graduation_year
+      - id
+      - program
+      - roll_number
+      - status
     InnovationProject:
       type: object
       description: Read representation of 1:1 InnovationProject TRL & incubation extension.
@@ -11201,6 +13375,379 @@ components:
         * `MULTI_CAMPUS_UNIVERSITY` - Multi-Campus University
         * `RESEARCH_INSTITUTE` - Research Institute
         * `OTHER` - Other
+    InteractionTypeEnum:
+      enum:
+      - CALL
+      - EMAIL
+      - MEETING
+      - CAMPUS_VISIT
+      - FOLLOW_UP
+      type: string
+      description: |-
+        * `CALL` - Call
+        * `EMAIL` - Email
+        * `MEETING` - Meeting
+        * `CAMPUS_VISIT` - Campus Visit
+        * `FOLLOW_UP` - Follow Up
+    InternshipApplication:
+      type: object
+      description: Enriched InternshipApplication read payload (student_profile_id
+        UUID only).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        opportunity_id:
+          type: string
+          format: uuid
+          readOnly: true
+        opportunity_title:
+          type: string
+          readOnly: true
+          nullable: true
+        opportunity_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/InternshipOpportunityStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        student_profile_id:
+          type: string
+          format: uuid
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/InternshipApplicationStatusEnum'
+          readOnly: true
+        applied_at:
+          type: string
+          format: date-time
+          readOnly: true
+        recorded_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        notes:
+          type: string
+          readOnly: true
+        student_internship_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - applied_at
+      - campus_id
+      - company_id
+      - company_name
+      - created_at
+      - department_id
+      - id
+      - notes
+      - opportunity_id
+      - opportunity_status
+      - opportunity_title
+      - recorded_by_membership_id
+      - status
+      - student_internship_id
+      - student_profile_id
+      - tenant_id
+      - updated_at
+    InternshipApplicationCreateRequest:
+      type: object
+      description: Create nomination payload (rejects student contact & age-verification
+        fields).
+      properties:
+        opportunity_id:
+          type: string
+          format: uuid
+        student_profile_id:
+          type: string
+          format: uuid
+        notes:
+          type: string
+          default: ''
+      required:
+      - opportunity_id
+      - student_profile_id
+    InternshipApplicationStatusEnum:
+      enum:
+      - APPLIED
+      - SHORTLISTED
+      - SELECTED
+      - REJECTED
+      - WITHDRAWN
+      type: string
+      description: |-
+        * `APPLIED` - Applied
+        * `SHORTLISTED` - Shortlisted
+        * `SELECTED` - Selected
+        * `REJECTED` - Rejected
+        * `WITHDRAWN` - Withdrawn
+    InternshipCertificateDownloadUrlResponse:
+      type: object
+      description: Short-lived signed PDF download payload for internships.manage
+        only.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        download_url:
+          type: string
+          readOnly: true
+        expires_in:
+          type: integer
+          readOnly: true
+        expires_in_seconds:
+          type: integer
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+      required:
+      - download_url
+      - expires_in
+      - expires_in_seconds
+      - file_record_id
+      - mime_type
+      - original_filename
+    InternshipCertificateUploadUrlRequestRequest:
+      type: object
+      description: Presign PDF-only upload request for an internship completion certificate.
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+      required:
+      - mime_type
+      - original_filename
+      - size_bytes
+    InternshipOpportunity:
+      type: object
+      description: Enriched read representation of an InternshipOpportunity (zero
+        student PII).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        company_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/CompanyStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        mou_reference_number:
+          type: string
+          readOnly: true
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        department_name:
+          type: string
+          readOnly: true
+          nullable: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        title:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        openings_count:
+          type: integer
+          readOnly: true
+        selected_count:
+          type: integer
+          readOnly: true
+        remaining_openings:
+          type: integer
+          readOnly: true
+        stipend_paise:
+          type: integer
+          readOnly: true
+          nullable: true
+        application_deadline:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        source_channel:
+          allOf:
+          - $ref: '#/components/schemas/InternshipSourceChannelEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/InternshipOpportunityStatusEnum'
+          readOnly: true
+        created_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        applications_count:
+          type: integer
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - application_deadline
+      - applications_count
+      - campus_id
+      - company_id
+      - company_name
+      - company_status
+      - created_at
+      - created_by_membership_id
+      - department_id
+      - department_name
+      - description
+      - id
+      - mou_id
+      - mou_reference_number
+      - openings_count
+      - remaining_openings
+      - selected_count
+      - source_channel
+      - status
+      - stipend_paise
+      - tenant_id
+      - title
+      - updated_at
+    InternshipOpportunityCreateRequest:
+      type: object
+      description: Create payload for an INTERNAL_OFFICER internship opportunity.
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        mou_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          default: ''
+        openings_count:
+          type: integer
+          minimum: 1
+          default: 1
+        stipend_paise:
+          type: integer
+          minimum: 0
+          nullable: true
+        application_deadline:
+          type: string
+          format: date
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/InternshipOpportunityStatusEnum'
+          default: OPEN
+      required:
+      - company_id
+      - title
+    InternshipOpportunityStatusEnum:
+      enum:
+      - OPEN
+      - CLOSED
+      - FILLED
+      - CANCELLED
+      type: string
+      description: |-
+        * `OPEN` - Open
+        * `CLOSED` - Closed
+        * `FILLED` - Filled
+        * `CANCELLED` - Cancelled
+    InternshipSourceChannelEnum:
+      enum:
+      - INTERNAL_OFFICER
+      - PARTNER_PORTAL
+      type: string
+      description: |-
+        * `INTERNAL_OFFICER` - Internal Officer
+        * `PARTNER_PORTAL` - Partner Portal
     InventoryBalance:
       type: object
       description: Scoped per-location stock balance projection.
@@ -12702,6 +15249,406 @@ components:
         * `industryops` - IndustryOps
         * `billing` - Billing
         * `analytics` - Analytics
+    MouAgreement:
+      type: object
+      description: Enriched read representation of a scoped MoU agreement & renewal
+        lineage.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        company_status:
+          type: string
+          readOnly: true
+          nullable: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        campus_name:
+          type: string
+          readOnly: true
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        department_name:
+          type: string
+          readOnly: true
+          nullable: true
+        predecessor_mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        predecessor_reference_number:
+          type: string
+          readOnly: true
+          nullable: true
+        successor_mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        successor_reference_number:
+          type: string
+          readOnly: true
+          nullable: true
+        successor_status:
+          type: string
+          readOnly: true
+          nullable: true
+        reference_number:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        scope_summary:
+          type: string
+          readOnly: true
+        start_date:
+          type: string
+          format: date
+          readOnly: true
+        end_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        days_remaining:
+          type: integer
+          readOnly: true
+          nullable: true
+        renewal_status:
+          allOf:
+          - $ref: '#/components/schemas/MouRenewalStatusEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/MouStatusEnum'
+          readOnly: true
+        signed_document_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        signed_document_filename:
+          type: string
+          readOnly: true
+          nullable: true
+        signed_document_upload_status:
+          type: string
+          readOnly: true
+          nullable: true
+        created_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        created_by_name:
+          type: string
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - campus_id
+      - campus_name
+      - company_id
+      - company_name
+      - company_status
+      - created_at
+      - created_by_membership_id
+      - created_by_name
+      - days_remaining
+      - department_id
+      - department_name
+      - end_date
+      - id
+      - predecessor_mou_id
+      - predecessor_reference_number
+      - reference_number
+      - renewal_status
+      - scope_summary
+      - signed_document_filename
+      - signed_document_id
+      - signed_document_upload_status
+      - start_date
+      - status
+      - successor_mou_id
+      - successor_reference_number
+      - successor_status
+      - tenant_id
+      - title
+      - updated_at
+    MouCreateRequest:
+      type: object
+      description: Create-only payload creating a new MoU agreement strictly in DRAFT.
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        reference_number:
+          type: string
+          minLength: 1
+          maxLength: 80
+        title:
+          type: string
+          minLength: 1
+          maxLength: 220
+        scope_summary:
+          type: string
+          default: ''
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        renewal_status:
+          allOf:
+          - $ref: '#/components/schemas/MouRenewalStatusEnum'
+          default: NOT_STARTED
+        status:
+          allOf:
+          - $ref: '#/components/schemas/MouStatusEnum'
+          default: DRAFT
+        signed_document_id:
+          type: string
+          format: uuid
+          nullable: true
+        remarks:
+          type: string
+          default: ''
+      required:
+      - company_id
+      - reference_number
+      - start_date
+      - title
+    MouRenewRequest:
+      type: object
+      description: Atomic successor renewal payload transitioning predecessor to RENEWED.
+      properties:
+        reference_number:
+          type: string
+          minLength: 1
+          maxLength: 80
+        title:
+          type: string
+          minLength: 1
+          maxLength: 220
+        scope_summary:
+          type: string
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        signed_document_id:
+          type: string
+          format: uuid
+          nullable: true
+        remarks:
+          type: string
+          default: ''
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+      required:
+      - reference_number
+      - start_date
+    MouRenewResponse:
+      type: object
+      description: Response pairing the RENEWED predecessor and new DRAFT successor
+        MoU.
+      properties:
+        predecessor:
+          allOf:
+          - $ref: '#/components/schemas/MouAgreement'
+          readOnly: true
+        successor:
+          allOf:
+          - $ref: '#/components/schemas/MouAgreement'
+          readOnly: true
+      required:
+      - predecessor
+      - successor
+    MouRenewalStatusEnum:
+      enum:
+      - NOT_STARTED
+      - IN_RENEWAL
+      - RENEWED
+      - DECLINED
+      type: string
+      description: |-
+        * `NOT_STARTED` - Not Started
+        * `IN_RENEWAL` - In Renewal
+        * `RENEWED` - Renewed
+        * `DECLINED` - Declined
+    MouSignedDocumentDownloadUrlResponse:
+      type: object
+      description: Short-lived signed PDF download URL payload (restricted to mous.manage).
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        download_url:
+          type: string
+          readOnly: true
+        expires_in:
+          type: integer
+          readOnly: true
+        expires_in_seconds:
+          type: integer
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+      required:
+      - download_url
+      - expires_in
+      - expires_in_seconds
+      - file_record_id
+      - mime_type
+      - original_filename
+    MouSignedDocumentUploadUrlRequestRequest:
+      type: object
+      description: Presign PDF-only upload request for a signed MoU agreement.
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+      required:
+      - mime_type
+      - original_filename
+      - size_bytes
+    MouStatusEnum:
+      enum:
+      - DRAFT
+      - ACTIVE
+      - EXPIRING_SOON
+      - EXPIRED
+      - RENEWED
+      - TERMINATED
+      type: string
+      description: |-
+        * `DRAFT` - Draft
+        * `ACTIVE` - Active
+        * `EXPIRING_SOON` - Expiring Soon
+        * `EXPIRED` - Expired
+        * `RENEWED` - Renewed
+        * `TERMINATED` - Terminated
+    MouStatusHistory:
+      type: object
+      description: Append-only MoU lifecycle transition entry.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+        from_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/MouStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        to_status:
+          allOf:
+          - $ref: '#/components/schemas/MouStatusEnum'
+          readOnly: true
+        changed_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        changed_by_name:
+          type: string
+          readOnly: true
+          nullable: true
+        changed_by_employee_code:
+          type: string
+          readOnly: true
+          nullable: true
+        remarks:
+          type: string
+          readOnly: true
+        changed_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - changed_at
+      - changed_by_employee_code
+      - changed_by_membership_id
+      - changed_by_name
+      - from_status
+      - id
+      - mou_id
+      - remarks
+      - tenant_id
+      - to_status
     Notification:
       type: object
       description: In-app notification alert item.
@@ -13085,6 +16032,98 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Campus'
+    PaginatedCompanyContactList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompanyContact'
+    PaginatedCompanyDocumentList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompanyDocument'
+    PaginatedCompanyInteractionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompanyInteraction'
+    PaginatedCompanyList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Company'
     PaginatedConsumableList:
       type: object
       required:
@@ -13223,6 +16262,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ImportJob'
+    PaginatedIndustryOpsMemberCandidateList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndustryOpsMemberCandidate'
+    PaginatedIndustryOpsStudentSelectorList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndustryOpsStudentSelector'
     PaginatedInstitutionRelationshipList:
       type: object
       required:
@@ -13246,6 +16331,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/InstitutionRelationship'
+    PaginatedInternshipApplicationList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/InternshipApplication'
+    PaginatedInternshipOpportunityList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/InternshipOpportunity'
     PaginatedInventoryBalanceList:
       type: object
       required:
@@ -13522,6 +16653,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/MembershipSummary'
+    PaginatedMouAgreementList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MouAgreement'
+    PaginatedMouStatusHistoryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/MouStatusHistory'
     PaginatedNotificationListResponse:
       type: object
       description: Paginated notification inbox response payload including unread_count.
@@ -13937,6 +17114,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StockTransaction'
+    PaginatedStudentInternshipList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/StudentInternship'
     PaginatedStudentProfileList:
       type: object
       required:
@@ -14220,6 +17420,64 @@ components:
           type: boolean
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    PatchedCompanyContactUpdateRequest:
+      type: object
+      description: Partial update / soft deactivation payload for CompanyContact.
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        designation:
+          type: string
+          maxLength: 100
+        department:
+          type: string
+          maxLength: 100
+        email:
+          type: string
+          maxLength: 254
+        phone:
+          type: string
+          maxLength: 24
+        is_primary:
+          type: boolean
+        is_active:
+          type: boolean
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    PatchedCompanyUpdateRequest:
+      type: object
+      description: Partial update payload for company metadata, owner, or lifecycle
+        status.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        industry_sector:
+          type: string
+          maxLength: 100
+        website:
+          type: string
+          maxLength: 255
+        city:
+          type: string
+          maxLength: 100
+        address:
+          type: string
+        status:
+          $ref: '#/components/schemas/CompanyStatusEnum'
+        owner_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedConsumableUpdateRequest:
       type: object
       description: Input payload for patching a Consumable.
@@ -14325,6 +17583,53 @@ components:
         target_sector:
           type: string
           maxLength: 100
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    PatchedInternshipApplicationUpdateRequest:
+      type: object
+      description: Stage transition / notes payload for InternshipApplication.
+      properties:
+        status:
+          $ref: '#/components/schemas/InternshipApplicationStatusEnum'
+        notes:
+          type: string
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    PatchedInternshipOpportunityUpdateRequest:
+      type: object
+      description: Partial update / explicit reopen payload for an InternshipOpportunity.
+      properties:
+        mou_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+        openings_count:
+          type: integer
+          minimum: 1
+        stipend_paise:
+          type: integer
+          minimum: 0
+          nullable: true
+        application_deadline:
+          type: string
+          format: date
+          nullable: true
+        status:
+          $ref: '#/components/schemas/InternshipOpportunityStatusEnum'
         expected_updated_at:
           type: string
           format: date-time
@@ -14479,6 +17784,51 @@ components:
           items:
             type: string
             format: uuid
+    PatchedMouUpdateRequest:
+      type: object
+      description: Partial update / authorized lifecycle transition payload for an
+        MoU.
+      properties:
+        reference_number:
+          type: string
+          minLength: 1
+          maxLength: 80
+        title:
+          type: string
+          minLength: 1
+          maxLength: 220
+        scope_summary:
+          type: string
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        renewal_status:
+          $ref: '#/components/schemas/MouRenewalStatusEnum'
+        status:
+          $ref: '#/components/schemas/MouStatusEnum'
+        signed_document_id:
+          type: string
+          format: uuid
+          nullable: true
+        remarks:
+          type: string
+          default: ''
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedPatentUpdateRequest:
       type: object
       description: Partial update payload for patents (prosecution-only once VERIFIED).
@@ -14756,6 +18106,34 @@ components:
           items:
             type: string
             minLength: 1
+    PatchedStudentInternshipUpdateRequest:
+      type: object
+      description: Lifecycle, PPO conversion & PDF certificate linking payload.
+      properties:
+        faculty_mentor_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        role_title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        status:
+          $ref: '#/components/schemas/StudentInternshipStatusEnum'
+        converted_to_full_time:
+          type: boolean
+        certificate_file_id:
+          type: string
+          format: uuid
+          nullable: true
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedStudentProfileUpdateRequest:
       type: object
       description: 'Partial update payload for StudentProfile rejecting email/phone
@@ -17958,6 +21336,192 @@ components:
         * `ADJUSTMENT_OUT` - Adjustment (-)
         * `TRANSFER_IN` - Transfer In
         * `TRANSFER_OUT` - Transfer Out
+    StudentInternship:
+      type: object
+      description: Enriched StudentInternship placement payload (UUID student reference
+        only).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        student_profile_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        opportunity_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        opportunity_title:
+          type: string
+          readOnly: true
+          nullable: true
+        application_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        faculty_mentor_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        faculty_mentor_name:
+          type: string
+          readOnly: true
+          nullable: true
+        role_title:
+          type: string
+          readOnly: true
+        start_date:
+          type: string
+          format: date
+          readOnly: true
+        end_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StudentInternshipStatusEnum'
+          readOnly: true
+        converted_to_full_time:
+          type: boolean
+          readOnly: true
+        certificate_file_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        has_certificate:
+          type: boolean
+          readOnly: true
+        certificate_filename:
+          type: string
+          readOnly: true
+          nullable: true
+        certificate_upload_status:
+          type: string
+          readOnly: true
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - application_id
+      - campus_id
+      - certificate_file_id
+      - certificate_filename
+      - certificate_upload_status
+      - company_id
+      - company_name
+      - converted_to_full_time
+      - created_at
+      - department_id
+      - end_date
+      - faculty_mentor_membership_id
+      - faculty_mentor_name
+      - has_certificate
+      - id
+      - opportunity_id
+      - opportunity_title
+      - role_title
+      - start_date
+      - status
+      - student_profile_id
+      - tenant_id
+      - updated_at
+    StudentInternshipCreateRequest:
+      type: object
+      description: Explicit post-selection creation payload starting strictly in OFFERED.
+      properties:
+        student_profile_id:
+          type: string
+          format: uuid
+        company_id:
+          type: string
+          format: uuid
+        opportunity_id:
+          type: string
+          format: uuid
+          nullable: true
+        application_id:
+          type: string
+          format: uuid
+          nullable: true
+        faculty_mentor_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        role_title:
+          type: string
+          minLength: 1
+          maxLength: 160
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/StudentInternshipStatusEnum'
+          default: OFFERED
+        converted_to_full_time:
+          type: boolean
+          default: false
+        certificate_file_id:
+          type: string
+          format: uuid
+          nullable: true
+      required:
+      - company_id
+      - role_title
+      - start_date
+      - student_profile_id
+    StudentInternshipStatusEnum:
+      enum:
+      - OFFERED
+      - IN_PROGRESS
+      - COMPLETED
+      - DROPPED
+      type: string
+      description: |-
+        * `OFFERED` - Offered
+        * `IN_PROGRESS` - In Progress
+        * `COMPLETED` - Completed
+        * `DROPPED` - Dropped
     StudentParticipationBrief:
       type: object
       description: Scoped ResearchProject participation entry on StudentProfile detail.

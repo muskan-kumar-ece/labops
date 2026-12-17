@@ -397,6 +397,462 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/industryops/companies/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped partner companies or register a PROSPECT/ACTIVE company. */
+        get: operations["api_v1_industryops_companies_list"];
+        put?: never;
+        /** @description List scoped partner companies or register a PROSPECT/ACTIVE company. */
+        post: operations["api_v1_industryops_companies_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update a scoped partner Company. */
+        get: operations["api_v1_industryops_companies_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update a scoped partner Company. */
+        patch: operations["api_v1_industryops_companies_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/contacts/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List B2B company contacts or add a non-login point of contact. */
+        get: operations["api_v1_industryops_companies_contacts_list"];
+        put?: never;
+        /** @description List B2B company contacts or add a non-login point of contact. */
+        post: operations["api_v1_industryops_companies_contacts_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/contacts/{contact_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update/soft-deactivate a B2B CompanyContact. */
+        get: operations["api_v1_industryops_companies_contacts_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update/soft-deactivate a B2B CompanyContact. */
+        patch: operations["api_v1_industryops_companies_contacts_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/documents/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped partner company documents or attach a confirmed FileRecord. */
+        get: operations["api_v1_industryops_companies_documents_list"];
+        put?: never;
+        /** @description List scoped partner company documents or attach a confirmed FileRecord. */
+        post: operations["api_v1_industryops_companies_documents_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/documents/{document_id}/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue a short-lived private S3 attachment download URL for a company document. */
+        get: operations["api_v1_industryops_companies_documents_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/documents/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue a scoped presigned S3 upload URL for a partner company document. */
+        post: operations["api_v1_industryops_companies_documents_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/{company_id}/interactions/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List chronological CompanyInteractions or append a create-only interaction. */
+        get: operations["api_v1_industryops_companies_interactions_list"];
+        put?: never;
+        /** @description List chronological CompanyInteractions or append a create-only interaction. */
+        post: operations["api_v1_industryops_companies_interactions_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/companies/quota/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Return read-only tenant max_companies usage and configured capacity. */
+        get: operations["api_v1_industryops_companies_quota_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/internship-applications/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or nominate students (POST fail-closed pending GOV-024). */
+        get: operations["api_v1_industryops_internship_applications_list"];
+        put?: never;
+        /** @description List or nominate students (POST fail-closed pending GOV-024). */
+        post: operations["api_v1_industryops_internship_applications_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/internship-applications/{application_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update an InternshipApplication (mutations gated by GOV-024). */
+        get: operations["api_v1_industryops_internship_applications_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update an InternshipApplication (mutations gated by GOV-024). */
+        patch: operations["api_v1_industryops_internship_applications_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/industryops/internships/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or create officer-logged InternshipOpportunity openings. */
+        get: operations["api_v1_industryops_internships_list"];
+        put?: never;
+        /** @description List or create officer-logged InternshipOpportunity openings. */
+        post: operations["api_v1_industryops_internships_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/internships/{opportunity_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update a scoped InternshipOpportunity opening. */
+        get: operations["api_v1_industryops_internships_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update a scoped InternshipOpportunity opening. */
+        patch: operations["api_v1_industryops_internships_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/industryops/members/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped active institutional staff candidates for IndustryOps selectors. */
+        get: operations["api_v1_industryops_members_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List D-07 scoped MoU agreements or register a new DRAFT MoU. */
+        get: operations["api_v1_industryops_mous_list"];
+        put?: never;
+        /** @description List D-07 scoped MoU agreements or register a new DRAFT MoU. */
+        post: operations["api_v1_industryops_mous_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/{mou_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve metadata for a D-07 scoped MoU or perform authorized updates. */
+        get: operations["api_v1_industryops_mous_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve metadata for a D-07 scoped MoU or perform authorized updates. */
+        patch: operations["api_v1_industryops_mous_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/{mou_id}/history/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read immutable chronological status transition entries for an MoU. */
+        get: operations["api_v1_industryops_mous_history_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/{mou_id}/renew/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Atomically transition predecessor to RENEWED & create DRAFT successor MoU. */
+        post: operations["api_v1_industryops_mous_renew_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/{mou_id}/signed-document/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue a short-lived download URL for a signed MoU PDF (.mous.manage). */
+        get: operations["api_v1_industryops_mous_signed_document_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/{mou_id}/signed-document/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue a scoped PDF-only presigned upload URL for a signed MoU agreement. */
+        post: operations["api_v1_industryops_mous_signed_document_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/mous/expiring/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Query scoped active/expiring MoUs within tenant-local day horizon. */
+        get: operations["api_v1_industryops_mous_expiring_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/student-internships/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List or explicitly create OFFERED StudentInternship rows (GOV-024 gated). */
+        get: operations["api_v1_industryops_student_internships_list"];
+        put?: never;
+        /** @description List or explicitly create OFFERED StudentInternship rows (GOV-024 gated). */
+        post: operations["api_v1_industryops_student_internships_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/student-internships/{internship_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update a StudentInternship placement record. */
+        get: operations["api_v1_industryops_student_internships_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update a StudentInternship placement record. */
+        patch: operations["api_v1_industryops_student_internships_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/industryops/student-internships/{internship_id}/certificate/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue short-lived download URL for an internship completion certificate. */
+        get: operations["api_v1_industryops_student_internships_certificate_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/student-internships/{internship_id}/certificate/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue PDF-only presigned upload URL for an internship completion certificate. */
+        post: operations["api_v1_industryops_student_internships_certificate_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/students/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read-only scoped 9-field student selector (M6-PO-06, D-03). */
+        get: operations["api_v1_industryops_students_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/labops/asset-categories/": {
         parameters: {
             query?: never;
@@ -3706,6 +4162,201 @@ export interface components {
             is_default?: boolean;
             status?: components["schemas"]["OrgUnitStatusEnum"];
         };
+        /** @description Enriched read representation of a partner Company. */
+        Company: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            readonly name: string;
+            readonly industry_sector: string;
+            readonly website: string;
+            readonly city: string;
+            readonly address: string;
+            readonly status: components["schemas"]["CompanyStatusEnum"];
+            /** Format: uuid */
+            readonly owner_membership_id: string | null;
+            readonly owner_name: string | null;
+            readonly owner_employee_code: string | null;
+            /** Format: uuid */
+            readonly primary_contact_id: string | null;
+            readonly primary_contact_name: string | null;
+            readonly primary_contact_designation: string | null;
+            readonly contacts_count: number;
+            readonly active_contacts_count: number;
+            readonly interactions_count: number;
+            readonly documents_count: number;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Read representation of a non-login B2B CompanyContact. */
+        CompanyContact: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            readonly full_name: string;
+            readonly designation: string;
+            readonly department: string;
+            readonly email: string;
+            readonly phone: string;
+            readonly is_primary: boolean;
+            readonly is_active: boolean;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create a B2B CompanyContact without user login credentials. */
+        CompanyContactCreateRequest: {
+            full_name: string;
+            /** @default  */
+            designation: string;
+            /** @default  */
+            department: string;
+            /** @default  */
+            email: string;
+            /** @default  */
+            phone: string;
+            /** @default false */
+            is_primary: boolean;
+            /** @default true */
+            is_active: boolean;
+        };
+        /** @description Payload to register a new PROSPECT or ACTIVE partner company. */
+        CompanyCreateRequest: {
+            name: string;
+            /** @default  */
+            industry_sector: string;
+            /** @default  */
+            website: string;
+            /** @default  */
+            city: string;
+            /** @default  */
+            address: string;
+            /** @default ACTIVE */
+            status: components["schemas"]["CompanyStatusEnum"];
+            /** Format: uuid */
+            owner_membership_id?: string | null;
+        };
+        /** @description Enriched read representation of a private IndustryDocument attachment. */
+        CompanyDocument: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string | null;
+            /** Format: uuid */
+            readonly mou_id: string | null;
+            /** Format: uuid */
+            readonly sponsored_project_id: string | null;
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly title: string;
+            readonly original_filename: string;
+            readonly mime_type: string;
+            readonly size_bytes: number;
+            readonly upload_status: string;
+            readonly scan_status: string;
+            /** Format: uuid */
+            readonly uploaded_by_membership_id: string | null;
+            readonly uploaded_by_name: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /** @description Attach a confirmed AVAILABLE FileRecord to a partner company. */
+        CompanyDocumentAttachRequest: {
+            /** Format: uuid */
+            file_record_id: string;
+            /** Format: uuid */
+            mou_id?: string | null;
+            /** Format: uuid */
+            sponsored_project_id?: string | null;
+            title: string;
+        };
+        /** @description Short-lived signed attachment download URL payload. */
+        CompanyDocumentDownloadUrlResponse: {
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly download_url: string;
+            readonly expires_in: number;
+            readonly original_filename: string;
+            readonly mime_type: string;
+        };
+        /** @description Presign upload request for a partner company document. */
+        CompanyDocumentUploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+        };
+        /** @description Presign S3 upload instructions returned for client PUT upload. */
+        CompanyDocumentUploadUrlResponse: {
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly upload_url: string;
+            readonly headers: {
+                [key: string]: string;
+            };
+            readonly expires_in: number;
+            readonly s3_key: string;
+        };
+        /** @description Read representation of a chronological CompanyInteraction log entry. */
+        CompanyInteraction: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            /** Format: uuid */
+            readonly contact_id: string | null;
+            readonly contact_name: string | null;
+            readonly contact_designation: string | null;
+            readonly interaction_type: components["schemas"]["InteractionTypeEnum"];
+            readonly subject: string;
+            readonly notes: string;
+            /** Format: date-time */
+            readonly occurred_at: string;
+            /** Format: uuid */
+            readonly logged_by_membership_id: string;
+            readonly logged_by_name: string | null;
+            readonly logged_by_employee_code: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /** @description Create-only payload to record a partner interaction. */
+        CompanyInteractionCreateRequest: {
+            /** Format: uuid */
+            contact_id?: string | null;
+            interaction_type: components["schemas"]["InteractionTypeEnum"];
+            subject: string;
+            /** @default  */
+            notes: string;
+            /** Format: date-time */
+            occurred_at?: string | null;
+        };
+        /** @description Safe read-only summary of institutional max_companies capacity. */
+        CompanyQuota: {
+            readonly entitlement_key: string;
+            readonly current_usage: number;
+            readonly limit_value: number | null;
+            readonly is_unlimited: boolean;
+            readonly remaining: number | null;
+            readonly is_configured: boolean;
+            readonly is_write_restricted: boolean;
+        };
+        /**
+         * @description * `PROSPECT` - Prospect
+         *     * `ACTIVE` - Active
+         *     * `INACTIVE` - Inactive
+         * @enum {string}
+         */
+        CompanyStatusEnum: "PROSPECT" | "ACTIVE" | "INACTIVE";
         /** @description Master consumable catalog item enriched with current stock totals & alerts. */
         Consumable: {
             /** Format: uuid */
@@ -4232,6 +4883,32 @@ export interface components {
          * @enum {string}
          */
         IncubationStageEnum: "IDEATION" | "PROTOTYPING" | "INCUBATED" | "COMMERCIALIZED";
+        /** @description Minimal scoped institutional staff summary for partner owner selection. */
+        IndustryOpsMemberCandidate: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly full_name: string;
+            readonly employee_code: string;
+            /** Format: uuid */
+            readonly primary_campus_id: string | null;
+            /** Format: uuid */
+            readonly primary_department_id: string | null;
+        };
+        /** @description Strictly 9-field non-login student academic selector (M6-PO-06, D-03). */
+        IndustryOpsStudentSelector: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly roll_number: string;
+            readonly full_name: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            readonly program: string;
+            readonly current_semester: number | null;
+            readonly graduation_year: number | null;
+            readonly status: components["schemas"]["StudentProfileStatusEnum"];
+        };
         /** @description Read representation of 1:1 InnovationProject TRL & incubation extension. */
         InnovationProject: {
             /** Format: uuid */
@@ -4309,6 +4986,150 @@ export interface components {
          * @enum {string}
          */
         InstitutionTypeEnum: "ENGINEERING_COLLEGE" | "POLYTECHNIC" | "SCIENCE_COLLEGE" | "PRIVATE_UNIVERSITY" | "DEEMED_UNIVERSITY" | "MULTI_CAMPUS_UNIVERSITY" | "RESEARCH_INSTITUTE" | "OTHER";
+        /**
+         * @description * `CALL` - Call
+         *     * `EMAIL` - Email
+         *     * `MEETING` - Meeting
+         *     * `CAMPUS_VISIT` - Campus Visit
+         *     * `FOLLOW_UP` - Follow Up
+         * @enum {string}
+         */
+        InteractionTypeEnum: "CALL" | "EMAIL" | "MEETING" | "CAMPUS_VISIT" | "FOLLOW_UP";
+        /** @description Enriched InternshipApplication read payload (student_profile_id UUID only). */
+        InternshipApplication: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly opportunity_id: string;
+            readonly opportunity_title: string | null;
+            readonly opportunity_status: (components["schemas"]["InternshipOpportunityStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: uuid */
+            readonly company_id: string | null;
+            readonly company_name: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            /** Format: uuid */
+            readonly student_profile_id: string;
+            readonly status: components["schemas"]["InternshipApplicationStatusEnum"];
+            /** Format: date-time */
+            readonly applied_at: string;
+            /** Format: uuid */
+            readonly recorded_by_membership_id: string;
+            readonly notes: string;
+            /** Format: uuid */
+            readonly student_internship_id: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create nomination payload (rejects student contact & age-verification fields). */
+        InternshipApplicationCreateRequest: {
+            /** Format: uuid */
+            opportunity_id: string;
+            /** Format: uuid */
+            student_profile_id: string;
+            /** @default  */
+            notes: string;
+        };
+        /**
+         * @description * `APPLIED` - Applied
+         *     * `SHORTLISTED` - Shortlisted
+         *     * `SELECTED` - Selected
+         *     * `REJECTED` - Rejected
+         *     * `WITHDRAWN` - Withdrawn
+         * @enum {string}
+         */
+        InternshipApplicationStatusEnum: "APPLIED" | "SHORTLISTED" | "SELECTED" | "REJECTED" | "WITHDRAWN";
+        /** @description Short-lived signed PDF download payload for internships.manage only. */
+        InternshipCertificateDownloadUrlResponse: {
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly download_url: string;
+            readonly expires_in: number;
+            readonly expires_in_seconds: number;
+            readonly original_filename: string;
+            readonly mime_type: string;
+        };
+        /** @description Presign PDF-only upload request for an internship completion certificate. */
+        InternshipCertificateUploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+        };
+        /** @description Enriched read representation of an InternshipOpportunity (zero student PII). */
+        InternshipOpportunity: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            readonly company_name: string | null;
+            readonly company_status: (components["schemas"]["CompanyStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: uuid */
+            readonly mou_id: string | null;
+            readonly mou_reference_number: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            readonly department_name: string | null;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            readonly title: string;
+            readonly description: string;
+            readonly openings_count: number;
+            readonly selected_count: number;
+            readonly remaining_openings: number;
+            readonly stipend_paise: number | null;
+            /** Format: date */
+            readonly application_deadline: string | null;
+            readonly source_channel: components["schemas"]["InternshipSourceChannelEnum"];
+            readonly status: components["schemas"]["InternshipOpportunityStatusEnum"];
+            /** Format: uuid */
+            readonly created_by_membership_id: string;
+            readonly applications_count: number;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create payload for an INTERNAL_OFFICER internship opportunity. */
+        InternshipOpportunityCreateRequest: {
+            /** Format: uuid */
+            company_id: string;
+            /** Format: uuid */
+            mou_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            title: string;
+            /** @default  */
+            description: string;
+            /** @default 1 */
+            openings_count: number;
+            stipend_paise?: number | null;
+            /** Format: date */
+            application_deadline?: string | null;
+            /** @default OPEN */
+            status: components["schemas"]["InternshipOpportunityStatusEnum"];
+        };
+        /**
+         * @description * `OPEN` - Open
+         *     * `CLOSED` - Closed
+         *     * `FILLED` - Filled
+         *     * `CANCELLED` - Cancelled
+         * @enum {string}
+         */
+        InternshipOpportunityStatusEnum: "OPEN" | "CLOSED" | "FILLED" | "CANCELLED";
+        /**
+         * @description * `INTERNAL_OFFICER` - Internal Officer
+         *     * `PARTNER_PORTAL` - Partner Portal
+         * @enum {string}
+         */
+        InternshipSourceChannelEnum: "INTERNAL_OFFICER" | "PARTNER_PORTAL";
         /** @description Scoped per-location stock balance projection. */
         InventoryBalance: {
             /** Format: uuid */
@@ -4906,6 +5727,153 @@ export interface components {
          * @enum {string}
          */
         ModuleNamespaceEnum: "platform" | "organization" | "labops" | "researchops" | "industryops" | "billing" | "analytics";
+        /** @description Enriched read representation of a scoped MoU agreement & renewal lineage. */
+        MouAgreement: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            readonly company_name: string | null;
+            readonly company_status: string | null;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            readonly campus_name: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            readonly department_name: string | null;
+            /** Format: uuid */
+            readonly predecessor_mou_id: string | null;
+            readonly predecessor_reference_number: string | null;
+            /** Format: uuid */
+            readonly successor_mou_id: string | null;
+            readonly successor_reference_number: string | null;
+            readonly successor_status: string | null;
+            readonly reference_number: string;
+            readonly title: string;
+            readonly scope_summary: string;
+            /** Format: date */
+            readonly start_date: string;
+            /** Format: date */
+            readonly end_date: string | null;
+            readonly days_remaining: number | null;
+            readonly renewal_status: components["schemas"]["MouRenewalStatusEnum"];
+            readonly status: components["schemas"]["MouStatusEnum"];
+            /** Format: uuid */
+            readonly signed_document_id: string | null;
+            readonly signed_document_filename: string | null;
+            readonly signed_document_upload_status: string | null;
+            /** Format: uuid */
+            readonly created_by_membership_id: string;
+            readonly created_by_name: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create-only payload creating a new MoU agreement strictly in DRAFT. */
+        MouCreateRequest: {
+            /** Format: uuid */
+            company_id: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            reference_number: string;
+            title: string;
+            /** @default  */
+            scope_summary: string;
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date?: string | null;
+            /** @default NOT_STARTED */
+            renewal_status: components["schemas"]["MouRenewalStatusEnum"];
+            /** @default DRAFT */
+            status: components["schemas"]["MouStatusEnum"];
+            /** Format: uuid */
+            signed_document_id?: string | null;
+            /** @default  */
+            remarks: string;
+        };
+        /** @description Atomic successor renewal payload transitioning predecessor to RENEWED. */
+        MouRenewRequest: {
+            reference_number: string;
+            title?: string;
+            scope_summary?: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date?: string | null;
+            /** Format: uuid */
+            signed_document_id?: string | null;
+            /** @default  */
+            remarks: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /** @description Response pairing the RENEWED predecessor and new DRAFT successor MoU. */
+        MouRenewResponse: {
+            readonly predecessor: components["schemas"]["MouAgreement"];
+            readonly successor: components["schemas"]["MouAgreement"];
+        };
+        /**
+         * @description * `NOT_STARTED` - Not Started
+         *     * `IN_RENEWAL` - In Renewal
+         *     * `RENEWED` - Renewed
+         *     * `DECLINED` - Declined
+         * @enum {string}
+         */
+        MouRenewalStatusEnum: "NOT_STARTED" | "IN_RENEWAL" | "RENEWED" | "DECLINED";
+        /** @description Short-lived signed PDF download URL payload (restricted to mous.manage). */
+        MouSignedDocumentDownloadUrlResponse: {
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly download_url: string;
+            readonly expires_in: number;
+            readonly expires_in_seconds: number;
+            readonly original_filename: string;
+            readonly mime_type: string;
+        };
+        /** @description Presign PDF-only upload request for a signed MoU agreement. */
+        MouSignedDocumentUploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+        };
+        /**
+         * @description * `DRAFT` - Draft
+         *     * `ACTIVE` - Active
+         *     * `EXPIRING_SOON` - Expiring Soon
+         *     * `EXPIRED` - Expired
+         *     * `RENEWED` - Renewed
+         *     * `TERMINATED` - Terminated
+         * @enum {string}
+         */
+        MouStatusEnum: "DRAFT" | "ACTIVE" | "EXPIRING_SOON" | "EXPIRED" | "RENEWED" | "TERMINATED";
+        /** @description Append-only MoU lifecycle transition entry. */
+        MouStatusHistory: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly mou_id: string;
+            readonly from_status: (components["schemas"]["MouStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            readonly to_status: components["schemas"]["MouStatusEnum"];
+            /** Format: uuid */
+            readonly changed_by_membership_id: string | null;
+            readonly changed_by_name: string | null;
+            readonly changed_by_employee_code: string | null;
+            readonly remarks: string;
+            /** Format: date-time */
+            readonly changed_at: string;
+        };
         /** @description In-app notification alert item. */
         Notification: {
             /** Format: uuid */
@@ -5116,6 +6084,66 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["Campus"][];
         };
+        PaginatedCompanyContactList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["CompanyContact"][];
+        };
+        PaginatedCompanyDocumentList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["CompanyDocument"][];
+        };
+        PaginatedCompanyInteractionList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["CompanyInteraction"][];
+        };
+        PaginatedCompanyList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Company"][];
+        };
         PaginatedConsumableList: {
             /** @example 123 */
             count: number;
@@ -5206,6 +6234,36 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["ImportJob"][];
         };
+        PaginatedIndustryOpsMemberCandidateList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["IndustryOpsMemberCandidate"][];
+        };
+        PaginatedIndustryOpsStudentSelectorList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["IndustryOpsStudentSelector"][];
+        };
         PaginatedInstitutionRelationshipList: {
             /** @example 123 */
             count: number;
@@ -5220,6 +6278,36 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["InstitutionRelationship"][];
+        };
+        PaginatedInternshipApplicationList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["InternshipApplication"][];
+        };
+        PaginatedInternshipOpportunityList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["InternshipOpportunity"][];
         };
         PaginatedInventoryBalanceList: {
             /** @example 123 */
@@ -5400,6 +6488,36 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["MembershipSummary"][];
+        };
+        PaginatedMouAgreementList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["MouAgreement"][];
+        };
+        PaginatedMouStatusHistoryList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["MouStatusHistory"][];
         };
         /** @description Paginated notification inbox response payload including unread_count. */
         PaginatedNotificationListResponse: {
@@ -5666,6 +6784,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["StockTransaction"][];
         };
+        PaginatedStudentInternshipList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["StudentInternship"][];
+        };
         PaginatedStudentProfileList: {
             /** @example 123 */
             count: number;
@@ -5815,6 +6948,31 @@ export interface components {
             is_default?: boolean;
             status?: components["schemas"]["OrgUnitStatusEnum"];
         };
+        /** @description Partial update / soft deactivation payload for CompanyContact. */
+        PatchedCompanyContactUpdateRequest: {
+            full_name?: string;
+            designation?: string;
+            department?: string;
+            email?: string;
+            phone?: string;
+            is_primary?: boolean;
+            is_active?: boolean;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /** @description Partial update payload for company metadata, owner, or lifecycle status. */
+        PatchedCompanyUpdateRequest: {
+            name?: string;
+            industry_sector?: string;
+            website?: string;
+            city?: string;
+            address?: string;
+            status?: components["schemas"]["CompanyStatusEnum"];
+            /** Format: uuid */
+            owner_membership_id?: string | null;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
         /** @description Input payload for patching a Consumable. */
         PatchedConsumableUpdateRequest: {
             /**
@@ -5862,6 +7020,29 @@ export interface components {
             incubation_stage?: components["schemas"]["IncubationStageEnum"];
             problem_statement?: string;
             target_sector?: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /** @description Stage transition / notes payload for InternshipApplication. */
+        PatchedInternshipApplicationUpdateRequest: {
+            status?: components["schemas"]["InternshipApplicationStatusEnum"];
+            notes?: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /** @description Partial update / explicit reopen payload for an InternshipOpportunity. */
+        PatchedInternshipOpportunityUpdateRequest: {
+            /** Format: uuid */
+            mou_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            title?: string;
+            description?: string;
+            openings_count?: number;
+            stipend_paise?: number | null;
+            /** Format: date */
+            application_deadline?: string | null;
+            status?: components["schemas"]["InternshipOpportunityStatusEnum"];
             /** Format: date-time */
             expected_updated_at?: string | null;
         };
@@ -5931,6 +7112,28 @@ export interface components {
             scoped_campus_ids?: string[];
             scoped_department_ids?: string[];
             role_ids?: string[];
+        };
+        /** @description Partial update / authorized lifecycle transition payload for an MoU. */
+        PatchedMouUpdateRequest: {
+            reference_number?: string;
+            title?: string;
+            scope_summary?: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            /** Format: date */
+            start_date?: string;
+            /** Format: date */
+            end_date?: string | null;
+            renewal_status?: components["schemas"]["MouRenewalStatusEnum"];
+            status?: components["schemas"]["MouStatusEnum"];
+            /** Format: uuid */
+            signed_document_id?: string | null;
+            /** @default  */
+            remarks: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
         };
         /** @description Partial update payload for patents (prosecution-only once VERIFIED). */
         PatchedPatentUpdateRequest: {
@@ -6057,6 +7260,20 @@ export interface components {
             default_scope?: components["schemas"]["ScopeLevelEnum"];
             is_active?: boolean;
             permission_codes?: string[];
+        };
+        /** @description Lifecycle, PPO conversion & PDF certificate linking payload. */
+        PatchedStudentInternshipUpdateRequest: {
+            /** Format: uuid */
+            faculty_mentor_membership_id?: string | null;
+            role_title?: string;
+            /** Format: date */
+            end_date?: string | null;
+            status?: components["schemas"]["StudentInternshipStatusEnum"];
+            converted_to_full_time?: boolean;
+            /** Format: uuid */
+            certificate_file_id?: string | null;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
         };
         /** @description Partial update payload for StudentProfile rejecting email/phone (Gate #1). */
         PatchedStudentProfileUpdateRequest: {
@@ -7332,6 +8549,78 @@ export interface components {
          * @enum {string}
          */
         StockTransactionTransactionTypeEnum: "OPENING" | "RECEIPT" | "ISSUE" | "RETURN" | "ADJUSTMENT_IN" | "ADJUSTMENT_OUT" | "TRANSFER_IN" | "TRANSFER_OUT";
+        /** @description Enriched StudentInternship placement payload (UUID student reference only). */
+        StudentInternship: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly student_profile_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            readonly company_name: string | null;
+            /** Format: uuid */
+            readonly opportunity_id: string | null;
+            readonly opportunity_title: string | null;
+            /** Format: uuid */
+            readonly application_id: string | null;
+            /** Format: uuid */
+            readonly faculty_mentor_membership_id: string | null;
+            readonly faculty_mentor_name: string | null;
+            readonly role_title: string;
+            /** Format: date */
+            readonly start_date: string;
+            /** Format: date */
+            readonly end_date: string | null;
+            readonly status: components["schemas"]["StudentInternshipStatusEnum"];
+            readonly converted_to_full_time: boolean;
+            /** Format: uuid */
+            readonly certificate_file_id: string | null;
+            readonly has_certificate: boolean;
+            readonly certificate_filename: string | null;
+            readonly certificate_upload_status: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Explicit post-selection creation payload starting strictly in OFFERED. */
+        StudentInternshipCreateRequest: {
+            /** Format: uuid */
+            student_profile_id: string;
+            /** Format: uuid */
+            company_id: string;
+            /** Format: uuid */
+            opportunity_id?: string | null;
+            /** Format: uuid */
+            application_id?: string | null;
+            /** Format: uuid */
+            faculty_mentor_membership_id?: string | null;
+            role_title: string;
+            /** Format: date */
+            start_date: string;
+            /** Format: date */
+            end_date?: string | null;
+            /** @default OFFERED */
+            status: components["schemas"]["StudentInternshipStatusEnum"];
+            /** @default false */
+            converted_to_full_time: boolean;
+            /** Format: uuid */
+            certificate_file_id?: string | null;
+        };
+        /**
+         * @description * `OFFERED` - Offered
+         *     * `IN_PROGRESS` - In Progress
+         *     * `COMPLETED` - Completed
+         *     * `DROPPED` - Dropped
+         * @enum {string}
+         */
+        StudentInternshipStatusEnum: "OFFERED" | "IN_PROGRESS" | "COMPLETED" | "DROPPED";
         /** @description Scoped ResearchProject participation entry on StudentProfile detail. */
         StudentParticipationBrief: {
             /** Format: uuid */
@@ -8351,6 +9640,1395 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by industry sector (case-insensitive match). */
+                industry_sector?: string;
+                /** @description Filter by assigned institutional owner membership UUID. */
+                owner_membership_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search company name, industry sector, or city. */
+                search?: string;
+                /** @description Filter by company status. */
+                status?: "ACTIVE" | "INACTIVE" | "PROSPECT";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCompanyList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CompanyCreateRequest"];
+                "multipart/form-data": components["schemas"]["CompanyCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            /** @description RBAC, scope, subscription, or max_companies quota */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Duplicate normalized company name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedCompanyUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedCompanyUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedCompanyUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"];
+                };
+            };
+            /** @description RBAC, scope, or max_companies reactivation quota */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Duplicate company name or concurrent conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_contacts_list: {
+        parameters: {
+            query?: {
+                /** @description Optional filter for active (true) or deactivated (false) contacts. */
+                is_active?: boolean;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search contact name, designation, or department. */
+                search?: string;
+            };
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCompanyContactList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_contacts_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyContactCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CompanyContactCreateRequest"];
+                "multipart/form-data": components["schemas"]["CompanyContactCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyContact"];
+                };
+            };
+            /** @description Active primary contact conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_contacts_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyContact"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_contacts_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+                contact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedCompanyContactUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedCompanyContactUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedCompanyContactUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyContact"];
+                };
+            };
+            /** @description RESOURCE_IN_USE (referenced by interactions) or CONFLICT */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_documents_list: {
+        parameters: {
+            query?: {
+                /** @description Filter documents linked to a specific MoU. */
+                mou_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter documents linked to a sponsored project. */
+                sponsored_project_id?: string;
+            };
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCompanyDocumentList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_documents_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyDocumentAttachRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CompanyDocumentAttachRequest"];
+                "multipart/form-data": components["schemas"]["CompanyDocumentAttachRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDocument"];
+                };
+            };
+            /** @description RBAC, scope, or quarantined file */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description FileRecord already attached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_documents_download_url_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Requested signed TTL clamped to 60-300 seconds. */
+                expires_in?: number;
+            };
+            header?: never;
+            path: {
+                company_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDocumentDownloadUrlResponse"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_documents_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyDocumentUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CompanyDocumentUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["CompanyDocumentUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDocumentUploadUrlResponse"];
+                };
+            };
+            /** @description RBAC, scope, subscription, or storage quota */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description File too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unsupported or blocked extension/MIME */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_companies_interactions_list: {
+        parameters: {
+            query?: {
+                /** @description Filter interactions referencing a specific company contact. */
+                contact_id?: string;
+                /** @description Filter by InteractionType. */
+                interaction_type?: "CALL" | "CAMPUS_VISIT" | "EMAIL" | "FOLLOW_UP" | "MEETING";
+                /** @description Include interactions at or after this ISO datetime. */
+                occurred_from?: string;
+                /** @description Include interactions at or before this ISO datetime. */
+                occurred_to?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search subject or notes. */
+                search?: string;
+            };
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCompanyInteractionList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_interactions_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyInteractionCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CompanyInteractionCreateRequest"];
+                "multipart/form-data": components["schemas"]["CompanyInteractionCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyInteraction"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_companies_quota_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyQuota"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_internship_applications_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by partner UUID. */
+                company_id?: string;
+                /** @description Filter by student department UUID. */
+                department_id?: string;
+                /** @description Filter by opportunity UUID. */
+                opportunity_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter by application status. */
+                status?: "APPLIED" | "REJECTED" | "SELECTED" | "SHORTLISTED" | "WITHDRAWN";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedInternshipApplicationList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_internship_applications_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternshipApplicationCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["InternshipApplicationCreateRequest"];
+                "multipart/form-data": components["schemas"]["InternshipApplicationCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipApplication"];
+                };
+            };
+            /** @description Prohibited age/contact/WITHDRAWN/INACTIVE */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Blocked by GOV-024 fail-closed gate or RBAC */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Duplicate nomination or capacity race */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_internship_applications_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipApplication"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_internship_applications_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                application_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedInternshipApplicationUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedInternshipApplicationUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedInternshipApplicationUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipApplication"];
+                };
+            };
+            /** @description Blocked by GOV-024 gate or RBAC/scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Capacity FILLED or invalid transition */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_internships_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by partner UUID. */
+                company_id?: string;
+                /** @description Filter by department UUID. */
+                department_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search title or description. */
+                search?: string;
+                /** @description Filter by opportunity status. */
+                status?: "CANCELLED" | "CLOSED" | "FILLED" | "OPEN";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedInternshipOpportunityList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_internships_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternshipOpportunityCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["InternshipOpportunityCreateRequest"];
+                "multipart/form-data": components["schemas"]["InternshipOpportunityCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipOpportunity"];
+                };
+            };
+            /** @description Validation error or INACTIVE company */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing .internships.manage or OWNED_ONLY */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_internships_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                opportunity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipOpportunity"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_internships_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                opportunity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedInternshipOpportunityUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedInternshipOpportunityUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedInternshipOpportunityUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipOpportunity"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_members_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter staff by name or code. */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedIndustryOpsMemberCandidateList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_mous_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by assigned campus UUID. */
+                campus_id?: string;
+                /** @description Filter by signatory partner company UUID. */
+                company_id?: string;
+                /** @description Filter by assigned department UUID. */
+                department_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search reference_number, title, scope_summary, or partner company. */
+                search?: string;
+                /** @description Filter by MoU status. */
+                status?: "ACTIVE" | "DRAFT" | "EXPIRED" | "EXPIRING_SOON" | "RENEWED" | "TERMINATED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMouAgreementList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_mous_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MouCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MouCreateRequest"];
+                "multipart/form-data": components["schemas"]["MouCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MouAgreement"];
+                };
+            };
+            /** @description Validation, INACTIVE company, org error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RBAC, D-07 scope, or subscription */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Duplicate normalized reference_number */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_mous_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mou_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MouAgreement"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_mous_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mou_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedMouUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedMouUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedMouUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MouAgreement"];
+                };
+            };
+            /** @description Requires .mous.manage + D-07 scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid transition, missing PDF, dup ref, or conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_mous_history_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                mou_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMouStatusHistoryList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_mous_renew_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                mou_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MouRenewRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MouRenewRequest"];
+                "multipart/form-data": components["schemas"]["MouRenewRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MouRenewResponse"];
+                };
+            };
+            /** @description Validation, INACTIVE company, non-PDF */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RBAC, D-07 scope, or subscription */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid transition or dup renewal/ref */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_mous_signed_document_download_url_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Requested signed TTL clamped to 60-300 seconds. */
+                expires_in?: number;
+            };
+            header?: never;
+            path: {
+                mou_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MouSignedDocumentDownloadUrlResponse"];
+                };
+            };
+            /** @description Restricted to .mous.manage + D-07 scope; quarantined */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description MoU or PDF missing / cross-tenant */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_mous_signed_document_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                mou_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MouSignedDocumentUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["MouSignedDocumentUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["MouSignedDocumentUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDocumentUploadUrlResponse"];
+                };
+            };
+            /** @description Requires .mous.manage + D-07 scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non-PDF extension or MIME type rejected */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_mous_expiring_list: {
+        parameters: {
+            query?: {
+                /** @description Non-negative lookahead days in tenants.timezone (default 60; includes overdue active MoUs). */
+                days?: number;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMouAgreementList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_student_internships_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by partner UUID. */
+                company_id?: string;
+                /** @description Filter by PPO conversion flag. */
+                converted_to_full_time?: boolean;
+                /** @description Filter by student department UUID. */
+                department_id?: string;
+                /** @description Filter by opportunity UUID. */
+                opportunity_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter by placement status. */
+                status?: "COMPLETED" | "DROPPED" | "IN_PROGRESS" | "OFFERED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedStudentInternshipList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_student_internships_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudentInternshipCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["StudentInternshipCreateRequest"];
+                "multipart/form-data": components["schemas"]["StudentInternshipCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentInternship"];
+                };
+            };
+            /** @description Non-OFFERED status, prohibited PII/DOB, or bad dates */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Blocked by GOV-024 gate or RBAC/scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Duplicate application link or invalid state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_student_internships_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                internship_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentInternship"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_student_internships_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                internship_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedStudentInternshipUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedStudentInternshipUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedStudentInternshipUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudentInternship"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_student_internships_certificate_download_url_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Requested signed TTL clamped to 60-300 seconds. */
+                expires_in?: number;
+            };
+            header?: never;
+            path: {
+                internship_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternshipCertificateDownloadUrlResponse"];
+                };
+            };
+            /** @description Restricted to .internships.manage + org scope; quarantined */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Internship or certificate missing / cross-tenant */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_student_internships_certificate_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                internship_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternshipCertificateUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["InternshipCertificateUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["InternshipCertificateUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDocumentUploadUrlResponse"];
+                };
+            };
+            /** @description Requires .internships.manage + org scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non-PDF extension or MIME rejected */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_students_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by campus UUID. */
+                campus_id?: string;
+                /** @description Filter by department UUID. */
+                department_id?: string;
+                /** @description Filter by expected graduation year. */
+                graduation_year?: number;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search roll_number, full_name, or program only. */
+                search?: string;
+                /** @description Filter by academic profile status (WITHDRAWN always excluded). */
+                status?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedIndustryOpsStudentSelectorList"];
+                };
             };
         };
     };

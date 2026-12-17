@@ -3,6 +3,7 @@
 import {
   Activity,
   Bell,
+  Briefcase,
   Building2,
   CalendarDays,
   ClipboardCheck,
@@ -10,9 +11,11 @@ import {
   CreditCard,
   Download,
   FileSearch,
+  FileText,
   FlaskConical,
   FolderKanban,
   GraduationCap,
+  Handshake,
   BookOpen,
   KeyRound,
   LayoutDashboard,
@@ -110,6 +113,24 @@ export function AppShell({ children }: { children: ReactNode }) {
         "researchops.patents.manage",
         "researchops.patents.verify"
       ),
+    },
+    {
+      href: "/industryops/companies",
+      label: "Industry Partners",
+      icon: Handshake,
+      visible: canAny("industryops.companies.view", "industryops.companies.manage"),
+    },
+    {
+      href: "/industryops/mous",
+      label: "MoU Agreements",
+      icon: FileText,
+      visible: canAny("industryops.mous.manage", "industryops.companies.view"),
+    },
+    {
+      href: "/industryops/internships",
+      label: "Internships",
+      icon: Briefcase,
+      visible: can("industryops.internships.manage"),
     },
     {
       href: "/labops/laboratories",

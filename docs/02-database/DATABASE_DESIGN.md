@@ -79,7 +79,7 @@ Two narrow system operations execute before/across single-tenant request context
 
 - **Default Referential Action (`ON DELETE RESTRICT` / Django `PROTECT`):** Prevents accidental cascading deletion of historical operational records (e.g., deleting a `laboratory` with assets, a `company` with MoUs, or a `department` with projects).
 - **Controlled `ON DELETE CASCADE`:** Permitted **only** on pure structural sub-records when deleting an un-historied parent draft or ephemeral auth tokens (`role_permissions`, `membership_roles`, `membership_permissions`, `user_sessions`, `notification_preferences`, `outbox_processed_consumers`).
-- **Optional Link `ON DELETE SET NULL`:** Used where child entities remain valid independently if an optional parent link is removed (e.g., `student_profiles.membership_id`, `bookings.research_project_id` only if draft project deleted).
+- **Optional Link `ON DELETE SET NULL` / `SET NULL (<column>)`:** Used where child entities remain valid independently if an optional parent link is removed (e.g., `student_profiles.membership_id`, `bookings.research_project_id` only if draft project deleted; composite tenant FKs on `companies.owner_membership_id`, `mou_agreements.signed_document_id`, `student_internships.faculty_mentor_membership_id`, and `student_internships.certificate_file_id` use PostgreSQL 15+ column-scoped `ON DELETE SET NULL (<column>)` so `tenant_id` (`NOT NULL`) stays preserved).
 - **Cross-Module FKs:** Always target `(tenant_id, id)` and use `RESTRICT` in production to preserve audit trails.
 
 ---
@@ -95,7 +95,7 @@ To guarantee at the PostgreSQL layer that child rows can **never** point to a pa
    - `laboratories`: `UNIQUE (tenant_id, campus_id, department_id, id)` + composite FK to `departments(tenant_id, campus_id, id)`
    - `assets`: composite FK `(tenant_id, campus_id, department_id, laboratory_id)` → `laboratories(tenant_id, campus_id, department_id, id)`
    - `research_projects`: `UNIQUE (tenant_id, id)` + composite FK `(tenant_id, campus_id, department_id)` → `departments(tenant_id, campus_id, id)`
-3. All cross-module FKs (`sponsored_projects.research_project_id`, `bookings.research_project_id`, `stock_transactions.research_project_id`, `collaboration_outcomes.*`) include `tenant_id` in the composite FK.
+3. All cross-module and self-referential MoU lineage FKs (`sponsored_projects.research_project_id`, `bookings.research_project_id`, `stock_transactions.research_project_id`, `collaboration_outcomes.*`, and planned M6.3 `mou_agreements.predecessor_mou_id`) include `tenant_id` in the composite FK.
 
 ---
 
@@ -114,7 +114,7 @@ To guarantee at the PostgreSQL layer that child rows can **never** point to a pa
    - `outbox_events`: `WHERE processing_status IN ('PENDING', 'FAILED')` on `(next_retry_at, created_at)`.
    - `notifications`: `WHERE is_read = false` on `(tenant_id, recipient_membership_id, created_at DESC)`.
    - `calibration_records`: `(tenant_id, next_due_date)` on current/latest active records (`WHERE is_latest = true`).
-   - `mou_agreements`: `(tenant_id, end_date)` where `status = 'ACTIVE'`.
+   - `mou_agreements`: `(tenant_id, end_date)` where `status IN ('ACTIVE', 'EXPIRING_SOON')` (`idx_mous_active_end_date`), plus planned M6.3 partial unique `uq_mou_predecessor` on `(tenant_id, predecessor_mou_id) WHERE predecessor_mou_id IS NOT NULL` enforcing 1:1 successor renewal lineage.
 3. **GiST Index (`btree_gist`):** Backing `bookings` exclusion constraints on `(tenant_id, asset_id, time_slot)` and `(tenant_id, laboratory_id, time_slot)`.
 4. **JSONB Avoidance & Selective GIN:** Relational columns are used for all structured data; `JSONB` is reserved strictly for flexible/extensible metadata (`outbox_events.payload`, `audit_logs.changes`, `faculty_profiles.research_areas`, `import_jobs.error_summary`), with GIN indexes added only if queried.
 

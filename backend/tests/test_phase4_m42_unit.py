@@ -995,8 +995,8 @@ def test_ci_workflow_synced_for_56_tables_49_rls_and_labops_coverage() -> None:
         s["run"] for s in steps if str(s.get("name", "")).startswith("Stage 8")
     )
 
-    assert "v_rls_count <> 63" in stage7a
-    assert "v_dom_count <> 70" in stage7a
+    assert "v_rls_count <> 76" in stage7a
+    assert "v_dom_count <> 83" in stage7a
     assert "IF v_lab_cnt <> 0" in stage7a
     assert "IF v_lab_cnt <> 25" in stage7a
     for tbl in EXPECTED_LABOPS_TABLES:

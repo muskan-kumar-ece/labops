@@ -151,7 +151,7 @@ from apps.notifications.services import (
 from apps.organizations.models import MembershipStatus, OrgUnitStatus, ScopeLevel
 from apps.outbox.registry import outbox_registry
 from apps.permissions.evaluator import EvaluatedRBAC, ScopeResolver
-from apps.subscriptions.models import EntitlementKey, SubscriptionStatus
+from apps.subscriptions.models import SubscriptionStatus
 from apps.subscriptions.services import (
     DatabaseCommercialQuotaProvider,
     compute_entitlement_usage,
@@ -254,16 +254,17 @@ def test_quota_registration_counters_and_fail_closed_behavior() -> None:
 
         # 4. DatabaseCommercialQuotaProvider fails closed under strict scope
         provider = DatabaseCommercialQuotaProvider()
-        # M4.1 compatibility: plain compute_entitlement_usage stays 0
+        unregistered_sentinel = "unregistered_layer2_sentinel"
+        # M4.1 compat: plain compute_entitlement_usage stays 0 for unregistered keys
         with _tenant_ctx(tid):
             assert (
                 compute_entitlement_usage(
-                    tenant_id=tid, entitlement_key=EntitlementKey.MAX_COMPANIES
+                    tenant_id=tid, entitlement_key=unregistered_sentinel
                 )
                 == 0
             )
 
-        # Unregistered Layer-2 key fails closed under strict scope
+        # Unregistered Layer-2 sentinel key fails closed under strict scope
         with (
             _tenant_ctx(tid),
             quota_fail_closed_scope(True),
@@ -276,7 +277,7 @@ def test_quota_registration_counters_and_fail_closed_behavior() -> None:
         ):
             provider.check_and_reserve_quota(
                 tenant_id=tid,
-                entitlement_key=EntitlementKey.MAX_COMPANIES,
+                entitlement_key=unregistered_sentinel,
                 requested_delta=1,
                 lock_for_update=True,
             )

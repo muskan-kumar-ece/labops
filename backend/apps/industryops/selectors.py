@@ -1,0 +1,1349 @@
+"""Scoped read queries & batched O(1) enrichment selectors for IndustryOps."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
+from datetime import date, datetime, timedelta
+from typing import Any, cast
+
+from django.db.models import Count, Q, QuerySet, Subquery
+
+from apps.accounts.models import User, UserStatus
+from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainError
+from apps.core.tenancy import coerce_uuid
+from apps.documents.models import FileRecord
+from apps.industryops.enums import (
+    CompanyStatus,
+    InteractionType,
+    InternshipApplicationStatus,
+    InternshipOpportunityStatus,
+    MouStatus,
+    StudentInternshipStatus,
+)
+from apps.industryops.models import (
+    Company,
+    CompanyContact,
+    CompanyInteraction,
+    IndustryDocument,
+    InternshipApplication,
+    InternshipOpportunity,
+    MouAgreement,
+    MouStatusHistory,
+    StudentInternship,
+)
+from apps.industryops.services.access import (
+    COMPANY_DOCUMENT_VIEW_PERMISSIONS,
+    COMPANY_VIEW_PERMISSIONS,
+    INTERNSHIP_MANAGE_PERMISSIONS,
+    MOU_VIEW_PERMISSIONS,
+    assert_has_any_permission,
+    assert_no_owned_only_internship_scope,
+    build_member_scope_filter,
+    filter_companies_by_scope,
+    filter_internship_applications_by_scope,
+    filter_internship_opportunities_by_scope,
+    filter_mous_by_scope,
+    filter_student_internships_by_scope,
+    get_company_for_scope,
+    get_mou_for_scope,
+    require_matching_tenant,
+)
+from apps.industryops.services.mous import (
+    MAX_MOU_EXPIRY_LOOKAHEAD_DAYS,
+    resolve_tenant_local_today,
+)
+from apps.organizations.models import Campus, Department, Membership, MembershipStatus
+from apps.permissions.evaluator import ScopeResolver
+from apps.researchops.selectors import (
+    list_student_profiles_for_industryops_queryset,
+    map_student_profiles_scope_info_for_industryops,
+)
+
+__all__ = [
+    "enrich_companies",
+    "enrich_company_documents",
+    "enrich_company_interactions",
+    "enrich_industryops_candidate_members",
+    "enrich_internship_applications",
+    "enrich_internship_opportunities",
+    "enrich_mou_status_history",
+    "enrich_mous",
+    "enrich_student_internships",
+    "list_companies_queryset",
+    "list_company_contacts_queryset",
+    "list_company_documents_queryset",
+    "list_company_interactions_queryset",
+    "list_expiring_mous_queryset",
+    "list_industryops_candidate_members_queryset",
+    "list_industryops_students_queryset",
+    "list_internship_applications_queryset",
+    "list_internship_opportunities_queryset",
+    "list_mou_status_history_queryset",
+    "list_mous_queryset",
+    "list_student_internships_queryset",
+]
+
+
+def _member_name_map(
+    *, tenant_id: uuid.UUID, membership_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, tuple[str, str]]:
+    if not membership_ids:
+        return {}
+    rows = (
+        Membership.objects.select_related("user")
+        .filter(tenant_id=tenant_id, id__in=membership_ids)
+        .values_list("id", "user__full_name", "employee_code")
+    )
+    return {
+        mid: (str(full_name or ""), str(code or "")) for mid, full_name, code in rows
+    }
+
+
+def list_companies_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    status_filter: str | None = None,
+    industry_sector: str | None = None,
+    owner_membership_id: uuid.UUID | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[Company]:
+    """Return scoped Company queryset ordered deterministically by name."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        COMPANY_VIEW_PERMISSIONS,
+        detail=(
+            "Viewing partner companies requires industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    qs: QuerySet[Company] = Company.objects.for_tenant(validated_tenant).order_by(
+        "name", "id"
+    )
+    qs = filter_companies_by_scope(
+        tenant_id=validated_tenant,
+        queryset=qs,
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    if status_filter:
+        if status_filter not in CompanyStatus.values:
+            raise ValidationDomainError(
+                f"Unsupported company status '{status_filter}'."
+            )
+        qs = qs.filter(status=status_filter)
+    if industry_sector and industry_sector.strip():
+        qs = qs.filter(industry_sector__icontains=industry_sector.strip())
+    if owner_membership_id is not None:
+        qs = qs.filter(owner_membership_id=coerce_uuid(owner_membership_id))
+    clean_search = (search or "").strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(name__icontains=clean_search)
+            | Q(industry_sector__icontains=clean_search)
+            | Q(city__icontains=clean_search)
+        )
+    return qs
+
+
+def enrich_companies(
+    *, tenant_id: uuid.UUID, rows: Iterable[Company]
+) -> list[dict[str, Any]]:
+    """Enrich Company rows using bounded O(1) batched queries (zero N+1)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    items = list(rows)
+    if not items:
+        return []
+
+    company_ids = {c.id for c in items}
+    owner_ids = {
+        c.owner_membership_id for c in items if c.owner_membership_id is not None
+    }
+    member_map = _member_name_map(tenant_id=validated_tenant, membership_ids=owner_ids)
+
+    primary_by_company: dict[uuid.UUID, CompanyContact] = {}
+    for pc in (
+        CompanyContact.objects.for_tenant(validated_tenant)
+        .filter(company_id__in=company_ids, is_primary=True, is_active=True)
+        .only("id", "company_id", "full_name", "designation")
+    ):
+        primary_by_company[pc.company_id] = pc
+
+    total_contacts_map: dict[uuid.UUID, int] = {
+        row["company_id"]: int(row["cnt"])
+        for row in CompanyContact.objects.for_tenant(validated_tenant)
+        .filter(company_id__in=company_ids)
+        .values("company_id")
+        .annotate(cnt=Count("id"))
+    }
+    active_contacts_map: dict[uuid.UUID, int] = {
+        row["company_id"]: int(row["cnt"])
+        for row in CompanyContact.objects.for_tenant(validated_tenant)
+        .filter(company_id__in=company_ids, is_active=True)
+        .values("company_id")
+        .annotate(cnt=Count("id"))
+    }
+    interactions_count_map: dict[uuid.UUID, int] = {
+        row["company_id"]: int(row["cnt"])
+        for row in CompanyInteraction.objects.for_tenant(validated_tenant)
+        .filter(company_id__in=company_ids)
+        .values("company_id")
+        .annotate(cnt=Count("id"))
+    }
+    documents_count_map: dict[uuid.UUID, int] = {
+        row["company_id"]: int(row["cnt"])
+        for row in IndustryDocument.objects.for_tenant(validated_tenant)
+        .filter(company_id__in=company_ids)
+        .values("company_id")
+        .annotate(cnt=Count("id"))
+    }
+
+    enriched: list[dict[str, Any]] = []
+    for comp in items:
+        owner_name, owner_code = (
+            member_map.get(comp.owner_membership_id, ("", ""))
+            if comp.owner_membership_id
+            else ("", "")
+        )
+        primary_contact = primary_by_company.get(comp.id)
+        enriched.append(
+            {
+                "id": comp.id,
+                "tenant_id": comp.tenant_id,
+                "name": comp.name,
+                "industry_sector": comp.industry_sector,
+                "website": comp.website,
+                "city": comp.city,
+                "address": comp.address,
+                "status": comp.status,
+                "owner_membership_id": comp.owner_membership_id,
+                "owner_name": owner_name or None,
+                "owner_employee_code": owner_code or None,
+                "primary_contact_id": primary_contact.id if primary_contact else None,
+                "primary_contact_name": (
+                    primary_contact.full_name if primary_contact else None
+                ),
+                "primary_contact_designation": (
+                    primary_contact.designation if primary_contact else None
+                ),
+                "contacts_count": total_contacts_map.get(comp.id, 0),
+                "active_contacts_count": active_contacts_map.get(comp.id, 0),
+                "interactions_count": interactions_count_map.get(comp.id, 0),
+                "documents_count": documents_count_map.get(comp.id, 0),
+                "created_at": comp.created_at,
+                "updated_at": comp.updated_at,
+            }
+        )
+    return enriched
+
+
+def list_company_contacts_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    company_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    is_active: bool | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[CompanyContact]:
+    """Return contacts belonging to a scoped partner company."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        COMPANY_VIEW_PERMISSIONS,
+        detail=(
+            "Viewing company contacts requires industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    company = get_company_for_scope(
+        tenant_id=validated_tenant,
+        company_id=company_id,
+        scope=scope,
+        action_label="Viewing contacts for this partner company",
+        trusted_internal=trusted_internal,
+    )
+    qs: QuerySet[CompanyContact] = CompanyContact.objects.for_tenant(
+        validated_tenant
+    ).filter(company_id=company.id)
+    if is_active is not None:
+        qs = qs.filter(is_active=is_active)
+    clean_search = (search or "").strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(full_name__icontains=clean_search)
+            | Q(designation__icontains=clean_search)
+            | Q(department__icontains=clean_search)
+        )
+    return qs.order_by("-is_primary", "-is_active", "full_name", "id")
+
+
+def list_company_interactions_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    company_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    interaction_type: str | None = None,
+    contact_id: uuid.UUID | None = None,
+    occurred_from: datetime | None = None,
+    occurred_to: datetime | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[CompanyInteraction]:
+    """Return chronological interaction log entries for a scoped company."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        COMPANY_VIEW_PERMISSIONS,
+        detail=(
+            "Viewing company interactions requires industryops.companies.view "
+            "permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    company = get_company_for_scope(
+        tenant_id=validated_tenant,
+        company_id=company_id,
+        scope=scope,
+        action_label="Viewing interactions for this partner company",
+        trusted_internal=trusted_internal,
+    )
+    qs: QuerySet[CompanyInteraction] = CompanyInteraction.objects.for_tenant(
+        validated_tenant
+    ).filter(company_id=company.id)
+    if interaction_type:
+        if interaction_type not in InteractionType.values:
+            raise ValidationDomainError(
+                f"Unsupported interaction_type '{interaction_type}'."
+            )
+        qs = qs.filter(interaction_type=interaction_type)
+    if contact_id is not None:
+        qs = qs.filter(contact_id=coerce_uuid(contact_id))
+    if occurred_from is not None:
+        qs = qs.filter(occurred_at__gte=occurred_from)
+    if occurred_to is not None:
+        qs = qs.filter(occurred_at__lte=occurred_to)
+    clean_search = (search or "").strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(subject__icontains=clean_search) | Q(notes__icontains=clean_search)
+        )
+    return qs.order_by("-occurred_at", "-created_at", "id")
+
+
+def enrich_company_interactions(
+    *, tenant_id: uuid.UUID, rows: Iterable[CompanyInteraction]
+) -> list[dict[str, Any]]:
+    """Enrich CompanyInteraction rows without exposing contact email/phone."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    items = list(rows)
+    if not items:
+        return []
+
+    contact_ids = {r.contact_id for r in items if r.contact_id is not None}
+    logger_ids = {r.logged_by_membership_id for r in items}
+
+    contacts_by_id: dict[uuid.UUID, tuple[str, str]] = {}
+    if contact_ids:
+        for cid, cname, cdesig in (
+            CompanyContact.objects.for_tenant(validated_tenant)
+            .filter(id__in=contact_ids)
+            .values_list("id", "full_name", "designation")
+        ):
+            contacts_by_id[cid] = (str(cname or ""), str(cdesig or ""))
+
+    member_map = _member_name_map(tenant_id=validated_tenant, membership_ids=logger_ids)
+
+    enriched: list[dict[str, Any]] = []
+    for row in items:
+        contact_name, contact_desig = (
+            contacts_by_id.get(row.contact_id, ("", "")) if row.contact_id else ("", "")
+        )
+        logger_name, logger_code = member_map.get(row.logged_by_membership_id, ("", ""))
+        enriched.append(
+            {
+                "id": row.id,
+                "tenant_id": row.tenant_id,
+                "company_id": row.company_id,
+                "contact_id": row.contact_id,
+                "contact_name": contact_name or None,
+                "contact_designation": contact_desig or None,
+                "interaction_type": row.interaction_type,
+                "subject": row.subject,
+                "notes": row.notes,
+                "occurred_at": row.occurred_at,
+                "logged_by_membership_id": row.logged_by_membership_id,
+                "logged_by_name": logger_name or None,
+                "logged_by_employee_code": logger_code or None,
+                "created_at": row.created_at,
+            }
+        )
+    return enriched
+
+
+def list_company_documents_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    company_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    mou_id: uuid.UUID | None = None,
+    sponsored_project_id: uuid.UUID | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[IndustryDocument]:
+    """Return attached IndustryDocuments belonging to a scoped partner company."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        COMPANY_DOCUMENT_VIEW_PERMISSIONS,
+        detail=(
+            "Viewing company documents requires industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    company = get_company_for_scope(
+        tenant_id=validated_tenant,
+        company_id=company_id,
+        scope=scope,
+        action_label="Viewing documents for this partner company",
+        trusted_internal=trusted_internal,
+    )
+    qs: QuerySet[IndustryDocument] = IndustryDocument.objects.for_tenant(
+        validated_tenant
+    ).filter(company_id=company.id)
+    if mou_id is not None:
+        qs = qs.filter(mou_id=coerce_uuid(mou_id))
+    if sponsored_project_id is not None:
+        qs = qs.filter(sponsored_project_id=coerce_uuid(sponsored_project_id))
+    return qs.order_by("-created_at", "id")
+
+
+def enrich_company_documents(
+    *, tenant_id: uuid.UUID, rows: Iterable[IndustryDocument]
+) -> list[dict[str, Any]]:
+    """Enrich IndustryDocument rows with private FileRecord metadata."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    items = list(rows)
+    if not items:
+        return []
+
+    file_ids = {r.file_record_id for r in items}
+    files_by_id: dict[uuid.UUID, FileRecord] = {
+        fr.id: fr
+        for fr in FileRecord.objects.filter(tenant_id=validated_tenant, id__in=file_ids)
+    }
+    uploader_ids = {
+        fr.uploaded_by_membership_id
+        for fr in files_by_id.values()
+        if fr.uploaded_by_membership_id is not None
+    }
+    member_map = _member_name_map(
+        tenant_id=validated_tenant, membership_ids=uploader_ids
+    )
+
+    enriched: list[dict[str, Any]] = []
+    for doc in items:
+        fr = files_by_id.get(doc.file_record_id)
+        uploader_id = fr.uploaded_by_membership_id if fr else None
+        uploader_name, _ = (
+            member_map.get(uploader_id, ("", "")) if uploader_id else ("", "")
+        )
+        enriched.append(
+            {
+                "id": doc.id,
+                "tenant_id": doc.tenant_id,
+                "company_id": doc.company_id,
+                "mou_id": doc.mou_id,
+                "sponsored_project_id": doc.sponsored_project_id,
+                "file_record_id": doc.file_record_id,
+                "title": doc.title,
+                "original_filename": fr.original_filename if fr else "",
+                "mime_type": fr.mime_type if fr else "",
+                "size_bytes": fr.size_bytes if fr else 0,
+                "upload_status": fr.upload_status if fr else "",
+                "scan_status": fr.scan_status if fr else "",
+                "uploaded_by_membership_id": uploader_id,
+                "uploaded_by_name": uploader_name or None,
+                "created_at": doc.created_at,
+            }
+        )
+    return enriched
+
+
+def list_industryops_candidate_members_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[Membership]:
+    """Return active scoped institutional members for partner owner selectors."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        COMPANY_VIEW_PERMISSIONS,
+        detail=(
+            "Listing partner owner candidates requires "
+            "industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    if scope is None and not trusted_internal:
+        raise PermissionDeniedDomainError(
+            "Institutional workspace scope is required for "
+            "listing partner owner candidates."
+        )
+
+    qs = (
+        Membership.objects.select_related("user")
+        .filter(
+            tenant_id=validated_tenant,
+            status=MembershipStatus.ACTIVE,
+            user__status=UserStatus.ACTIVE,
+        )
+        .only(
+            "id",
+            "employee_code",
+            "primary_campus_id",
+            "primary_department_id",
+            "user__full_name",
+        )
+    )
+    if scope is not None:
+        scope_q = build_member_scope_filter(scope=scope)
+        if scope_q is None:
+            return qs.none()
+        qs = qs.filter(scope_q)
+    clean_search = (search or "").strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(user__full_name__icontains=clean_search)
+            | Q(employee_code__icontains=clean_search)
+        )
+    return qs.order_by("user__full_name", "id")
+
+
+def enrich_industryops_candidate_members(
+    *, rows: Iterable[Membership]
+) -> list[dict[str, Any]]:
+    """Serialize minimal non-PII staff selector fields."""
+    return [
+        {
+            "id": member.id,
+            "full_name": cast(User, member.user).full_name,
+            "employee_code": member.employee_code,
+            "primary_campus_id": member.primary_campus_id,
+            "primary_department_id": member.primary_department_id,
+        }
+        for member in rows
+    ]
+
+
+def list_mous_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    status_filter: str | None = None,
+    company_id: uuid.UUID | None = None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[MouAgreement]:
+    """Return D-07 scoped MoU agreements ordered newest first."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        MOU_VIEW_PERMISSIONS,
+        detail=(
+            "Viewing MoU agreements requires industryops.mous.manage or "
+            "industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    qs: QuerySet[MouAgreement] = MouAgreement.objects.for_tenant(validated_tenant)
+    qs = filter_mous_by_scope(
+        tenant_id=validated_tenant,
+        queryset=qs,
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    if status_filter:
+        if status_filter not in MouStatus.values:
+            raise ValidationDomainError(f"Unsupported MoU status '{status_filter}'.")
+        qs = qs.filter(status=status_filter)
+    if company_id is not None:
+        qs = qs.filter(company_id=coerce_uuid(company_id))
+    if campus_id is not None:
+        qs = qs.filter(campus_id=coerce_uuid(campus_id))
+    if department_id is not None:
+        qs = qs.filter(department_id=coerce_uuid(department_id))
+    clean_search = (search or "").strip()
+    if clean_search:
+        matching_company_ids = (
+            Company.objects.for_tenant(validated_tenant)
+            .filter(name__icontains=clean_search)
+            .values("id")
+        )
+        qs = qs.filter(
+            Q(reference_number__icontains=clean_search)
+            | Q(title__icontains=clean_search)
+            | Q(scope_summary__icontains=clean_search)
+            | Q(company_id__in=Subquery(matching_company_ids))
+        )
+    return qs.order_by("-created_at", "id")
+
+
+def list_expiring_mous_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    days: int = MAX_MOU_EXPIRY_LOOKAHEAD_DAYS,
+    now: datetime | None = None,
+    as_of_date: date | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[MouAgreement]:
+    """Return in-scope ACTIVE/EXPIRING_SOON MoUs with end_date <= local_today + days."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        MOU_VIEW_PERMISSIONS,
+        detail=(
+            "Viewing expiring MoU agreements requires industryops.mous.manage or "
+            "industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    if isinstance(days, bool) or not isinstance(days, int) or days < 0 or days > 36500:
+        raise ValidationDomainError(
+            "Query parameter 'days' must be a non-negative integer (0-36500)."
+        )
+    tenant_today = resolve_tenant_local_today(
+        tenant_id=validated_tenant,
+        now=now,
+        as_of_date=as_of_date,
+    )
+    horizon_end = tenant_today + timedelta(days=days)
+    qs: QuerySet[MouAgreement] = MouAgreement.objects.for_tenant(
+        validated_tenant
+    ).filter(
+        status__in=[MouStatus.ACTIVE, MouStatus.EXPIRING_SOON],
+        end_date__isnull=False,
+        end_date__lte=horizon_end,
+    )
+    qs = filter_mous_by_scope(
+        tenant_id=validated_tenant,
+        queryset=qs,
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    return qs.order_by("end_date", "id")
+
+
+def list_mou_status_history_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    mou_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    trusted_internal: bool = False,
+) -> QuerySet[MouStatusHistory]:
+    """Return immutable MouStatusHistory entries for a D-07 scoped MoU."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        MOU_VIEW_PERMISSIONS,
+        detail=(
+            "Viewing MoU status history requires industryops.mous.manage or "
+            "industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    mou = get_mou_for_scope(
+        tenant_id=validated_tenant,
+        mou_id=mou_id,
+        scope=scope,
+        action_label="Viewing status history for this MoU",
+        trusted_internal=trusted_internal,
+    )
+    return (
+        MouStatusHistory.objects.for_tenant(validated_tenant)
+        .filter(mou_id=mou.id)
+        .order_by("-changed_at", "id")
+    )
+
+
+def enrich_mous(
+    *,
+    tenant_id: uuid.UUID,
+    rows: Iterable[MouAgreement],
+    now: datetime | None = None,
+    as_of_date: date | None = None,
+) -> list[dict[str, Any]]:
+    """Enrich MoU rows using batched O(1) lookups for company, org, lineage, & PDF."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    items = list(rows)
+    if not items:
+        return []
+
+    mou_ids = [m.id for m in items]
+    company_ids = {m.company_id for m in items}
+    campus_ids = {m.campus_id for m in items if m.campus_id is not None}
+    department_ids = {m.department_id for m in items if m.department_id is not None}
+    predecessor_ids = {
+        m.predecessor_mou_id for m in items if m.predecessor_mou_id is not None
+    }
+    signed_doc_ids = {
+        m.signed_document_id for m in items if m.signed_document_id is not None
+    }
+    creator_ids = {m.created_by_membership_id for m in items}
+
+    companies_by_id: dict[uuid.UUID, tuple[str, str]] = {
+        cid: (str(name), str(status))
+        for cid, name, status in Company.objects.for_tenant(validated_tenant)
+        .filter(id__in=company_ids)
+        .values_list("id", "name", "status")
+    }
+    campuses_by_id: dict[uuid.UUID, str] = (
+        {
+            cid: str(name)
+            for cid, name in Campus.objects.for_tenant(validated_tenant)
+            .filter(id__in=campus_ids)
+            .values_list("id", "name")
+        }
+        if campus_ids
+        else {}
+    )
+    departments_by_id: dict[uuid.UUID, str] = (
+        {
+            did: str(name)
+            for did, name in Department.objects.for_tenant(validated_tenant)
+            .filter(id__in=department_ids)
+            .values_list("id", "name")
+        }
+        if department_ids
+        else {}
+    )
+    predecessors_by_id: dict[uuid.UUID, tuple[str, str]] = (
+        {
+            mid: (str(ref), str(st))
+            for mid, ref, st in MouAgreement.objects.for_tenant(validated_tenant)
+            .filter(id__in=predecessor_ids)
+            .values_list("id", "reference_number", "status")
+        }
+        if predecessor_ids
+        else {}
+    )
+    successors_by_pred_id: dict[uuid.UUID, tuple[uuid.UUID, str, str]] = {}
+    for pred_id, succ_id, succ_ref, succ_status in (
+        MouAgreement.objects.for_tenant(validated_tenant)
+        .filter(predecessor_mou_id__in=mou_ids)
+        .values_list("predecessor_mou_id", "id", "reference_number", "status")
+    ):
+        if pred_id is not None:
+            successors_by_pred_id[pred_id] = (succ_id, str(succ_ref), str(succ_status))
+
+    files_by_id: dict[uuid.UUID, tuple[str, str]] = (
+        {
+            fid: (str(fname), str(up_status))
+            for fid, fname, up_status in FileRecord.objects.filter(
+                tenant_id=validated_tenant, id__in=signed_doc_ids
+            ).values_list("id", "original_filename", "upload_status")
+        }
+        if signed_doc_ids
+        else {}
+    )
+    member_map = _member_name_map(
+        tenant_id=validated_tenant, membership_ids=creator_ids
+    )
+    tenant_today = resolve_tenant_local_today(
+        tenant_id=validated_tenant,
+        now=now,
+        as_of_date=as_of_date,
+    )
+
+    enriched: list[dict[str, Any]] = []
+    for mou in items:
+        comp_name, comp_status = companies_by_id.get(mou.company_id, ("", ""))
+        pred_ref, _ = (
+            predecessors_by_id.get(mou.predecessor_mou_id, ("", ""))
+            if mou.predecessor_mou_id
+            else ("", "")
+        )
+        succ_tuple = successors_by_pred_id.get(mou.id)
+        doc_fname, doc_status = (
+            files_by_id.get(mou.signed_document_id, ("", ""))
+            if mou.signed_document_id
+            else ("", "")
+        )
+        creator_name, _ = member_map.get(mou.created_by_membership_id, ("", ""))
+        days_remaining = (
+            (mou.end_date - tenant_today).days if mou.end_date is not None else None
+        )
+        enriched.append(
+            {
+                "id": mou.id,
+                "tenant_id": mou.tenant_id,
+                "company_id": mou.company_id,
+                "company_name": comp_name or None,
+                "company_status": comp_status or None,
+                "campus_id": mou.campus_id,
+                "campus_name": (
+                    campuses_by_id.get(mou.campus_id) if mou.campus_id else None
+                ),
+                "department_id": mou.department_id,
+                "department_name": (
+                    departments_by_id.get(mou.department_id)
+                    if mou.department_id
+                    else None
+                ),
+                "predecessor_mou_id": mou.predecessor_mou_id,
+                "predecessor_reference_number": pred_ref or None,
+                "successor_mou_id": succ_tuple[0] if succ_tuple else None,
+                "successor_reference_number": succ_tuple[1] if succ_tuple else None,
+                "successor_status": succ_tuple[2] if succ_tuple else None,
+                "reference_number": mou.reference_number,
+                "title": mou.title,
+                "scope_summary": mou.scope_summary,
+                "start_date": mou.start_date,
+                "end_date": mou.end_date,
+                "days_remaining": days_remaining,
+                "renewal_status": mou.renewal_status,
+                "status": mou.status,
+                "signed_document_id": mou.signed_document_id,
+                "signed_document_filename": doc_fname or None,
+                "signed_document_upload_status": doc_status or None,
+                "created_by_membership_id": mou.created_by_membership_id,
+                "created_by_name": creator_name or None,
+                "created_at": mou.created_at,
+                "updated_at": mou.updated_at,
+            }
+        )
+    return enriched
+
+
+def enrich_mou_status_history(
+    *, tenant_id: uuid.UUID, rows: Iterable[MouStatusHistory]
+) -> list[dict[str, Any]]:
+    """Enrich append-only MoU status transitions with actor labels."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    items = list(rows)
+    if not items:
+        return []
+    actor_ids = {
+        r.changed_by_membership_id
+        for r in items
+        if r.changed_by_membership_id is not None
+    }
+    member_map = _member_name_map(tenant_id=validated_tenant, membership_ids=actor_ids)
+    return [
+        {
+            "id": row.id,
+            "tenant_id": row.tenant_id,
+            "mou_id": row.mou_id,
+            "from_status": row.from_status,
+            "to_status": row.to_status,
+            "changed_by_membership_id": row.changed_by_membership_id,
+            "changed_by_name": (
+                member_map.get(row.changed_by_membership_id, ("", ""))[0] or None
+                if row.changed_by_membership_id is not None
+                else "Automated Beat Sweep"
+            ),
+            "changed_by_employee_code": (
+                member_map.get(row.changed_by_membership_id, ("", ""))[1] or None
+                if row.changed_by_membership_id is not None
+                else None
+            ),
+            "remarks": row.remarks,
+            "changed_at": row.changed_at,
+        }
+        for row in items
+    ]
+
+
+# ---------------------------------------------------------------------------
+# M6.4: Internship Selector, Opportunities, Applications & Placements
+# ---------------------------------------------------------------------------
+
+
+def list_industryops_students_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    graduation_year: int | None = None,
+    status: str | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[Any]:
+    """Return scoped 9-field StudentProfile queryset for internships.manage."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        INTERNSHIP_MANAGE_PERMISSIONS,
+        detail=(
+            "Viewing the IndustryOps student selector requires "
+            "industryops.internships.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    assert_no_owned_only_internship_scope(
+        scope=scope,
+        action_label="Viewing IndustryOps students",
+        trusted_internal=trusted_internal,
+    )
+    return list_student_profiles_for_industryops_queryset(
+        tenant_id=validated_tenant,
+        scope=scope,
+        campus_id=campus_id,
+        department_id=department_id,
+        graduation_year=graduation_year,
+        status=status,
+        search=search,
+        trusted_internal=trusted_internal,
+    )
+
+
+def list_internship_opportunities_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    company_id: uuid.UUID | None = None,
+    status: str | None = None,
+    department_id: uuid.UUID | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[InternshipOpportunity]:
+    """Return strictly scoped internship opportunities matching filters."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        INTERNSHIP_MANAGE_PERMISSIONS,
+        detail=(
+            "Viewing internship opportunities requires "
+            "industryops.internships.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    qs = filter_internship_opportunities_by_scope(
+        tenant_id=validated_tenant,
+        queryset=InternshipOpportunity.objects.for_tenant(validated_tenant),
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    if company_id is not None:
+        qs = qs.filter(company_id=coerce_uuid(company_id))
+    if status:
+        if status not in InternshipOpportunityStatus.values:
+            raise ValidationDomainError(f"Unsupported opportunity status '{status}'.")
+        qs = qs.filter(status=status)
+    if department_id is not None:
+        qs = qs.filter(department_id=coerce_uuid(department_id))
+    clean_search = (search or "").strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(title__icontains=clean_search) | Q(description__icontains=clean_search)
+        )
+    return qs.order_by("-created_at", "id")
+
+
+def enrich_internship_opportunities(
+    *, tenant_id: uuid.UUID, rows: Iterable[InternshipOpportunity]
+) -> list[dict[str, Any]]:
+    """Enrich opportunities with company, org, capacity, and counts (zero PII)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    opps = list(rows)
+    if not opps:
+        return []
+
+    opp_ids = {opp.id for opp in opps}
+    company_ids = {opp.company_id for opp in opps}
+    mou_ids = {opp.mou_id for opp in opps if opp.mou_id is not None}
+    dept_ids = {opp.department_id for opp in opps if opp.department_id is not None}
+
+    companies_map: dict[uuid.UUID, tuple[str, str]] = {
+        cid: (str(name), str(st))
+        for cid, name, st in Company.objects.for_tenant(validated_tenant)
+        .filter(id__in=company_ids)
+        .values_list("id", "name", "status")
+    }
+    mou_refs: dict[uuid.UUID, str] = (
+        dict(
+            MouAgreement.objects.for_tenant(validated_tenant)
+            .filter(id__in=mou_ids)
+            .values_list("id", "reference_number")
+        )
+        if mou_ids
+        else {}
+    )
+    depts_map: dict[uuid.UUID, tuple[str, uuid.UUID]] = (
+        {
+            did: (str(name), cid)
+            for did, name, cid in Department.objects.for_tenant(validated_tenant)
+            .filter(id__in=dept_ids)
+            .values_list("id", "name", "campus_id")
+        }
+        if dept_ids
+        else {}
+    )
+    total_apps_map: dict[uuid.UUID, int] = dict(
+        InternshipApplication.objects.for_tenant(validated_tenant)
+        .filter(opportunity_id__in=opp_ids)
+        .values("opportunity_id")
+        .annotate(cnt=Count("id"))
+        .values_list("opportunity_id", "cnt")
+    )
+    selected_apps_map: dict[uuid.UUID, int] = dict(
+        InternshipApplication.objects.for_tenant(validated_tenant)
+        .filter(
+            opportunity_id__in=opp_ids,
+            status=InternshipApplicationStatus.SELECTED,
+        )
+        .values("opportunity_id")
+        .annotate(cnt=Count("id"))
+        .values_list("opportunity_id", "cnt")
+    )
+    standalone_map: dict[uuid.UUID, int] = dict(
+        StudentInternship.objects.for_tenant(validated_tenant)
+        .filter(opportunity_id__in=opp_ids, application_id__isnull=True)
+        .values("opportunity_id")
+        .annotate(cnt=Count("id"))
+        .values_list("opportunity_id", "cnt")
+    )
+
+    result: list[dict[str, Any]] = []
+    for opp in opps:
+        comp_name, comp_status = companies_map.get(opp.company_id, ("", ""))
+        dept_name, campus_id = (
+            depts_map.get(opp.department_id, (None, None))
+            if opp.department_id is not None
+            else (None, None)
+        )
+        occupied = int(selected_apps_map.get(opp.id, 0)) + int(
+            standalone_map.get(opp.id, 0)
+        )
+        remaining = max(0, int(opp.openings_count) - occupied)
+        result.append(
+            {
+                "id": opp.id,
+                "tenant_id": opp.tenant_id,
+                "company_id": opp.company_id,
+                "company_name": comp_name or None,
+                "company_status": comp_status or None,
+                "mou_id": opp.mou_id,
+                "mou_reference_number": (
+                    mou_refs.get(opp.mou_id) if opp.mou_id is not None else None
+                ),
+                "department_id": opp.department_id,
+                "department_name": dept_name,
+                "campus_id": campus_id,
+                "title": opp.title,
+                "description": opp.description,
+                "openings_count": opp.openings_count,
+                "selected_count": occupied,
+                "remaining_openings": remaining,
+                "stipend_paise": opp.stipend_paise,
+                "application_deadline": opp.application_deadline,
+                "source_channel": opp.source_channel,
+                "status": opp.status,
+                "created_by_membership_id": opp.created_by_membership_id,
+                "applications_count": int(total_apps_map.get(opp.id, 0)),
+                "created_at": opp.created_at,
+                "updated_at": opp.updated_at,
+            }
+        )
+    return result
+
+
+def list_internship_applications_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    opportunity_id: uuid.UUID | None = None,
+    company_id: uuid.UUID | None = None,
+    status: str | None = None,
+    department_id: uuid.UUID | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[InternshipApplication]:
+    """Return scoped InternshipApplication queryset matching filters (UUID-only)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        INTERNSHIP_MANAGE_PERMISSIONS,
+        detail=(
+            "Viewing internship applications requires "
+            "industryops.internships.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    qs = filter_internship_applications_by_scope(
+        tenant_id=validated_tenant,
+        queryset=InternshipApplication.objects.for_tenant(validated_tenant),
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    if opportunity_id is not None:
+        qs = qs.filter(opportunity_id=coerce_uuid(opportunity_id))
+    if company_id is not None:
+        comp_opps = InternshipOpportunity.objects.for_tenant(validated_tenant).filter(
+            company_id=coerce_uuid(company_id)
+        )
+        qs = qs.filter(opportunity_id__in=Subquery(comp_opps.values("id")))
+    if department_id is not None:
+        did = coerce_uuid(department_id)
+        dept_student_ids = [
+            sid
+            for sid, (_, stu_did) in map_student_profiles_scope_info_for_industryops(
+                tenant_id=validated_tenant,
+                student_profile_ids=set(
+                    qs.values_list("student_profile_id", flat=True)
+                ),
+            ).items()
+            if stu_did == did
+        ]
+        qs = qs.filter(student_profile_id__in=dept_student_ids)
+    if status:
+        if status not in InternshipApplicationStatus.values:
+            raise ValidationDomainError(f"Unsupported application status '{status}'.")
+        qs = qs.filter(status=status)
+    return qs.order_by("-applied_at", "id")
+
+
+def enrich_internship_applications(
+    *, tenant_id: uuid.UUID, rows: Iterable[InternshipApplication]
+) -> list[dict[str, Any]]:
+    """Enrich applications with partner/opportunity metadata (UUID student ID only)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    apps = list(rows)
+    if not apps:
+        return []
+
+    app_ids = {a.id for a in apps}
+    opp_ids = {a.opportunity_id for a in apps}
+    student_ids = {a.student_profile_id for a in apps}
+
+    opps_map = {
+        opp.id: opp
+        for opp in InternshipOpportunity.objects.for_tenant(validated_tenant).filter(
+            id__in=opp_ids
+        )
+    }
+    comp_ids = {opp.company_id for opp in opps_map.values()}
+    company_names: dict[uuid.UUID, str] = (
+        dict(
+            Company.objects.for_tenant(validated_tenant)
+            .filter(id__in=comp_ids)
+            .values_list("id", "name")
+        )
+        if comp_ids
+        else {}
+    )
+    student_loc_map = map_student_profiles_scope_info_for_industryops(
+        tenant_id=validated_tenant, student_profile_ids=student_ids
+    )
+    linked_internship_map: dict[uuid.UUID, uuid.UUID] = {
+        cast(uuid.UUID, app_id): intern_id
+        for app_id, intern_id in StudentInternship.objects.for_tenant(validated_tenant)
+        .filter(application_id__in=app_ids)
+        .values_list("application_id", "id")
+        if app_id is not None
+    }
+
+    result: list[dict[str, Any]] = []
+    for row in apps:
+        opp = opps_map.get(row.opportunity_id)
+        cid, did = student_loc_map.get(row.student_profile_id, (None, None))
+        result.append(
+            {
+                "id": row.id,
+                "tenant_id": row.tenant_id,
+                "opportunity_id": row.opportunity_id,
+                "opportunity_title": opp.title if opp else None,
+                "opportunity_status": opp.status if opp else None,
+                "company_id": opp.company_id if opp else None,
+                "company_name": (company_names.get(opp.company_id) if opp else None),
+                "department_id": opp.department_id
+                if opp and opp.department_id
+                else did,
+                "campus_id": cid,
+                "student_profile_id": row.student_profile_id,
+                "status": row.status,
+                "applied_at": row.applied_at,
+                "recorded_by_membership_id": row.recorded_by_membership_id,
+                "notes": row.notes,
+                "student_internship_id": linked_internship_map.get(row.id),
+                "created_at": row.created_at,
+                "updated_at": row.updated_at,
+            }
+        )
+    return result
+
+
+def list_student_internships_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    company_id: uuid.UUID | None = None,
+    opportunity_id: uuid.UUID | None = None,
+    status: str | None = None,
+    department_id: uuid.UUID | None = None,
+    converted_to_full_time: bool | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[StudentInternship]:
+    """Return scoped StudentInternship queryset (UUID-only student ID)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        INTERNSHIP_MANAGE_PERMISSIONS,
+        detail=(
+            "Viewing student internships requires "
+            "industryops.internships.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    qs = filter_student_internships_by_scope(
+        tenant_id=validated_tenant,
+        queryset=StudentInternship.objects.for_tenant(validated_tenant),
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    if company_id is not None:
+        qs = qs.filter(company_id=coerce_uuid(company_id))
+    if opportunity_id is not None:
+        qs = qs.filter(opportunity_id=coerce_uuid(opportunity_id))
+    if status:
+        if status not in StudentInternshipStatus.values:
+            raise ValidationDomainError(f"Unsupported internship status '{status}'.")
+        qs = qs.filter(status=status)
+    if converted_to_full_time is not None:
+        qs = qs.filter(converted_to_full_time=converted_to_full_time)
+    if department_id is not None:
+        did = coerce_uuid(department_id)
+        dept_student_ids = [
+            sid
+            for sid, (_, stu_did) in map_student_profiles_scope_info_for_industryops(
+                tenant_id=validated_tenant,
+                student_profile_ids=set(
+                    qs.values_list("student_profile_id", flat=True)
+                ),
+            ).items()
+            if stu_did == did
+        ]
+        qs = qs.filter(student_profile_id__in=dept_student_ids)
+    return qs.order_by("-start_date", "-created_at", "id")
+
+
+def enrich_student_internships(
+    *, tenant_id: uuid.UUID, rows: Iterable[StudentInternship]
+) -> list[dict[str, Any]]:
+    """Enrich placements with company, opportunity & cert metadata (zero PII)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    internships = list(rows)
+    if not internships:
+        return []
+
+    comp_ids = {r.company_id for r in internships}
+    opp_ids = {r.opportunity_id for r in internships if r.opportunity_id is not None}
+    mentor_ids = {
+        r.faculty_mentor_membership_id
+        for r in internships
+        if r.faculty_mentor_membership_id is not None
+    }
+    cert_ids = {
+        r.certificate_file_id for r in internships if r.certificate_file_id is not None
+    }
+    student_ids = {r.student_profile_id for r in internships}
+
+    company_names: dict[uuid.UUID, str] = dict(
+        Company.objects.for_tenant(validated_tenant)
+        .filter(id__in=comp_ids)
+        .values_list("id", "name")
+    )
+    opp_titles: dict[uuid.UUID, str] = (
+        dict(
+            InternshipOpportunity.objects.for_tenant(validated_tenant)
+            .filter(id__in=opp_ids)
+            .values_list("id", "title")
+        )
+        if opp_ids
+        else {}
+    )
+    mentor_map = (
+        _member_name_map(tenant_id=validated_tenant, membership_ids=mentor_ids)
+        if mentor_ids
+        else {}
+    )
+    cert_docs_map: dict[uuid.UUID, tuple[str, str]] = (
+        {
+            fid: (str(fname), str(st))
+            for fid, fname, st in FileRecord.objects.for_tenant(validated_tenant)
+            .filter(id__in=cert_ids)
+            .values_list("id", "original_filename", "upload_status")
+        }
+        if cert_ids
+        else {}
+    )
+    student_loc_map = map_student_profiles_scope_info_for_industryops(
+        tenant_id=validated_tenant, student_profile_ids=student_ids
+    )
+
+    result: list[dict[str, Any]] = []
+    for row in internships:
+        cid, did = student_loc_map.get(row.student_profile_id, (None, None))
+        cert_fname, cert_status = (
+            cert_docs_map.get(row.certificate_file_id, ("", ""))
+            if row.certificate_file_id is not None
+            else ("", "")
+        )
+        mentor_name = (
+            mentor_map.get(row.faculty_mentor_membership_id, ("", ""))[0]
+            if row.faculty_mentor_membership_id is not None
+            else ""
+        )
+        result.append(
+            {
+                "id": row.id,
+                "tenant_id": row.tenant_id,
+                "student_profile_id": row.student_profile_id,
+                "company_id": row.company_id,
+                "company_name": company_names.get(row.company_id),
+                "opportunity_id": row.opportunity_id,
+                "opportunity_title": (
+                    opp_titles.get(row.opportunity_id)
+                    if row.opportunity_id is not None
+                    else None
+                ),
+                "application_id": row.application_id,
+                "faculty_mentor_membership_id": row.faculty_mentor_membership_id,
+                "faculty_mentor_name": mentor_name or None,
+                "role_title": row.role_title,
+                "start_date": row.start_date,
+                "end_date": row.end_date,
+                "status": row.status,
+                "converted_to_full_time": row.converted_to_full_time,
+                "certificate_file_id": row.certificate_file_id,
+                "has_certificate": row.certificate_file_id is not None,
+                "certificate_filename": cert_fname or None,
+                "certificate_upload_status": cert_status or None,
+                "department_id": did,
+                "campus_id": cid,
+                "created_at": row.created_at,
+                "updated_at": row.updated_at,
+            }
+        )
+    return result

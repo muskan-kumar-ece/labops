@@ -234,6 +234,14 @@ flowchart LR
 - `TenantScopedModel` requires `tenant_id` on every instance; `TenantScopedManager.for_tenant(tenant_id)` raises an explicit error if accessed without active tenant context rather than silently querying all rows.
 - Serializers never expose writable `tenant` / `tenant_id` fields; services set `tenant_id = request.tenant_id` unconditionally.
 
+### Fail-Closed Organizational Scoping (`D-07` — MoU Agreements, Planned M6.3)
+- **Strict Non-Widening Visibility:** `ScopeResolver` filters `mou_agreements` strictly without widening `NULL` organizational columns:
+  - `TENANT` scope (`institution_owner`, `institution_admin`, `university_admin`, `industry_relations_officer`, and `TENANT` metadata readers per `D-02`): may access institution-wide (`campus_id IS NULL AND department_id IS NULL`), campus-scoped, and department-scoped MoUs.
+  - `CAMPUS` scope (`campus_admin`, etc.): accesses **only** MoUs matching `campus_id IN scope.campus_ids` (`campus_id IS NULL` institution-wide MoUs stay excluded).
+  - `DEPARTMENT` scope (`department_head`, `research_coordinator`, `read_only_user`, etc.): accesses **only** MoUs matching `department_id IN scope.department_ids` (`NULL`-scoped MoUs stay excluded).
+  - `OWNED_ONLY` scope: restricted to owned MoUs matching any assigned org bounds and MUST never gain access to `NULL`-scoped institution-wide MoUs via fallback.
+- **Department-to-Campus Auto-Resolution & Hierarchy Integrity:** When creating/updating an MoU with `department_id` and omitted `campus_id`, services resolve `campus_id` automatically from that `Department` inside the active tenant and reject inconsistent `(campus_id, department_id)` pairs (`400 VALIDATION_ERROR`). Planned M6.3 additive PostgreSQL constraint **`chk_mou_dept_requires_campus`** (`CHECK (department_id IS NULL OR campus_id IS NOT NULL)`) + existing `fk_mous_campus_department` (`MATCH SIMPLE`) eliminate `(NULL, department_id)` rows at the database layer.
+
 ---
 
 ## 13. Tenant Isolation in APIs
@@ -248,14 +256,14 @@ flowchart LR
 
 - Celery workers execute as `labops_app` (without `BYPASSRLS`).
 - **Mandatory Task Signature Contract:** Every tenant-scoped Celery task accepts `tenant_id: str` explicitly and wraps execution inside `with tenant_context(UUID(tenant_id)):`.
-- Scheduled Celery Beat sweeps (e.g., daily calibration due notifications) query active/grace `tenants` via a dedicated scheduler enumeration query returning `(tenant_id, ...)` IDs, then enqueue **one isolated Celery task per `tenant_id`**, ensuring a failure or bad record in Tenant A never aborts or mixes data with Tenant B.
+- Scheduled Celery Beat sweeps (e.g., daily calibration due, MoU expiry `M6-PO-01`/`M6-PO-07`, and internship deadline `M6-PO-02`/`M6-PO-08-C` notifications) query active/pilot `tenants` via a dedicated scheduler enumeration query returning `(tenant_id, timezone, ...)` IDs, evaluate **`tenant_local_today` using each tenant's configured IANA `tenants.timezone`** (never assuming UTC or server-local timezone), and execute **strictly isolated per-tenant processing** (`with tenant_context(tenant_id):`) so a failure or bad record in Tenant A never aborts or mixes data with Tenant B. MoU expiry notification recipients (`industry_relations_officer`, `institution_admin`, and matching `campus_admin` for campus-specific MoUs only) must additionally enforce active user, active membership, effective `industryops.mous.manage` (excluding `DENY` overrides), and matching `D-07` organizational scope (never leaking `(NULL, NULL)` institution-wide MoU alerts to `CAMPUS`-scoped `campus_admin`s); symmetrically, per `M6-PO-08-C`, internship deadline recipients target active `.internships.manage` `placement_officer` & `industry_relations_officer` memberships excluding inactive users/memberships and explicit `DENY` overrides (null `department_id` to eligible `TENANT`-scoped officers only; non-null `department_id` to eligible `TENANT` + covering `CAMPUS`/`DEPARTMENT` officers, never widening null `department_id`).
 
 ---
 
 ## 15. Tenant Isolation in File Storage
 
 - **Bucket Key Namespace:** `tenants/{tenant_id}/{module}/{resource_type}/{resource_id}/{file_uuid}_{sanitized_filename}`
-- **Authorization Before Presigning:** `documents` service verifies `file_records.tenant_id == request.tenant_id` (enforced by RLS) AND caller's module permission (`labops.assets.view`, `researchops.projects.view`, or canonical `industryops.*` permissions `industryops.companies.view`, `industryops.mous.manage`, `industryops.internships.manage`, `industryops.sponsored_projects.manage` via `authorize_industryops_document_access` per `D-04`) before generating short-lived pre-signed S3 URLs.
+- **Authorization Before Presigning:** `documents` service verifies `file_records.tenant_id == request.tenant_id` (enforced by RLS) AND caller's module permission (`labops.assets.view`, `researchops.projects.view`, or canonical `industryops.*` permissions `industryops.companies.view`, `industryops.mous.manage`, `industryops.internships.manage`, `industryops.sponsored_projects.manage` via `authorize_industryops_document_access` per `D-04`; **with signed MoU PDF downloads requiring `industryops.mous.manage` ONLY + `D-07` MoU `(campus_id, department_id)` org scope and excluding `industryops.companies.view` per `D-02`, and completion certificates [`StudentInternship.certificate_file_id` & internship `industry_documents`] requiring `industryops.internships.manage` ONLY + tenant/org scope excluding `industryops.companies.view` and faculty mentors per `M6-PO-08-B`**) before generating short-lived pre-signed S3 URLs.
 - **Path Traversal & Key Tampering Prevention:** `s3_key` is generated exclusively by backend code; client confirmations validate `file_record.s3_key.startswith(f"tenants/{request.tenant_id}/")`.
 
 ---

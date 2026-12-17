@@ -859,6 +859,102 @@ def _format_event_copy(event: OutboxEvent) -> tuple[str, str, str, str]:
             action_url,
             str(event.idempotency_key),
         )
+    if ev == "industryops.mou.expiring":
+        mou_id = str(data.get("mou_id", "")).strip()
+        ref_num = str(data.get("reference_number", "")).strip()
+        mou_title = str(data.get("title", "")).strip() or "MoU Agreement"
+        company_name = str(data.get("company_name", "")).strip()
+        end_date = str(data.get("end_date", "")).strip()
+        days_left = data.get("days_left")
+        threshold = str(data.get("threshold", "")).strip().lower()
+        fallback_url = f"/industryops/mous/{mou_id}" if mou_id else "/industryops/mous"
+        raw_url = str(data.get("action_url", "") or "").strip()
+        action_url = (
+            raw_url
+            if raw_url.startswith("/") and not raw_url.startswith("//")
+            else fallback_url
+        )
+        label = ref_num or mou_title
+        ref_note = f" ({ref_num})" if ref_num else ""
+        comp_note = f" with {company_name}" if company_name else ""
+        if threshold == "expired" or (isinstance(days_left, int) and days_left < 0):
+            return (
+                f"MoU Expired: {label}",
+                (
+                    f"MoU '{mou_title}'{ref_note}{comp_note} expired on {end_date}."
+                    if end_date
+                    else f"MoU '{mou_title}'{ref_note}{comp_note} has expired."
+                ),
+                action_url,
+                str(event.idempotency_key),
+            )
+        if days_left == 0:
+            return (
+                f"MoU Expires Today: {label}",
+                (
+                    f"MoU '{mou_title}'{ref_note}{comp_note} expires today "
+                    f"({end_date})."
+                    if end_date
+                    else f"MoU '{mou_title}'{ref_note}{comp_note} expires today."
+                ),
+                action_url,
+                str(event.idempotency_key),
+            )
+        days_suffix = (
+            f" ({days_left} day(s) remaining)." if isinstance(days_left, int) else "."
+        )
+        end_phrase = f"on {end_date}" if end_date else "soon"
+        window_note = (
+            f" ({days_left}d)"
+            if isinstance(days_left, int)
+            else f" ({threshold})"
+            if threshold
+            else ""
+        )
+        return (
+            f"MoU Expiring Soon{window_note}: {label}",
+            f"MoU '{mou_title}'{ref_note}{comp_note} expires {end_phrase}{days_suffix}",
+            action_url,
+            str(event.idempotency_key),
+        )
+    if ev == "industryops.internship.deadline_approaching":
+        opp_title = str(data.get("title", "")).strip() or "Internship Opportunity"
+        company_name = str(data.get("company_name", "")).strip()
+        deadline_str = str(data.get("application_deadline", "")).strip()
+        days_left = data.get("days_left")
+        raw_url = str(data.get("action_url", "") or "").strip()
+        action_url = (
+            raw_url
+            if raw_url.startswith("/") and not raw_url.startswith("//")
+            else "/industryops/internships"
+        )
+        comp_note = f" with {company_name}" if company_name else ""
+        if days_left == 0:
+            body_text = (
+                f"Internship '{opp_title}'{comp_note} closes for applications today "
+                f"({deadline_str})."
+                if deadline_str
+                else (
+                    f"Internship '{opp_title}'{comp_note} closes for "
+                    "applications today."
+                )
+            )
+            return (
+                f"Internship Deadline Today: {opp_title}",
+                body_text,
+                action_url,
+                str(event.idempotency_key),
+            )
+        days_suffix = (
+            f" ({days_left} day(s) remaining)." if isinstance(days_left, int) else "."
+        )
+        end_phrase = f"on {deadline_str}" if deadline_str else "soon"
+        return (
+            f"Internship Deadline Approaching: {opp_title}",
+            f"Internship '{opp_title}'{comp_note} closes {end_phrase}{days_suffix}",
+            action_url,
+            str(event.idempotency_key),
+        )
     if ev.startswith(("auth.", "security.")):
         return (
             "Security Alert",

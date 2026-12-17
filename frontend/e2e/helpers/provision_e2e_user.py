@@ -38,6 +38,8 @@ def main() -> int:
             "lab_technician",
             "read_only_user",
             "student_portal_user",
+            "industry_relations_officer",
+            "placement_officer",
         ),
     )
     parser.add_argument(

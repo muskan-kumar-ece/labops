@@ -13,7 +13,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-from django.db.models import QuerySet
+from django.db.models import Q, QuerySet
 
 from apps.core.exceptions import (
     PermissionDeniedDomainError,
@@ -21,7 +21,13 @@ from apps.core.exceptions import (
     ValidationDomainError,
 )
 from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerce_uuid
-from apps.researchops.models import ACTIVE_RESEARCH_PROJECT_STATUSES, ResearchProject
+from apps.organizations.models import ScopeLevel
+from apps.researchops.enums import StudentProfileStatus
+from apps.researchops.models import (
+    ACTIVE_RESEARCH_PROJECT_STATUSES,
+    ResearchProject,
+    StudentProfile,
+)
 
 if TYPE_CHECKING:
     from apps.permissions.evaluator import ScopeResolver
@@ -224,3 +230,187 @@ def get_research_project_summaries_by_ids(
         )
     )
     return {row.id: _to_summary(row) for row in rows}
+
+
+_INDUSTRYOPS_STUDENT_FIELDS: tuple[str, ...] = (
+    "id",
+    "roll_number",
+    "full_name",
+    "campus_id",
+    "department_id",
+    "program",
+    "current_semester",
+    "graduation_year",
+    "status",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class IndustryOpsStudentSummary:
+    """Strictly 9-field non-login academic selector payload (M6-PO-06, D-03)."""
+
+    id: uuid.UUID
+    roll_number: str
+    full_name: str
+    campus_id: uuid.UUID
+    department_id: uuid.UUID
+    program: str
+    current_semester: int | None
+    graduation_year: int | None
+    status: str
+
+
+def _to_industryops_student_summary(
+    student: StudentProfile,
+) -> IndustryOpsStudentSummary:
+    return IndustryOpsStudentSummary(
+        id=student.id,
+        roll_number=student.roll_number,
+        full_name=student.full_name,
+        campus_id=student.campus_id,
+        department_id=student.department_id,
+        program=student.program,
+        current_semester=student.current_semester,
+        graduation_year=student.graduation_year,
+        status=student.status,
+    )
+
+
+def _assert_industryops_student_scope(
+    *,
+    scope: ScopeResolver | None,
+    trusted_internal: bool,
+) -> None:
+    if trusted_internal:
+        return
+    if scope is None:
+        raise PermissionDeniedDomainError(
+            "Institutional workspace scope is required for IndustryOps student access."
+        )
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        raise PermissionDeniedDomainError(
+            "OWNED_ONLY callers do not have IndustryOps internship student access."
+        )
+
+
+def list_student_profiles_for_industryops_queryset(
+    *,
+    tenant_id: uuid.UUID | str,
+    scope: ScopeResolver | None,
+    campus_id: uuid.UUID | str | None = None,
+    department_id: uuid.UUID | str | None = None,
+    graduation_year: int | None = None,
+    status: str | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[StudentProfile]:
+    """Read-only scoped academic selector for IndustryOps (M6-PO-06, D-03).
+
+    Excludes WITHDRAWN rows and never reads or searches email/phone.
+    """
+    validated_tenant = _require_matching_tenant(tenant_id)
+    _assert_industryops_student_scope(scope=scope, trusted_internal=trusted_internal)
+
+    qs: QuerySet[StudentProfile] = (
+        StudentProfile.objects.for_tenant(validated_tenant)
+        .exclude(status=StudentProfileStatus.WITHDRAWN)
+        .only(*_INDUSTRYOPS_STUDENT_FIELDS)
+    )
+    if not trusted_internal and scope is not None:
+        qs = cast(
+            QuerySet[StudentProfile],
+            scope.filter_queryset(
+                qs,
+                campus_field="campus_id",
+                department_field="department_id",
+                owner_fields=(),
+            ),
+        )
+    if campus_id is not None:
+        qs = qs.filter(campus_id=coerce_uuid(campus_id))
+    if department_id is not None:
+        qs = qs.filter(department_id=coerce_uuid(department_id))
+    if graduation_year is not None:
+        if (
+            isinstance(graduation_year, bool)
+            or not isinstance(graduation_year, int)
+            or graduation_year < 1950
+            or graduation_year > 2100
+        ):
+            raise ValidationDomainError(
+                "graduation_year must be an integer between 1950 and 2100."
+            )
+        qs = qs.filter(graduation_year=graduation_year)
+    if status is not None:
+        clean_status = status.strip().upper()
+        if clean_status not in StudentProfileStatus.values:
+            raise ValidationDomainError(f"Unsupported student status '{status}'.")
+        if clean_status == StudentProfileStatus.WITHDRAWN:
+            raise ValidationDomainError(
+                "WITHDRAWN student profiles are excluded from IndustryOps selection."
+            )
+        qs = qs.filter(status=clean_status)
+    clean_search = (search or "").strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(roll_number__icontains=clean_search)
+            | Q(full_name__icontains=clean_search)
+            | Q(program__icontains=clean_search)
+        )
+    return qs.order_by("roll_number", "id")
+
+
+def get_student_profile_for_industryops(
+    *,
+    tenant_id: uuid.UUID | str,
+    student_profile_id: uuid.UUID | str,
+    scope: ScopeResolver | None,
+    allow_withdrawn: bool = False,
+    trusted_internal: bool = False,
+) -> IndustryOpsStudentSummary:
+    """Resolve one non-withdrawn in-scope StudentProfile using strictly 9 fields."""
+    validated_tenant = _require_matching_tenant(tenant_id)
+    _assert_industryops_student_scope(scope=scope, trusted_internal=trusted_internal)
+    validated_student = coerce_uuid(student_profile_id)
+    student = (
+        StudentProfile.objects.for_tenant(validated_tenant)
+        .filter(id=validated_student)
+        .only(*_INDUSTRYOPS_STUDENT_FIELDS)
+        .first()
+    )
+    if student is None:
+        raise ResourceNotFoundDomainError("Referenced student profile was not found.")
+    if (
+        not trusted_internal
+        and scope is not None
+        and not scope.allows_location(
+            campus_id=student.campus_id,
+            department_id=student.department_id,
+        )
+    ):
+        raise PermissionDeniedDomainError(
+            "Referenced student profile lies outside your institutional scope."
+        )
+    if not allow_withdrawn and student.status == StudentProfileStatus.WITHDRAWN:
+        raise ValidationDomainError(
+            "WITHDRAWN student profiles cannot be nominated or onboarded."
+        )
+    return _to_industryops_student_summary(student)
+
+
+def map_student_profiles_scope_info_for_industryops(
+    *,
+    tenant_id: uuid.UUID | str,
+    student_profile_ids: Collection[uuid.UUID],
+) -> dict[uuid.UUID, tuple[uuid.UUID, uuid.UUID]]:
+    """Return non-PII `(campus_id, department_id)` map for IndustryOps scope checks."""
+    ids = list({sid for sid in student_profile_ids if sid is not None})
+    if not ids:
+        return {}
+    validated_tenant = _require_matching_tenant(tenant_id)
+    return {
+        sid: (cid, did)
+        for sid, cid, did in StudentProfile.objects.for_tenant(validated_tenant)
+        .filter(id__in=ids)
+        .values_list("id", "campus_id", "department_id")
+    }
