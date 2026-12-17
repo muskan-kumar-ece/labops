@@ -48,6 +48,7 @@ from apps.industryops.services.internships import (
     _update_internship_application_unlocked,
 )
 from apps.notifications.models import Notification, NotificationCategory
+from apps.notifications.services import categorize_event_type
 from apps.organizations.auth import ACCESS_COOKIE_NAME
 from apps.organizations.models import (
     Campus,
@@ -912,5 +913,13 @@ class TestPhase6M64PostgresIntegration(TransactionTestCase):
             assert len(notifs) == 2
             assert m_dept_a.id not in recipient_ids
             assert m_own.id not in recipient_ids
-            assert all(n.category == NotificationCategory.INDUSTRY_MOUS for n in notifs)
+            assert all(
+                n.event_type == "industryops.internship.deadline_approaching"
+                for n in notifs
+            )
+            assert all(
+                categorize_event_type(n.event_type)
+                == NotificationCategory.INDUSTRY_MOUS
+                for n in notifs
+            )
             assert all("Expiring Window Opening" in n.title for n in notifs)
