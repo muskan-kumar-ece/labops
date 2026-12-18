@@ -382,6 +382,18 @@ class TestPhase6M65PostgresIntegration(TransactionTestCase):
             == 403
         )
 
+        past_utc_day = timezone.now().astimezone(UTC).date() - timedelta(days=5)
+        boundary_utc = datetime(
+            past_utc_day.year,
+            past_utc_day.month,
+            past_utc_day.day,
+            19,
+            30,
+            tzinfo=UTC,
+        )
+        ist_next_day = (past_utc_day + timedelta(days=1)).isoformat()
+        utc_same_day = past_utc_day.isoformat()
+
         # DENY overrides block m_denied from reading or writing visits
         assert c_denied.get("/api/v1/industryops/visits/").status_code == 403
         assert (
@@ -391,7 +403,7 @@ class TestPhase6M65PostgresIntegration(TransactionTestCase):
                     "company_id": str(co_prospect.id),
                     "department_id": str(d_a.id),
                     "lead_faculty_membership_id": str(mems["denied"].id),
-                    "visit_date": "2026-12-01",
+                    "visit_date": utc_same_day,
                     "purpose": "Denied override write",
                 },
                 format="json",
@@ -406,7 +418,7 @@ class TestPhase6M65PostgresIntegration(TransactionTestCase):
             "company_id": str(co_prospect.id),
             "department_id": str(d_a.id),
             "lead_faculty_membership_id": str(mems["fac1"].id),
-            "visit_date": "2026-12-01",
+            "visit_date": utc_same_day,
             "purpose": "Historical reconnaissance site visit",
             "participant_count": 0,
             "summary": "Faculty scoped hardware lab readiness cleanly with 0 students.",
@@ -583,7 +595,7 @@ class TestPhase6M65PostgresIntegration(TransactionTestCase):
                     "coordinator_membership_id": str(mems["hod"].id),
                     "speaker_name": "Arun Nair",
                     "topic": "Missing attendee_count backfill",
-                    "session_date": "2026-12-18T19:30:00Z",
+                    "session_date": boundary_utc.isoformat().replace("+00:00", "Z"),
                     "status": "COMPLETED",
                 },
                 format="json",
@@ -591,7 +603,7 @@ class TestPhase6M65PostgresIntegration(TransactionTestCase):
             == 400
         )
 
-        # 2026-12-18T19:30:00Z == 2026-12-19 01:00+05:30 (Asia/Kolkata next day!)
+        # Past 19:30:00Z == 01:00+05:30 next calendar day in Asia/Kolkata
         es_resp = c_cmpmgr.post(
             "/api/v1/industryops/expert-sessions/",
             {
@@ -601,7 +613,7 @@ class TestPhase6M65PostgresIntegration(TransactionTestCase):
                 "speaker_name": "Arun Nair",
                 "speaker_designation": "VP Hardware",
                 "topic": "Zero-Attendee Rehearsal / Midnight Boundary",
-                "session_date": "2026-12-18T19:30:00Z",
+                "session_date": boundary_utc.isoformat().replace("+00:00", "Z"),
                 "attendee_count": 0,
                 "status": "COMPLETED",
             },
@@ -611,16 +623,16 @@ class TestPhase6M65PostgresIntegration(TransactionTestCase):
         es_id = es_resp.json()["id"]
         assert es_resp.json()["attendee_count"] == 0
 
-        # date_from=2026-12-19&date_to=2026-12-19 includes Asia/Kolkata midnight row
-        list_kolkata_19 = c_iro.get(
-            "/api/v1/industryops/expert-sessions/?date_from=2026-12-19&date_to=2026-12-19"
+        # date_from/to on ist_next_day includes the Asia/Kolkata midnight boundary row
+        list_kolkata_next = c_iro.get(
+            f"/api/v1/industryops/expert-sessions/?date_from={ist_next_day}&date_to={ist_next_day}"
         )
-        assert list_kolkata_19.status_code == 200
-        assert [r["id"] for r in list_kolkata_19.json()["results"]] == [es_id]
-        list_kolkata_18 = c_iro.get(
-            "/api/v1/industryops/expert-sessions/?date_from=2026-12-18&date_to=2026-12-18"
+        assert list_kolkata_next.status_code == 200
+        assert [r["id"] for r in list_kolkata_next.json()["results"]] == [es_id]
+        list_kolkata_prev = c_iro.get(
+            f"/api/v1/industryops/expert-sessions/?date_from={utc_same_day}&date_to={utc_same_day}"
         )
-        assert list_kolkata_18.json()["results"] == []
+        assert list_kolkata_prev.json()["results"] == []
 
         # CAMPUS admin sees Campus A session & cannot manage Campus B dept d_b (403)
         assert (
@@ -719,14 +731,17 @@ class TestPhase6M65PostgresIntegration(TransactionTestCase):
                     visit_date=timezone.localdate(),
                     purpose="Cross-tenant FK violation",
                 )
-            # UTC tenant day boundary check: 2026-12-18 19:30Z stays on Dec 18 in UTC
+            # UTC tenant day boundary check: 19:30Z stays on utc_day in UTC
+            utc_day_b = timezone.now().astimezone(UTC).date() - timedelta(days=5)
             es_b = ExpertSession.objects.create(
                 tenant_id=t_b.id,
                 company_id=co_b.id,
                 department_id=d_b.id,
                 speaker_name="UTC Speaker",
                 topic="UTC Boundary",
-                session_date=datetime(2026, 12, 18, 19, 30, tzinfo=UTC),
+                session_date=datetime(
+                    utc_day_b.year, utc_day_b.month, utc_day_b.day, 19, 30, tzinfo=UTC
+                ),
                 attendee_count=12,
                 status=ExpertSessionStatus.COMPLETED,
                 coordinator_membership_id=m_iro_b.id,
@@ -736,7 +751,7 @@ class TestPhase6M65PostgresIntegration(TransactionTestCase):
             user=env_b["users"]["iro"], tenant_id=t_b.id, membership=m_iro_b
         )
         assert c_iro_b.get(
-            "/api/v1/industryops/expert-sessions/?date_from=2026-12-18&date_to=2026-12-18"
+            f"/api/v1/industryops/expert-sessions/?date_from={utc_day_b.isoformat()}&date_to={utc_day_b.isoformat()}"
         ).json()["results"][0]["id"] == str(es_b.id)
         # Cross-tenant GET/PATCH returns 404
         assert (
