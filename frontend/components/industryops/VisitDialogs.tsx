@@ -8,6 +8,7 @@ import {
   formatIsoDateShort,
   formatOrgScopeLabel,
 } from "@/components/industryops/MouBadges";
+import { PaginatedSearchSelect } from "@/components/industryops/PaginatedSearchSelect";
 import { VisitStatusBadge } from "@/components/industryops/VisitBadges";
 import {
   filterVisitSessionScopedDepartments,
@@ -23,9 +24,13 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {
+  CompanyOptionRecord,
   createIndustryOpsIdempotencyKey,
   createVisit,
+  formatCandidateMemberLabel,
+  formatCompanyOptionLabel,
   getVisit,
+  IndustryOpsCandidateMember,
   IndustryOpsFormError,
   IndustryOpsVisitRecord,
   IndustryVisitStatus,
@@ -74,27 +79,11 @@ function VisitFormBody({
   const [formError, setFormError] = useState<IndustryOpsFormError | null>(null);
   const [reloadingLatest, setReloadingLatest] = useState(false);
 
-  const companyOptionsQuery = useQuery({
-    queryKey: tenantId
-      ? tenantQueryKey(tenantId, "industryops-company-options-form")
-      : ["idle", "industryops-company-options-form"],
-    queryFn: () => listCompanyOptions({ page_size: 100 }),
-    enabled: Boolean(tenantId && !isCompletedCorrection),
-  });
-
   const departmentsQuery = useQuery({
     queryKey: tenantId
       ? tenantQueryKey(tenantId, "industryops-departments-form")
       : ["idle", "industryops-departments-form"],
     queryFn: listIndustryOpsDepartments,
-    enabled: Boolean(tenantId && !isCompletedCorrection),
-  });
-
-  const membersQuery = useQuery({
-    queryKey: tenantId
-      ? tenantQueryKey(tenantId, "industryops-members-form")
-      : ["idle", "industryops-members-form"],
-    queryFn: () => listIndustryOpsCandidateMembers({ page_size: 100 }),
     enabled: Boolean(tenantId && !isCompletedCorrection),
   });
 
@@ -233,9 +222,29 @@ function VisitFormBody({
     saveMutation.mutate();
   }
 
-  const companyOptions = companyOptionsQuery.data?.results ?? [];
-  const memberOptions = membersQuery.data?.results ?? [];
   const isConflict = formError?.code === "CONFLICT";
+  const preservedCompanyOption = activeVisit
+    ? {
+        id: activeVisit.company_id,
+        label: `${activeVisit.company_name ?? activeVisit.company_id} (${activeVisit.company_status ?? "Historical"})`,
+      }
+    : null;
+  const preservedMemberOption = activeVisit
+    ? {
+        id: activeVisit.lead_faculty_membership_id,
+        label: `${activeVisit.lead_faculty_name ?? activeVisit.lead_faculty_membership_id}${
+          activeVisit.lead_faculty_employee_code
+            ? ` (${activeVisit.lead_faculty_employee_code})`
+            : ""
+        }`,
+      }
+    : null;
+  const currentUserFallbackOption = auth?.membership
+    ? {
+        id: auth.membership.id,
+        label: `${auth.user.full_name} (Current user)`,
+      }
+    : null;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -339,37 +348,32 @@ function VisitFormBody({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="space-y-1 sm:col-span-2">
-            <label
-              htmlFor="visit-company"
-              className="block text-[12px] font-medium text-[var(--foreground)]"
-            >
-              Partner Company (Non-INACTIVE)
-            </label>
-            <Select
+          <div className="sm:col-span-2">
+            <PaginatedSearchSelect<CompanyOptionRecord>
               id="visit-company"
+              tenantId={tenantId}
+              queryKeyScope="visit-form-companies"
+              enabled={Boolean(tenantId && !isCompletedCorrection)}
               value={companyId}
-              onChange={(e) => setCompanyId(e.target.value)}
+              onChange={setCompanyId}
               required
-            >
-              <option value="">Select partner company...</option>
-              {activeVisit &&
-              !companyOptions.some((c) => c.id === activeVisit.company_id) ? (
-                <option value={activeVisit.company_id}>
-                  {activeVisit.company_name ?? activeVisit.company_id} (
-                  {activeVisit.company_status ?? "Historical"})
-                </option>
-              ) : null}
-              {companyOptions.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.city ? ` — ${c.city}` : ""} ({c.status})
-                </option>
-              ))}
-            </Select>
+              label="Partner Company (Non-INACTIVE)"
+              placeholderOption="Select partner company..."
+              searchLabel="Search partner companies"
+              searchPlaceholder="Search by company name, sector, or city..."
+              emptyMessage="No eligible PROSPECT or ACTIVE companies found."
+              emptySearchMessage="No matching partner companies found"
+              errorTitle="Unable to load partner companies"
+              fetchPage={({ search, page, pageSize }) =>
+                listCompanyOptions({ search, page, page_size: pageSize })
+              }
+              getOptionId={(c) => c.id}
+              getOptionLabel={formatCompanyOptionLabel}
+              preservedOption={preservedCompanyOption}
+            />
           </div>
 
-          <div className="space-y-1">
+          <div className={selfOnly ? "space-y-1" : "space-y-1 sm:col-span-2"}>
             <label
               htmlFor="visit-department"
               className="block text-[12px] font-medium text-[var(--foreground)]"
@@ -391,14 +395,11 @@ function VisitFormBody({
             </Select>
           </div>
 
-          <div className="space-y-1">
-            <label
-              htmlFor="visit-lead-faculty"
-              className="block text-[12px] font-medium text-[var(--foreground)]"
-            >
-              Lead Faculty / Staff Member
-            </label>
-            {selfOnly ? (
+          {selfOnly ? (
+            <div className="space-y-1">
+              <span className="block text-[12px] font-medium text-[var(--foreground)]">
+                Lead Faculty / Staff Member
+              </span>
               <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--muted)] px-3 py-2 text-[13px] text-[var(--foreground)]">
                 <span className="font-medium">
                   {auth?.user.full_name ?? "Current Faculty Member"}
@@ -407,29 +408,38 @@ function VisitFormBody({
                   (Self-led scope)
                 </span>
               </div>
-            ) : (
-              <Select
+            </div>
+          ) : (
+            <div className="sm:col-span-2">
+              <PaginatedSearchSelect<IndustryOpsCandidateMember>
                 id="visit-lead-faculty"
+                tenantId={tenantId}
+                queryKeyScope="visit-form-members"
+                enabled={Boolean(tenantId && !isCompletedCorrection && !selfOnly)}
                 value={effectiveLeadId}
-                onChange={(e) => setLeadFacultyId(e.target.value)}
+                onChange={setLeadFacultyId}
                 required
-              >
-                <option value="">Select staff member...</option>
-                {auth?.membership &&
-                !memberOptions.some((m) => m.id === auth.membership?.id) ? (
-                  <option value={auth.membership.id}>
-                    {auth.user.full_name} (Current user)
-                  </option>
-                ) : null}
-                {memberOptions.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.full_name}
-                    {m.employee_code ? ` (${m.employee_code})` : ""}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </div>
+                label="Lead Faculty / Staff Member"
+                placeholderOption="Select staff member..."
+                searchLabel="Search lead faculty or staff"
+                searchPlaceholder="Search by staff name or employee code..."
+                emptyMessage="No eligible active staff members found."
+                emptySearchMessage="No matching staff members found"
+                errorTitle="Unable to load eligible staff members"
+                fetchPage={({ search, page, pageSize }) =>
+                  listIndustryOpsCandidateMembers({
+                    search,
+                    page,
+                    page_size: pageSize,
+                  })
+                }
+                getOptionId={(m) => m.id}
+                getOptionLabel={formatCandidateMemberLabel}
+                preservedOption={preservedMemberOption}
+                extraFallbackOption={currentUserFallbackOption}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -577,7 +587,7 @@ export function VisitFormDialog({
   visit: IndustryOpsVisitRecord | null;
   onSaved: (saved: IndustryOpsVisitRecord, message: string) => void;
 }) {
-  const formKey = `${visit?.id ?? "new"}-${visit?.updated_at ?? "0"}`;
+  const formKey = `${auth?.active_tenant?.id ?? "none"}-${visit?.id ?? "new"}-${visit?.updated_at ?? "0"}`;
   return (
     <Dialog
       open={open}

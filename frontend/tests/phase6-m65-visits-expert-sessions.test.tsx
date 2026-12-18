@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -42,6 +43,7 @@ import {
   localDateTimeInputToTzIso,
 } from "@/components/industryops/VisitSessionTime";
 import { AppShell } from "@/components/layout/AppShell";
+import { PaginatedSearchSelect } from "@/components/industryops/PaginatedSearchSelect";
 import { LabOpsClientError } from "@/lib/api/errors";
 import * as industryopsApi from "@/lib/api/industryops";
 import { AuthProvider } from "@/lib/auth/context";
@@ -516,6 +518,520 @@ describe("M6.5 Visits & Expert Sessions Frontend Suite", () => {
       session_date: "2026-12-10T14:30:00+05:30",
       attendee_count: 0,
       status: "COMPLETED",
+    });
+  });
+
+  it("loads paginated companies beyond 100 without duplicates, debounces search, resets pagination, and ignores stale responses", async () => {
+    const allCompanies: industryopsApi.CompanyOptionRecord[] = Array.from(
+      { length: 105 },
+      (_, idx) => {
+        const num = idx + 1;
+        return {
+          id: `comp-${num}`,
+          name:
+            num === 105
+              ? "Omega Robotics Beyond100 #105"
+              : `Partner Company ${String(num).padStart(3, "0")}`,
+          status: num % 2 === 0 ? "PROSPECT" : "ACTIVE",
+          industry_sector: num === 105 ? "Robotics" : "Manufacturing",
+          city: num === 105 ? "Pune" : "Chennai",
+        };
+      }
+    );
+
+    const companyCalls: Array<{ search?: string; page?: number; page_size?: number }> =
+      [];
+    const createVisitSpy = vi.spyOn(industryopsApi, "createVisit");
+    const listCompaniesSpy = vi
+      .spyOn(industryopsApi, "listCompanyOptions")
+      .mockImplementation(async (params = {}) => {
+        companyCalls.push(params);
+        const searchTerm = (params.search ?? "").trim().toLowerCase();
+        const filtered = searchTerm
+          ? allCompanies.filter(
+              (c) =>
+                c.name.toLowerCase().includes(searchTerm) ||
+                c.industry_sector.toLowerCase().includes(searchTerm) ||
+                c.city.toLowerCase().includes(searchTerm)
+            )
+          : allCompanies;
+        const page = params.page ?? 1;
+        const pageSize = params.page_size ?? 50;
+        const start = (page - 1) * pageSize;
+        let results = filtered.slice(start, start + pageSize);
+        // Inject an intentional boundary overlap on page 2 to verify deduplication
+        if (!searchTerm && page === 2 && allCompanies[49]) {
+          results = [allCompanies[49], ...results];
+        }
+        const hasMore = start + pageSize < filtered.length;
+        return {
+          count: filtered.length,
+          next: hasMore
+            ? `/api/v1/industryops/companies/options/?page=${page + 1}`
+            : null,
+          previous:
+            page > 1 ? `/api/v1/industryops/companies/options/?page=${page - 1}` : null,
+          results,
+        };
+      });
+
+    renderWithAuth(<IndustryOpsVisitsPage />);
+    await waitFor(() => {
+      expect(screen.getByText("Joint Photonics Lab Evaluation")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Log \/ Schedule Visit/i }));
+    const dlg = await screen.findByRole("dialog");
+
+    // 1. First page loads without page_size=100 limitation and displays "Load more"
+    await waitFor(() => {
+      expect(within(dlg).getByText(/Showing 50 of 105/)).toBeInTheDocument();
+    });
+    expect(dlg.querySelector('option[value="comp-105"]')).toBeNull();
+    expect(
+      companyCalls.some(
+        (c) => c.page === 1 && c.page_size !== undefined && c.page_size < 100
+      )
+    ).toBe(true);
+
+    // 2. Load next page appends page 2 cleanly and deduplicates overlapping comp-50
+    fireEvent.click(within(dlg).getByRole("button", { name: /^Load more$/i }));
+    await waitFor(() => {
+      expect(within(dlg).getByText(/Showing 100 of 105/)).toBeInTheDocument();
+    });
+    expect(dlg.querySelectorAll('option[value="comp-50"]')).toHaveLength(1);
+    expect(
+      companyCalls.some(
+        (c) => c.page === 2 && c.page_size !== undefined && c.page_size < 100
+      )
+    ).toBe(true);
+
+    // 3. Debounced search resets page back to 1 and finds #105
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const searchInput = within(dlg).getByLabelText("Search partner companies");
+      const callsBeforeTyping = listCompaniesSpy.mock.calls.length;
+
+      fireEvent.change(searchInput, { target: { value: "B" } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      fireEvent.change(searchInput, { target: { value: "Beyond100" } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      // Still within 250ms debounce window -> no intermediate search request emitted
+      expect(listCompaniesSpy.mock.calls.length).toBe(callsBeforeTyping);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(160);
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await vi.advanceTimersByTimeAsync(20);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await waitFor(() => {
+      expect(
+        within(dlg).getByText(/Showing 1 of 1 matching "Beyond100"/)
+      ).toBeInTheDocument();
+    });
+    expect(companyCalls.at(-1)).toMatchObject({
+      search: "Beyond100",
+      page: 1,
+    });
+    expect(dlg.querySelector('option[value="comp-105"]')).not.toBeNull();
+
+    // Pressing Enter inside search box does not submit form and preserves selection on clear
+    fireEvent.change(dlg.querySelector("#visit-company")!, {
+      target: { value: "comp-105" },
+    });
+    fireEvent.keyDown(within(dlg).getByLabelText("Search partner companies"), {
+      key: "Enter",
+    });
+    expect(createVisitSpy).not.toHaveBeenCalled();
+    fireEvent.click(within(dlg).getByLabelText("Clear search partner companies"));
+    await waitFor(() => {
+      expect(within(dlg).getByText(/Showing 100 of 105/)).toBeInTheDocument();
+    });
+    // Selected comp-105 remains preserved in <select> after clearing search
+    expect((dlg.querySelector("#visit-company") as HTMLSelectElement).value).toBe(
+      "comp-105"
+    );
+
+    // 4. Out-of-order stale response from an earlier search cannot overwrite newer results
+    let resolveAlpha!: (
+      v: industryopsApi.PaginatedResult<industryopsApi.CompanyOptionRecord>
+    ) => void;
+    let resolveBeta!: (
+      v: industryopsApi.PaginatedResult<industryopsApi.CompanyOptionRecord>
+    ) => void;
+    const alphaDeferred = new Promise<
+      industryopsApi.PaginatedResult<industryopsApi.CompanyOptionRecord>
+    >((resolve) => {
+      resolveAlpha = resolve;
+    });
+    const betaDeferred = new Promise<
+      industryopsApi.PaginatedResult<industryopsApi.CompanyOptionRecord>
+    >((resolve) => {
+      resolveBeta = resolve;
+    });
+
+    listCompaniesSpy.mockImplementation(async (params = {}) => {
+      if (params.search === "AlphaQuery") {
+        return alphaDeferred;
+      }
+      if (params.search === "BetaQuery") {
+        return betaDeferred;
+      }
+      return { count: 0, next: null, previous: null, results: [] };
+    });
+
+    const searchBox = within(dlg).getByLabelText("Search partner companies");
+    fireEvent.change(searchBox, { target: { value: "AlphaQuery" } });
+    fireEvent.keyDown(searchBox, { key: "Enter" });
+    await waitFor(() => {
+      expect(listCompaniesSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ search: "AlphaQuery", page: 1 })
+      );
+    });
+
+    fireEvent.change(searchBox, { target: { value: "BetaQuery" } });
+    fireEvent.keyDown(searchBox, { key: "Enter" });
+    await waitFor(() => {
+      expect(listCompaniesSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ search: "BetaQuery", page: 1 })
+      );
+    });
+
+    await act(async () => {
+      resolveBeta({
+        count: 1,
+        next: null,
+        previous: null,
+        results: [
+          {
+            id: "comp-beta",
+            name: "Beta Fresh Co",
+            status: "ACTIVE",
+            industry_sector: "AI",
+            city: "Bengaluru",
+          },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(dlg.querySelector('option[value="comp-beta"]')).not.toBeNull();
+    });
+
+    await act(async () => {
+      resolveAlpha({
+        count: 1,
+        next: null,
+        previous: null,
+        results: [
+          {
+            id: "comp-alpha",
+            name: "Alpha Stale Co",
+            status: "ACTIVE",
+            industry_sector: "Legacy",
+            city: "Delhi",
+          },
+        ],
+      });
+    });
+
+    expect(dlg.querySelector('option[value="comp-beta"]')).not.toBeNull();
+    expect(dlg.querySelector('option[value="comp-alpha"]')).toBeNull();
+  });
+
+  it("supports paginated searchable members, preserves selected edit values across Visit and Expert Session forms, and handles empty/error/retry states", async () => {
+    const allMembers: industryopsApi.IndustryOpsCandidateMember[] = Array.from(
+      { length: 108 },
+      (_, idx) => {
+        const num = idx + 1;
+        return {
+          id: `mem-${num}`,
+          full_name:
+            num === 108
+              ? "Dr. Zoya Beyond100"
+              : `Faculty Member ${String(num).padStart(3, "0")}`,
+          employee_code: `FAC-${String(num).padStart(3, "0")}`,
+          primary_campus_id: "camp-1",
+          primary_department_id: "dept-1",
+        };
+      }
+    );
+
+    const plannedVisit: industryopsApi.IndustryOpsVisitRecord = {
+      ...SAMPLE_VISIT,
+      id: "visit-planned-1",
+      status: "PLANNED",
+      company_id: "comp-105",
+      company_name: "Omega Robotics Beyond100 #105",
+      company_status: "ACTIVE",
+      lead_faculty_membership_id: "mem-108",
+      lead_faculty_name: "Dr. Zoya Beyond100",
+      lead_faculty_employee_code: "FAC-108",
+      visit_date: "2027-01-15",
+      summary: "",
+    };
+    const scheduledSession: industryopsApi.ExpertSessionRecord = {
+      ...SAMPLE_SESSION,
+      id: "sess-sched-1",
+      status: "SCHEDULED",
+      company_id: "comp-105",
+      company_name: "Omega Robotics Beyond100 #105",
+      company_status: "PROSPECT",
+      coordinator_membership_id: "mem-108",
+      coordinator_name: "Dr. Zoya Beyond100",
+      coordinator_employee_code: "FAC-108",
+      session_date: "2027-01-20T10:00:00Z",
+    };
+
+    vi.spyOn(industryopsApi, "listVisits").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [plannedVisit],
+    });
+    vi.spyOn(industryopsApi, "listExpertSessions").mockResolvedValue({
+      count: 1,
+      next: null,
+      previous: null,
+      results: [scheduledSession],
+    });
+    let failNextCompanySelectorLoad = false;
+    vi.spyOn(industryopsApi, "listCompanyOptions").mockImplementation(
+      async (params = {}) => {
+        if (failNextCompanySelectorLoad && (params.page_size ?? 50) < 100) {
+          failNextCompanySelectorLoad = false;
+          throw new LabOpsClientError({
+            code: "SERVICE_UNAVAILABLE",
+            message: "Options catalog temporarily unavailable.",
+            status: 503,
+            request_id: "req_opts_err",
+            timestamp: "2026-12-18T00:00:00Z",
+            details: {},
+            field_errors: {},
+          });
+        }
+        return {
+          count: 1,
+          next: null,
+          previous: null,
+          results: [SAMPLE_OPTION],
+        };
+      }
+    );
+
+    const memberCalls: Array<{ search?: string; page?: number; page_size?: number }> = [];
+    vi.spyOn(industryopsApi, "listIndustryOpsCandidateMembers").mockImplementation(
+      async (params = {}) => {
+        memberCalls.push(params);
+        const searchTerm = (params.search ?? "").trim().toLowerCase();
+        const filtered = searchTerm
+          ? allMembers.filter(
+              (m) =>
+                m.full_name.toLowerCase().includes(searchTerm) ||
+                (m.employee_code ?? "").toLowerCase().includes(searchTerm)
+            )
+          : allMembers;
+        const page = params.page ?? 1;
+        const pageSize = params.page_size ?? 50;
+        const start = (page - 1) * pageSize;
+        const results = filtered.slice(start, start + pageSize);
+        const hasMore = start + pageSize < filtered.length;
+        return {
+          count: filtered.length,
+          next: hasMore ? `/api/v1/industryops/members/?page=${page + 1}` : null,
+          previous: page > 1 ? `/api/v1/industryops/members/?page=${page - 1}` : null,
+          results,
+        };
+      }
+    );
+
+    const headAuth = buildAuth({
+      roles: ["department_head"],
+      permissions: [
+        "industryops.companies.view",
+        "industryops.visits.manage",
+        "industryops.companies.manage",
+      ],
+    });
+    const updateVisitSpy = vi
+      .spyOn(industryopsApi, "updateVisit")
+      .mockResolvedValue(plannedVisit);
+
+    // 1. PLANNED Visit edit: retry error recovery + preserves existing #105 company & #108 member
+    renderWithAuth(<IndustryOpsVisitsPage />, headAuth);
+    await waitFor(() => {
+      expect(screen.getByText("Joint Photonics Lab Evaluation")).toBeInTheDocument();
+    });
+    failNextCompanySelectorLoad = true;
+    fireEvent.click(screen.getByRole("button", { name: /^Manage$/i }));
+    const visitDlg = await screen.findByRole("dialog");
+
+    await waitFor(() => {
+      expect(within(visitDlg).getByRole("alert")).toHaveTextContent(
+        "Options catalog temporarily unavailable."
+      );
+    });
+    // Existing selected company & member stay preserved even before retry succeeds!
+    expect((visitDlg.querySelector("#visit-company") as HTMLSelectElement).value).toBe(
+      "comp-105"
+    );
+    expect(
+      (visitDlg.querySelector("#visit-lead-faculty") as HTMLSelectElement).value
+    ).toBe("mem-108");
+
+    fireEvent.click(within(visitDlg).getByRole("button", { name: /^Retry$/i }));
+    await waitFor(() => {
+      expect(within(visitDlg).queryByRole("alert")).toBeNull();
+    });
+
+    // Member selector loads page 1, loads page 2, handles empty search + clear + selects new member
+    await waitFor(() => {
+      expect(within(visitDlg).getByText(/Showing 50 of 108/)).toBeInTheDocument();
+    });
+    const loadButtons = within(visitDlg).getAllByRole("button", { name: /^Load more$/i });
+    fireEvent.click(loadButtons[0]!);
+    await waitFor(() => {
+      expect(within(visitDlg).getByText(/Showing 100 of 108/)).toBeInTheDocument();
+    });
+    expect(memberCalls.some((c) => c.page === 2)).toBe(true);
+
+    const memberSearch = within(visitDlg).getByLabelText("Search lead faculty or staff");
+    fireEvent.change(memberSearch, { target: { value: "NoSuchMemberXYZ" } });
+    fireEvent.keyDown(memberSearch, { key: "Enter" });
+    await waitFor(() => {
+      expect(
+        within(visitDlg).getByText(/No matching staff members found/i)
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(within(visitDlg).getByRole("button", { name: /^Clear search$/i }));
+    await waitFor(() => {
+      expect(within(visitDlg).getByText(/Showing 100 of 108/)).toBeInTheDocument();
+    });
+
+    fireEvent.change(memberSearch, { target: { value: "FAC-108" } });
+    fireEvent.keyDown(memberSearch, { key: "Enter" });
+    await waitFor(() => {
+      expect(
+        within(visitDlg).getByText(/Showing 1 of 1 matching "FAC-108"/)
+      ).toBeInTheDocument();
+    });
+    expect(memberCalls.at(-1)).toMatchObject({
+      search: "FAC-108",
+      page: 1,
+    });
+
+    fireEvent.click(within(visitDlg).getByRole("button", { name: /^Update Visit$/i }));
+    await waitFor(() => {
+      expect(updateVisitSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(updateVisitSpy.mock.calls[0]?.[1]).toMatchObject({
+      company_id: "comp-105",
+      lead_faculty_membership_id: "mem-108",
+    });
+
+    cleanup();
+
+    // 2. SCHEDULED Expert Session edit preserves beyond-100 company & coordinator too
+    mockNavState.pathname = "/industryops/expert-sessions";
+    renderWithAuth(<IndustryOpsExpertSessionsPage />, headAuth);
+    await waitFor(() => {
+      expect(screen.getByText("Silicon Photonics in Data Centers")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Manage$/i }));
+    const sessDlg = await screen.findByRole("dialog");
+
+    expect((sessDlg.querySelector("#session-company") as HTMLSelectElement).value).toBe(
+      "comp-105"
+    );
+    expect(
+      (sessDlg.querySelector("#session-coordinator") as HTMLSelectElement).value
+    ).toBe("mem-108");
+    expect(
+      within(sessDlg).getByLabelText("Search partner companies")
+    ).toBeInTheDocument();
+    expect(
+      within(sessDlg).getByLabelText("Search institutional coordinators")
+    ).toBeInTheDocument();
+    cleanup();
+
+    // 3. Tenant isolation: changing tenantId clears previous tenant results & avoids cross-tenant leak
+    const tenantFetchSpy = vi.fn(
+      async ({ search }: { search?: string; page: number; pageSize: number }) => ({
+        count: 1,
+        next: null,
+        previous: null,
+        results: [
+          {
+            id: "comp-t2",
+            name: `Tenant Two Co ${search ?? ""}`.trim(),
+            status: "ACTIVE" as const,
+            industry_sector: "Biotech",
+            city: "Mumbai",
+          },
+        ],
+      })
+    );
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { rerender } = render(
+      <QueryClientProvider client={qc}>
+        <PaginatedSearchSelect<industryopsApi.CompanyOptionRecord>
+          id="iso-select"
+          tenantId="tenant-1"
+          queryKeyScope="iso-test"
+          value=""
+          onChange={vi.fn()}
+          label="Partner Company"
+          placeholderOption="Select..."
+          searchLabel="Search iso"
+          searchPlaceholder="Search..."
+          emptyMessage="None"
+          emptySearchMessage="No match"
+          errorTitle="Load failed"
+          fetchPage={tenantFetchSpy}
+          getOptionId={(c) => c.id}
+          getOptionLabel={industryopsApi.formatCompanyOptionLabel}
+        />
+      </QueryClientProvider>
+    );
+    await waitFor(() => {
+      expect(tenantFetchSpy).toHaveBeenCalledTimes(1);
+    });
+    rerender(
+      <QueryClientProvider client={qc}>
+        <PaginatedSearchSelect<industryopsApi.CompanyOptionRecord>
+          id="iso-select"
+          tenantId="tenant-2"
+          queryKeyScope="iso-test"
+          value=""
+          onChange={vi.fn()}
+          label="Partner Company"
+          placeholderOption="Select..."
+          searchLabel="Search iso"
+          searchPlaceholder="Search..."
+          emptyMessage="None"
+          emptySearchMessage="No match"
+          errorTitle="Load failed"
+          fetchPage={tenantFetchSpy}
+          getOptionId={(c) => c.id}
+          getOptionLabel={industryopsApi.formatCompanyOptionLabel}
+        />
+      </QueryClientProvider>
+    );
+    await waitFor(() => {
+      expect(tenantFetchSpy).toHaveBeenCalledTimes(2);
     });
   });
 });

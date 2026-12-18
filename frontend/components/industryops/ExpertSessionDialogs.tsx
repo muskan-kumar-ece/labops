@@ -6,6 +6,7 @@ import { FormEvent, useRef, useState } from "react";
 
 import { ExpertSessionStatusBadge } from "@/components/industryops/ExpertSessionBadges";
 import { formatOrgScopeLabel } from "@/components/industryops/MouBadges";
+import { PaginatedSearchSelect } from "@/components/industryops/PaginatedSearchSelect";
 import {
   filterVisitSessionScopedDepartments,
   formatTenantLocalDateTime,
@@ -22,11 +23,15 @@ import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {
+  CompanyOptionRecord,
   createExpertSession,
   createIndustryOpsIdempotencyKey,
   ExpertSessionRecord,
   ExpertSessionStatus,
+  formatCandidateMemberLabel,
+  formatCompanyOptionLabel,
   getExpertSession,
+  IndustryOpsCandidateMember,
   IndustryOpsFormError,
   listCompanyOptions,
   listIndustryOpsCandidateMembers,
@@ -79,27 +84,11 @@ function ExpertSessionFormBody({
   const [formError, setFormError] = useState<IndustryOpsFormError | null>(null);
   const [reloadingLatest, setReloadingLatest] = useState(false);
 
-  const companyOptionsQuery = useQuery({
-    queryKey: tenantId
-      ? tenantQueryKey(tenantId, "industryops-company-options-session-form")
-      : ["idle", "industryops-company-options-session-form"],
-    queryFn: () => listCompanyOptions({ page_size: 100 }),
-    enabled: Boolean(tenantId && !isCompletedCorrection),
-  });
-
   const departmentsQuery = useQuery({
     queryKey: tenantId
       ? tenantQueryKey(tenantId, "industryops-departments-session-form")
       : ["idle", "industryops-departments-session-form"],
     queryFn: listIndustryOpsDepartments,
-    enabled: Boolean(tenantId && !isCompletedCorrection),
-  });
-
-  const membersQuery = useQuery({
-    queryKey: tenantId
-      ? tenantQueryKey(tenantId, "industryops-members-session-form")
-      : ["idle", "industryops-members-session-form"],
-    queryFn: () => listIndustryOpsCandidateMembers({ page_size: 100 }),
     enabled: Boolean(tenantId && !isCompletedCorrection),
   });
 
@@ -257,9 +246,29 @@ function ExpertSessionFormBody({
     saveMutation.mutate();
   }
 
-  const companyOptions = companyOptionsQuery.data?.results ?? [];
-  const memberOptions = membersQuery.data?.results ?? [];
   const isConflict = formError?.code === "CONFLICT";
+  const preservedCompanyOption = activeSession
+    ? {
+        id: activeSession.company_id,
+        label: `${activeSession.company_name ?? activeSession.company_id} (${activeSession.company_status ?? "Historical"})`,
+      }
+    : null;
+  const preservedMemberOption = activeSession
+    ? {
+        id: activeSession.coordinator_membership_id,
+        label: `${activeSession.coordinator_name ?? activeSession.coordinator_membership_id}${
+          activeSession.coordinator_employee_code
+            ? ` (${activeSession.coordinator_employee_code})`
+            : ""
+        }`,
+      }
+    : null;
+  const currentUserFallbackOption = auth?.membership
+    ? {
+        id: auth.membership.id,
+        label: `${auth.user.full_name} (Current user)`,
+      }
+    : null;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -367,37 +376,32 @@ function ExpertSessionFormBody({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="space-y-1 sm:col-span-2">
-            <label
-              htmlFor="session-company"
-              className="block text-[12px] font-medium text-[var(--foreground)]"
-            >
-              Partner Company (Non-INACTIVE)
-            </label>
-            <Select
+          <div className="sm:col-span-2">
+            <PaginatedSearchSelect<CompanyOptionRecord>
               id="session-company"
+              tenantId={tenantId}
+              queryKeyScope="session-form-companies"
+              enabled={Boolean(tenantId && !isCompletedCorrection)}
               value={companyId}
-              onChange={(e) => setCompanyId(e.target.value)}
+              onChange={setCompanyId}
               required
-            >
-              <option value="">Select partner company...</option>
-              {activeSession &&
-              !companyOptions.some((c) => c.id === activeSession.company_id) ? (
-                <option value={activeSession.company_id}>
-                  {activeSession.company_name ?? activeSession.company_id} (
-                  {activeSession.company_status ?? "Historical"})
-                </option>
-              ) : null}
-              {companyOptions.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.city ? ` — ${c.city}` : ""} ({c.status})
-                </option>
-              ))}
-            </Select>
+              label="Partner Company (Non-INACTIVE)"
+              placeholderOption="Select partner company..."
+              searchLabel="Search partner companies"
+              searchPlaceholder="Search by company name, sector, or city..."
+              emptyMessage="No eligible PROSPECT or ACTIVE companies found."
+              emptySearchMessage="No matching partner companies found"
+              errorTitle="Unable to load partner companies"
+              fetchPage={({ search, page, pageSize }) =>
+                listCompanyOptions({ search, page, page_size: pageSize })
+              }
+              getOptionId={(c) => c.id}
+              getOptionLabel={formatCompanyOptionLabel}
+              preservedOption={preservedCompanyOption}
+            />
           </div>
 
-          <div className="space-y-1">
+          <div className={selfOnly ? "space-y-1" : "space-y-1 sm:col-span-2"}>
             <label
               htmlFor="session-department"
               className="block text-[12px] font-medium text-[var(--foreground)]"
@@ -419,14 +423,11 @@ function ExpertSessionFormBody({
             </Select>
           </div>
 
-          <div className="space-y-1">
-            <label
-              htmlFor="session-coordinator"
-              className="block text-[12px] font-medium text-[var(--foreground)]"
-            >
-              Institutional Coordinator
-            </label>
-            {selfOnly ? (
+          {selfOnly ? (
+            <div className="space-y-1">
+              <span className="block text-[12px] font-medium text-[var(--foreground)]">
+                Institutional Coordinator
+              </span>
               <div className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--muted)] px-3 py-2 text-[13px] text-[var(--foreground)]">
                 <span className="font-medium">
                   {auth?.user.full_name ?? "Current Faculty Member"}
@@ -435,29 +436,38 @@ function ExpertSessionFormBody({
                   (Self-coordinated scope)
                 </span>
               </div>
-            ) : (
-              <Select
+            </div>
+          ) : (
+            <div className="sm:col-span-2">
+              <PaginatedSearchSelect<IndustryOpsCandidateMember>
                 id="session-coordinator"
+                tenantId={tenantId}
+                queryKeyScope="session-form-members"
+                enabled={Boolean(tenantId && !isCompletedCorrection && !selfOnly)}
                 value={effectiveCoordinatorId}
-                onChange={(e) => setCoordinatorId(e.target.value)}
+                onChange={setCoordinatorId}
                 required
-              >
-                <option value="">Select staff coordinator...</option>
-                {auth?.membership &&
-                !memberOptions.some((m) => m.id === auth.membership?.id) ? (
-                  <option value={auth.membership.id}>
-                    {auth.user.full_name} (Current user)
-                  </option>
-                ) : null}
-                {memberOptions.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.full_name}
-                    {m.employee_code ? ` (${m.employee_code})` : ""}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </div>
+                label="Institutional Coordinator"
+                placeholderOption="Select staff coordinator..."
+                searchLabel="Search institutional coordinators"
+                searchPlaceholder="Search by staff name or employee code..."
+                emptyMessage="No eligible active staff coordinators found."
+                emptySearchMessage="No matching staff coordinators found"
+                errorTitle="Unable to load eligible staff coordinators"
+                fetchPage={({ search, page, pageSize }) =>
+                  listIndustryOpsCandidateMembers({
+                    search,
+                    page,
+                    page_size: pageSize,
+                  })
+                }
+                getOptionId={(m) => m.id}
+                getOptionLabel={formatCandidateMemberLabel}
+                preservedOption={preservedMemberOption}
+                extraFallbackOption={currentUserFallbackOption}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -621,7 +631,7 @@ export function ExpertSessionFormDialog({
   session: ExpertSessionRecord | null;
   onSaved: (saved: ExpertSessionRecord, message: string) => void;
 }) {
-  const formKey = `${session?.id ?? "new"}-${session?.updated_at ?? "0"}`;
+  const formKey = `${auth?.active_tenant?.id ?? "none"}-${session?.id ?? "new"}-${session?.updated_at ?? "0"}`;
   return (
     <Dialog
       open={open}

@@ -286,6 +286,18 @@ export function getCompanyQuota(): Promise<CompanyQuotaSummary> {
   return apiFetch<CompanyQuotaSummary>("/industryops/companies/quota/");
 }
 
+export function formatCompanyOptionLabel(
+  company: Pick<CompanyOptionRecord, "name" | "city" | "status">
+): string {
+  return `${company.name}${company.city ? ` — ${company.city}` : ""} (${company.status})`;
+}
+
+export function formatCandidateMemberLabel(
+  member: Pick<IndustryOpsCandidateMember, "full_name" | "employee_code">
+): string {
+  return `${member.full_name}${member.employee_code ? ` (${member.employee_code})` : ""}`;
+}
+
 export function listCompanyOptions(
   params: {
     search?: string;
