@@ -5,6 +5,7 @@ import {
   Bell,
   Briefcase,
   Building2,
+  CalendarClock,
   CalendarDays,
   ClipboardCheck,
   Cpu,
@@ -24,6 +25,7 @@ import {
   Menu,
   Network,
   Package,
+  Presentation,
   QrCode,
   ShieldCheck,
   Tags,
@@ -131,6 +133,22 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "Internships",
       icon: Briefcase,
       visible: can("industryops.internships.manage"),
+    },
+    {
+      href: "/industryops/visits",
+      label: "Industry Visits",
+      icon: CalendarClock,
+      visible: canAny("industryops.visits.manage", "industryops.companies.view"),
+    },
+    {
+      href: "/industryops/expert-sessions",
+      label: "Industry Expert Sessions",
+      icon: Presentation,
+      visible: canAny(
+        "industryops.visits.manage",
+        "industryops.companies.manage",
+        "industryops.companies.view"
+      ),
     },
     {
       href: "/labops/laboratories",

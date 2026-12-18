@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
+from django.utils import timezone as django_timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
 
 from apps.industryops.enums import (
     CompanyStatus,
+    ExpertSessionStatus,
+    IndustryVisitStatus,
     InteractionType,
     InternshipApplicationStatus,
     InternshipOpportunityStatus,
@@ -33,6 +38,10 @@ from apps.industryops.services import (
     MAX_MOU_TITLE_LENGTH,
     MAX_OPPORTUNITY_TITLE_LENGTH,
     MAX_SECTOR_LENGTH,
+    MAX_SESSION_TOPIC_LENGTH,
+    MAX_SPEAKER_DESIGNATION_LENGTH,
+    MAX_SPEAKER_NAME_LENGTH,
+    MAX_VISIT_PURPOSE_LENGTH,
     MAX_WEBSITE_LENGTH,
     PROHIBITED_GOV024_INPUT_FIELDS,
 )
@@ -867,3 +876,297 @@ class InternshipCertificateDownloadUrlResponseSerializer(serializers.Serializer[
     expires_in_seconds = serializers.IntegerField(read_only=True)
     original_filename = serializers.CharField(read_only=True)
     mime_type = serializers.CharField(read_only=True)
+
+
+# ---------------------------------------------------------------------------
+# M6.5: Cross-Scope Partner Options, Industry Visits & Expert Sessions
+# ---------------------------------------------------------------------------
+
+
+class CompanyOptionSerializer(serializers.Serializer[Any]):
+    """Minimal read-only non-INACTIVE partner selector (M6-PO-09-B, zero CRM PII)."""
+
+    id = serializers.UUIDField(read_only=True)
+    name = serializers.CharField(read_only=True)
+    status = serializers.ChoiceField(choices=CompanyStatus.choices, read_only=True)
+    industry_sector = serializers.CharField(read_only=True)
+    city = serializers.CharField(read_only=True)
+
+
+class StrictTimezoneAwareDateTimeField(serializers.DateTimeField):
+    """Reject naive ISO-8601 datetimes lacking an explicit UTC offset or 'Z'."""
+
+    def to_internal_value(self, value: Any) -> datetime:
+        if isinstance(value, str):
+            parsed = parse_datetime(value.strip())
+            if parsed is None:
+                self.fail(
+                    "invalid",
+                    format="ISO 8601 timestamp with timezone offset or 'Z'",
+                )
+            if django_timezone.is_naive(parsed):
+                raise serializers.ValidationError(
+                    "Timestamp must include an explicit timezone offset or 'Z' "
+                    "(naive datetimes are rejected)."
+                )
+            return parsed
+        if isinstance(value, datetime):
+            if django_timezone.is_naive(value):
+                raise serializers.ValidationError(
+                    "Timestamp must include an explicit timezone offset or 'Z' "
+                    "(naive datetimes are rejected)."
+                )
+            return value
+        return super().to_internal_value(value)
+
+
+class IndustryOpsVisitSerializer(serializers.Serializer[Any]):
+    """Enriched read representation of a scoped FacultyIndustryVisit."""
+
+    id = serializers.UUIDField(read_only=True)
+    tenant_id = serializers.UUIDField(read_only=True)
+    company_id = serializers.UUIDField(read_only=True)
+    company_name = serializers.CharField(allow_null=True, read_only=True)
+    company_status = serializers.ChoiceField(
+        choices=CompanyStatus.choices, allow_null=True, read_only=True
+    )
+    department_id = serializers.UUIDField(read_only=True)
+    department_name = serializers.CharField(allow_null=True, read_only=True)
+    campus_id = serializers.UUIDField(allow_null=True, read_only=True)
+    campus_name = serializers.CharField(allow_null=True, read_only=True)
+    lead_faculty_membership_id = serializers.UUIDField(read_only=True)
+    lead_faculty_name = serializers.CharField(allow_null=True, read_only=True)
+    lead_faculty_employee_code = serializers.CharField(allow_null=True, read_only=True)
+    visit_date = serializers.DateField(read_only=True)
+    purpose = serializers.CharField(read_only=True)
+    participant_count = serializers.IntegerField(read_only=True)
+    summary = serializers.CharField(read_only=True)
+    status = serializers.ChoiceField(
+        choices=IndustryVisitStatus.choices, read_only=True
+    )
+    created_at = serializers.DateTimeField(read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+
+
+class IndustryOpsVisitCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create PLANNED faculty-industry visit or direct COMPLETED backfill."""
+
+    company_id = serializers.UUIDField()
+    department_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    lead_faculty_membership_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    visit_date = serializers.DateField()
+    purpose = serializers.CharField(max_length=MAX_VISIT_PURPOSE_LENGTH)
+    participant_count = serializers.IntegerField(required=False, min_value=0, default=1)
+    summary = serializers.CharField(required=False, allow_blank=True, default="")
+    status = serializers.ChoiceField(
+        required=False,
+        choices=IndustryVisitStatus.choices,
+        default=IndustryVisitStatus.PLANNED,
+    )
+
+    def validate_purpose(self, value: str) -> str:
+        return _strip_text(value, field_label="Visit purpose", allow_blank=False)
+
+    def validate_status(self, value: str) -> str:
+        if value not in {
+            IndustryVisitStatus.PLANNED,
+            IndustryVisitStatus.COMPLETED,
+        }:
+            raise serializers.ValidationError(
+                "Industry visits can only be created in PLANNED or COMPLETED status."
+            )
+        return value
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        if "participant_count" in self.initial_data:
+            raw_count = self.initial_data.get("participant_count")
+            if raw_count is None:
+                raise serializers.ValidationError(
+                    {"participant_count": "participant_count cannot be null."}
+                )
+            _reject_non_int_raw(raw_count, "participant_count")
+        if attrs.get("status") == IndustryVisitStatus.COMPLETED:
+            clean_summary = str(attrs.get("summary") or "").strip()
+            if not clean_summary:
+                raise serializers.ValidationError(
+                    {"summary": ("Non-blank summary is required for COMPLETED visits.")}
+                )
+        return attrs
+
+
+class IndustryOpsVisitUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Update PLANNED visit, transition state, or apply COMPLETED corrections."""
+
+    company_id = serializers.UUIDField(required=False)
+    department_id = serializers.UUIDField(required=False)
+    lead_faculty_membership_id = serializers.UUIDField(required=False)
+    visit_date = serializers.DateField(required=False)
+    purpose = serializers.CharField(required=False, max_length=MAX_VISIT_PURPOSE_LENGTH)
+    participant_count = serializers.IntegerField(required=False, min_value=0)
+    summary = serializers.CharField(required=False, allow_blank=True)
+    status = serializers.ChoiceField(
+        required=False, choices=IndustryVisitStatus.choices
+    )
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_purpose(self, value: str) -> str:
+        return _strip_text(value, field_label="Visit purpose", allow_blank=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        if "participant_count" in self.initial_data:
+            raw_count = self.initial_data.get("participant_count")
+            if raw_count is None:
+                raise serializers.ValidationError(
+                    {"participant_count": "participant_count cannot be null."}
+                )
+            _reject_non_int_raw(raw_count, "participant_count")
+        return attrs
+
+
+class ExpertSessionSerializer(serializers.Serializer[Any]):
+    """Enriched read representation of a scoped ExpertSession."""
+
+    id = serializers.UUIDField(read_only=True)
+    tenant_id = serializers.UUIDField(read_only=True)
+    company_id = serializers.UUIDField(read_only=True)
+    company_name = serializers.CharField(allow_null=True, read_only=True)
+    company_status = serializers.ChoiceField(
+        choices=CompanyStatus.choices, allow_null=True, read_only=True
+    )
+    department_id = serializers.UUIDField(read_only=True)
+    department_name = serializers.CharField(allow_null=True, read_only=True)
+    campus_id = serializers.UUIDField(allow_null=True, read_only=True)
+    campus_name = serializers.CharField(allow_null=True, read_only=True)
+    speaker_name = serializers.CharField(read_only=True)
+    speaker_designation = serializers.CharField(read_only=True)
+    topic = serializers.CharField(read_only=True)
+    session_date = serializers.DateTimeField(read_only=True)
+    attendee_count = serializers.IntegerField(read_only=True)
+    status = serializers.ChoiceField(
+        choices=ExpertSessionStatus.choices, read_only=True
+    )
+    coordinator_membership_id = serializers.UUIDField(read_only=True)
+    coordinator_name = serializers.CharField(allow_null=True, read_only=True)
+    coordinator_employee_code = serializers.CharField(allow_null=True, read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+
+
+class ExpertSessionCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create SCHEDULED expert session or direct COMPLETED historical backfill."""
+
+    company_id = serializers.UUIDField()
+    department_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    coordinator_membership_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    speaker_name = serializers.CharField(max_length=MAX_SPEAKER_NAME_LENGTH)
+    speaker_designation = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        max_length=MAX_SPEAKER_DESIGNATION_LENGTH,
+    )
+    topic = serializers.CharField(max_length=MAX_SESSION_TOPIC_LENGTH)
+    session_date = StrictTimezoneAwareDateTimeField()
+    attendee_count = serializers.IntegerField(
+        required=False, allow_null=True, min_value=0, default=None
+    )
+    status = serializers.ChoiceField(
+        required=False,
+        choices=ExpertSessionStatus.choices,
+        default=ExpertSessionStatus.SCHEDULED,
+    )
+
+    def validate_speaker_name(self, value: str) -> str:
+        return _strip_text(value, field_label="Speaker name", allow_blank=False)
+
+    def validate_speaker_designation(self, value: str) -> str:
+        return _strip_text(value, field_label="Speaker designation", allow_blank=True)
+
+    def validate_topic(self, value: str) -> str:
+        return _strip_text(value, field_label="Session topic", allow_blank=False)
+
+    def validate_status(self, value: str) -> str:
+        if value not in {
+            ExpertSessionStatus.SCHEDULED,
+            ExpertSessionStatus.COMPLETED,
+        }:
+            raise serializers.ValidationError(
+                "Expert sessions can only be created in SCHEDULED or COMPLETED status."
+            )
+        return value
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        if "attendee_count" in self.initial_data:
+            raw_count = self.initial_data.get("attendee_count")
+            if raw_count is None:
+                raise serializers.ValidationError(
+                    {"attendee_count": "attendee_count cannot be null."}
+                )
+            _reject_non_int_raw(raw_count, "attendee_count")
+        if (
+            attrs.get("status") == ExpertSessionStatus.COMPLETED
+            and attrs.get("attendee_count") is None
+        ):
+            raise serializers.ValidationError(
+                {
+                    "attendee_count": (
+                        "Explicit attendee_count (>= 0) is required when backfilling "
+                        "a COMPLETED expert session."
+                    )
+                }
+            )
+        return attrs
+
+
+class ExpertSessionUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Update SCHEDULED session, transition state, or apply COMPLETED corrections."""
+
+    company_id = serializers.UUIDField(required=False)
+    department_id = serializers.UUIDField(required=False)
+    coordinator_membership_id = serializers.UUIDField(required=False)
+    speaker_name = serializers.CharField(
+        required=False, max_length=MAX_SPEAKER_NAME_LENGTH
+    )
+    speaker_designation = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=MAX_SPEAKER_DESIGNATION_LENGTH,
+    )
+    topic = serializers.CharField(required=False, max_length=MAX_SESSION_TOPIC_LENGTH)
+    session_date = StrictTimezoneAwareDateTimeField(required=False)
+    attendee_count = serializers.IntegerField(required=False, min_value=0)
+    status = serializers.ChoiceField(
+        required=False, choices=ExpertSessionStatus.choices
+    )
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_speaker_name(self, value: str) -> str:
+        return _strip_text(value, field_label="Speaker name", allow_blank=False)
+
+    def validate_speaker_designation(self, value: str) -> str:
+        return _strip_text(value, field_label="Speaker designation", allow_blank=True)
+
+    def validate_topic(self, value: str) -> str:
+        return _strip_text(value, field_label="Session topic", allow_blank=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        if "attendee_count" in self.initial_data:
+            raw_count = self.initial_data.get("attendee_count")
+            if raw_count is None:
+                raise serializers.ValidationError(
+                    {"attendee_count": "attendee_count cannot be null."}
+                )
+            _reject_non_int_raw(raw_count, "attendee_count")
+        return attrs

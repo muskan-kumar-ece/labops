@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Any, cast
 
 from django.db.models import Count, Q, QuerySet, Subquery
@@ -16,6 +16,8 @@ from apps.core.tenancy import coerce_uuid
 from apps.documents.models import FileRecord
 from apps.industryops.enums import (
     CompanyStatus,
+    ExpertSessionStatus,
+    IndustryVisitStatus,
     InteractionType,
     InternshipApplicationStatus,
     InternshipOpportunityStatus,
@@ -26,6 +28,8 @@ from apps.industryops.models import (
     Company,
     CompanyContact,
     CompanyInteraction,
+    ExpertSession,
+    FacultyIndustryVisit,
     IndustryDocument,
     InternshipApplication,
     InternshipOpportunity,
@@ -35,20 +39,27 @@ from apps.industryops.models import (
 )
 from apps.industryops.services.access import (
     COMPANY_DOCUMENT_VIEW_PERMISSIONS,
+    COMPANY_OPTIONS_VIEW_PERMISSIONS,
     COMPANY_VIEW_PERMISSIONS,
+    EXPERT_SESSION_VIEW_PERMISSIONS,
     INTERNSHIP_MANAGE_PERMISSIONS,
+    MEMBER_SELECTOR_VIEW_PERMISSIONS,
     MOU_VIEW_PERMISSIONS,
+    VISIT_VIEW_PERMISSIONS,
     assert_has_any_permission,
     assert_no_owned_only_internship_scope,
     build_member_scope_filter,
     filter_companies_by_scope,
+    filter_expert_sessions_by_scope,
     filter_internship_applications_by_scope,
     filter_internship_opportunities_by_scope,
     filter_mous_by_scope,
     filter_student_internships_by_scope,
+    filter_visits_by_scope,
     get_company_for_scope,
     get_mou_for_scope,
     require_matching_tenant,
+    resolve_tenant_timezone,
 )
 from apps.industryops.services.mous import (
     MAX_MOU_EXPIRY_LOOKAHEAD_DAYS,
@@ -65,17 +76,22 @@ __all__ = [
     "enrich_companies",
     "enrich_company_documents",
     "enrich_company_interactions",
+    "enrich_company_options",
+    "enrich_expert_sessions",
     "enrich_industryops_candidate_members",
     "enrich_internship_applications",
     "enrich_internship_opportunities",
     "enrich_mou_status_history",
     "enrich_mous",
     "enrich_student_internships",
+    "enrich_visits",
     "list_companies_queryset",
     "list_company_contacts_queryset",
     "list_company_documents_queryset",
     "list_company_interactions_queryset",
+    "list_company_options_queryset",
     "list_expiring_mous_queryset",
+    "list_expert_sessions_queryset",
     "list_industryops_candidate_members_queryset",
     "list_industryops_students_queryset",
     "list_internship_applications_queryset",
@@ -83,6 +99,7 @@ __all__ = [
     "list_mou_status_history_queryset",
     "list_mous_queryset",
     "list_student_internships_queryset",
+    "list_visits_queryset",
 ]
 
 
@@ -477,22 +494,77 @@ def enrich_company_documents(
     return enriched
 
 
-def list_industryops_candidate_members_queryset(
+def list_company_options_queryset(
     *,
     tenant_id: uuid.UUID,
     scope: ScopeResolver | None,
     caller_permissions: AbstractSet[str] | None,
     search: str | None = None,
     trusted_internal: bool = False,
-) -> QuerySet[Membership]:
-    """Return active scoped institutional members for partner owner selectors."""
+) -> QuerySet[Company]:
+    """Return active-tenant non-INACTIVE partner options across CRM owner scope."""
     validated_tenant = require_matching_tenant(tenant_id)
     assert_has_any_permission(
         caller_permissions,
-        COMPANY_VIEW_PERMISSIONS,
+        COMPANY_OPTIONS_VIEW_PERMISSIONS,
         detail=(
-            "Listing partner owner candidates requires "
-            "industryops.companies.view permission."
+            "Listing partner company options requires industryops.visits.manage, "
+            "industryops.companies.manage, or industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    if scope is None and not trusted_internal:
+        raise PermissionDeniedDomainError(
+            "Institutional workspace scope is required for listing company options."
+        )
+    qs = (
+        Company.objects.for_tenant(validated_tenant)
+        .filter(status__in=[CompanyStatus.PROSPECT, CompanyStatus.ACTIVE])
+        .only("id", "name", "status", "industry_sector", "city")
+    )
+    clean_search = (search or "").strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(name__icontains=clean_search)
+            | Q(industry_sector__icontains=clean_search)
+            | Q(city__icontains=clean_search)
+        )
+    return qs.order_by("name", "id")
+
+
+def enrich_company_options(*, rows: Iterable[Company]) -> list[dict[str, Any]]:
+    """Serialize strictly non-PII non-CRM partner option fields."""
+    return [
+        {
+            "id": company.id,
+            "name": company.name,
+            "status": company.status,
+            "industry_sector": company.industry_sector,
+            "city": company.city,
+        }
+        for company in rows
+    ]
+
+
+def list_industryops_candidate_members_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    caller_roles: Iterable[str] | None = None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[Membership]:
+    """Return active scoped members for partner, visit & session selectors."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        MEMBER_SELECTOR_VIEW_PERMISSIONS,
+        detail=(
+            "Listing IndustryOps member candidates requires industryops.companies.view,"
+            " industryops.companies.manage, or industryops.visits.manage permission."
         ),
         trusted_internal=trusted_internal,
     )
@@ -518,10 +590,18 @@ def list_industryops_candidate_members_queryset(
         )
     )
     if scope is not None:
-        scope_q = build_member_scope_filter(scope=scope)
+        scope_q = build_member_scope_filter(
+            scope=scope,
+            caller_roles=caller_roles,
+            caller_permissions=caller_permissions,
+        )
         if scope_q is None:
             return qs.none()
         qs = qs.filter(scope_q)
+    if campus_id is not None:
+        qs = qs.filter(primary_campus_id=coerce_uuid(campus_id))
+    if department_id is not None:
+        qs = qs.filter(primary_department_id=coerce_uuid(department_id))
     clean_search = (search or "").strip()
     if clean_search:
         qs = qs.filter(
@@ -1344,6 +1424,324 @@ def enrich_student_internships(
                 "campus_id": cid,
                 "created_at": row.created_at,
                 "updated_at": row.updated_at,
+            }
+        )
+    return result
+
+
+# ---------------------------------------------------------------------------
+# M6.5: Industry Visits & Expert Sessions Selectors & Enrichment
+# ---------------------------------------------------------------------------
+
+
+def _assert_date_range(date_from: date | None, date_to: date | None) -> None:
+    if date_from is not None and date_to is not None and date_from > date_to:
+        raise ValidationDomainError(
+            "date_from cannot be after date_to.",
+            field_errors={
+                "date_from": [
+                    {
+                        "code": "INVALID_DATE_RANGE",
+                        "message": "date_from must be on or before date_to.",
+                    }
+                ]
+            },
+        )
+
+
+def list_visits_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    caller_roles: Iterable[str] | None = None,
+    company_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    campus_id: uuid.UUID | None = None,
+    status: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[FacultyIndustryVisit]:
+    """Return scoped FacultyIndustryVisit queryset with calendar & search filters."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        VISIT_VIEW_PERMISSIONS,
+        detail=(
+            "Viewing industry visits requires industryops.visits.manage or "
+            "industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    _assert_date_range(date_from, date_to)
+    qs: QuerySet[FacultyIndustryVisit] = FacultyIndustryVisit.objects.for_tenant(
+        validated_tenant
+    )
+    qs = filter_visits_by_scope(
+        tenant_id=validated_tenant,
+        queryset=qs,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
+    )
+    if company_id is not None:
+        qs = qs.filter(company_id=coerce_uuid(company_id))
+    if department_id is not None:
+        qs = qs.filter(department_id=coerce_uuid(department_id))
+    if campus_id is not None:
+        cid = coerce_uuid(campus_id)
+        qs = qs.filter(
+            department_id__in=Subquery(
+                Department.objects.for_tenant(validated_tenant)
+                .filter(campus_id=cid)
+                .values("id")
+            )
+        )
+    if status:
+        if status not in IndustryVisitStatus.values:
+            raise ValidationDomainError(
+                f"Unsupported industry visit status '{status}'."
+            )
+        qs = qs.filter(status=status)
+    if date_from is not None:
+        qs = qs.filter(visit_date__gte=date_from)
+    if date_to is not None:
+        qs = qs.filter(visit_date__lte=date_to)
+    clean_search = (search or "").strip()
+    if clean_search:
+        matching_company_ids = (
+            Company.objects.for_tenant(validated_tenant)
+            .filter(name__icontains=clean_search)
+            .values("id")
+        )
+        qs = qs.filter(
+            Q(purpose__icontains=clean_search)
+            | Q(summary__icontains=clean_search)
+            | Q(company_id__in=Subquery(matching_company_ids))
+        )
+    return qs.order_by("-visit_date", "-created_at", "id")
+
+
+def enrich_visits(
+    *, tenant_id: uuid.UUID, rows: Iterable[FacultyIndustryVisit]
+) -> list[dict[str, Any]]:
+    """Enrich FacultyIndustryVisit rows with batched non-PII labels (O(1) queries)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    visits = list(rows)
+    if not visits:
+        return []
+
+    comp_ids = {v.company_id for v in visits}
+    dept_ids = {v.department_id for v in visits}
+    lead_ids = {v.lead_faculty_membership_id for v in visits}
+
+    companies_map: dict[uuid.UUID, tuple[str, str]] = {
+        cid: (str(name), str(st))
+        for cid, name, st in Company.objects.for_tenant(validated_tenant)
+        .filter(id__in=comp_ids)
+        .values_list("id", "name", "status")
+    }
+    depts_map: dict[uuid.UUID, tuple[str, uuid.UUID]] = {
+        did: (str(name), cid)
+        for did, name, cid in Department.objects.for_tenant(validated_tenant)
+        .filter(id__in=dept_ids)
+        .values_list("id", "name", "campus_id")
+    }
+    campus_ids = {cid for _, cid in depts_map.values() if cid is not None}
+    campus_names: dict[uuid.UUID, str] = (
+        dict(
+            Campus.objects.for_tenant(validated_tenant)
+            .filter(id__in=campus_ids)
+            .values_list("id", "name")
+        )
+        if campus_ids
+        else {}
+    )
+    members_map = _member_name_map(tenant_id=validated_tenant, membership_ids=lead_ids)
+
+    result: list[dict[str, Any]] = []
+    for visit in visits:
+        comp_name, comp_status = companies_map.get(visit.company_id, ("", ""))
+        dept_name, cid = depts_map.get(visit.department_id, ("", None))
+        lead_name, lead_code = members_map.get(
+            visit.lead_faculty_membership_id, ("", "")
+        )
+        result.append(
+            {
+                "id": visit.id,
+                "tenant_id": visit.tenant_id,
+                "company_id": visit.company_id,
+                "company_name": comp_name or None,
+                "company_status": comp_status or None,
+                "department_id": visit.department_id,
+                "department_name": dept_name or None,
+                "campus_id": cid,
+                "campus_name": campus_names.get(cid) if cid is not None else None,
+                "lead_faculty_membership_id": visit.lead_faculty_membership_id,
+                "lead_faculty_name": lead_name or None,
+                "lead_faculty_employee_code": lead_code or None,
+                "visit_date": visit.visit_date,
+                "purpose": visit.purpose,
+                "participant_count": visit.participant_count,
+                "summary": visit.summary,
+                "status": visit.status,
+                "created_at": visit.created_at,
+                "updated_at": visit.updated_at,
+            }
+        )
+    return result
+
+
+def list_expert_sessions_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    caller_roles: Iterable[str] | None = None,
+    company_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    campus_id: uuid.UUID | None = None,
+    status: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[ExpertSession]:
+    """Return scoped ExpertSession queryset in tenants.timezone day bounds."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        EXPERT_SESSION_VIEW_PERMISSIONS,
+        detail=(
+            "Viewing expert sessions requires industryops.visits.manage, "
+            "industryops.companies.manage, or industryops.companies.view permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    _assert_date_range(date_from, date_to)
+    qs: QuerySet[ExpertSession] = ExpertSession.objects.for_tenant(validated_tenant)
+    qs = filter_expert_sessions_by_scope(
+        tenant_id=validated_tenant,
+        queryset=qs,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
+    )
+    if company_id is not None:
+        qs = qs.filter(company_id=coerce_uuid(company_id))
+    if department_id is not None:
+        qs = qs.filter(department_id=coerce_uuid(department_id))
+    if campus_id is not None:
+        cid = coerce_uuid(campus_id)
+        qs = qs.filter(
+            department_id__in=Subquery(
+                Department.objects.for_tenant(validated_tenant)
+                .filter(campus_id=cid)
+                .values("id")
+            )
+        )
+    if status:
+        if status not in ExpertSessionStatus.values:
+            raise ValidationDomainError(
+                f"Unsupported expert session status '{status}'."
+            )
+        qs = qs.filter(status=status)
+    if date_from is not None or date_to is not None:
+        tenant_tz = resolve_tenant_timezone(tenant_id=validated_tenant)
+        if date_from is not None:
+            start_bound = datetime.combine(date_from, time.min, tzinfo=tenant_tz)
+            qs = qs.filter(session_date__gte=start_bound)
+        if date_to is not None:
+            end_exclusive = datetime.combine(
+                date_to + timedelta(days=1), time.min, tzinfo=tenant_tz
+            )
+            qs = qs.filter(session_date__lt=end_exclusive)
+    clean_search = (search or "").strip()
+    if clean_search:
+        matching_company_ids = (
+            Company.objects.for_tenant(validated_tenant)
+            .filter(name__icontains=clean_search)
+            .values("id")
+        )
+        qs = qs.filter(
+            Q(topic__icontains=clean_search)
+            | Q(speaker_name__icontains=clean_search)
+            | Q(speaker_designation__icontains=clean_search)
+            | Q(company_id__in=Subquery(matching_company_ids))
+        )
+    return qs.order_by("-session_date", "-created_at", "id")
+
+
+def enrich_expert_sessions(
+    *, tenant_id: uuid.UUID, rows: Iterable[ExpertSession]
+) -> list[dict[str, Any]]:
+    """Enrich ExpertSession rows with batched company/org/coordinator labels."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    sessions = list(rows)
+    if not sessions:
+        return []
+
+    comp_ids = {s.company_id for s in sessions}
+    dept_ids = {s.department_id for s in sessions}
+    coord_ids = {s.coordinator_membership_id for s in sessions}
+
+    companies_map: dict[uuid.UUID, tuple[str, str]] = {
+        cid: (str(name), str(st))
+        for cid, name, st in Company.objects.for_tenant(validated_tenant)
+        .filter(id__in=comp_ids)
+        .values_list("id", "name", "status")
+    }
+    depts_map: dict[uuid.UUID, tuple[str, uuid.UUID]] = {
+        did: (str(name), cid)
+        for did, name, cid in Department.objects.for_tenant(validated_tenant)
+        .filter(id__in=dept_ids)
+        .values_list("id", "name", "campus_id")
+    }
+    campus_ids = {cid for _, cid in depts_map.values() if cid is not None}
+    campus_names: dict[uuid.UUID, str] = (
+        dict(
+            Campus.objects.for_tenant(validated_tenant)
+            .filter(id__in=campus_ids)
+            .values_list("id", "name")
+        )
+        if campus_ids
+        else {}
+    )
+    members_map = _member_name_map(tenant_id=validated_tenant, membership_ids=coord_ids)
+
+    result: list[dict[str, Any]] = []
+    for session in sessions:
+        comp_name, comp_status = companies_map.get(session.company_id, ("", ""))
+        dept_name, cid = depts_map.get(session.department_id, ("", None))
+        coord_name, coord_code = members_map.get(
+            session.coordinator_membership_id, ("", "")
+        )
+        result.append(
+            {
+                "id": session.id,
+                "tenant_id": session.tenant_id,
+                "company_id": session.company_id,
+                "company_name": comp_name or None,
+                "company_status": comp_status or None,
+                "department_id": session.department_id,
+                "department_name": dept_name or None,
+                "campus_id": cid,
+                "campus_name": campus_names.get(cid) if cid is not None else None,
+                "speaker_name": session.speaker_name,
+                "speaker_designation": session.speaker_designation,
+                "topic": session.topic,
+                "session_date": session.session_date,
+                "attendee_count": session.attendee_count,
+                "status": session.status,
+                "coordinator_membership_id": session.coordinator_membership_id,
+                "coordinator_name": coord_name or None,
+                "coordinator_employee_code": coord_code or None,
+                "created_at": session.created_at,
+                "updated_at": session.updated_at,
             }
         )
     return result

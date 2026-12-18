@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, cast
 
-from django.utils.dateparse import parse_datetime
+from django.utils.dateparse import parse_date, parse_datetime
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework.request import Request
@@ -21,6 +21,8 @@ from apps.core.tenancy import coerce_uuid
 from apps.documents.services import DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
 from apps.industryops.enums import (
     CompanyStatus,
+    ExpertSessionStatus,
+    IndustryVisitStatus,
     InteractionType,
     InternshipApplicationStatus,
     InternshipOpportunityStatus,
@@ -32,16 +34,21 @@ from apps.industryops.selectors import (
     enrich_companies,
     enrich_company_documents,
     enrich_company_interactions,
+    enrich_company_options,
+    enrich_expert_sessions,
     enrich_industryops_candidate_members,
     enrich_internship_applications,
     enrich_internship_opportunities,
     enrich_mou_status_history,
     enrich_mous,
     enrich_student_internships,
+    enrich_visits,
     list_companies_queryset,
     list_company_contacts_queryset,
     list_company_documents_queryset,
     list_company_interactions_queryset,
+    list_company_options_queryset,
+    list_expert_sessions_queryset,
     list_expiring_mous_queryset,
     list_industryops_candidate_members_queryset,
     list_industryops_students_queryset,
@@ -50,6 +57,7 @@ from apps.industryops.selectors import (
     list_mou_status_history_queryset,
     list_mous_queryset,
     list_student_internships_queryset,
+    list_visits_queryset,
 )
 from apps.industryops.serializers import (
     CompanyContactCreateSerializer,
@@ -63,11 +71,18 @@ from apps.industryops.serializers import (
     CompanyDocumentUploadUrlResponseSerializer,
     CompanyInteractionCreateSerializer,
     CompanyInteractionSerializer,
+    CompanyOptionSerializer,
     CompanyQuotaSerializer,
     CompanySerializer,
     CompanyUpdateSerializer,
+    ExpertSessionCreateSerializer,
+    ExpertSessionSerializer,
+    ExpertSessionUpdateSerializer,
     IndustryOpsMemberCandidateSerializer,
     IndustryOpsStudentSelectorSerializer,
+    IndustryOpsVisitCreateSerializer,
+    IndustryOpsVisitSerializer,
+    IndustryOpsVisitUpdateSerializer,
     InternshipApplicationCreateSerializer,
     InternshipApplicationSerializer,
     InternshipApplicationUpdateSerializer,
@@ -91,20 +106,27 @@ from apps.industryops.serializers import (
 from apps.industryops.services import (
     COMPANY_DOCUMENT_VIEW_PERMISSIONS,
     COMPANY_DOCUMENT_WRITE_PERMISSIONS,
+    COMPANY_OPTIONS_VIEW_PERMISSIONS,
     COMPANY_VIEW_PERMISSIONS,
     COMPANY_WRITE_PERMISSIONS,
+    EXPERT_SESSION_VIEW_PERMISSIONS,
+    EXPERT_SESSION_WRITE_PERMISSIONS,
     INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS,
     INTERNSHIP_MANAGE_PERMISSIONS,
     MAX_MOU_EXPIRY_LOOKAHEAD_DAYS,
+    MEMBER_SELECTOR_VIEW_PERMISSIONS,
     MOU_DOCUMENT_MANAGE_PERMISSIONS,
     MOU_VIEW_PERMISSIONS,
     MOU_WRITE_PERMISSIONS,
+    VISIT_VIEW_PERMISSIONS,
+    VISIT_WRITE_PERMISSIONS,
     assert_has_any_permission,
     attach_company_document,
     create_company,
     create_company_contact,
     create_company_document_download_url,
     create_company_document_upload_url,
+    create_expert_session,
     create_internship_application,
     create_internship_certificate_download_url,
     create_internship_certificate_upload_url,
@@ -113,19 +135,24 @@ from apps.industryops.services import (
     create_mou_signed_document_download_url,
     create_mou_signed_document_upload_url,
     create_student_internship,
+    create_visit,
     get_company_for_scope,
+    get_expert_session_for_scope,
     get_internship_application_for_scope,
     get_internship_opportunity_for_scope,
     get_mou_for_scope,
     get_student_internship_for_scope,
+    get_visit_for_scope,
     log_company_interaction,
     renew_mou,
     update_company,
     update_company_contact,
+    update_expert_session,
     update_internship_application,
     update_internship_opportunity,
     update_mou,
     update_student_internship,
+    update_visit,
 )
 from apps.permissions.evaluator import (
     EvaluatedRBAC,
@@ -143,6 +170,11 @@ def _scope_obj(request: Request) -> ScopeResolver | None:
 def _caller_permissions(request: Request) -> frozenset[str]:
     rbac = cast(EvaluatedRBAC | None, _rbac(request))
     return rbac.permissions if rbac is not None else frozenset()
+
+
+def _caller_roles(request: Request) -> tuple[str, ...]:
+    rbac = cast(EvaluatedRBAC | None, _rbac(request))
+    return tuple(rbac.roles) if rbac is not None else ()
 
 
 def _require_member_id(member_id: uuid.UUID | None) -> uuid.UUID:
@@ -197,6 +229,21 @@ def _coerce_optional_datetime(
     if parsed is None:
         raise ValidationDomainError(
             f"Invalid ISO datetime for query parameter '{param_name}'."
+        )
+    return parsed
+
+
+def _coerce_optional_date(raw_value: str | None, *, param_name: str) -> date | None:
+    clean = (raw_value or "").strip()
+    if not clean:
+        return None
+    try:
+        parsed = parse_date(clean)
+    except ValueError:
+        parsed = None
+    if parsed is None:
+        raise ValidationDomainError(
+            f"Invalid ISO date for query parameter '{param_name}'. Expected YYYY-MM-DD."
         )
     return parsed
 
@@ -270,31 +317,88 @@ class CompanyQuotaView(TenantBoundAPIView):
         return Response(CompanyQuotaSerializer(payload).data, status=200)
 
 
+class CompanyOptionListView(TenantBoundAPIView):
+    """Minimal read-only non-INACTIVE partner selector across CRM owner boundaries."""
+
+    http_method_names = ["get", "head", "options"]
+    serializer_class = CompanyOptionSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=COMPANY_OPTIONS_VIEW_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Filter partner options by name, sector, or city.",
+            )
+        ],
+        responses={200: CompanyOptionSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(request, allowed={"search", "page", "page_size"})
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_company_options_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = CompanyOptionSerializer(
+            enrich_company_options(rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+
 class IndustryOpsMemberCandidateListView(TenantBoundAPIView):
     """List scoped active institutional staff candidates for IndustryOps selectors."""
 
+    http_method_names = ["get", "head", "options"]
     serializer_class = IndustryOpsMemberCandidateSerializer
     pagination_class = LabOpsPagination
 
     def get_permissions(self) -> list[Any]:
         return [
             SubscriptionActiveWriteRequired(),
-            require_tenant_permissions(read=COMPANY_VIEW_PERMISSIONS)(),
+            require_tenant_permissions(read=MEMBER_SELECTOR_VIEW_PERMISSIONS)(),
         ]
 
     @extend_schema(
         parameters=[
-            _query_param("search", OpenApiTypes.STR, "Filter staff by name or code.")
+            _query_param("campus_id", OpenApiTypes.UUID, "Filter by campus UUID."),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Filter by department UUID."
+            ),
+            _query_param("search", OpenApiTypes.STR, "Filter staff by name or code."),
         ],
         responses={200: IndustryOpsMemberCandidateSerializer(many=True)},
     )
     def get(self, request: Request) -> Response:
-        _assert_supported_query_params(request, allowed={"search", "page", "page_size"})
+        _assert_supported_query_params(
+            request,
+            allowed={"campus_id", "department_id", "search", "page", "page_size"},
+        )
         tenant_id, _, _ = _ctx_ids(request)
         qs = list_industryops_candidate_members_queryset(
             tenant_id=tenant_id,
             scope=_scope_obj(request),
             caller_permissions=_caller_permissions(request),
+            caller_roles=_caller_roles(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
             search=request.query_params.get("search"),
         )
         page = self.paginate_queryset(qs)
@@ -2463,3 +2567,551 @@ class StudentInternshipCertificateDownloadUrlView(TenantBoundAPIView):
             },
             status=200,
         )
+
+
+# ---------------------------------------------------------------------------
+# M6.5: Industry Visits & Expert Sessions Views
+# ---------------------------------------------------------------------------
+
+
+class FacultyVisitListCreateView(TenantBoundAPIView):
+    """List scoped industry visits or create PLANNED / backfilled COMPLETED visits."""
+
+    http_method_names = ["get", "post", "head", "options"]
+    serializer_class = IndustryOpsVisitSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=VISIT_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=VISIT_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "company_id", OpenApiTypes.UUID, "Filter by partner company UUID."
+            ),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Filter by hosting department UUID."
+            ),
+            _query_param(
+                "campus_id", OpenApiTypes.UUID, "Filter by department campus UUID."
+            ),
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter by visit status.",
+                enum=list(IndustryVisitStatus.values),
+            ),
+            _query_param(
+                "date_from", OpenApiTypes.DATE, "Filter visit_date >= YYYY-MM-DD."
+            ),
+            _query_param(
+                "date_to", OpenApiTypes.DATE, "Filter visit_date <= YYYY-MM-DD."
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Search purpose, summary, or partner company name.",
+            ),
+        ],
+        responses={200: IndustryOpsVisitSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "company_id",
+                "department_id",
+                "campus_id",
+                "status",
+                "date_from",
+                "date_to",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_visits_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            caller_roles=_caller_roles(request),
+            company_id=_coerce_optional_uuid(
+                request.query_params.get("company_id"), param_name="company_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            status=(request.query_params.get("status") or "").strip() or None,
+            date_from=_coerce_optional_date(
+                request.query_params.get("date_from"), param_name="date_from"
+            ),
+            date_to=_coerce_optional_date(
+                request.query_params.get("date_to"), param_name="date_to"
+            ),
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = IndustryOpsVisitSerializer(
+            enrich_visits(tenant_id=tenant_id, rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=IndustryOpsVisitCreateSerializer,
+        responses={
+            201: IndustryOpsVisitSerializer,
+            400: OpenApiResponse(
+                description=(
+                    "Validation, INACTIVE company, past PLANNED, or future/"
+                    "blank COMPLETED error"
+                )
+            ),
+            403: OpenApiResponse(
+                description=(
+                    "Requires .visits.manage + org/faculty scope + writable sub"
+                )
+            ),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = IndustryOpsVisitCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        payload = {
+            "company_id": str(data["company_id"]),
+            "department_id": (
+                str(data["department_id"]) if data.get("department_id") else None
+            ),
+            "lead_faculty_membership_id": (
+                str(data["lead_faculty_membership_id"])
+                if data.get("lead_faculty_membership_id")
+                else None
+            ),
+            "visit_date": data["visit_date"].isoformat(),
+            "purpose": str(data["purpose"]),
+            "participant_count": int(data.get("participant_count", 1)),
+            "summary": str(data.get("summary") or "").strip(),
+            "status": str(data["status"]),
+        }
+
+        def _handler() -> tuple[int, dict[str, Any]]:
+            visit = create_visit(
+                tenant_id=tenant_id,
+                company_id=data["company_id"],
+                department_id=data.get("department_id"),
+                lead_faculty_membership_id=data.get("lead_faculty_membership_id"),
+                visit_date=data["visit_date"],
+                purpose=str(data["purpose"]),
+                participant_count=int(data.get("participant_count", 1)),
+                participant_count_provided="participant_count" in request.data,
+                summary=str(data.get("summary") or ""),
+                status=str(data["status"]),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                caller_roles=_caller_roles(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_visits(tenant_id=tenant_id, rows=[visit])
+            return 201, cast(
+                dict[str, Any], IndustryOpsVisitSerializer(enriched[0]).data
+            )
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/industryops/visits/",
+            request_payload=payload,
+            handler=_handler,
+        )
+
+
+class FacultyVisitDetailView(TenantBoundAPIView):
+    """Retrieve or update/transition/correct a scoped industry visit (no DELETE)."""
+
+    http_method_names = ["get", "patch", "head", "options"]
+    serializer_class = IndustryOpsVisitSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=VISIT_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=VISIT_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: IndustryOpsVisitSerializer})
+    def get(self, request: Request, visit_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed=set())
+        tenant_id, _, _ = _ctx_ids(request)
+        assert_has_any_permission(
+            _caller_permissions(request),
+            VISIT_VIEW_PERMISSIONS,
+            detail=(
+                "Viewing industry visits requires industryops.visits.manage or "
+                "industryops.companies.view permission."
+            ),
+        )
+        visit = get_visit_for_scope(
+            tenant_id=tenant_id,
+            visit_id=visit_id,
+            scope=_scope_obj(request),
+            caller_roles=_caller_roles(request),
+            caller_permissions=_caller_permissions(request),
+            action_label="Viewing this industry visit",
+        )
+        enriched = enrich_visits(tenant_id=tenant_id, rows=[visit])
+        return Response(IndustryOpsVisitSerializer(enriched[0]).data, status=200)
+
+    @extend_schema(
+        request=IndustryOpsVisitUpdateSerializer,
+        responses={
+            200: IndustryOpsVisitSerializer,
+            400: OpenApiResponse(
+                description=(
+                    "Validation, missing expected_updated_at on COMPLETED, "
+                    "or immutable FK change"
+                )
+            ),
+            403: OpenApiResponse(
+                description="Requires .visits.manage + org/faculty scope"
+            ),
+            409: OpenApiResponse(
+                description="CONFLICT (stale updated_at) or INVALID_STATE_TRANSITION"
+            ),
+        },
+    )
+    def patch(self, request: Request, visit_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = IndustryOpsVisitUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        visit = update_visit(
+            tenant_id=tenant_id,
+            visit_id=visit_id,
+            actor_membership_id=actor_member_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            caller_roles=_caller_roles(request),
+            actor_user_id=user_id,
+            company_id=data.get("company_id"),
+            company_provided="company_id" in request.data,
+            department_id=data.get("department_id"),
+            department_provided="department_id" in request.data,
+            lead_faculty_membership_id=data.get("lead_faculty_membership_id"),
+            lead_provided="lead_faculty_membership_id" in request.data,
+            visit_date=data.get("visit_date"),
+            purpose=data.get("purpose"),
+            participant_count=data.get("participant_count"),
+            participant_count_provided="participant_count" in request.data,
+            summary=data.get("summary"),
+            summary_provided="summary" in request.data,
+            status=data.get("status"),
+            expected_updated_at=data.get("expected_updated_at"),
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        enriched = enrich_visits(tenant_id=tenant_id, rows=[visit])
+        return Response(IndustryOpsVisitSerializer(enriched[0]).data, status=200)
+
+
+class ExpertSessionListCreateView(TenantBoundAPIView):
+    """List scoped expert sessions or create SCHEDULED/COMPLETED rows."""
+
+    http_method_names = ["get", "post", "head", "options"]
+    serializer_class = ExpertSessionSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=EXPERT_SESSION_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=EXPERT_SESSION_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "company_id", OpenApiTypes.UUID, "Filter by partner company UUID."
+            ),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Filter by hosting department UUID."
+            ),
+            _query_param(
+                "campus_id", OpenApiTypes.UUID, "Filter by department campus UUID."
+            ),
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter by expert session status.",
+                enum=list(ExpertSessionStatus.values),
+            ),
+            _query_param(
+                "date_from",
+                OpenApiTypes.DATE,
+                "Filter session_date >= start of YYYY-MM-DD in tenant timezone.",
+            ),
+            _query_param(
+                "date_to",
+                OpenApiTypes.DATE,
+                "Filter session_date <= end of YYYY-MM-DD in tenant timezone.",
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Search topic, speaker_name, designation, or partner company name.",
+            ),
+        ],
+        responses={200: ExpertSessionSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "company_id",
+                "department_id",
+                "campus_id",
+                "status",
+                "date_from",
+                "date_to",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_expert_sessions_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            caller_roles=_caller_roles(request),
+            company_id=_coerce_optional_uuid(
+                request.query_params.get("company_id"), param_name="company_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            status=(request.query_params.get("status") or "").strip() or None,
+            date_from=_coerce_optional_date(
+                request.query_params.get("date_from"), param_name="date_from"
+            ),
+            date_to=_coerce_optional_date(
+                request.query_params.get("date_to"), param_name="date_to"
+            ),
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = ExpertSessionSerializer(
+            enrich_expert_sessions(tenant_id=tenant_id, rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=ExpertSessionCreateSerializer,
+        responses={
+            201: ExpertSessionSerializer,
+            400: OpenApiResponse(
+                description=(
+                    "Validation, naive session_date, INACTIVE company, past "
+                    "SCHEDULED, or future COMPLETED error"
+                )
+            ),
+            403: OpenApiResponse(
+                description=(
+                    "Requires .visits.manage or .companies.manage + org/faculty scope"
+                )
+            ),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = ExpertSessionCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        payload = {
+            "company_id": str(data["company_id"]),
+            "department_id": (
+                str(data["department_id"]) if data.get("department_id") else None
+            ),
+            "coordinator_membership_id": (
+                str(data["coordinator_membership_id"])
+                if data.get("coordinator_membership_id")
+                else None
+            ),
+            "speaker_name": str(data["speaker_name"]),
+            "speaker_designation": str(data.get("speaker_designation") or "").strip(),
+            "topic": str(data["topic"]),
+            "session_date": data["session_date"].isoformat(),
+            "attendee_count": data.get("attendee_count"),
+            "status": str(data["status"]),
+        }
+
+        def _handler() -> tuple[int, dict[str, Any]]:
+            session = create_expert_session(
+                tenant_id=tenant_id,
+                company_id=data["company_id"],
+                department_id=data.get("department_id"),
+                coordinator_membership_id=data.get("coordinator_membership_id"),
+                speaker_name=str(data["speaker_name"]),
+                speaker_designation=str(data.get("speaker_designation") or ""),
+                topic=str(data["topic"]),
+                session_date=data["session_date"],
+                attendee_count=data.get("attendee_count"),
+                attendee_count_provided="attendee_count" in request.data,
+                status=str(data["status"]),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                caller_roles=_caller_roles(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_expert_sessions(tenant_id=tenant_id, rows=[session])
+            return 201, cast(dict[str, Any], ExpertSessionSerializer(enriched[0]).data)
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/industryops/expert-sessions/",
+            request_payload=payload,
+            handler=_handler,
+        )
+
+
+class ExpertSessionDetailView(TenantBoundAPIView):
+    """Retrieve or update/transition/correct a scoped expert session (no DELETE)."""
+
+    http_method_names = ["get", "patch", "head", "options"]
+    serializer_class = ExpertSessionSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=EXPERT_SESSION_VIEW_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=EXPERT_SESSION_WRITE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(responses={200: ExpertSessionSerializer})
+    def get(self, request: Request, session_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed=set())
+        tenant_id, _, _ = _ctx_ids(request)
+        assert_has_any_permission(
+            _caller_permissions(request),
+            EXPERT_SESSION_VIEW_PERMISSIONS,
+            detail=(
+                "Viewing expert sessions requires industryops.visits.manage,"
+                " industryops.companies.manage, or industryops.companies.view."
+            ),
+        )
+        session = get_expert_session_for_scope(
+            tenant_id=tenant_id,
+            session_id=session_id,
+            scope=_scope_obj(request),
+            caller_roles=_caller_roles(request),
+            caller_permissions=_caller_permissions(request),
+            action_label="Viewing this expert session",
+        )
+        enriched = enrich_expert_sessions(tenant_id=tenant_id, rows=[session])
+        return Response(ExpertSessionSerializer(enriched[0]).data, status=200)
+
+    @extend_schema(
+        request=ExpertSessionUpdateSerializer,
+        responses={
+            200: ExpertSessionSerializer,
+            400: OpenApiResponse(
+                description=(
+                    "Validation, naive session_date, missing expected_updated_at "
+                    "on COMPLETED, or immutable FK change"
+                )
+            ),
+            403: OpenApiResponse(
+                description=(
+                    "Requires .visits.manage or .companies.manage + org/faculty scope"
+                )
+            ),
+            409: OpenApiResponse(
+                description="CONFLICT (stale updated_at) or INVALID_STATE_TRANSITION"
+            ),
+        },
+    )
+    def patch(self, request: Request, session_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = ExpertSessionUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        session = update_expert_session(
+            tenant_id=tenant_id,
+            session_id=session_id,
+            actor_membership_id=actor_member_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            caller_roles=_caller_roles(request),
+            actor_user_id=user_id,
+            company_id=data.get("company_id"),
+            company_provided="company_id" in request.data,
+            department_id=data.get("department_id"),
+            department_provided="department_id" in request.data,
+            coordinator_membership_id=data.get("coordinator_membership_id"),
+            coordinator_provided="coordinator_membership_id" in request.data,
+            speaker_name=data.get("speaker_name"),
+            speaker_designation=data.get("speaker_designation"),
+            speaker_designation_provided="speaker_designation" in request.data,
+            topic=data.get("topic"),
+            session_date=data.get("session_date"),
+            attendee_count=data.get("attendee_count"),
+            attendee_count_provided="attendee_count" in request.data,
+            status=data.get("status"),
+            expected_updated_at=data.get("expected_updated_at"),
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        enriched = enrich_expert_sessions(tenant_id=tenant_id, rows=[session])
+        return Response(ExpertSessionSerializer(enriched[0]).data, status=200)

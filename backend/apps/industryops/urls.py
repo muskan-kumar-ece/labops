@@ -13,7 +13,12 @@ from apps.industryops.views import (
     CompanyDocumentUploadUrlView,
     CompanyInteractionListCreateView,
     CompanyListCreateView,
+    CompanyOptionListView,
     CompanyQuotaView,
+    ExpertSessionDetailView,
+    ExpertSessionListCreateView,
+    FacultyVisitDetailView,
+    FacultyVisitListCreateView,
     IndustryOpsMemberCandidateListView,
     IndustryOpsStudentSelectorView,
     InternshipApplicationDetailView,
@@ -48,6 +53,11 @@ urlpatterns = [
         "companies/quota/",
         CompanyQuotaView.as_view(),
         name="industryops-company-quota",
+    ),
+    path(
+        "companies/options/",
+        CompanyOptionListView.as_view(),
+        name="industryops-company-options",
     ),
     path(
         "companies/<uuid:company_id>/",
@@ -163,5 +173,25 @@ urlpatterns = [
         "student-internships/<uuid:internship_id>/certificate/download-url/",
         StudentInternshipCertificateDownloadUrlView.as_view(),
         name="industryops-student-internship-certificate-download-url",
+    ),
+    path(
+        "visits/",
+        FacultyVisitListCreateView.as_view(),
+        name="industryops-visits",
+    ),
+    path(
+        "visits/<uuid:visit_id>/",
+        FacultyVisitDetailView.as_view(),
+        name="industryops-visit-detail",
+    ),
+    path(
+        "expert-sessions/",
+        ExpertSessionListCreateView.as_view(),
+        name="industryops-expert-sessions",
+    ),
+    path(
+        "expert-sessions/<uuid:session_id>/",
+        ExpertSessionDetailView.as_view(),
+        name="industryops-expert-session-detail",
     ),
 ]
