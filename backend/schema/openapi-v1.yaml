@@ -1143,6 +1143,40 @@ paths:
               schema:
                 $ref: '#/components/schemas/CompanyInteraction'
           description: ''
+  /api/v1/industryops/companies/options/:
+    get:
+      operationId: api_v1_industryops_companies_options_list
+      description: Minimal read-only non-INACTIVE partner selector across CRM owner
+        boundaries.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Filter partner options by name, sector, or city.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCompanyOptionList'
+          description: ''
   /api/v1/industryops/companies/quota/:
     get:
       operationId: api_v1_industryops_companies_quota_retrieve
@@ -1158,6 +1192,183 @@ paths:
               schema:
                 $ref: '#/components/schemas/CompanyQuota'
           description: ''
+  /api/v1/industryops/expert-sessions/:
+    get:
+      operationId: api_v1_industryops_expert_sessions_list
+      description: List scoped expert sessions or create SCHEDULED/COMPLETED rows.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by department campus UUID.
+      - in: query
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by partner company UUID.
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+        description: Filter session_date >= start of YYYY-MM-DD in tenant timezone.
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+        description: Filter session_date <= end of YYYY-MM-DD in tenant timezone.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by hosting department UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search topic, speaker_name, designation, or partner company name.
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - CANCELLED
+          - COMPLETED
+          - SCHEDULED
+        description: Filter by expert session status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedExpertSessionList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_expert_sessions_create
+      description: List scoped expert sessions or create SCHEDULED/COMPLETED rows.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExpertSessionCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ExpertSessionCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ExpertSessionCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExpertSession'
+          description: ''
+        '400':
+          description: Validation, naive session_date, INACTIVE company, past SCHEDULED,
+            or future COMPLETED error
+        '403':
+          description: Requires .visits.manage or .companies.manage + org/faculty
+            scope
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/industryops/expert-sessions/{session_id}/:
+    get:
+      operationId: api_v1_industryops_expert_sessions_retrieve
+      description: Retrieve or update/transition/correct a scoped expert session (no
+        DELETE).
+      parameters:
+      - in: path
+        name: session_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExpertSession'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_expert_sessions_partial_update
+      description: Retrieve or update/transition/correct a scoped expert session (no
+        DELETE).
+      parameters:
+      - in: path
+        name: session_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedExpertSessionUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedExpertSessionUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedExpertSessionUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExpertSession'
+          description: ''
+        '400':
+          description: Validation, naive session_date, missing expected_updated_at
+            on COMPLETED, or immutable FK change
+        '403':
+          description: Requires .visits.manage or .companies.manage + org/faculty
+            scope
+        '409':
+          description: CONFLICT (stale updated_at) or INVALID_STATE_TRANSITION
   /api/v1/industryops/internship-applications/:
     get:
       operationId: api_v1_industryops_internship_applications_list
@@ -1468,6 +1679,18 @@ paths:
       description: List scoped active institutional staff candidates for IndustryOps
         selectors.
       parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by campus UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by department UUID.
       - name: page
         required: false
         in: query
@@ -2125,6 +2348,183 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedIndustryOpsStudentSelectorList'
           description: ''
+  /api/v1/industryops/visits/:
+    get:
+      operationId: api_v1_industryops_visits_list
+      description: List scoped industry visits or create PLANNED / backfilled COMPLETED
+        visits.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by department campus UUID.
+      - in: query
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by partner company UUID.
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+        description: Filter visit_date >= YYYY-MM-DD.
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+        description: Filter visit_date <= YYYY-MM-DD.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by hosting department UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search purpose, summary, or partner company name.
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - CANCELLED
+          - COMPLETED
+          - PLANNED
+        description: Filter by visit status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedIndustryOpsVisitList'
+          description: ''
+    post:
+      operationId: api_v1_industryops_visits_create
+      description: List scoped industry visits or create PLANNED / backfilled COMPLETED
+        visits.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IndustryOpsVisitCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/IndustryOpsVisitCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/IndustryOpsVisitCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndustryOpsVisit'
+          description: ''
+        '400':
+          description: Validation, INACTIVE company, past PLANNED, or future/blank
+            COMPLETED error
+        '403':
+          description: Requires .visits.manage + org/faculty scope + writable sub
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/industryops/visits/{visit_id}/:
+    get:
+      operationId: api_v1_industryops_visits_retrieve
+      description: Retrieve or update/transition/correct a scoped industry visit (no
+        DELETE).
+      parameters:
+      - in: path
+        name: visit_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndustryOpsVisit'
+          description: ''
+    patch:
+      operationId: api_v1_industryops_visits_partial_update
+      description: Retrieve or update/transition/correct a scoped industry visit (no
+        DELETE).
+      parameters:
+      - in: path
+        name: visit_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedIndustryOpsVisitUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedIndustryOpsVisitUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedIndustryOpsVisitUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndustryOpsVisit'
+          description: ''
+        '400':
+          description: Validation, missing expected_updated_at on COMPLETED, or immutable
+            FK change
+        '403':
+          description: Requires .visits.manage + org/faculty scope
+        '409':
+          description: CONFLICT (stale updated_at) or INVALID_STATE_TRANSITION
   /api/v1/labops/asset-categories/:
     get:
       operationId: api_v1_labops_asset_categories_list
@@ -11756,6 +12156,34 @@ components:
       required:
       - interaction_type
       - subject
+    CompanyOption:
+      type: object
+      description: Minimal read-only non-INACTIVE partner selector (M6-PO-09-B, zero
+        CRM PII).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/CompanyStatusEnum'
+          readOnly: true
+        industry_sector:
+          type: string
+          readOnly: true
+        city:
+          type: string
+          readOnly: true
+      required:
+      - city
+      - id
+      - industry_sector
+      - name
+      - status
     CompanyQuota:
       type: object
       description: Safe read-only summary of institutional max_companies capacity.
@@ -12191,6 +12619,164 @@ components:
         * `max_innovation_projects` - Max Innovation Projects
         * `max_companies` - Max Industry Companies
         * `max_storage_bytes` - Max Storage Bytes
+    ExpertSession:
+      type: object
+      description: Enriched read representation of a scoped ExpertSession.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        company_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/CompanyStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_name:
+          type: string
+          readOnly: true
+          nullable: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        campus_name:
+          type: string
+          readOnly: true
+          nullable: true
+        speaker_name:
+          type: string
+          readOnly: true
+        speaker_designation:
+          type: string
+          readOnly: true
+        topic:
+          type: string
+          readOnly: true
+        session_date:
+          type: string
+          format: date-time
+          readOnly: true
+        attendee_count:
+          type: integer
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ExpertSessionStatusEnum'
+          readOnly: true
+        coordinator_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        coordinator_name:
+          type: string
+          readOnly: true
+          nullable: true
+        coordinator_employee_code:
+          type: string
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - attendee_count
+      - campus_id
+      - campus_name
+      - company_id
+      - company_name
+      - company_status
+      - coordinator_employee_code
+      - coordinator_membership_id
+      - coordinator_name
+      - created_at
+      - department_id
+      - department_name
+      - id
+      - session_date
+      - speaker_designation
+      - speaker_name
+      - status
+      - tenant_id
+      - topic
+      - updated_at
+    ExpertSessionCreateRequest:
+      type: object
+      description: Create SCHEDULED expert session or direct COMPLETED historical
+        backfill.
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        coordinator_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        speaker_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        speaker_designation:
+          type: string
+          default: ''
+          maxLength: 120
+        topic:
+          type: string
+          minLength: 1
+          maxLength: 220
+        session_date:
+          type: string
+          format: date-time
+        attendee_count:
+          type: integer
+          minimum: 0
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ExpertSessionStatusEnum'
+          default: SCHEDULED
+      required:
+      - company_id
+      - session_date
+      - speaker_name
+      - topic
+    ExpertSessionStatusEnum:
+      enum:
+      - SCHEDULED
+      - COMPLETED
+      - CANCELLED
+      type: string
+      description: |-
+        * `SCHEDULED` - Scheduled
+        * `COMPLETED` - Completed
+        * `CANCELLED` - Cancelled
     ExportFormatEnum:
       enum:
       - CSV
@@ -13198,6 +13784,153 @@ components:
       - program
       - roll_number
       - status
+    IndustryOpsVisit:
+      type: object
+      description: Enriched read representation of a scoped FacultyIndustryVisit.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        company_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/CompanyStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_name:
+          type: string
+          readOnly: true
+          nullable: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        campus_name:
+          type: string
+          readOnly: true
+          nullable: true
+        lead_faculty_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        lead_faculty_name:
+          type: string
+          readOnly: true
+          nullable: true
+        lead_faculty_employee_code:
+          type: string
+          readOnly: true
+          nullable: true
+        visit_date:
+          type: string
+          format: date
+          readOnly: true
+        purpose:
+          type: string
+          readOnly: true
+        participant_count:
+          type: integer
+          readOnly: true
+        summary:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/IndustryVisitStatusEnum'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - campus_id
+      - campus_name
+      - company_id
+      - company_name
+      - company_status
+      - created_at
+      - department_id
+      - department_name
+      - id
+      - lead_faculty_employee_code
+      - lead_faculty_membership_id
+      - lead_faculty_name
+      - participant_count
+      - purpose
+      - status
+      - summary
+      - tenant_id
+      - updated_at
+      - visit_date
+    IndustryOpsVisitCreateRequest:
+      type: object
+      description: Create PLANNED faculty-industry visit or direct COMPLETED backfill.
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        lead_faculty_membership_id:
+          type: string
+          format: uuid
+          nullable: true
+        visit_date:
+          type: string
+          format: date
+        purpose:
+          type: string
+          minLength: 1
+          maxLength: 220
+        participant_count:
+          type: integer
+          minimum: 0
+          default: 1
+        summary:
+          type: string
+          default: ''
+        status:
+          allOf:
+          - $ref: '#/components/schemas/IndustryVisitStatusEnum'
+          default: PLANNED
+      required:
+      - company_id
+      - purpose
+      - visit_date
+    IndustryVisitStatusEnum:
+      enum:
+      - PLANNED
+      - COMPLETED
+      - CANCELLED
+      type: string
+      description: |-
+        * `PLANNED` - Planned
+        * `COMPLETED` - Completed
+        * `CANCELLED` - Cancelled
     InnovationProject:
       type: object
       description: Read representation of 1:1 InnovationProject TRL & incubation extension.
@@ -16124,6 +16857,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Company'
+    PaginatedCompanyOptionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CompanyOption'
     PaginatedConsumableList:
       type: object
       required:
@@ -16193,6 +16949,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Department'
+    PaginatedExpertSessionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExpertSession'
     PaginatedFacultyProfileSummaryList:
       type: object
       required:
@@ -16308,6 +17087,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/IndustryOpsStudentSelector'
+    PaginatedIndustryOpsVisitList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/IndustryOpsVisit'
     PaginatedInstitutionRelationshipList:
       type: object
       required:
@@ -17528,6 +18330,43 @@ components:
           nullable: true
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    PatchedExpertSessionUpdateRequest:
+      type: object
+      description: Update SCHEDULED session, transition state, or apply COMPLETED
+        corrections.
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+          format: uuid
+        coordinator_membership_id:
+          type: string
+          format: uuid
+        speaker_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        speaker_designation:
+          type: string
+          maxLength: 120
+        topic:
+          type: string
+          minLength: 1
+          maxLength: 220
+        session_date:
+          type: string
+          format: date-time
+        attendee_count:
+          type: integer
+          minimum: 0
+        status:
+          $ref: '#/components/schemas/ExpertSessionStatusEnum'
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedFacultyProfileUpdateRequest:
       type: object
       description: Partial update payload for an existing FacultyProfile.
@@ -17562,6 +18401,37 @@ components:
         bio:
           type: string
           maxLength: 4000
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
+    PatchedIndustryOpsVisitUpdateRequest:
+      type: object
+      description: Update PLANNED visit, transition state, or apply COMPLETED corrections.
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        department_id:
+          type: string
+          format: uuid
+        lead_faculty_membership_id:
+          type: string
+          format: uuid
+        visit_date:
+          type: string
+          format: date
+        purpose:
+          type: string
+          minLength: 1
+          maxLength: 220
+        participant_count:
+          type: integer
+          minimum: 0
+        summary:
+          type: string
+        status:
+          $ref: '#/components/schemas/IndustryVisitStatusEnum'
         expected_updated_at:
           type: string
           format: date-time

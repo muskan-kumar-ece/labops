@@ -516,6 +516,12 @@ SPECTACULAR_SETTINGS = {
         "StudentInternshipStatusEnum": (
             "apps.industryops.enums.StudentInternshipStatus.choices"
         ),
+        "IndustryVisitStatusEnum": (
+            "apps.industryops.enums.IndustryVisitStatus.choices"
+        ),
+        "ExpertSessionStatusEnum": (
+            "apps.industryops.enums.ExpertSessionStatus.choices"
+        ),
     },
 }
 

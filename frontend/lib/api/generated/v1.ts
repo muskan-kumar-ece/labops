@@ -539,6 +539,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/industryops/companies/options/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Minimal read-only non-INACTIVE partner selector across CRM owner boundaries. */
+        get: operations["api_v1_industryops_companies_options_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/industryops/companies/quota/": {
         parameters: {
             query?: never;
@@ -554,6 +571,42 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/expert-sessions/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped expert sessions or create SCHEDULED/COMPLETED rows. */
+        get: operations["api_v1_industryops_expert_sessions_list"];
+        put?: never;
+        /** @description List scoped expert sessions or create SCHEDULED/COMPLETED rows. */
+        post: operations["api_v1_industryops_expert_sessions_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/expert-sessions/{session_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update/transition/correct a scoped expert session (no DELETE). */
+        get: operations["api_v1_industryops_expert_sessions_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update/transition/correct a scoped expert session (no DELETE). */
+        patch: operations["api_v1_industryops_expert_sessions_partial_update"];
         trace?: never;
     };
     "/api/v1/industryops/internship-applications/": {
@@ -851,6 +904,42 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/visits/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped industry visits or create PLANNED / backfilled COMPLETED visits. */
+        get: operations["api_v1_industryops_visits_list"];
+        put?: never;
+        /** @description List scoped industry visits or create PLANNED / backfilled COMPLETED visits. */
+        post: operations["api_v1_industryops_visits_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/visits/{visit_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update/transition/correct a scoped industry visit (no DELETE). */
+        get: operations["api_v1_industryops_visits_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update/transition/correct a scoped industry visit (no DELETE). */
+        patch: operations["api_v1_industryops_visits_partial_update"];
         trace?: never;
     };
     "/api/v1/labops/asset-categories/": {
@@ -4340,6 +4429,15 @@ export interface components {
             /** Format: date-time */
             occurred_at?: string | null;
         };
+        /** @description Minimal read-only non-INACTIVE partner selector (M6-PO-09-B, zero CRM PII). */
+        CompanyOption: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly name: string;
+            readonly status: components["schemas"]["CompanyStatusEnum"];
+            readonly industry_sector: string;
+            readonly city: string;
+        };
         /** @description Safe read-only summary of institutional max_companies capacity. */
         CompanyQuota: {
             readonly entitlement_key: string;
@@ -4520,6 +4618,63 @@ export interface components {
          * @enum {string}
          */
         EntitlementKeyEnum: "max_campuses" | "max_laboratories" | "max_assets" | "max_staff_users" | "max_student_profiles" | "max_research_projects" | "max_student_projects" | "max_innovation_projects" | "max_companies" | "max_storage_bytes";
+        /** @description Enriched read representation of a scoped ExpertSession. */
+        ExpertSession: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            readonly company_name: string | null;
+            readonly company_status: (components["schemas"]["CompanyStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: uuid */
+            readonly department_id: string;
+            readonly department_name: string | null;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            readonly campus_name: string | null;
+            readonly speaker_name: string;
+            readonly speaker_designation: string;
+            readonly topic: string;
+            /** Format: date-time */
+            readonly session_date: string;
+            readonly attendee_count: number;
+            readonly status: components["schemas"]["ExpertSessionStatusEnum"];
+            /** Format: uuid */
+            readonly coordinator_membership_id: string;
+            readonly coordinator_name: string | null;
+            readonly coordinator_employee_code: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create SCHEDULED expert session or direct COMPLETED historical backfill. */
+        ExpertSessionCreateRequest: {
+            /** Format: uuid */
+            company_id: string;
+            /** Format: uuid */
+            department_id?: string | null;
+            /** Format: uuid */
+            coordinator_membership_id?: string | null;
+            speaker_name: string;
+            /** @default  */
+            speaker_designation: string;
+            topic: string;
+            /** Format: date-time */
+            session_date: string;
+            attendee_count?: number | null;
+            /** @default SCHEDULED */
+            status: components["schemas"]["ExpertSessionStatusEnum"];
+        };
+        /**
+         * @description * `SCHEDULED` - Scheduled
+         *     * `COMPLETED` - Completed
+         *     * `CANCELLED` - Cancelled
+         * @enum {string}
+         */
+        ExpertSessionStatusEnum: "SCHEDULED" | "COMPLETED" | "CANCELLED";
         /**
          * @description * `CSV` - CSV
          *     * `PDF` - PDF
@@ -4909,6 +5064,62 @@ export interface components {
             readonly graduation_year: number | null;
             readonly status: components["schemas"]["StudentProfileStatusEnum"];
         };
+        /** @description Enriched read representation of a scoped FacultyIndustryVisit. */
+        IndustryOpsVisit: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            readonly company_name: string | null;
+            readonly company_status: (components["schemas"]["CompanyStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: uuid */
+            readonly department_id: string;
+            readonly department_name: string | null;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            readonly campus_name: string | null;
+            /** Format: uuid */
+            readonly lead_faculty_membership_id: string;
+            readonly lead_faculty_name: string | null;
+            readonly lead_faculty_employee_code: string | null;
+            /** Format: date */
+            readonly visit_date: string;
+            readonly purpose: string;
+            readonly participant_count: number;
+            readonly summary: string;
+            readonly status: components["schemas"]["IndustryVisitStatusEnum"];
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create PLANNED faculty-industry visit or direct COMPLETED backfill. */
+        IndustryOpsVisitCreateRequest: {
+            /** Format: uuid */
+            company_id: string;
+            /** Format: uuid */
+            department_id?: string | null;
+            /** Format: uuid */
+            lead_faculty_membership_id?: string | null;
+            /** Format: date */
+            visit_date: string;
+            purpose: string;
+            /** @default 1 */
+            participant_count: number;
+            /** @default  */
+            summary: string;
+            /** @default PLANNED */
+            status: components["schemas"]["IndustryVisitStatusEnum"];
+        };
+        /**
+         * @description * `PLANNED` - Planned
+         *     * `COMPLETED` - Completed
+         *     * `CANCELLED` - Cancelled
+         * @enum {string}
+         */
+        IndustryVisitStatusEnum: "PLANNED" | "COMPLETED" | "CANCELLED";
         /** @description Read representation of 1:1 InnovationProject TRL & incubation extension. */
         InnovationProject: {
             /** Format: uuid */
@@ -6144,6 +6355,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["Company"][];
         };
+        PaginatedCompanyOptionList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["CompanyOption"][];
+        };
         PaginatedConsumableList: {
             /** @example 123 */
             count: number;
@@ -6188,6 +6414,21 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["Department"][];
+        };
+        PaginatedExpertSessionList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ExpertSession"][];
         };
         PaginatedFacultyProfileSummaryList: {
             /** @example 123 */
@@ -6263,6 +6504,21 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["IndustryOpsStudentSelector"][];
+        };
+        PaginatedIndustryOpsVisitList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["IndustryOpsVisit"][];
         };
         PaginatedInstitutionRelationshipList: {
             /** @example 123 */
@@ -6998,6 +7254,24 @@ export interface components {
             head_membership_id?: string | null;
             status?: components["schemas"]["OrgUnitStatusEnum"];
         };
+        /** @description Update SCHEDULED session, transition state, or apply COMPLETED corrections. */
+        PatchedExpertSessionUpdateRequest: {
+            /** Format: uuid */
+            company_id?: string;
+            /** Format: uuid */
+            department_id?: string;
+            /** Format: uuid */
+            coordinator_membership_id?: string;
+            speaker_name?: string;
+            speaker_designation?: string;
+            topic?: string;
+            /** Format: date-time */
+            session_date?: string;
+            attendee_count?: number;
+            status?: components["schemas"]["ExpertSessionStatusEnum"];
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
         /** @description Partial update payload for an existing FacultyProfile. */
         PatchedFacultyProfileUpdateRequest: {
             /** Format: uuid */
@@ -7011,6 +7285,23 @@ export interface components {
             scopus_id?: string;
             google_scholar_url?: string;
             bio?: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
+        };
+        /** @description Update PLANNED visit, transition state, or apply COMPLETED corrections. */
+        PatchedIndustryOpsVisitUpdateRequest: {
+            /** Format: uuid */
+            company_id?: string;
+            /** Format: uuid */
+            department_id?: string;
+            /** Format: uuid */
+            lead_faculty_membership_id?: string;
+            /** Format: date */
+            visit_date?: string;
+            purpose?: string;
+            participant_count?: number;
+            summary?: string;
+            status?: components["schemas"]["IndustryVisitStatusEnum"];
             /** Format: date-time */
             expected_updated_at?: string | null;
         };
@@ -10130,6 +10421,32 @@ export interface operations {
             };
         };
     };
+    api_v1_industryops_companies_options_list: {
+        parameters: {
+            query?: {
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter partner options by name, sector, or city. */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCompanyOptionList"];
+                };
+            };
+        };
+    };
     api_v1_industryops_companies_quota_retrieve: {
         parameters: {
             query?: never;
@@ -10146,6 +10463,162 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CompanyQuota"];
                 };
+            };
+        };
+    };
+    api_v1_industryops_expert_sessions_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by department campus UUID. */
+                campus_id?: string;
+                /** @description Filter by partner company UUID. */
+                company_id?: string;
+                /** @description Filter session_date >= start of YYYY-MM-DD in tenant timezone. */
+                date_from?: string;
+                /** @description Filter session_date <= end of YYYY-MM-DD in tenant timezone. */
+                date_to?: string;
+                /** @description Filter by hosting department UUID. */
+                department_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search topic, speaker_name, designation, or partner company name. */
+                search?: string;
+                /** @description Filter by expert session status. */
+                status?: "CANCELLED" | "COMPLETED" | "SCHEDULED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedExpertSessionList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_expert_sessions_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExpertSessionCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["ExpertSessionCreateRequest"];
+                "multipart/form-data": components["schemas"]["ExpertSessionCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpertSession"];
+                };
+            };
+            /** @description Validation, naive session_date, INACTIVE company, past SCHEDULED, or future COMPLETED error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .visits.manage or .companies.manage + org/faculty scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_expert_sessions_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpertSession"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_expert_sessions_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedExpertSessionUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedExpertSessionUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedExpertSessionUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExpertSession"];
+                };
+            };
+            /** @description Validation, naive session_date, missing expected_updated_at on COMPLETED, or immutable FK change */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .visits.manage or .companies.manage + org/faculty scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CONFLICT (stale updated_at) or INVALID_STATE_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -10424,6 +10897,10 @@ export interface operations {
     api_v1_industryops_members_list: {
         parameters: {
             query?: {
+                /** @description Filter by campus UUID. */
+                campus_id?: string;
+                /** @description Filter by department UUID. */
+                department_id?: string;
                 /** @description A page number within the paginated result set. */
                 page?: number;
                 /** @description Number of results to return per page. */
@@ -11029,6 +11506,162 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PaginatedIndustryOpsStudentSelectorList"];
                 };
+            };
+        };
+    };
+    api_v1_industryops_visits_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by department campus UUID. */
+                campus_id?: string;
+                /** @description Filter by partner company UUID. */
+                company_id?: string;
+                /** @description Filter visit_date >= YYYY-MM-DD. */
+                date_from?: string;
+                /** @description Filter visit_date <= YYYY-MM-DD. */
+                date_to?: string;
+                /** @description Filter by hosting department UUID. */
+                department_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search purpose, summary, or partner company name. */
+                search?: string;
+                /** @description Filter by visit status. */
+                status?: "CANCELLED" | "COMPLETED" | "PLANNED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedIndustryOpsVisitList"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_visits_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IndustryOpsVisitCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["IndustryOpsVisitCreateRequest"];
+                "multipart/form-data": components["schemas"]["IndustryOpsVisitCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndustryOpsVisit"];
+                };
+            };
+            /** @description Validation, INACTIVE company, past PLANNED, or future/blank COMPLETED error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .visits.manage + org/faculty scope + writable sub */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_visits_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                visit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndustryOpsVisit"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_visits_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                visit_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedIndustryOpsVisitUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedIndustryOpsVisitUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedIndustryOpsVisitUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndustryOpsVisit"];
+                };
+            };
+            /** @description Validation, missing expected_updated_at on COMPLETED, or immutable FK change */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .visits.manage + org/faculty scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description CONFLICT (stale updated_at) or INVALID_STATE_TRANSITION */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

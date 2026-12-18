@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
 from datetime import datetime
 from typing import Any, Final, cast
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import models
@@ -24,6 +26,8 @@ from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerc
 from apps.industryops.exceptions import GovernanceBlockerError
 from apps.industryops.models import (
     Company,
+    ExpertSession,
+    FacultyIndustryVisit,
     InternshipApplication,
     InternshipOpportunity,
     MouAgreement,
@@ -35,6 +39,7 @@ from apps.organizations.models import (
     Membership,
     MembershipStatus,
     ScopeLevel,
+    Tenant,
 )
 from apps.permissions.evaluator import ScopeResolver
 from apps.permissions.models import (
@@ -45,6 +50,7 @@ from apps.permissions.models import (
     RolePermission,
 )
 from apps.researchops.selectors import map_student_profiles_scope_info_for_industryops
+from config.db_routers import platform_admin_db_context
 
 COMPANY_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
     "industryops.companies.view",
@@ -74,6 +80,48 @@ INTERNSHIP_MANAGE_PERMISSIONS: Final[tuple[str, ...]] = (
 INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS: Final[tuple[str, ...]] = (
     "industryops.internships.manage",
 )
+COMPANY_OPTIONS_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
+    "industryops.visits.manage",
+    "industryops.companies.manage",
+    "industryops.companies.view",
+)
+MEMBER_SELECTOR_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
+    "industryops.companies.view",
+    "industryops.companies.manage",
+    "industryops.visits.manage",
+)
+VISIT_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
+    "industryops.visits.manage",
+    "industryops.companies.view",
+)
+VISIT_WRITE_PERMISSIONS: Final[tuple[str, ...]] = ("industryops.visits.manage",)
+EXPERT_SESSION_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
+    "industryops.visits.manage",
+    "industryops.companies.manage",
+    "industryops.companies.view",
+)
+EXPERT_SESSION_WRITE_PERMISSIONS: Final[tuple[str, ...]] = (
+    "industryops.visits.manage",
+    "industryops.companies.manage",
+)
+FACULTY_SELF_ONLY_ROLE_SLUG: Final[str] = "faculty_member"
+VISIT_SESSION_OVERSIGHT_ROLE_SLUGS: Final[frozenset[str]] = frozenset(
+    {
+        "institution_owner",
+        "institution_admin",
+        "university_admin",
+        "campus_admin",
+        "department_head",
+        "industry_relations_officer",
+        "placement_officer",
+    }
+)
+VISIT_SESSION_OVERSIGHT_PERMISSIONS: Final[frozenset[str]] = frozenset(
+    {
+        "industryops.companies.manage",
+        "organization.departments.manage",
+    }
+)
 PROHIBITED_GOV024_INPUT_FIELDS: Final[frozenset[str]] = frozenset(
     {
         "email",
@@ -97,16 +145,26 @@ PROHIBITED_GOV024_INPUT_FIELDS: Final[frozenset[str]] = frozenset(
 __all__ = [
     "COMPANY_DOCUMENT_VIEW_PERMISSIONS",
     "COMPANY_DOCUMENT_WRITE_PERMISSIONS",
+    "COMPANY_OPTIONS_VIEW_PERMISSIONS",
     "COMPANY_VIEW_PERMISSIONS",
     "COMPANY_WRITE_PERMISSIONS",
+    "EXPERT_SESSION_VIEW_PERMISSIONS",
+    "EXPERT_SESSION_WRITE_PERMISSIONS",
+    "FACULTY_SELF_ONLY_ROLE_SLUG",
     "INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS",
     "INTERNSHIP_MANAGE_PERMISSIONS",
+    "MEMBER_SELECTOR_VIEW_PERMISSIONS",
     "MOU_DOCUMENT_MANAGE_PERMISSIONS",
     "MOU_VIEW_PERMISSIONS",
     "MOU_WRITE_PERMISSIONS",
     "PROHIBITED_GOV024_INPUT_FIELDS",
+    "VISIT_SESSION_OVERSIGHT_PERMISSIONS",
+    "VISIT_SESSION_OVERSIGHT_ROLE_SLUGS",
+    "VISIT_VIEW_PERMISSIONS",
+    "VISIT_WRITE_PERMISSIONS",
     "assert_company_in_scope",
     "assert_expected_updated_at",
+    "assert_expert_session_in_scope",
     "assert_gov024_internship_onboarding_cleared",
     "assert_has_any_permission",
     "assert_internship_application_in_scope",
@@ -114,20 +172,27 @@ __all__ = [
     "assert_mou_in_scope",
     "assert_no_owned_only_internship_scope",
     "assert_student_internship_in_scope",
+    "assert_visit_in_scope",
     "build_member_scope_filter",
     "company_allowed_in_scope",
+    "expert_session_allowed_in_scope",
     "filter_companies_by_scope",
+    "filter_expert_sessions_by_scope",
     "filter_internship_applications_by_scope",
     "filter_internship_opportunities_by_scope",
     "filter_members_owned_scope_placement",
     "filter_mous_by_scope",
     "filter_student_internships_by_scope",
+    "filter_visits_by_scope",
     "get_company_for_scope",
+    "get_expert_session_for_scope",
     "get_internship_application_for_scope",
     "get_internship_opportunity_for_scope",
     "get_mou_for_scope",
     "get_student_internship_for_scope",
+    "get_visit_for_scope",
     "internship_opportunity_allowed_in_scope",
+    "is_visit_or_session_self_only",
     "mask_contact_audit_changes",
     "mou_allowed_in_scope",
     "require_active_membership",
@@ -135,9 +200,15 @@ __all__ = [
     "require_writable_subscription",
     "resolve_and_validate_internship_department",
     "resolve_and_validate_mou_hierarchy",
+    "resolve_and_validate_non_inactive_company",
     "resolve_and_validate_owner_membership",
+    "resolve_and_validate_visit_session_department",
+    "resolve_and_validate_visit_session_member",
+    "resolve_effective_caller_roles",
     "resolve_industryops_members_with_any_permission",
+    "resolve_tenant_timezone",
     "run_model_clean",
+    "visit_allowed_in_scope",
 ]
 
 
@@ -852,17 +923,151 @@ def mask_contact_audit_changes(
     return sanitized
 
 
-def build_member_scope_filter(*, scope: ScopeResolver) -> Q | None:
-    """Return optional Membership Q filter matching caller ScopeResolver."""
-    if scope.scope_level == ScopeLevel.TENANT:
-        return Q()
+def resolve_effective_caller_roles(
+    *,
+    tenant_id: uuid.UUID,
+    membership_id: uuid.UUID,
+    caller_roles: Iterable[str] | None = None,
+) -> tuple[str, ...]:
+    """Return canonical caller role slugs, querying MembershipRole when omitted."""
+    if caller_roles is not None:
+        return tuple(str(r) for r in caller_roles)
+    role_ids = list(
+        MembershipRole.objects.for_tenant(tenant_id)
+        .filter(membership_id=membership_id)
+        .values_list("role_id", flat=True)
+    )
+    if not role_ids:
+        return ()
+    return tuple(
+        Role.objects.for_tenant(tenant_id)
+        .filter(id__in=role_ids)
+        .values_list("slug", flat=True)
+    )
+
+
+def _resolve_effective_caller_permissions_for_oversight(
+    *,
+    tenant_id: uuid.UUID,
+    membership_id: uuid.UUID,
+    caller_permissions: AbstractSet[str] | None = None,
+) -> frozenset[str]:
+    if caller_permissions is not None:
+        return frozenset(caller_permissions)
+    role_ids = list(
+        MembershipRole.objects.for_tenant(tenant_id)
+        .filter(membership_id=membership_id)
+        .values_list("role_id", flat=True)
+    )
+    granted: set[str] = set()
+    if role_ids:
+        granted.update(
+            RolePermission.objects.for_tenant(tenant_id)
+            .filter(role_id__in=role_ids)
+            .select_related("permission")
+            .values_list("permission__code", flat=True)
+        )
+    overrides = (
+        MembershipPermission.objects.for_tenant(tenant_id)
+        .filter(membership_id=membership_id)
+        .select_related("permission")
+        .values_list("permission__code", "effect")
+    )
+    for perm_code, effect in overrides:
+        if effect == PermissionOverrideEffect.GRANT:
+            granted.add(perm_code)
+        elif effect == PermissionOverrideEffect.DENY:
+            granted.discard(perm_code)
+    return frozenset(granted)
+
+
+def is_visit_or_session_self_only(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_roles: Iterable[str] | None = None,
+    caller_permissions: AbstractSet[str] | None = None,
+    trusted_internal: bool = False,
+) -> bool:
+    """Enforce self-led mode for OWNED_ONLY or non-oversight faculty."""
+    if trusted_internal:
+        return False
+    if scope is None:
+        return True
     if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        return True
+    member_state = getattr(scope.membership, "_state", None)
+    is_persisted_member = member_state is not None and not bool(
+        getattr(member_state, "adding", True)
+    )
+    if caller_roles is None and not is_persisted_member:
+        return False
+    effective_roles = frozenset(
+        resolve_effective_caller_roles(
+            tenant_id=tenant_id,
+            membership_id=scope.membership.id,
+            caller_roles=caller_roles,
+        )
+    )
+    if FACULTY_SELF_ONLY_ROLE_SLUG not in effective_roles:
+        return False
+    if effective_roles & VISIT_SESSION_OVERSIGHT_ROLE_SLUGS:
+        return False
+    if caller_permissions is None and not is_persisted_member:
+        return True
+    effective_perms = _resolve_effective_caller_permissions_for_oversight(
+        tenant_id=tenant_id,
+        membership_id=scope.membership.id,
+        caller_permissions=caller_permissions,
+    )
+    return not any(
+        perm in effective_perms for perm in VISIT_SESSION_OVERSIGHT_PERMISSIONS
+    )
+
+
+def resolve_tenant_timezone(*, tenant_id: uuid.UUID) -> ZoneInfo:
+    """Return configured IANA ZoneInfo from active tenant metadata."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    with platform_admin_db_context():
+        tz_raw = (
+            Tenant.objects.filter(id=validated_tenant)
+            .values_list("timezone", flat=True)
+            .first()
+        )
+    tz_name = str(tz_raw or "Asia/Kolkata").strip() or "Asia/Kolkata"
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        return ZoneInfo("UTC")
+
+
+def build_member_scope_filter(
+    *,
+    scope: ScopeResolver,
+    caller_roles: Iterable[str] | None = None,
+    caller_permissions: AbstractSet[str] | None = None,
+) -> Q | None:
+    """Return Membership Q filter matching ScopeResolver & faculty self-only."""
+    if is_visit_or_session_self_only(
+        tenant_id=scope.membership.tenant_id,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+    ):
         q = Q(id=scope.membership.id)
         if scope.campus_ids:
             q &= Q(primary_campus_id__in=scope.campus_ids)
         if scope.department_ids:
             q &= Q(primary_department_id__in=scope.department_ids)
+        if (
+            not scope.campus_ids
+            and not scope.department_ids
+            and scope.scope_level == ScopeLevel.OWNED_ONLY
+        ):
+            return None
         return q
+    if scope.scope_level == ScopeLevel.TENANT:
+        return Q()
     if scope.scope_level == ScopeLevel.CAMPUS:
         return Q(primary_campus_id__in=scope.campus_ids) if scope.campus_ids else None
     if scope.scope_level == ScopeLevel.DEPARTMENT:
@@ -1378,3 +1583,523 @@ def get_student_internship_for_scope(
         trusted_internal=trusted_internal,
     )
     return cast(StudentInternship, row)
+
+
+# ---------------------------------------------------------------------------
+# M6.5: Industry Visits & Expert Sessions Scope & Cross-Scope Partner Helpers
+# ---------------------------------------------------------------------------
+
+
+def _visit_session_department_scope_ids(
+    *,
+    validated_tenant: uuid.UUID,
+    scope: ScopeResolver,
+    self_only: bool,
+) -> QuerySet[Department] | None:
+    """Return tenant Department queryset permitted for caller's org placement."""
+    dept_qs = Department.objects.for_tenant(validated_tenant)
+    if scope.scope_level == ScopeLevel.TENANT and not self_only:
+        return dept_qs
+    if scope.scope_level == ScopeLevel.CAMPUS:
+        if not scope.campus_ids:
+            return None
+        return dept_qs.filter(campus_id__in=scope.campus_ids)
+    if scope.scope_level == ScopeLevel.DEPARTMENT or self_only:
+        if not scope.department_ids and not scope.campus_ids:
+            return None
+        if scope.department_ids:
+            dept_qs = dept_qs.filter(id__in=scope.department_ids)
+        if scope.campus_ids:
+            dept_qs = dept_qs.filter(campus_id__in=scope.campus_ids)
+        return dept_qs
+    return None
+
+
+def _department_in_visit_session_scope(
+    *,
+    dept: Department,
+    scope: ScopeResolver,
+    self_only: bool,
+) -> bool:
+    if scope.scope_level == ScopeLevel.TENANT and not self_only:
+        return True
+    if scope.scope_level == ScopeLevel.CAMPUS:
+        return bool(scope.campus_ids) and str(dept.campus_id) in scope.campus_ids
+    if scope.scope_level == ScopeLevel.DEPARTMENT:
+        if not scope.department_ids or str(dept.id) not in scope.department_ids:
+            return False
+        return not scope.campus_ids or str(dept.campus_id) in scope.campus_ids
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        if not scope.department_ids and not scope.campus_ids:
+            return False
+        if scope.department_ids and str(dept.id) not in scope.department_ids:
+            return False
+        return not (scope.campus_ids and str(dept.campus_id) not in scope.campus_ids)
+    return False
+
+
+def filter_visits_by_scope(
+    *,
+    tenant_id: uuid.UUID,
+    queryset: QuerySet[FacultyIndustryVisit],
+    scope: ScopeResolver | None,
+    caller_roles: Iterable[str] | None = None,
+    caller_permissions: AbstractSet[str] | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[FacultyIndustryVisit]:
+    """Enforce org placement & faculty self-ownership on FacultyIndustryVisit."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return queryset
+    if scope is None:
+        raise PermissionDeniedDomainError(
+            "Institutional workspace scope is required for accessing industry visits."
+        )
+    self_only = is_visit_or_session_self_only(
+        tenant_id=validated_tenant,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
+    )
+    if scope.scope_level == ScopeLevel.TENANT and not self_only:
+        return queryset
+    dept_qs = _visit_session_department_scope_ids(
+        validated_tenant=validated_tenant,
+        scope=scope,
+        self_only=self_only,
+    )
+    if dept_qs is None:
+        return queryset.none()
+    scoped = queryset.filter(department_id__in=Subquery(dept_qs.values("id")))
+    if self_only:
+        scoped = scoped.filter(lead_faculty_membership_id=scope.membership.id)
+    return scoped
+
+
+def visit_allowed_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    visit: FacultyIndustryVisit,
+    scope: ScopeResolver | None,
+    caller_roles: Iterable[str] | None = None,
+    caller_permissions: AbstractSet[str] | None = None,
+    trusted_internal: bool = False,
+) -> bool:
+    """Return True if caller may access this FacultyIndustryVisit under M6-PO-09-B."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return True
+    if scope is None:
+        return False
+    self_only = is_visit_or_session_self_only(
+        tenant_id=validated_tenant,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+    )
+    if self_only and visit.lead_faculty_membership_id != scope.membership.id:
+        return False
+    if scope.scope_level == ScopeLevel.TENANT and not self_only:
+        return True
+    dept = (
+        Department.objects.for_tenant(validated_tenant)
+        .filter(id=visit.department_id)
+        .first()
+    )
+    if dept is None:
+        return False
+    return _department_in_visit_session_scope(
+        dept=dept, scope=scope, self_only=self_only
+    )
+
+
+def assert_visit_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    visit: FacultyIndustryVisit,
+    scope: ScopeResolver | None,
+    caller_roles: Iterable[str] | None = None,
+    caller_permissions: AbstractSet[str] | None = None,
+    action_label: str = "This industry visit",
+    trusted_internal: bool = False,
+) -> None:
+    """Fail closed if caller lacks M6-PO-09-B org or faculty self-ownership scope."""
+    if scope is None and not trusted_internal:
+        raise PermissionDeniedDomainError(
+            f"Institutional workspace scope is required for {action_label}."
+        )
+    if not visit_allowed_in_scope(
+        tenant_id=tenant_id,
+        visit=visit,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
+    ):
+        raise PermissionDeniedDomainError(
+            f"{action_label} lies outside your institutional or faculty scope."
+        )
+
+
+def get_visit_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    visit_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_roles: Iterable[str] | None = None,
+    caller_permissions: AbstractSet[str] | None = None,
+    action_label: str = "This industry visit",
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> FacultyIndustryVisit:
+    """Load tenant FacultyIndustryVisit and enforce org & faculty ownership scope."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    target_id = coerce_uuid(visit_id)
+    qs = FacultyIndustryVisit.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    visit = qs.filter(id=target_id).first()
+    if visit is None:
+        raise ResourceNotFoundDomainError("Referenced industry visit was not found.")
+    assert_visit_in_scope(
+        tenant_id=validated_tenant,
+        visit=visit,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+        action_label=action_label,
+        trusted_internal=trusted_internal,
+    )
+    return cast(FacultyIndustryVisit, visit)
+
+
+def filter_expert_sessions_by_scope(
+    *,
+    tenant_id: uuid.UUID,
+    queryset: QuerySet[ExpertSession],
+    scope: ScopeResolver | None,
+    caller_roles: Iterable[str] | None = None,
+    caller_permissions: AbstractSet[str] | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[ExpertSession]:
+    """Enforce org placement & faculty self-coordination on ExpertSession."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return queryset
+    if scope is None:
+        raise PermissionDeniedDomainError(
+            "Institutional workspace scope is required for accessing expert sessions."
+        )
+    self_only = is_visit_or_session_self_only(
+        tenant_id=validated_tenant,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
+    )
+    if scope.scope_level == ScopeLevel.TENANT and not self_only:
+        return queryset
+    dept_qs = _visit_session_department_scope_ids(
+        validated_tenant=validated_tenant,
+        scope=scope,
+        self_only=self_only,
+    )
+    if dept_qs is None:
+        return queryset.none()
+    scoped = queryset.filter(department_id__in=Subquery(dept_qs.values("id")))
+    if self_only:
+        scoped = scoped.filter(coordinator_membership_id=scope.membership.id)
+    return scoped
+
+
+def expert_session_allowed_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    session: ExpertSession,
+    scope: ScopeResolver | None,
+    caller_roles: Iterable[str] | None = None,
+    caller_permissions: AbstractSet[str] | None = None,
+    trusted_internal: bool = False,
+) -> bool:
+    """Return True if caller may access this ExpertSession under M6-PO-09-B."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return True
+    if scope is None:
+        return False
+    self_only = is_visit_or_session_self_only(
+        tenant_id=validated_tenant,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+    )
+    if self_only and session.coordinator_membership_id != scope.membership.id:
+        return False
+    if scope.scope_level == ScopeLevel.TENANT and not self_only:
+        return True
+    dept = (
+        Department.objects.for_tenant(validated_tenant)
+        .filter(id=session.department_id)
+        .first()
+    )
+    if dept is None:
+        return False
+    return _department_in_visit_session_scope(
+        dept=dept, scope=scope, self_only=self_only
+    )
+
+
+def assert_expert_session_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    session: ExpertSession,
+    scope: ScopeResolver | None,
+    caller_roles: Iterable[str] | None = None,
+    caller_permissions: AbstractSet[str] | None = None,
+    action_label: str = "This expert session",
+    trusted_internal: bool = False,
+) -> None:
+    """Fail closed if caller lacks M6-PO-09-B org or coordinator ownership scope."""
+    if scope is None and not trusted_internal:
+        raise PermissionDeniedDomainError(
+            f"Institutional workspace scope is required for {action_label}."
+        )
+    if not expert_session_allowed_in_scope(
+        tenant_id=tenant_id,
+        session=session,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
+    ):
+        raise PermissionDeniedDomainError(
+            f"{action_label} lies outside your institutional or faculty scope."
+        )
+
+
+def get_expert_session_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    session_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_roles: Iterable[str] | None = None,
+    caller_permissions: AbstractSet[str] | None = None,
+    action_label: str = "This expert session",
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> ExpertSession:
+    """Load tenant ExpertSession and enforce org & coordinator ownership scope."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    target_id = coerce_uuid(session_id)
+    qs = ExpertSession.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    session = qs.filter(id=target_id).first()
+    if session is None:
+        raise ResourceNotFoundDomainError("Referenced expert session was not found.")
+    assert_expert_session_in_scope(
+        tenant_id=validated_tenant,
+        session=session,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+        action_label=action_label,
+        trusted_internal=trusted_internal,
+    )
+    return cast(ExpertSession, session)
+
+
+def resolve_and_validate_non_inactive_company(
+    *,
+    tenant_id: uuid.UUID,
+    company_id: uuid.UUID,
+    action_label: str,
+) -> Company:
+    """Link any PROSPECT/ACTIVE active-tenant partner without CRM owner blocking."""
+    from apps.industryops.enums import CompanyStatus
+
+    validated_tenant = require_matching_tenant(tenant_id)
+    company = (
+        Company.objects.for_tenant(validated_tenant)
+        .filter(id=coerce_uuid(company_id))
+        .first()
+    )
+    if company is None:
+        raise ValidationDomainError(
+            "Referenced partner company does not belong to this institution.",
+            field_errors={
+                "company_id": [
+                    {
+                        "code": "NOT_FOUND",
+                        "message": "Partner company not found in active tenant.",
+                    }
+                ]
+            },
+        )
+    if company.status == CompanyStatus.INACTIVE:
+        raise ValidationDomainError(
+            f"{action_label} is prohibited for INACTIVE partner companies "
+            "(M6-PO-09-E).",
+            field_errors={
+                "company_id": [
+                    {
+                        "code": "COMPANY_INACTIVE",
+                        "message": (
+                            "INACTIVE companies cannot receive new visits or "
+                            "expert sessions."
+                        ),
+                    }
+                ]
+            },
+        )
+    return cast(Company, company)
+
+
+def resolve_and_validate_visit_session_department(
+    *,
+    tenant_id: uuid.UUID,
+    department_id: uuid.UUID | None,
+    scope: ScopeResolver | None,
+    caller_roles: Iterable[str] | None = None,
+    caller_permissions: AbstractSet[str] | None = None,
+    trusted_internal: bool = False,
+) -> Department:
+    """Validate mandatory NOT NULL department_id against caller org scope."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    self_only = is_visit_or_session_self_only(
+        tenant_id=validated_tenant,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
+    )
+    effective_dept_id = department_id
+    if (
+        not trusted_internal
+        and effective_dept_id is None
+        and scope is not None
+        and len(scope.department_ids) == 1
+        and (scope.scope_level == ScopeLevel.DEPARTMENT or self_only)
+    ):
+        effective_dept_id = coerce_uuid(scope.department_ids[0])
+
+    if effective_dept_id is None:
+        raise ValidationDomainError(
+            "department_id is required.",
+            field_errors={
+                "department_id": [
+                    {"code": "REQUIRED", "message": "Hosting department is required."}
+                ]
+            },
+        )
+
+    dept = (
+        Department.objects.for_tenant(validated_tenant)
+        .filter(id=coerce_uuid(effective_dept_id))
+        .first()
+    )
+    if dept is None:
+        raise ValidationDomainError(
+            "Referenced department does not belong to this institution.",
+            field_errors={
+                "department_id": [
+                    {
+                        "code": "NOT_FOUND",
+                        "message": "Department not found in active tenant.",
+                    }
+                ]
+            },
+        )
+    if not trusted_internal:
+        if scope is None:
+            raise PermissionDeniedDomainError(
+                "Institutional workspace scope is required for selecting departments."
+            )
+        if not _department_in_visit_session_scope(
+            dept=dept, scope=scope, self_only=self_only
+        ):
+            raise PermissionDeniedDomainError(
+                "Selected department lies outside your assigned institutional scope."
+            )
+    return cast(Department, dept)
+
+
+def resolve_and_validate_visit_session_member(
+    *,
+    tenant_id: uuid.UUID,
+    membership_id: uuid.UUID | None,
+    actor_membership: Membership,
+    scope: ScopeResolver | None,
+    caller_roles: Iterable[str] | None = None,
+    caller_permissions: AbstractSet[str] | None = None,
+    field_name: str,
+    field_label: str,
+    trusted_internal: bool = False,
+) -> Membership:
+    """Validate active lead faculty / coordinator Membership without FacultyProfile."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    self_only = is_visit_or_session_self_only(
+        tenant_id=validated_tenant,
+        scope=scope,
+        caller_roles=caller_roles,
+        caller_permissions=caller_permissions,
+        trusted_internal=trusted_internal,
+    )
+    effective_member_id = membership_id
+    if effective_member_id is None:
+        effective_member_id = actor_membership.id
+
+    if (
+        not trusted_internal
+        and self_only
+        and scope is not None
+        and coerce_uuid(effective_member_id) != scope.membership.id
+    ):
+        raise PermissionDeniedDomainError(
+            "Callers without HOD/officer oversight may only assign themselves as "
+            f"{field_label}."
+        )
+
+    member = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=coerce_uuid(effective_member_id),
+        field_label=field_label,
+    )
+    if not trusted_internal:
+        if scope is None:
+            raise PermissionDeniedDomainError(
+                f"Institutional workspace scope is required to assign {field_label}."
+            )
+        if not self_only and scope.scope_level == ScopeLevel.CAMPUS:
+            dept_campus_ok = False
+            if member.primary_campus_id is not None:
+                dept_campus_ok = str(member.primary_campus_id) in scope.campus_ids
+            elif member.primary_department_id is not None:
+                dept_campus_id = (
+                    Department.objects.for_tenant(validated_tenant)
+                    .filter(id=member.primary_department_id)
+                    .values_list("campus_id", flat=True)
+                    .first()
+                )
+                dept_campus_ok = (
+                    dept_campus_id is not None
+                    and str(dept_campus_id) in scope.campus_ids
+                )
+            if not dept_campus_ok:
+                raise PermissionDeniedDomainError(
+                    f"Selected {field_label} lies outside your assigned campus scope."
+                )
+        elif (
+            not self_only
+            and scope.scope_level == ScopeLevel.DEPARTMENT
+            and (
+                member.primary_department_id is None
+                or not scope.department_ids
+                or str(member.primary_department_id) not in scope.department_ids
+            )
+        ):
+            raise PermissionDeniedDomainError(
+                f"Selected {field_label} lies outside your assigned department scope."
+            )
+    return member

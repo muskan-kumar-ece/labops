@@ -99,6 +99,37 @@ export type InternshipCertificateUploadUrlRequest =
 export type InternshipCertificateDownloadUrlResponse =
   components["schemas"]["InternshipCertificateDownloadUrlResponse"];
 
+export type CompanyOptionRecord = components["schemas"]["CompanyOption"];
+export type IndustryVisitStatus = components["schemas"]["IndustryVisitStatusEnum"];
+export type IndustryOpsVisitRecord = components["schemas"]["IndustryOpsVisit"];
+export type IndustryOpsVisitCreatePayload =
+  components["schemas"]["IndustryOpsVisitCreateRequest"];
+export type IndustryOpsVisitCreateInput = Omit<
+  IndustryOpsVisitCreatePayload,
+  "participant_count" | "summary" | "status"
+> & {
+  participant_count?: number;
+  summary?: string;
+  status?: IndustryVisitStatus;
+};
+export type IndustryOpsVisitUpdateInput =
+  components["schemas"]["PatchedIndustryOpsVisitUpdateRequest"];
+
+export type ExpertSessionStatus = components["schemas"]["ExpertSessionStatusEnum"];
+export type ExpertSessionRecord = components["schemas"]["ExpertSession"];
+export type ExpertSessionCreatePayload =
+  components["schemas"]["ExpertSessionCreateRequest"];
+export type ExpertSessionCreateInput = Omit<
+  ExpertSessionCreatePayload,
+  "speaker_designation" | "attendee_count" | "status"
+> & {
+  speaker_designation?: string;
+  attendee_count?: number | null;
+  status?: ExpertSessionStatus;
+};
+export type ExpertSessionUpdateInput =
+  components["schemas"]["PatchedExpertSessionUpdateRequest"];
+
 export type MouCreateInput = Omit<
   MouCreateRequestPayload,
   "scope_summary" | "renewal_status" | "status" | "remarks"
@@ -255,14 +286,47 @@ export function getCompanyQuota(): Promise<CompanyQuotaSummary> {
   return apiFetch<CompanyQuotaSummary>("/industryops/companies/quota/");
 }
 
+export function formatCompanyOptionLabel(
+  company: Pick<CompanyOptionRecord, "name" | "city" | "status">
+): string {
+  return `${company.name}${company.city ? ` — ${company.city}` : ""} (${company.status})`;
+}
+
+export function formatCandidateMemberLabel(
+  member: Pick<IndustryOpsCandidateMember, "full_name" | "employee_code">
+): string {
+  return `${member.full_name}${member.employee_code ? ` (${member.employee_code})` : ""}`;
+}
+
+export function listCompanyOptions(
+  params: {
+    search?: string;
+    page?: number;
+    page_size?: number;
+  } = {}
+): Promise<PaginatedResult<CompanyOptionRecord>> {
+  const qs = buildQuery({
+    search: params.search,
+    page: params.page,
+    page_size: params.page_size,
+  });
+  return apiFetch<PaginatedResult<CompanyOptionRecord>>(
+    `/industryops/companies/options/${qs}`
+  );
+}
+
 export function listIndustryOpsCandidateMembers(
   params: {
+    campus_id?: string;
+    department_id?: string;
     search?: string;
     page?: number;
     page_size?: number;
   } = {}
 ): Promise<PaginatedResult<IndustryOpsCandidateMember>> {
   const qs = buildQuery({
+    campus_id: params.campus_id,
+    department_id: params.department_id,
     search: params.search,
     page: params.page,
     page_size: params.page_size,
@@ -985,4 +1049,127 @@ export function getInternshipCertificateDownloadUrl(
   return apiFetch<InternshipCertificateDownloadUrlResponse>(
     `/industryops/student-internships/${internshipId}/certificate/download-url/`
   );
+}
+
+// ---------------------------------------------------------------------------
+// M6.5: Industry Visits & Expert Sessions
+// ---------------------------------------------------------------------------
+
+export function listVisits(
+  params: {
+    company_id?: string;
+    department_id?: string;
+    campus_id?: string;
+    status?: IndustryVisitStatus | "";
+    date_from?: string;
+    date_to?: string;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  } = {}
+): Promise<PaginatedResult<IndustryOpsVisitRecord>> {
+  const qs = buildQuery({
+    company_id: params.company_id,
+    department_id: params.department_id,
+    campus_id: params.campus_id,
+    status: params.status || undefined,
+    date_from: params.date_from,
+    date_to: params.date_to,
+    search: params.search,
+    page: params.page,
+    page_size: params.page_size,
+  });
+  return apiFetch<PaginatedResult<IndustryOpsVisitRecord>>(`/industryops/visits/${qs}`);
+}
+
+export function getVisit(visitId: string): Promise<IndustryOpsVisitRecord> {
+  return apiFetch<IndustryOpsVisitRecord>(`/industryops/visits/${visitId}/`);
+}
+
+export function createVisit(
+  payload: IndustryOpsVisitCreateInput,
+  options?: { idempotencyKey?: string }
+): Promise<IndustryOpsVisitRecord> {
+  return apiFetch<IndustryOpsVisitRecord>("/industryops/visits/", {
+    method: "POST",
+    body: {
+      participant_count: 1,
+      summary: "",
+      status: "PLANNED",
+      ...payload,
+    },
+    headers: buildOptionalIdempotencyHeaders(options?.idempotencyKey),
+  });
+}
+
+export function updateVisit(
+  visitId: string,
+  payload: IndustryOpsVisitUpdateInput
+): Promise<IndustryOpsVisitRecord> {
+  return apiFetch<IndustryOpsVisitRecord>(`/industryops/visits/${visitId}/`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
+export function listExpertSessions(
+  params: {
+    company_id?: string;
+    department_id?: string;
+    campus_id?: string;
+    status?: ExpertSessionStatus | "";
+    date_from?: string;
+    date_to?: string;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  } = {}
+): Promise<PaginatedResult<ExpertSessionRecord>> {
+  const qs = buildQuery({
+    company_id: params.company_id,
+    department_id: params.department_id,
+    campus_id: params.campus_id,
+    status: params.status || undefined,
+    date_from: params.date_from,
+    date_to: params.date_to,
+    search: params.search,
+    page: params.page,
+    page_size: params.page_size,
+  });
+  return apiFetch<PaginatedResult<ExpertSessionRecord>>(
+    `/industryops/expert-sessions/${qs}`
+  );
+}
+
+export function getExpertSession(sessionId: string): Promise<ExpertSessionRecord> {
+  return apiFetch<ExpertSessionRecord>(`/industryops/expert-sessions/${sessionId}/`);
+}
+
+export function createExpertSession(
+  payload: ExpertSessionCreateInput,
+  options?: { idempotencyKey?: string }
+): Promise<ExpertSessionRecord> {
+  const body: Record<string, unknown> = {
+    speaker_designation: "",
+    status: "SCHEDULED",
+    ...payload,
+  };
+  if (payload.attendee_count === undefined) {
+    delete body.attendee_count;
+  }
+  return apiFetch<ExpertSessionRecord>("/industryops/expert-sessions/", {
+    method: "POST",
+    body,
+    headers: buildOptionalIdempotencyHeaders(options?.idempotencyKey),
+  });
+}
+
+export function updateExpertSession(
+  sessionId: string,
+  payload: ExpertSessionUpdateInput
+): Promise<ExpertSessionRecord> {
+  return apiFetch<ExpertSessionRecord>(`/industryops/expert-sessions/${sessionId}/`, {
+    method: "PATCH",
+    body: payload,
+  });
 }
