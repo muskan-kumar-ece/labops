@@ -43,6 +43,7 @@ source = ["apps"]
 omit = ["*/migrations/*", "*/tests/*", "manage.py", "config/wsgi.py", "config/asgi.py"]
 
 [tool.coverage.report]
+precision = 2
 show_missing = true
 
 [tool.bandit]

@@ -1245,12 +1245,13 @@ jobs:
       - name: Stage 8 — Pytest suite (Sequential Single-DB Unit + Real PostgreSQL 16 labops_app checks)
         working-directory: backend
         run: |
+          set -euo pipefail
           python -c "import os, django; os.environ['DJANGO_SETTINGS_MODULE']='config.settings.test'; from django.conf import settings; assert settings.DATABASES['default']['TEST']['NAME'] == settings.DATABASES['platform_admin']['TEST']['NAME'] == 'test_labops_ci'; assert settings.DATABASES['default']['USER'] == 'labops_app'; assert settings.DATABASES['platform_admin']['USER'] == 'labops_platform_admin'"
-          pytest --reuse-db -m "not cloud_live" --cov=apps --cov-branch --cov-fail-under=85 --cov-report=term-missing
-          pytest --reuse-db tests/test_phase3_*.py -m "not cloud_live" --cov=apps/outbox --cov=apps/integrations --cov=apps/documents --cov=apps/subscriptions --cov=apps/billing --cov=apps/notifications --cov=apps/reports --cov-fail-under=85 --cov-report=term-missing
-          pytest --reuse-db tests/test_phase4_*.py -m "not cloud_live" --cov=apps/labops --cov-branch --cov-fail-under=85 --cov-report=term-missing
-          pytest --reuse-db tests/test_phase5_*.py -m "not cloud_live" --cov=apps/researchops --cov-branch --cov-fail-under=85 --cov-report=term-missing
-          pytest --reuse-db tests/test_phase6_*.py -m "not cloud_live" --cov=apps/industryops --cov-branch --cov-fail-under=85 --cov-report=term-missing
+          pytest --reuse-db -m "not cloud_live" --cov=apps --cov-branch --cov-fail-under=85 --cov-precision=2 --cov-report=term-missing
+          pytest --reuse-db tests/test_phase3_*.py -m "not cloud_live" --cov=apps/outbox --cov=apps/integrations --cov=apps/documents --cov=apps/subscriptions --cov=apps/billing --cov=apps/notifications --cov=apps/reports --cov-fail-under=85 --cov-precision=2 --cov-report=term-missing
+          pytest --reuse-db tests/test_phase4_*.py -m "not cloud_live" --cov=apps/labops --cov-branch --cov-fail-under=85 --cov-precision=2 --cov-report=term-missing
+          pytest --reuse-db tests/test_phase5_*.py -m "not cloud_live" --cov=apps/researchops --cov-branch --cov-fail-under=85 --cov-precision=2 --cov-report=term-missing
+          pytest --reuse-db tests/test_phase6_*.py -m "not cloud_live" --cov=apps/industryops --cov-branch --cov-fail-under=85 --cov-precision=2 --cov-report=term-missing
 
   frontend-checks:
     name: Frontend Format, Lint, Typecheck, Vitest & Next Build
