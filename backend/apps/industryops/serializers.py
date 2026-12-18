@@ -282,13 +282,12 @@ class CompanyInteractionCreateSerializer(serializers.Serializer[dict[str, Any]])
 
 
 class CompanyDocumentSerializer(serializers.Serializer[Any]):
-    """Enriched read representation of a private IndustryDocument attachment."""
+    """Enriched read representation of a non-SOW partner IndustryDocument attachment."""
 
     id = serializers.UUIDField(read_only=True)
     tenant_id = serializers.UUIDField(read_only=True)
     company_id = serializers.UUIDField(allow_null=True, read_only=True)
     mou_id = serializers.UUIDField(allow_null=True, read_only=True)
-    sponsored_project_id = serializers.UUIDField(allow_null=True, read_only=True)
     file_record_id = serializers.UUIDField(read_only=True)
     title = serializers.CharField(read_only=True)
     original_filename = serializers.CharField(read_only=True)
@@ -320,17 +319,28 @@ class CompanyDocumentUploadUrlResponseSerializer(serializers.Serializer[Any]):
 
 
 class CompanyDocumentAttachSerializer(serializers.Serializer[dict[str, Any]]):
-    """Attach a confirmed AVAILABLE FileRecord to a partner company."""
+    """Attach a confirmed AVAILABLE FileRecord to a partner company or MoU."""
 
     file_record_id = serializers.UUIDField()
     mou_id = serializers.UUIDField(required=False, allow_null=True, default=None)
-    sponsored_project_id = serializers.UUIDField(
-        required=False, allow_null=True, default=None
-    )
     title = serializers.CharField(max_length=MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH)
 
     def validate_title(self, value: str) -> str:
         return _strip_text(value, field_label="Document title", allow_blank=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        if "sponsored_project_id" in self.initial_data:
+            raise serializers.ValidationError(
+                {
+                    "sponsored_project_id": (
+                        "Sponsored project SOW documents cannot be attached via "
+                        "company document endpoints; use /api/v1/industryops/"
+                        "sponsored-projects/{sponsored_project_id}/sow/confirm/."
+                    )
+                }
+            )
+        return attrs
 
 
 class CompanyDocumentDownloadUrlResponseSerializer(serializers.Serializer[Any]):
@@ -1170,3 +1180,59 @@ class ExpertSessionUpdateSerializer(serializers.Serializer[dict[str, Any]]):
                 )
             _reject_non_int_raw(raw_count, "attendee_count")
         return attrs
+
+
+class SponsoredProjectSowUploadUrlRequestSerializer(
+    CompanyDocumentUploadUrlRequestSerializer
+):
+    """Presign PDF-only upload request for a sponsored project SOW."""
+
+
+class SponsoredProjectSowConfirmRequestSerializer(
+    serializers.Serializer[dict[str, Any]]
+):
+    """Confirm and associate a completed SOW PDF upload with a SponsoredProject."""
+
+    file_record_id = serializers.UUIDField()
+    title = serializers.CharField(
+        required=False,
+        allow_null=True,
+        default=None,
+        max_length=MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH,
+    )
+
+    def validate_title(self, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _strip_text(value, field_label="Document title", allow_blank=False)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        return attrs
+
+
+class SponsoredProjectSowConfirmResponseSerializer(serializers.Serializer[Any]):
+    """Confirmed SOW document linkage payload returned by dedicated confirm route."""
+
+    document_id = serializers.UUIDField(read_only=True)
+    sponsored_project_id = serializers.UUIDField(read_only=True)
+    file_record_id = serializers.UUIDField(read_only=True)
+    title = serializers.CharField(read_only=True)
+    original_filename = serializers.CharField(read_only=True)
+    mime_type = serializers.CharField(read_only=True)
+    size_bytes = serializers.IntegerField(read_only=True)
+    upload_status = serializers.CharField(read_only=True)
+    scan_status = serializers.CharField(read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+
+
+class SponsoredProjectSowDownloadUrlResponseSerializer(serializers.Serializer[Any]):
+    """Short-lived signed SOW PDF download URL payload."""
+
+    document_id = serializers.UUIDField(read_only=True)
+    sponsored_project_id = serializers.UUIDField(read_only=True)
+    file_record_id = serializers.UUIDField(read_only=True)
+    download_url = serializers.CharField(read_only=True)
+    expires_in = serializers.IntegerField(read_only=True)
+    original_filename = serializers.CharField(read_only=True)
+    mime_type = serializers.CharField(read_only=True)

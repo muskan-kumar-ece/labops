@@ -898,12 +898,6 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
-      - in: query
-        name: sponsored_project_id
-        schema:
-          type: string
-          format: uuid
-        description: Filter documents linked to a sponsored project.
       tags:
       - api
       security:
@@ -2067,6 +2061,128 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedMouAgreementList'
           description: ''
+  /api/v1/industryops/sponsored-projects/{sponsored_project_id}/sow/confirm/:
+    post:
+      operationId: api_v1_industryops_sponsored_projects_sow_confirm_create
+      description: Verify complete PDF structure/AV & associate an SOW upload with
+        a project.
+      parameters:
+      - in: path
+        name: sponsored_project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SponsoredProjectSowConfirmRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SponsoredProjectSowConfirmRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SponsoredProjectSowConfirmRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SponsoredProjectSowConfirmResponse'
+          description: ''
+        '400':
+          description: Malformed S3 path, blank title, or truncated/invalid PDF
+        '403':
+          description: Requires .sponsored_projects.manage + org scope or quarantine
+        '404':
+          description: Sponsored project or FileRecord not found
+        '409':
+          description: SOW conflict / already attached elsewhere
+        '415':
+          description: Non-PDF extension, MIME, or magic-byte mismatch
+  /api/v1/industryops/sponsored-projects/{sponsored_project_id}/sow/download-url/:
+    get:
+      operationId: api_v1_industryops_sponsored_projects_sow_download_url_retrieve
+      description: Issue a short-lived private S3 download URL for a SponsoredProject
+        SOW PDF.
+      parameters:
+      - in: query
+        name: expires_in
+        schema:
+          type: integer
+        description: Requested signed TTL clamped to 60-300 seconds.
+      - in: path
+        name: sponsored_project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SponsoredProjectSowDownloadUrlResponse'
+          description: ''
+        '403':
+          description: Restricted to .sponsored_projects.manage + org scope; quarantined
+        '404':
+          description: Sponsored project or attached SOW PDF not found
+  /api/v1/industryops/sponsored-projects/{sponsored_project_id}/sow/upload-url/:
+    post:
+      operationId: api_v1_industryops_sponsored_projects_sow_upload_url_create
+      description: Issue a scoped PDF-only presigned upload URL for a SponsoredProject
+        SOW.
+      parameters:
+      - in: path
+        name: sponsored_project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SponsoredProjectSowUploadUrlRequestRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SponsoredProjectSowUploadUrlRequestRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SponsoredProjectSowUploadUrlRequestRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompanyDocumentUploadUrlResponse'
+          description: ''
+        '403':
+          description: Requires .sponsored_projects.manage + non-OWNED_ONLY org scope
+        '404':
+          description: Sponsored project not found
+        '413':
+          description: File too large
+        '415':
+          description: Non-PDF extension or MIME rejected
+        '429':
+          description: Rate limit exceeded
   /api/v1/industryops/student-internships/:
     get:
       operationId: api_v1_industryops_student_internships_list
@@ -11887,7 +12003,8 @@ components:
       - name
     CompanyDocument:
       type: object
-      description: Enriched read representation of a private IndustryDocument attachment.
+      description: Enriched read representation of a non-SOW partner IndustryDocument
+        attachment.
       properties:
         id:
           type: string
@@ -11903,11 +12020,6 @@ components:
           readOnly: true
           nullable: true
         mou_id:
-          type: string
-          format: uuid
-          readOnly: true
-          nullable: true
-        sponsored_project_id:
           type: string
           format: uuid
           readOnly: true
@@ -11957,7 +12069,6 @@ components:
       - original_filename
       - scan_status
       - size_bytes
-      - sponsored_project_id
       - tenant_id
       - title
       - upload_status
@@ -11965,16 +12076,13 @@ components:
       - uploaded_by_name
     CompanyDocumentAttachRequest:
       type: object
-      description: Attach a confirmed AVAILABLE FileRecord to a partner company.
+      description: Attach a confirmed AVAILABLE FileRecord to a partner company or
+        MoU.
       properties:
         file_record_id:
           type: string
           format: uuid
         mou_id:
-          type: string
-          format: uuid
-          nullable: true
-        sponsored_project_id:
           type: string
           format: uuid
           nullable: true
@@ -21880,6 +21988,125 @@ components:
         * `CAMPUS` - Campus-Scoped
         * `DEPARTMENT` - Department-Scoped
         * `OWNED_ONLY` - Owned Records Only
+    SponsoredProjectSowConfirmRequestRequest:
+      type: object
+      description: Confirm and associate a completed SOW PDF upload with a SponsoredProject.
+      properties:
+        file_record_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          nullable: true
+          minLength: 1
+          maxLength: 160
+      required:
+      - file_record_id
+    SponsoredProjectSowConfirmResponse:
+      type: object
+      description: Confirmed SOW document linkage payload returned by dedicated confirm
+        route.
+      properties:
+        document_id:
+          type: string
+          format: uuid
+          readOnly: true
+        sponsored_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+        size_bytes:
+          type: integer
+          readOnly: true
+        upload_status:
+          type: string
+          readOnly: true
+        scan_status:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - document_id
+      - file_record_id
+      - mime_type
+      - original_filename
+      - scan_status
+      - size_bytes
+      - sponsored_project_id
+      - title
+      - upload_status
+    SponsoredProjectSowDownloadUrlResponse:
+      type: object
+      description: Short-lived signed SOW PDF download URL payload.
+      properties:
+        document_id:
+          type: string
+          format: uuid
+          readOnly: true
+        sponsored_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        download_url:
+          type: string
+          readOnly: true
+        expires_in:
+          type: integer
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+      required:
+      - document_id
+      - download_url
+      - expires_in
+      - file_record_id
+      - mime_type
+      - original_filename
+      - sponsored_project_id
+    SponsoredProjectSowUploadUrlRequestRequest:
+      type: object
+      description: Presign PDF-only upload request for a sponsored project SOW.
+      properties:
+        original_filename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        mime_type:
+          type: string
+          minLength: 1
+          maxLength: 120
+        size_bytes:
+          type: integer
+          minimum: 1
+      required:
+      - mime_type
+      - original_filename
+      - size_bytes
     StockAdjustment:
       type: object
       description: Approval-gated stock variance adjustment request projection.

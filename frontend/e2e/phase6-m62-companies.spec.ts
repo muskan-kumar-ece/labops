@@ -150,20 +150,36 @@ test.describe("M6.2 IndustryOps Company Portfolio E2E & Accessibility", () => {
     await expect(confirmDlg).toBeHidden();
     await expect(vikramCard.getByText(/Historical record preserved/i)).toBeVisible();
 
-    // Check D-04 backend upload-url authorization directly with session cookies
+    // Check D-04 + M6-PO-10-A5 upload-url isolation directly with session cookies
     const csrf = await readCsrfCookie(page);
-    const spUploadCheck = await page.request.post("/api/v1/documents/upload-url/", {
+    const blockedSowGenericCheck = await page.request.post(
+      "/api/v1/documents/upload-url/",
+      {
+        headers: { "X-CSRFToken": csrf },
+        data: {
+          module: "industryops",
+          resource_type: "sponsored_project",
+          original_filename: "sow.pdf",
+          mime_type: "application/pdf",
+          size_bytes: 512,
+        },
+      }
+    );
+    // Generic /documents/upload-url/ MUST reject SOW/sponsored_project fail-closed (400)
+    expect(blockedSowGenericCheck.status()).toBe(400);
+
+    const companyUploadCheck = await page.request.post("/api/v1/documents/upload-url/", {
       headers: { "X-CSRFToken": csrf },
       data: {
         module: "industryops",
-        resource_type: "sponsored_project",
-        original_filename: "sow.pdf",
+        resource_type: "company",
+        original_filename: "profile.pdf",
         mime_type: "application/pdf",
         size_bytes: 512,
       },
     });
     // Expect either 201 (when S3 configured) or clean non-403 RBAC pass if local mock S3 absent
-    expect([201, 503]).toContain(spUploadCheck.status());
+    expect([201, 503]).toContain(companyUploadCheck.status());
 
     // Transition company PROSPECT -> INACTIVE
     await page

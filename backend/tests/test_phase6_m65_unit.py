@@ -280,7 +280,7 @@ def test_m65_routes_openapi_enums_and_no_catalog_or_migration_drift() -> None:
         match = resolve(path)
         assert getattr(match.func, "view_class", None) is view_cls
 
-    # Zero migrations beyond M6.4 0004
+    # Additive migrations through M6.6 Stage 1 0005 preserve graph history
     migrations_dir = Path(settings.BASE_DIR) / "apps" / "industryops" / "migrations"
     mig_files = sorted(p.name for p in migrations_dir.glob("00*.py"))
     assert mig_files == [
@@ -288,6 +288,7 @@ def test_m65_routes_openapi_enums_and_no_catalog_or_migration_drift() -> None:
         "0002_industryops_constraints_rls_and_triggers.py",
         "0003_mou_predecessor_and_org_scope.py",
         "0004_student_internship_offered_default.py",
+        "0005_sponsored_project_org_scope.py",
     ]
 
     # GOV-015 stays disabled & no new permissions added for M6.5

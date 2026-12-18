@@ -819,6 +819,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/industryops/sponsored-projects/{sponsored_project_id}/sow/confirm/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Verify complete PDF structure/AV & associate an SOW upload with a project. */
+        post: operations["api_v1_industryops_sponsored_projects_sow_confirm_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/sponsored-projects/{sponsored_project_id}/sow/download-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Issue a short-lived private S3 download URL for a SponsoredProject SOW PDF. */
+        get: operations["api_v1_industryops_sponsored_projects_sow_download_url_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/sponsored-projects/{sponsored_project_id}/sow/upload-url/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Issue a scoped PDF-only presigned upload URL for a SponsoredProject SOW. */
+        post: operations["api_v1_industryops_sponsored_projects_sow_upload_url_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/industryops/student-internships/": {
         parameters: {
             query?: never;
@@ -4332,7 +4383,7 @@ export interface components {
             /** Format: uuid */
             owner_membership_id?: string | null;
         };
-        /** @description Enriched read representation of a private IndustryDocument attachment. */
+        /** @description Enriched read representation of a non-SOW partner IndustryDocument attachment. */
         CompanyDocument: {
             /** Format: uuid */
             readonly id: string;
@@ -4342,8 +4393,6 @@ export interface components {
             readonly company_id: string | null;
             /** Format: uuid */
             readonly mou_id: string | null;
-            /** Format: uuid */
-            readonly sponsored_project_id: string | null;
             /** Format: uuid */
             readonly file_record_id: string;
             readonly title: string;
@@ -4358,14 +4407,12 @@ export interface components {
             /** Format: date-time */
             readonly created_at: string;
         };
-        /** @description Attach a confirmed AVAILABLE FileRecord to a partner company. */
+        /** @description Attach a confirmed AVAILABLE FileRecord to a partner company or MoU. */
         CompanyDocumentAttachRequest: {
             /** Format: uuid */
             file_record_id: string;
             /** Format: uuid */
             mou_id?: string | null;
-            /** Format: uuid */
-            sponsored_project_id?: string | null;
             title: string;
         };
         /** @description Short-lived signed attachment download URL payload. */
@@ -8706,6 +8753,48 @@ export interface components {
          * @enum {string}
          */
         ScopeLevelEnum: "TENANT" | "CAMPUS" | "DEPARTMENT" | "OWNED_ONLY";
+        /** @description Confirm and associate a completed SOW PDF upload with a SponsoredProject. */
+        SponsoredProjectSowConfirmRequestRequest: {
+            /** Format: uuid */
+            file_record_id: string;
+            title?: string | null;
+        };
+        /** @description Confirmed SOW document linkage payload returned by dedicated confirm route. */
+        SponsoredProjectSowConfirmResponse: {
+            /** Format: uuid */
+            readonly document_id: string;
+            /** Format: uuid */
+            readonly sponsored_project_id: string;
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly title: string;
+            readonly original_filename: string;
+            readonly mime_type: string;
+            readonly size_bytes: number;
+            readonly upload_status: string;
+            readonly scan_status: string;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /** @description Short-lived signed SOW PDF download URL payload. */
+        SponsoredProjectSowDownloadUrlResponse: {
+            /** Format: uuid */
+            readonly document_id: string;
+            /** Format: uuid */
+            readonly sponsored_project_id: string;
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly download_url: string;
+            readonly expires_in: number;
+            readonly original_filename: string;
+            readonly mime_type: string;
+        };
+        /** @description Presign PDF-only upload request for a sponsored project SOW. */
+        SponsoredProjectSowUploadUrlRequestRequest: {
+            original_filename: string;
+            mime_type: string;
+            size_bytes: number;
+        };
         /** @description Approval-gated stock variance adjustment request projection. */
         StockAdjustment: {
             /** Format: uuid */
@@ -10210,8 +10299,6 @@ export interface operations {
                 page?: number;
                 /** @description Number of results to return per page. */
                 page_size?: number;
-                /** @description Filter documents linked to a sponsored project. */
-                sponsored_project_id?: string;
             };
             header?: never;
             path: {
@@ -11262,6 +11349,168 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PaginatedMouAgreementList"];
                 };
+            };
+        };
+    };
+    api_v1_industryops_sponsored_projects_sow_confirm_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sponsored_project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SponsoredProjectSowConfirmRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["SponsoredProjectSowConfirmRequestRequest"];
+                "multipart/form-data": components["schemas"]["SponsoredProjectSowConfirmRequestRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SponsoredProjectSowConfirmResponse"];
+                };
+            };
+            /** @description Malformed S3 path, blank title, or truncated/invalid PDF */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .sponsored_projects.manage + org scope or quarantine */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sponsored project or FileRecord not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description SOW conflict / already attached elsewhere */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non-PDF extension, MIME, or magic-byte mismatch */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_sponsored_projects_sow_download_url_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Requested signed TTL clamped to 60-300 seconds. */
+                expires_in?: number;
+            };
+            header?: never;
+            path: {
+                sponsored_project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SponsoredProjectSowDownloadUrlResponse"];
+                };
+            };
+            /** @description Restricted to .sponsored_projects.manage + org scope; quarantined */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sponsored project or attached SOW PDF not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_sponsored_projects_sow_upload_url_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sponsored_project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SponsoredProjectSowUploadUrlRequestRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["SponsoredProjectSowUploadUrlRequestRequest"];
+                "multipart/form-data": components["schemas"]["SponsoredProjectSowUploadUrlRequestRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDocumentUploadUrlResponse"];
+                };
+            };
+            /** @description Requires .sponsored_projects.manage + non-OWNED_ONLY org scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sponsored project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description File too large */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Non-PDF extension or MIME rejected */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

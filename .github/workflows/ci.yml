@@ -1233,6 +1233,120 @@ jobs:
           PY
           )
 
+          # 8. Verify industryops/0005 PG16 populated-DB backfill, rollback (0005 -> 0004), and re-apply (0004 -> 0005)
+          (
+            set -e -o pipefail
+            cleanup_industryops_mig0005_test() {
+              local rc=$?
+              trap - EXIT INT TERM
+              set +e
+              PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS industryops_mig0005_test WITH (FORCE);"
+              local drop_rc=$?
+              if [ "$rc" -ne 0 ]; then
+                if [ "$drop_rc" -ne 0 ]; then
+                  echo "ERROR: cleanup of industryops_mig0005_test failed with exit code $drop_rc; preserving original exit code $rc" >&2
+                fi
+                exit "$rc"
+              fi
+              if [ "$drop_rc" -ne 0 ]; then
+                echo "ERROR: cleanup of industryops_mig0005_test failed with exit code $drop_rc" >&2
+                exit "$drop_rc"
+              fi
+              exit 0
+            }
+            trap 'exit 130' INT
+            trap 'exit 143' TERM
+            trap cleanup_industryops_mig0005_test EXIT
+            PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS industryops_mig0005_test WITH (FORCE);" -c "CREATE DATABASE industryops_mig0005_test;"
+            PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d industryops_mig0005_test -v ON_ERROR_STOP=1 -f ../infra/postgres/init/01-init-roles-and-extensions.sql
+            DATABASE_NAME=industryops_mig0005_test python manage.py migrate --noinput
+            DATABASE_NAME=industryops_mig0005_test python manage.py migrate industryops 0004 --noinput
+            DATABASE_NAME=industryops_mig0005_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import django
+          django.setup()
+          from django.db import connections
+          from apps.core.tenancy import tenant_context
+          from apps.industryops.enums import CompanyStatus, MouStatus, SponsoredProjectStatus
+          from apps.industryops.models import Company, MouAgreement
+          from apps.organizations.models import Campus, Department, InstitutionType, Membership, ScopeLevel, Tenant, TenantStatus
+          from apps.accounts.models import User, UserStatus
+          from apps.researchops.enums import ResearchProjectStatus, ResearchProjectType
+          from apps.researchops.models import ResearchProject
+          from config.db_routers import platform_admin_db_context
+          from datetime import date
+
+          with platform_admin_db_context():
+              t = Tenant.objects.create(
+                  name="Ind0005 Guard Tenant",
+                  slug="ind0005-guard-tenant",
+                  institution_type=InstitutionType.MULTI_CAMPUS_UNIVERSITY,
+                  legal_name="Ind0005 Trust",
+                  billing_email="ind0005@labops.internal",
+                  status=TenantStatus.ACTIVE,
+              )
+              u = User.objects.create_user(
+                  email="ind0005@labops.internal",
+                  password="StrongPassword!123",
+                  full_name="Ind0005 Admin",
+                  status=UserStatus.ACTIVE,
+              )
+          with tenant_context(t.id):
+              c_a = Campus.objects.create(tenant_id=t.id, name="Campus A", code="CA05")
+              c_b = Campus.objects.create(tenant_id=t.id, name="Campus B", code="CB05")
+              d_a = Department.objects.create(tenant_id=t.id, campus_id=c_a.id, name="CSE", code="CSE05")
+              d_b = Department.objects.create(tenant_id=t.id, campus_id=c_b.id, name="ECE", code="ECE05")
+              mem = Membership.objects.create(tenant_id=t.id, user=u, employee_code="IND05-1", primary_campus_id=c_a.id, primary_department_id=d_a.id, scope_level=ScopeLevel.TENANT)
+              comp = Company.objects.create(tenant_id=t.id, name="Ind0005 Partner", status=CompanyStatus.ACTIVE, owner_membership_id=mem.id)
+              mou_a = MouAgreement.objects.create(tenant_id=t.id, company_id=comp.id, campus_id=c_a.id, department_id=d_a.id, reference_number="MOU-05-A", title="MoU A", start_date=date(2026, 1, 1), status=MouStatus.DRAFT, created_by_membership_id=mem.id)
+              mou_null = MouAgreement.objects.create(tenant_id=t.id, company_id=comp.id, campus_id=None, department_id=None, reference_number="MOU-05-NULL", title="MoU Null", start_date=date(2026, 1, 1), status=MouStatus.DRAFT, created_by_membership_id=mem.id)
+              rp_b = ResearchProject.objects.create(tenant_id=t.id, campus_id=c_b.id, department_id=d_b.id, project_code="RP-05-B", title="RP B", project_type=ResearchProjectType.STUDENT_PROJECT, created_by_membership_id=mem.id, status=ResearchProjectStatus.DRAFT)
+              with connections["default"].cursor() as cur:
+                  cur.execute(
+                      "INSERT INTO sponsored_projects (id, tenant_id, company_id, mou_id, research_project_id, title, sponsorship_amount_paise, status, managed_by_membership_id, created_at, updated_at) VALUES "
+                      "(gen_random_uuid(), %s, %s, %s, %s, 'SP Both RP+MoU', 1000, %s, %s, now(), now()), "
+                      "(gen_random_uuid(), %s, %s, %s, NULL, 'SP MoU Only', 2000, %s, %s, now(), now()), "
+                      "(gen_random_uuid(), %s, %s, %s, NULL, 'SP Unscoped MoU', 3000, %s, %s, now(), now()), "
+                      "(gen_random_uuid(), %s, %s, NULL, NULL, 'SP Unlinked', 4000, %s, %s, now(), now())",
+                      [
+                          t.id, comp.id, mou_a.id, rp_b.id, SponsoredProjectStatus.ACTIVE, mem.id,
+                          t.id, comp.id, mou_a.id, SponsoredProjectStatus.ACTIVE, mem.id,
+                          t.id, comp.id, mou_null.id, SponsoredProjectStatus.ACTIVE, mem.id,
+                          t.id, comp.id, SponsoredProjectStatus.ACTIVE, mem.id,
+                      ],
+                  )
+          PY
+            DATABASE_NAME=industryops_mig0005_test python manage.py migrate industryops 0005 --noinput
+            PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d industryops_mig0005_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_cnt INT; BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'industryops' AND name = '0005_sponsored_project_org_scope') THEN RAISE EXCEPTION 'REGRESSION: industryops/0005 missing after upgrade'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'sponsored_projects' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing on sponsored_projects'; END IF; IF EXISTS (SELECT 1 FROM pg_policies WHERE policyname LIKE '_tmp_m66_spon_backfill_%') THEN RAISE EXCEPTION 'REGRESSION: temporary backfill RLS policy leaked'; END IF; SELECT COUNT(*) INTO v_cnt FROM pg_constraint WHERE conrelid = 'public.sponsored_projects'::regclass AND conname IN ('chk_spon_proj_dept_requires_campus','fk_spon_proj_campus','fk_spon_proj_department','fk_spon_proj_campus_department'); IF v_cnt <> 4 THEN RAISE EXCEPTION 'REGRESSION: expected 4 constraints from 0005, got %', v_cnt; END IF; END \$\$;"
+            DATABASE_NAME=industryops_mig0005_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import django
+          django.setup()
+          from apps.core.tenancy import tenant_context
+          from apps.industryops.models import SponsoredProject
+          from apps.organizations.models import Campus, Department, Tenant
+          from config.db_routers import platform_admin_db_context
+
+          with platform_admin_db_context():
+              t = Tenant.objects.get(slug="ind0005-guard-tenant")
+          with tenant_context(t.id):
+              c_a = Campus.objects.get(tenant_id=t.id, code="CA05")
+              c_b = Campus.objects.get(tenant_id=t.id, code="CB05")
+              d_a = Department.objects.get(tenant_id=t.id, code="CSE05")
+              d_b = Department.objects.get(tenant_id=t.id, code="ECE05")
+              sp_both = SponsoredProject.objects.get(tenant_id=t.id, title="SP Both RP+MoU")
+              sp_mou = SponsoredProject.objects.get(tenant_id=t.id, title="SP MoU Only")
+              sp_unscoped = SponsoredProject.objects.get(tenant_id=t.id, title="SP Unscoped MoU")
+              sp_unlinked = SponsoredProject.objects.get(tenant_id=t.id, title="SP Unlinked")
+              assert (sp_both.campus_id, sp_both.department_id) == (c_b.id, d_b.id)
+              assert (sp_mou.campus_id, sp_mou.department_id) == (c_a.id, d_a.id)
+              assert (sp_unscoped.campus_id, sp_unscoped.department_id) == (None, None)
+              assert (sp_unlinked.campus_id, sp_unlinked.department_id) == (None, None)
+          PY
+            DATABASE_NAME=industryops_mig0005_test python manage.py migrate industryops 0004 --noinput
+            PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d industryops_mig0005_test -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF EXISTS (SELECT 1 FROM django_migrations WHERE app = 'industryops' AND name = '0005_sponsored_project_org_scope') THEN RAISE EXCEPTION 'REGRESSION: industryops/0005 still recorded after reverse'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'sponsored_projects' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing after reverse to 0004'; END IF; END \$\$;"
+            DATABASE_NAME=industryops_mig0005_test python manage.py migrate industryops 0005 --noinput
+            PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d industryops_mig0005_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_cnt INT; BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'industryops' AND name = '0005_sponsored_project_org_scope') THEN RAISE EXCEPTION 'REGRESSION: industryops/0005 missing after re-apply'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'sponsored_projects' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing after 0005 re-apply'; END IF; SELECT COUNT(*) INTO v_cnt FROM pg_constraint WHERE conrelid = 'public.sponsored_projects'::regclass AND conname IN ('chk_spon_proj_dept_requires_campus','fk_spon_proj_campus','fk_spon_proj_department','fk_spon_proj_campus_department'); IF v_cnt <> 4 THEN RAISE EXCEPTION 'REGRESSION: expected 4 constraints after 0005 re-apply, got %', v_cnt; END IF; END \$\$;"
+          )
+
       - name: Stage 7b — Verify OpenAPI schema & live PG/Redis connectivity as labops_app
         working-directory: backend
         env:

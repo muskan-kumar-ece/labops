@@ -32,6 +32,9 @@ from apps.industryops.views import (
     MouSignedDocumentDownloadUrlView,
     MouSignedDocumentUploadUrlView,
     MouStatusHistoryListView,
+    SponsoredProjectSowConfirmView,
+    SponsoredProjectSowDownloadUrlView,
+    SponsoredProjectSowUploadUrlView,
     StudentInternshipCertificateDownloadUrlView,
     StudentInternshipCertificateUploadUrlView,
     StudentInternshipDetailView,
@@ -193,5 +196,20 @@ urlpatterns = [
         "expert-sessions/<uuid:session_id>/",
         ExpertSessionDetailView.as_view(),
         name="industryops-expert-session-detail",
+    ),
+    path(
+        "sponsored-projects/<uuid:sponsored_project_id>/sow/upload-url/",
+        SponsoredProjectSowUploadUrlView.as_view(),
+        name="industryops-sponsored-project-sow-upload-url",
+    ),
+    path(
+        "sponsored-projects/<uuid:sponsored_project_id>/sow/confirm/",
+        SponsoredProjectSowConfirmView.as_view(),
+        name="industryops-sponsored-project-sow-confirm",
+    ),
+    path(
+        "sponsored-projects/<uuid:sponsored_project_id>/sow/download-url/",
+        SponsoredProjectSowDownloadUrlView.as_view(),
+        name="industryops-sponsored-project-sow-download-url",
     ),
 ]

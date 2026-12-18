@@ -471,14 +471,12 @@ export function listCompanyDocuments(
     page?: number;
     page_size?: number;
     mou_id?: string;
-    sponsored_project_id?: string;
   } = {}
 ): Promise<PaginatedResult<CompanyDocumentRecord>> {
   const qs = buildQuery({
     page: params.page,
     page_size: params.page_size,
     mou_id: params.mou_id,
-    sponsored_project_id: params.sponsored_project_id,
   });
   return apiFetch<PaginatedResult<CompanyDocumentRecord>>(
     `/industryops/companies/${companyId}/documents/${qs}`

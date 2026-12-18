@@ -907,6 +907,12 @@ class SponsoredProject(TenantScopedModel):
     research_project_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
         models.UUIDField(null=True, blank=True)
     )
+    campus_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = models.UUIDField(
+        null=True, blank=True
+    )
+    department_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
+        models.UUIDField(null=True, blank=True)
+    )
     title: models.CharField[str, str] = models.CharField(max_length=220)
     # Strictly positive tax-exclusive integer paise (no zero default; GOV-006).
     sponsorship_amount_paise: models.BigIntegerField[int, int] = (
@@ -957,6 +963,10 @@ class SponsoredProject(TenantScopedModel):
                 condition=Q(status__in=SponsoredProjectStatus.values),
                 name="chk_sponsored_projects_status",
             ),
+            models.CheckConstraint(
+                condition=Q(department_id__isnull=True) | Q(campus_id__isnull=False),
+                name="chk_spon_proj_dept_requires_campus",
+            ),
         ]
         indexes = [
             models.Index(
@@ -966,6 +976,10 @@ class SponsoredProject(TenantScopedModel):
             models.Index(
                 fields=["tenant_id", "research_project_id"],
                 name="idx_spon_proj_res_proj",
+            ),
+            models.Index(
+                fields=["tenant_id", "campus_id", "department_id", "status"],
+                name="idx_spon_proj_org_scope",
             ),
         ]
 
@@ -985,6 +999,10 @@ class SponsoredProject(TenantScopedModel):
             choices_cls=SponsoredProjectStatus,
         )
         _validate_date_range(start_date=self.start_date, end_date=self.end_date)
+        if self.department_id is not None and self.campus_id is None:
+            raise ValidationError(
+                {"campus_id": "Campus is required when department is specified."}
+            )
 
     def __str__(self) -> str:
         return self.title
