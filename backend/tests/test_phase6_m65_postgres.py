@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import pytest
-from django.db import DatabaseError, IntegrityError, connections
+from django.db import DatabaseError, IntegrityError, connections, transaction
 from django.test import TransactionTestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -249,14 +249,18 @@ class TestPhase6M65PostgresIntegration(TransactionTestCase):
                 role_id=custom_role.id,
             )
 
-            # Explicit DENY override removing industryops.visits.manage from m_denied
-            perm_visits = Permission.objects.get(code="industryops.visits.manage")
-            MembershipPermission.objects.create(
-                tenant_id=tenant.id,
-                membership_id=m_denied.id,
-                permission=perm_visits,
-                effect=PermissionOverrideEffect.DENY,
-            )
+            # Explicit DENY overrides removing visit & company read/write permissions
+            for perm_code in (
+                "industryops.visits.manage",
+                "industryops.companies.view",
+            ):
+                perm_obj = Permission.objects.get(code=perm_code)
+                MembershipPermission.objects.create(
+                    tenant_id=tenant.id,
+                    membership_id=m_denied.id,
+                    permission=perm_obj,
+                    effect=PermissionOverrideEffect.DENY,
+                )
 
         return {
             "tenant": tenant,
@@ -378,8 +382,22 @@ class TestPhase6M65PostgresIntegration(TransactionTestCase):
             == 403
         )
 
-        # DENY override blocks m_denied from visits
+        # DENY overrides block m_denied from reading or writing visits
         assert c_denied.get("/api/v1/industryops/visits/").status_code == 403
+        assert (
+            c_denied.post(
+                "/api/v1/industryops/visits/",
+                {
+                    "company_id": str(co_prospect.id),
+                    "department_id": str(d_a.id),
+                    "lead_faculty_membership_id": str(mems["denied"].id),
+                    "visit_date": "2026-12-01",
+                    "purpose": "Denied override write",
+                },
+                format="json",
+            ).status_code
+            == 403
+        )
 
         # 2. faculty_member creates COMPLETED visit backfill (participant_count=0,
         # zero FacultyProfile, cross-scope IRO partner) + Idempotency replay & 422
@@ -692,7 +710,7 @@ class TestPhase6M65PostgresIntegration(TransactionTestCase):
                 tenant_id=t_b.id, name=f"Co B {suf_b}", status=CompanyStatus.ACTIVE
             )
             # Composite FK blocks referencing Tenant A's company from Tenant B
-            with pytest.raises(IntegrityError):
+            with transaction.atomic(), pytest.raises(IntegrityError):
                 FacultyIndustryVisit.objects.create(
                     tenant_id=t_b.id,
                     company_id=co_a.id,
