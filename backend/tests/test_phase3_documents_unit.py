@@ -1063,6 +1063,17 @@ def test_document_authorizer_industryops_confirm_and_read_bytes() -> None:
                 module=DocumentModule.INDUSTRYOPS, authorizer=None
             )
             with pytest.raises(PermissionDeniedDomainError, match="not registered"):
+                create_presigned_upload(
+                    tenant_id=tid,
+                    module=DocumentModule.INDUSTRYOPS,
+                    resource_type="company",
+                    original_filename="company.pdf",
+                    mime_type="application/pdf",
+                    size_bytes=512,
+                    uploaded_by_membership_id=mid,
+                    caller_permissions=frozenset({"industryops.companies.manage"}),
+                )
+            with pytest.raises(PermissionDeniedDomainError, match="not registered"):
                 confirm_uploaded_document(
                     tenant_id=tid,
                     file_record_id=ind_rec.id,
@@ -1252,10 +1263,37 @@ def test_document_authorizer_industryops_confirm_and_read_bytes() -> None:
                 assert m_q.call_args.kwargs["requested_delta"] == len(big_pdf) - 100
 
         # Non-IndustryOps authorizer invocation & download guards
+        avail_ind_rec = FileRecord(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            module=DocumentModule.INDUSTRYOPS,
+            original_filename="sow.pdf",
+            s3_key=f"tenants/{tid}/industryops/sow/sow.pdf",
+            mime_type="application/pdf",
+            size_bytes=512,
+            sha256_checksum="0" * 64,
+            upload_status=FileUploadStatus.AVAILABLE,
+            scan_status=FileScanStatus.CLEAN,
+            uploaded_by_membership_id=mid,
+        )
         with (
             patch("apps.documents.services.active_tenant_id", return_value=tid),
             patch("apps.documents.services.FileRecord.objects") as mock_fm,
         ):
+            mock_fm.filter.return_value.first.return_value = avail_ind_rec
+            register_module_document_authorizer(
+                module=DocumentModule.INDUSTRYOPS, authorizer=None
+            )
+            with pytest.raises(PermissionDeniedDomainError, match="not registered"):
+                create_download_url(
+                    tenant_id=tid,
+                    file_record_id=avail_ind_rec.id,
+                    caller_permissions=frozenset({"industryops.companies.view"}),
+                )
+            register_module_document_authorizer(
+                module=DocumentModule.INDUSTRYOPS, authorizer=_auth_hook
+            )
+
             mock_fm.filter.return_value.first.return_value = ind_rec
             with pytest.raises(LabOpsAPIError, match="not downloadable"):
                 create_download_url(

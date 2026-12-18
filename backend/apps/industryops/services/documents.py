@@ -11,6 +11,7 @@ from typing import Final, cast
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 
+from apps.audit.models import AuditLog
 from apps.audit.services import AuditService
 from apps.core.exceptions import (
     LabOpsAPIError,
@@ -31,6 +32,7 @@ from apps.documents.services import (
     DocumentAuthorizationContext,
     PresignedDownloadResult,
     PresignedUploadResult,
+    confirm_uploaded_document,
     create_download_url,
     create_presigned_upload,
 )
@@ -44,7 +46,6 @@ from apps.industryops.models import (
     Company,
     IndustryDocument,
     MouAgreement,
-    SponsoredProject,
     StudentInternship,
 )
 from apps.industryops.services.access import (
@@ -54,12 +55,15 @@ from apps.industryops.services.access import (
     INTERNSHIP_MANAGE_PERMISSIONS,
     MOU_DOCUMENT_MANAGE_PERMISSIONS,
     MOU_WRITE_PERMISSIONS,
+    SPONSORED_PROJECT_MANAGE_PERMISSIONS,
     assert_has_any_permission,
     assert_mou_in_scope,
     assert_no_owned_only_internship_scope,
+    assert_no_owned_only_sponsored_project_scope,
     assert_student_internship_in_scope,
     get_company_for_scope,
     get_mou_for_scope,
+    get_sponsored_project_for_scope,
     get_student_internship_for_scope,
     require_active_membership,
     require_matching_tenant,
@@ -73,6 +77,7 @@ MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH: Final[int] = 160
 COMPANY_DOC_RESOURCE_TYPE: Final[str] = "company"
 MOU_SIGNED_DOCUMENT_RESOURCE_TYPE: Final[str] = "mou"
 INTERNSHIP_CERTIFICATE_RESOURCE_TYPE: Final[str] = "student_internship"
+SPONSORED_PROJECT_SOW_RESOURCE_TYPE: Final[str] = "sponsored_project"
 _PDF_ALLOWED_MIME_TYPES: Final[frozenset[str]] = frozenset({"application/pdf"})
 _ALLOWED_COMPANY_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(
     {"company", "companies", "industry_document", "industry_documents"}
@@ -81,7 +86,16 @@ _MOU_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(
     {"mou", "mous", "mou_agreement", "mou_agreements"}
 )
 _SPONSORED_PROJECT_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(
-    {"sponsored_project", "sponsored_projects", "sow"}
+    {
+        "sow",
+        "sows",
+        "sow_document",
+        "sow_documents",
+        "statement_of_work",
+        "sponsored_project",
+        "sponsored_projects",
+        "sponsored_project_sow",
+    }
 )
 _INTERNSHIP_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(
     {
@@ -92,6 +106,12 @@ _INTERNSHIP_RESOURCE_TYPES: Final[frozenset[str]] = frozenset(
         "certificate",
     }
 )
+_ALL_KNOWN_INDUSTRYOPS_RESOURCE_TYPES: Final[frozenset[str]] = (
+    _ALLOWED_COMPANY_RESOURCE_TYPES
+    | _MOU_RESOURCE_TYPES
+    | _INTERNSHIP_RESOURCE_TYPES
+    | _SPONSORED_PROJECT_RESOURCE_TYPES
+)
 
 __all__ = [
     "COMPANY_DOC_RESOURCE_TYPE",
@@ -99,18 +119,25 @@ __all__ = [
     "INTERNSHIP_CERTIFICATE_RESOURCE_TYPE",
     "MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH",
     "MOU_SIGNED_DOCUMENT_RESOURCE_TYPE",
+    "SPONSORED_PROJECT_SOW_RESOURCE_TYPE",
+    "SponsoredProjectSowConfirmResult",
+    "SponsoredProjectSowDownloadResult",
     "assert_pdf_only_upload_metadata",
     "attach_company_document",
     "authorize_industryops_document_access",
+    "confirm_sponsored_project_sow_upload",
     "create_company_document_download_url",
     "create_company_document_upload_url",
     "create_internship_certificate_download_url",
     "create_internship_certificate_upload_url",
     "create_mou_signed_document_download_url",
     "create_mou_signed_document_upload_url",
+    "create_sponsored_project_sow_download_url",
+    "create_sponsored_project_sow_upload_url",
     "validate_industryops_file_for_linking",
     "validate_internship_certificate_pdf_for_linking",
     "validate_signed_mou_pdf_for_linking",
+    "validate_sow_pdf_for_linking",
 ]
 
 
@@ -139,6 +166,22 @@ def assert_pdf_only_upload_metadata(
 @dataclass(frozen=True, slots=True)
 class CompanyDocumentDownloadResult:
     """Short-lived signed attachment payload returned for an IndustryDocument."""
+
+    document: IndustryDocument
+    download: PresignedDownloadResult
+
+
+@dataclass(frozen=True, slots=True)
+class SponsoredProjectSowConfirmResult:
+    """Confirmed SOW PDF FileRecord and dedicated IndustryDocument association."""
+
+    document: IndustryDocument
+    file_record: FileRecord
+
+
+@dataclass(frozen=True, slots=True)
+class SponsoredProjectSowDownloadResult:
+    """Short-lived signed SOW attachment payload returned for a SponsoredProject."""
 
     document: IndustryDocument
     download: PresignedDownloadResult
@@ -259,34 +302,67 @@ def _collect_linked_internship_certificate_records(
     return is_cert_doc, linked_internships
 
 
+def _collect_linked_sow_project_ids(
+    *,
+    tenant_id: uuid.UUID,
+    record: FileRecord,
+    s3_rtype: str | None = None,
+) -> tuple[bool, list[uuid.UUID]]:
+    """Return `(is_sow_doc, linked_sponsored_project_ids)` for SOW PDFs."""
+    raw_rows = (
+        IndustryDocument.objects.for_tenant(tenant_id)
+        .filter(file_record_id=record.id, sponsored_project_id__isnull=False)
+        .values_list("sponsored_project_id", flat=True)
+    )
+    sp_ids: list[uuid.UUID] = []
+    seen: set[uuid.UUID] = set()
+    for item in raw_rows:
+        candidate = (
+            item
+            if isinstance(item, uuid.UUID)
+            else getattr(item, "sponsored_project_id", None)
+        )
+        if candidate is None and not hasattr(item, "id"):
+            candidate = item
+        if candidate is not None:
+            uid = coerce_uuid(candidate)
+            if uid not in seen:
+                seen.add(uid)
+                sp_ids.append(uid)
+
+    resolved_rtype = (
+        s3_rtype.strip().lower()
+        if s3_rtype is not None
+        else _extract_s3_resource_type(record, expected_tenant_id=tenant_id).lower()
+    )
+    is_sow_doc = bool(sp_ids) or (resolved_rtype in _SPONSORED_PROJECT_RESOURCE_TYPES)
+    return is_sow_doc, sp_ids
+
+
 def _authorize_linked_company_records(
     *,
     tenant_id: uuid.UUID,
     record: FileRecord,
     scope: ScopeResolver,
+    enforce_company_scope: bool = True,
 ) -> bool:
-    """Enforce company scope on non-MoU IndustryDocument rows."""
-    matched_any = False
-    linked_docs = list(
-        IndustryDocument.objects.for_tenant(tenant_id).filter(
-            file_record_id=record.id, mou_id__isnull=True
+    """Enforce company scope strictly on pure non-MoU, non-SOW company documents."""
+    linked_docs = [
+        doc
+        for doc in IndustryDocument.objects.for_tenant(tenant_id).filter(
+            file_record_id=record.id,
+            mou_id__isnull=True,
+            sponsored_project_id__isnull=True,
         )
-    )
-    if linked_docs:
-        matched_any = True
-        company_ids: set[uuid.UUID] = set()
-        for doc in linked_docs:
-            if doc.company_id is not None:
-                company_ids.add(doc.company_id)
-            elif doc.sponsored_project_id is not None:
-                sp_comp_id = (
-                    SponsoredProject.objects.for_tenant(tenant_id)
-                    .filter(id=doc.sponsored_project_id)
-                    .values_list("company_id", flat=True)
-                    .first()
-                )
-                if sp_comp_id is not None:
-                    company_ids.add(sp_comp_id)
+        if getattr(doc, "mou_id", None) is None
+        and getattr(doc, "sponsored_project_id", None) is None
+        and getattr(doc, "company_id", None) is not None
+    ]
+    if not linked_docs:
+        return False
+
+    if enforce_company_scope:
+        company_ids = {coerce_uuid(doc.company_id) for doc in linked_docs}
         for cid in company_ids:
             get_company_for_scope(
                 tenant_id=tenant_id,
@@ -294,7 +370,51 @@ def _authorize_linked_company_records(
                 scope=scope,
                 action_label="Accessing this partner document",
             )
-    return matched_any
+    return True
+
+
+def _assert_file_not_linked_elsewhere(
+    *,
+    tenant_id: uuid.UUID,
+    record: FileRecord,
+    allowed_sow_project_id: uuid.UUID | None = None,
+) -> None:
+    """Prevent re-confirming or attaching a FileRecord across targets."""
+    is_mou_doc, linked_mous = _collect_linked_mou_records(
+        tenant_id=tenant_id, record=record
+    )
+    if linked_mous or (is_mou_doc and allowed_sow_project_id is not None):
+        raise DuplicateResourceError(
+            "This file record is already attached to an MoU agreement."
+        )
+    linked_certs = list(
+        StudentInternship.objects.for_tenant(tenant_id).filter(
+            certificate_file_id=record.id
+        )
+    )
+    if linked_certs:
+        raise DuplicateResourceError(
+            "This file record is already attached to a student internship."
+        )
+    existing_docs = list(
+        IndustryDocument.objects.for_tenant(tenant_id).filter(file_record_id=record.id)
+    )
+    for doc in existing_docs:
+        sp_id = getattr(doc, "sponsored_project_id", None)
+        if allowed_sow_project_id is not None and sp_id is not None:
+            if coerce_uuid(sp_id) != coerce_uuid(allowed_sow_project_id):
+                raise DuplicateResourceError(
+                    "This SOW file record is already attached to another "
+                    "sponsored project."
+                )
+        elif (
+            getattr(doc, "company_id", None) is not None
+            or getattr(doc, "mou_id", None) is not None
+            or sp_id is not None
+        ):
+            raise DuplicateResourceError(
+                "This file record is already attached to another IndustryOps entity."
+            )
 
 
 def authorize_industryops_document_access(
@@ -395,12 +515,34 @@ def authorize_industryops_document_access(
         elif rtype in _SPONSORED_PROJECT_RESOURCE_TYPES:
             assert_has_any_permission(
                 auth_ctx.caller_permissions,
-                ("industryops.sponsored_projects.manage",),
+                SPONSORED_PROJECT_MANAGE_PERMISSIONS,
                 detail=(
-                    "Uploading sponsored-project documents requires "
+                    "Uploading Statement of Work (SOW) documents requires "
                     "industryops.sponsored_projects.manage permission."
                 ),
             )
+            if not auth_ctx.dedicated_module_route:
+                raise ValidationDomainError(
+                    "Statement of Work (SOW) uploads and confirmations must use "
+                    "dedicated /api/v1/industryops/sponsored-projects/"
+                    "{sponsored_project_id}/sow/ endpoints."
+                )
+            assert_no_owned_only_sponsored_project_scope(
+                scope=cast(ScopeResolver | None, auth_ctx.caller_scope),
+                action_label="Managing Statement of Work (SOW) documents",
+            )
+            if auth_ctx.file_record is not None:
+                assert_pdf_only_upload_metadata(
+                    original_filename=auth_ctx.file_record.original_filename,
+                    mime_type=auth_ctx.file_record.mime_type,
+                    document_label="Sponsored project Statement of Work (SOW) files",
+                )
+            else:
+                assert_pdf_only_upload_metadata(
+                    original_filename=auth_ctx.original_filename,
+                    mime_type=auth_ctx.mime_type,
+                    document_label="Sponsored project Statement of Work (SOW) files",
+                )
         elif rtype in _INTERNSHIP_RESOURCE_TYPES:
             assert_has_any_permission(
                 auth_ctx.caller_permissions,
@@ -474,12 +616,37 @@ def authorize_industryops_document_access(
                     "Uploading completion certificates for this student internship"
                 ),
             )
+        if not auth_ctx.trusted_internal and rtype in _SPONSORED_PROJECT_RESOURCE_TYPES:
+            if target_resource_id is None:
+                raise ValidationDomainError(
+                    "sponsored_project_id target is required for SOW document routes."
+                )
+            get_sponsored_project_for_scope(
+                tenant_id=validated_tenant,
+                sponsored_project_id=target_resource_id,
+                scope=scope,
+                action_label=(
+                    "Managing Statement of Work (SOW) for this sponsored project"
+                ),
+            )
+            if auth_ctx.file_record is not None and (
+                getattr(auth_ctx.file_record, "upload_status", None)
+                == FileUploadStatus.AVAILABLE
+                or bool(getattr(auth_ctx.file_record, "sha256_checksum", ""))
+            ):
+                _assert_file_not_linked_elsewhere(
+                    tenant_id=validated_tenant,
+                    record=auth_ctx.file_record,
+                    allowed_sow_project_id=target_resource_id,
+                )
+            return
+
         if scope is None or scope.scope_level == ScopeLevel.TENANT:
             return
-        if (
-            auth_ctx.file_record is not None
-            and getattr(auth_ctx.file_record, "upload_status", None)
+        if auth_ctx.file_record is not None and (
+            getattr(auth_ctx.file_record, "upload_status", None)
             == FileUploadStatus.AVAILABLE
+            or bool(getattr(auth_ctx.file_record, "sha256_checksum", ""))
         ):
             linked_mou, linked_mous = _collect_linked_mou_records(
                 tenant_id=validated_tenant,
@@ -509,6 +676,25 @@ def authorize_industryops_document_access(
                             "Modifying completion certificates for this internship"
                         ),
                     )
+            is_sow_doc, linked_sow_ids = _collect_linked_sow_project_ids(
+                tenant_id=validated_tenant,
+                record=auth_ctx.file_record,
+            )
+            if is_sow_doc:
+                raise ValidationDomainError(
+                    "SOW files can only be modified through dedicated "
+                    "sponsored-project SOW endpoints."
+                )
+            if linked_sow_ids:
+                for sp_id in linked_sow_ids:
+                    get_sponsored_project_for_scope(
+                        tenant_id=validated_tenant,
+                        sponsored_project_id=sp_id,
+                        scope=scope,
+                        action_label=(
+                            "Modifying SOW documents for this sponsored project"
+                        ),
+                    )
             _authorize_linked_company_records(
                 tenant_id=validated_tenant,
                 record=auth_ctx.file_record,
@@ -517,23 +703,6 @@ def authorize_industryops_document_access(
         if target_resource_id is None:
             return
         if rtype in _MOU_RESOURCE_TYPES:
-            return
-        if rtype in _SPONSORED_PROJECT_RESOURCE_TYPES:
-            sp = (
-                SponsoredProject.objects.for_tenant(validated_tenant)
-                .filter(id=target_resource_id)
-                .first()
-            )
-            if sp is None:
-                raise ResourceNotFoundDomainError(
-                    "Referenced sponsored project record was not found."
-                )
-            get_company_for_scope(
-                tenant_id=validated_tenant,
-                company_id=sp.company_id,
-                scope=scope,
-                action_label="Uploading documents for this sponsored project",
-            )
             return
         if not rtype or rtype in _ALLOWED_COMPANY_RESOURCE_TYPES:
             get_company_for_scope(
@@ -547,105 +716,158 @@ def authorize_industryops_document_access(
 
     record = auth_ctx.file_record
     if record is None:
-        return
+        if auth_ctx.trusted_internal:
+            return
+        raise PermissionDeniedDomainError(
+            "Verified document record is required to download IndustryOps files."
+        )
 
+    s3_rtype = ""
+    if not auth_ctx.trusted_internal:
+        rec_tid = getattr(record, "tenant_id", None)
+        if rec_tid is not None and coerce_uuid(rec_tid) != validated_tenant:
+            raise PermissionDeniedDomainError(
+                "Document record does not belong to the active tenant."
+            )
+        rec_module = getattr(record, "module", None)
+        if rec_module is not None and rec_module != DocumentModule.INDUSTRYOPS:
+            raise ValidationDomainError(
+                "Only INDUSTRYOPS module documents are permitted here."
+            )
+        parsed_rtype, key_reason, is_tenant_mismatch = _parse_industryops_s3_key(
+            record,
+            expected_tenant_id=validated_tenant,
+        )
+        if is_tenant_mismatch:
+            raise PermissionDeniedDomainError(
+                "Document storage key does not belong to the active tenant."
+            )
+        if key_reason or not parsed_rtype:
+            raise ValidationDomainError(
+                f"Malformed or missing IndustryOps storage identity ({key_reason})."
+            )
+        s3_rtype = parsed_rtype.strip().lower()
+        if s3_rtype not in _ALL_KNOWN_INDUSTRYOPS_RESOURCE_TYPES:
+            raise ValidationDomainError(
+                f"Unsupported IndustryOps document resource_type '{parsed_rtype}'."
+            )
+
+    is_sow_doc, linked_sow_project_ids = _collect_linked_sow_project_ids(
+        tenant_id=validated_tenant,
+        record=record,
+        s3_rtype=s3_rtype or None,
+    )
     is_mou_doc, linked_mous = _collect_linked_mou_records(
         tenant_id=validated_tenant,
         record=record,
     )
-    if is_mou_doc:
-        if not auth_ctx.trusted_internal:
-            assert_has_any_permission(
-                auth_ctx.caller_permissions,
-                MOU_DOCUMENT_MANAGE_PERMISSIONS,
-                detail=(
-                    "Accessing signed MoU documents requires "
-                    "industryops.mous.manage permission."
-                ),
-            )
-            for mou in linked_mous:
-                assert_mou_in_scope(
-                    tenant_id=validated_tenant,
-                    mou=mou,
-                    scope=scope,
-                    action_label="Accessing this signed MoU document",
-                )
-            if (
-                not linked_mous
-                and (scope is None or scope.scope_level != ScopeLevel.TENANT)
-                and (
-                    auth_ctx.caller_membership_id is None
-                    or record.uploaded_by_membership_id != auth_ctx.caller_membership_id
-                )
-            ):
-                raise PermissionDeniedDomainError(
-                    "Only TENANT MoU managers or the initiating uploader may "
-                    "access an unattached signed MoU file."
-                )
-        if scope is None or scope.scope_level == ScopeLevel.TENANT:
-            return
-        _authorize_linked_company_records(
-            tenant_id=validated_tenant,
-            record=record,
-            scope=scope,
-        )
-        return
-
     is_cert_doc, linked_internships = _collect_linked_internship_certificate_records(
         tenant_id=validated_tenant,
         record=record,
     )
-    if is_cert_doc:
-        if not auth_ctx.trusted_internal:
-            assert_has_any_permission(
-                auth_ctx.caller_permissions,
-                INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS,
-                detail=(
-                    "Accessing internship completion certificates requires "
-                    "industryops.internships.manage permission."
-                ),
+
+    if auth_ctx.trusted_internal:
+        return
+
+    if is_sow_doc:
+        assert_has_any_permission(
+            auth_ctx.caller_permissions,
+            SPONSORED_PROJECT_MANAGE_PERMISSIONS,
+            detail=(
+                "Downloading Statement of Work (SOW) documents requires "
+                "industryops.sponsored_projects.manage permission."
+            ),
+        )
+        assert_no_owned_only_sponsored_project_scope(
+            scope=scope,
+            action_label="Accessing this Statement of Work (SOW) document",
+        )
+        if not linked_sow_project_ids:
+            raise PermissionDeniedDomainError(
+                "Unlinked Statement of Work (SOW) files cannot be downloaded directly."
             )
-            assert_no_owned_only_internship_scope(
+        for sp_id in linked_sow_project_ids:
+            get_sponsored_project_for_scope(
+                tenant_id=validated_tenant,
+                sponsored_project_id=sp_id,
+                scope=scope,
+                action_label="Accessing this Statement of Work (SOW) document",
+            )
+
+    if is_mou_doc:
+        assert_has_any_permission(
+            auth_ctx.caller_permissions,
+            MOU_DOCUMENT_MANAGE_PERMISSIONS,
+            detail=(
+                "Accessing signed MoU documents requires "
+                "industryops.mous.manage permission."
+            ),
+        )
+        assert scope is not None
+        if not linked_mous:
+            raise PermissionDeniedDomainError(
+                "Unlinked signed MoU files cannot be downloaded directly."
+            )
+        for mou in linked_mous:
+            assert_mou_in_scope(
+                tenant_id=validated_tenant,
+                mou=mou,
+                scope=scope,
+                action_label="Accessing this signed MoU document",
+            )
+
+    if is_cert_doc:
+        assert_has_any_permission(
+            auth_ctx.caller_permissions,
+            INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS,
+            detail=(
+                "Accessing internship completion certificates requires "
+                "industryops.internships.manage permission."
+            ),
+        )
+        assert_no_owned_only_internship_scope(
+            scope=scope,
+            action_label="Accessing this internship completion certificate",
+        )
+        if not linked_internships:
+            raise PermissionDeniedDomainError(
+                "Unlinked internship certificate files cannot be downloaded directly."
+            )
+        for internship in linked_internships:
+            assert_student_internship_in_scope(
+                tenant_id=validated_tenant,
+                internship=internship,
                 scope=scope,
                 action_label="Accessing this internship completion certificate",
             )
-            for internship in linked_internships:
-                assert_student_internship_in_scope(
-                    tenant_id=validated_tenant,
-                    internship=internship,
-                    scope=scope,
-                    action_label="Accessing this internship completion certificate",
-                )
-            if (
-                not linked_internships
-                and (scope is None or scope.scope_level != ScopeLevel.TENANT)
-                and (
-                    auth_ctx.caller_membership_id is None
-                    or record.uploaded_by_membership_id != auth_ctx.caller_membership_id
-                )
-            ):
-                raise PermissionDeniedDomainError(
-                    "Only TENANT internship managers or the initiating uploader may "
-                    "access an unattached internship certificate file."
-                )
+
+    assert scope is not None
+    if is_sow_doc or is_mou_doc or is_cert_doc:
+        if scope.scope_level != ScopeLevel.TENANT:
+            _authorize_linked_company_records(
+                tenant_id=validated_tenant,
+                record=record,
+                scope=scope,
+            )
         return
 
-    if scope is None or scope.scope_level == ScopeLevel.TENANT:
-        return
-
+    assert_has_any_permission(
+        auth_ctx.caller_permissions,
+        COMPANY_VIEW_PERMISSIONS,
+        detail=(
+            "Downloading partner company documents requires "
+            "industryops.companies.view permission."
+        ),
+    )
     matched_any = _authorize_linked_company_records(
         tenant_id=validated_tenant,
         record=record,
         scope=scope,
+        enforce_company_scope=scope.scope_level != ScopeLevel.TENANT,
     )
-
-    if not matched_any and (
-        auth_ctx.caller_membership_id is None
-        or record.uploaded_by_membership_id != auth_ctx.caller_membership_id
-    ):
+    if not matched_any:
         raise PermissionDeniedDomainError(
-            "Only TENANT administrators or the initiating uploader may "
-            "access an unlinked IndustryOps file."
+            "Unlinked IndustryOps files cannot be downloaded directly."
         )
 
 
@@ -739,9 +961,10 @@ def validate_industryops_file_for_linking(
     exclude_company_id: uuid.UUID | None = None,
     allowed_resource_types: AbstractSet[str] | None = None,
     ensure_unattached: bool = True,
+    allow_pending_confirmed_upload: bool = False,
     trusted_internal: bool = False,
 ) -> FileRecord:
-    """Validate an INDUSTRYOPS AVAILABLE FileRecord before attaching."""
+    """Validate an INDUSTRYOPS FileRecord before attaching."""
     validated_tenant = require_matching_tenant(tenant_id)
     qs = FileRecord.objects.for_tenant(validated_tenant)
     if lock_for_update:
@@ -762,7 +985,18 @@ def validate_industryops_file_for_linking(
         raise ValidationDomainError(
             "Only INDUSTRYOPS module file uploads can be linked to IndustryOps records."
         )
-    if record.upload_status != FileUploadStatus.AVAILABLE:
+    if allow_pending_confirmed_upload:
+        if record.upload_status == FileUploadStatus.PENDING_UPLOAD:
+            if not (record.sha256_checksum or "").strip():
+                raise ValidationDomainError(
+                    "Referenced file upload must complete content verification "
+                    "before linking."
+                )
+        elif record.upload_status != FileUploadStatus.AVAILABLE:
+            raise ValidationDomainError(
+                "Referenced file upload must be confirmed AVAILABLE before attaching."
+            )
+    elif record.upload_status != FileUploadStatus.AVAILABLE:
         raise ValidationDomainError(
             "Referenced file upload must be confirmed AVAILABLE before attaching."
         )
@@ -913,6 +1147,23 @@ def attach_company_document(
 ) -> IndustryDocument:
     """Attach a confirmed AVAILABLE FileRecord to a partner company."""
     validated_tenant = require_matching_tenant(tenant_id)
+    if sponsored_project_id is not None:
+        raise ValidationDomainError(
+            "Sponsored project SOW documents cannot be attached via company "
+            "document endpoints; use /api/v1/industryops/sponsored-projects/"
+            "{sponsored_project_id}/sow/confirm/.",
+            field_errors={
+                "sponsored_project_id": [
+                    {
+                        "code": "UNSUPPORTED_TARGET",
+                        "message": (
+                            "sponsored_project_id is isolated from company documents "
+                            "and must use dedicated SOW routes."
+                        ),
+                    }
+                ]
+            },
+        )
     if mou_id is not None:
         assert_has_any_permission(
             caller_permissions,
@@ -923,17 +1174,7 @@ def attach_company_document(
             ),
             trusted_internal=trusted_internal,
         )
-    if sponsored_project_id is not None:
-        assert_has_any_permission(
-            caller_permissions,
-            ("industryops.sponsored_projects.manage",),
-            detail=(
-                "Attaching sponsored-project documents requires "
-                "industryops.sponsored_projects.manage permission."
-            ),
-            trusted_internal=trusted_internal,
-        )
-    if mou_id is None and sponsored_project_id is None:
+    else:
         assert_has_any_permission(
             caller_permissions,
             ("industryops.companies.manage",),
@@ -973,23 +1214,10 @@ def attach_company_document(
                 raise ResourceNotFoundDomainError(
                     "Referenced MoU agreement was not found for this partner company."
                 )
-        if sponsored_project_id is not None:
-            sp_exists = (
-                SponsoredProject.objects.for_tenant(validated_tenant)
-                .filter(id=sponsored_project_id, company_id=company.id)
-                .exists()
-            )
-            if not sp_exists:
-                raise ResourceNotFoundDomainError(
-                    "Referenced sponsored project was not found "
-                    "for this partner company."
-                )
 
         allowed_rtypes = set(_ALLOWED_COMPANY_RESOURCE_TYPES)
         if mou_id is not None:
             allowed_rtypes.update(_MOU_RESOURCE_TYPES)
-        if sponsored_project_id is not None:
-            allowed_rtypes.update(_SPONSORED_PROJECT_RESOURCE_TYPES)
 
         record = validate_industryops_file_for_linking(
             tenant_id=validated_tenant,
@@ -1013,7 +1241,7 @@ def attach_company_document(
             tenant_id=validated_tenant,
             company_id=company.id,
             mou_id=mou_id,
-            sponsored_project_id=sponsored_project_id,
+            sponsored_project_id=None,
             file_record_id=record.id,
             title=title,
         )
@@ -1037,9 +1265,6 @@ def attach_company_document(
                 "document_id": str(doc.id),
                 "file_record_id": str(record.id),
                 "mou_id": str(mou_id) if mou_id else None,
-                "sponsored_project_id": (
-                    str(sponsored_project_id) if sponsored_project_id else None
-                ),
                 "title": doc.title,
             },
             ip_address=ip_address,
@@ -1080,7 +1305,11 @@ def create_company_document_download_url(
     )
     doc = (
         IndustryDocument.objects.for_tenant(validated_tenant)
-        .filter(id=document_id, company_id=company.id)
+        .filter(
+            id=document_id,
+            company_id=company.id,
+            sponsored_project_id__isnull=True,
+        )
         .first()
     )
     if doc is None:
@@ -1403,4 +1632,435 @@ def create_internship_certificate_download_url(
         caller_scope=scope,
         caller_membership_id=caller_membership_id,
         trusted_internal=trusted_internal,
+    )
+
+
+def _assert_sow_initiation_target_matches(
+    *,
+    tenant_id: uuid.UUID,
+    file_record_id: uuid.UUID,
+    sponsored_project_id: uuid.UUID,
+) -> None:
+    """Reject SOW confirmation when initiation AuditLog bound the file elsewhere."""
+    init_logs = list(
+        AuditLog.objects.for_tenant(tenant_id)
+        .filter(
+            resource_type="file_record",
+            resource_id=coerce_uuid(file_record_id),
+            action="document.upload_initiated",
+        )
+        .order_by("-created_at")[:5]
+    )
+    target_str = str(coerce_uuid(sponsored_project_id))
+    for log_row in init_logs:
+        changes = getattr(log_row, "changes", None)
+        if not isinstance(changes, dict):
+            continue
+        recorded_rtype = str(changes.get("resource_type") or "").strip().lower()
+        if recorded_rtype and recorded_rtype not in _SPONSORED_PROJECT_RESOURCE_TYPES:
+            raise PermissionDeniedDomainError(
+                "Non-SOW file uploads cannot be confirmed on a sponsored project "
+                "SOW route."
+            )
+        recorded_target = changes.get("resource_id")
+        if recorded_target is not None and str(recorded_target) != target_str:
+            raise PermissionDeniedDomainError(
+                "This SOW file upload was initiated for a different sponsored project."
+            )
+
+
+def validate_sow_pdf_for_linking(
+    *,
+    tenant_id: uuid.UUID,
+    file_record_id: uuid.UUID,
+    lock_for_update: bool = False,
+    scope: ScopeResolver | None = None,
+    caller_membership_id: uuid.UUID | None = None,
+    exclude_sponsored_project_id: uuid.UUID | None = None,
+    allow_pending_confirmed_upload: bool = False,
+    trusted_internal: bool = False,
+) -> FileRecord:
+    """Validate a confirmed IndustryOps PDF FileRecord before SOW association."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_no_owned_only_sponsored_project_scope(
+        scope=scope,
+        action_label="Linking Statement of Work (SOW) documents",
+        trusted_internal=trusted_internal,
+    )
+    record = validate_industryops_file_for_linking(
+        tenant_id=validated_tenant,
+        file_record_id=file_record_id,
+        lock_for_update=lock_for_update,
+        scope=scope,
+        caller_membership_id=caller_membership_id,
+        check_unlinked_ownership=False,
+        allowed_resource_types=_SPONSORED_PROJECT_RESOURCE_TYPES,
+        ensure_unattached=False,
+        allow_pending_confirmed_upload=allow_pending_confirmed_upload,
+        trusted_internal=trusted_internal,
+    )
+    assert_pdf_only_upload_metadata(
+        original_filename=record.original_filename,
+        mime_type=record.mime_type,
+        document_label="Sponsored project Statement of Work (SOW) files",
+    )
+    if (record.size_bytes or 0) <= 0:
+        raise ValidationDomainError(
+            "Sponsored project Statement of Work (SOW) PDF cannot be empty."
+        )
+
+    other_sow_qs = IndustryDocument.objects.for_tenant(validated_tenant).filter(
+        file_record_id=record.id, sponsored_project_id__isnull=False
+    )
+    if exclude_sponsored_project_id is not None:
+        other_sow_qs = other_sow_qs.exclude(
+            sponsored_project_id=coerce_uuid(exclude_sponsored_project_id)
+        )
+    if other_sow_qs.exists():
+        raise DuplicateResourceError(
+            "This SOW PDF is already attached to another sponsored project."
+        )
+
+    if (
+        IndustryDocument.objects.for_tenant(validated_tenant)
+        .filter(file_record_id=record.id, sponsored_project_id__isnull=True)
+        .exists()
+        or MouAgreement.objects.for_tenant(validated_tenant)
+        .filter(signed_document_id=record.id)
+        .exists()
+        or StudentInternship.objects.for_tenant(validated_tenant)
+        .filter(certificate_file_id=record.id)
+        .exists()
+    ):
+        raise DuplicateResourceError(
+            "This file record is already attached to another IndustryOps record."
+        )
+
+    if (
+        not trusted_internal
+        and scope is not None
+        and scope.scope_level != ScopeLevel.TENANT
+    ):
+        already_this_project = exclude_sponsored_project_id is not None and (
+            IndustryDocument.objects.for_tenant(validated_tenant)
+            .filter(
+                sponsored_project_id=coerce_uuid(exclude_sponsored_project_id),
+                file_record_id=record.id,
+            )
+            .exists()
+        )
+        if not already_this_project and (
+            caller_membership_id is None
+            or record.uploaded_by_membership_id != coerce_uuid(caller_membership_id)
+        ):
+            raise PermissionDeniedDomainError(
+                "SOW PDFs uploaded outside this sponsored project cannot be linked "
+                "across users without TENANT scope."
+            )
+    return record
+
+
+def create_sponsored_project_sow_upload_url(
+    *,
+    tenant_id: uuid.UUID,
+    sponsored_project_id: uuid.UUID,
+    original_filename: str,
+    mime_type: str,
+    size_bytes: int,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    uploaded_by_membership_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    ip_address: str | None = None,
+    user_agent: str = "",
+    trusted_internal: bool = False,
+) -> PresignedUploadResult:
+    """Issue a scoped PDF-only presigned upload URL exclusively for SOW PDFs."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        SPONSORED_PROJECT_MANAGE_PERMISSIONS,
+        detail=(
+            "Uploading Statement of Work (SOW) PDFs requires "
+            "industryops.sponsored_projects.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    assert_no_owned_only_sponsored_project_scope(
+        scope=scope,
+        action_label="Uploading SOW documents for sponsored projects",
+        trusted_internal=trusted_internal,
+    )
+    require_writable_subscription(tenant_id=validated_tenant)
+    actor = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=uploaded_by_membership_id,
+        field_label="Uploader membership",
+    )
+    assert_pdf_only_upload_metadata(
+        original_filename=original_filename,
+        mime_type=mime_type,
+        document_label="Sponsored project Statement of Work (SOW) files",
+    )
+    project = get_sponsored_project_for_scope(
+        tenant_id=validated_tenant,
+        sponsored_project_id=sponsored_project_id,
+        scope=scope,
+        action_label="Uploading SOW documents for this sponsored project",
+        trusted_internal=trusted_internal,
+    )
+    return create_presigned_upload(
+        tenant_id=validated_tenant,
+        module=DocumentModule.INDUSTRYOPS,
+        resource_type=SPONSORED_PROJECT_SOW_RESOURCE_TYPE,
+        original_filename=original_filename,
+        mime_type=mime_type,
+        size_bytes=size_bytes,
+        uploaded_by_membership_id=actor.id,
+        resource_id=project.id,
+        caller_scope=scope,
+        caller_permissions=(
+            frozenset(caller_permissions) if caller_permissions is not None else None
+        ),
+        actor_user_id=actor_user_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+        trusted_internal=trusted_internal,
+        dedicated_module_route=True,
+    )
+
+
+def confirm_sponsored_project_sow_upload(
+    *,
+    tenant_id: uuid.UUID,
+    sponsored_project_id: uuid.UUID,
+    file_record_id: uuid.UUID,
+    title: str | None = None,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    caller_membership_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    ip_address: str | None = None,
+    user_agent: str = "",
+    request_id: str | None = None,
+    trusted_internal: bool = False,
+) -> SponsoredProjectSowConfirmResult:
+    """Confirm complete SOW PDF structure/AV & link to `sponsored_project_id`."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        SPONSORED_PROJECT_MANAGE_PERMISSIONS,
+        detail=(
+            "Confirming Statement of Work (SOW) uploads requires "
+            "industryops.sponsored_projects.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    assert_no_owned_only_sponsored_project_scope(
+        scope=scope,
+        action_label="Confirming SOW documents for sponsored projects",
+        trusted_internal=trusted_internal,
+    )
+    require_writable_subscription(tenant_id=validated_tenant)
+    actor = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=caller_membership_id,
+        field_label="Caller membership",
+    )
+    explicit_title: str | None = None
+    if title is not None:
+        cleaned_title = title.strip()
+        if not cleaned_title:
+            raise ValidationDomainError(
+                "Statement of Work (SOW) document title cannot be blank.",
+                field_errors={
+                    "title": [
+                        {
+                            "code": "BLANK",
+                            "message": "Provide a non-blank title or omit it.",
+                        }
+                    ]
+                },
+            )
+        if len(cleaned_title) > MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH:
+            raise ValidationDomainError(
+                f"Document title must be {MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH} "
+                "characters or fewer.",
+                field_errors={
+                    "title": [
+                        {
+                            "code": "MAX_LENGTH",
+                            "message": (
+                                f"Title cannot exceed "
+                                f"{MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH} characters."
+                            ),
+                        }
+                    ]
+                },
+            )
+        explicit_title = cleaned_title
+
+    project = get_sponsored_project_for_scope(
+        tenant_id=validated_tenant,
+        sponsored_project_id=sponsored_project_id,
+        scope=scope,
+        action_label="Confirming SOW documents for this sponsored project",
+        trusted_internal=trusted_internal,
+    )
+    validated_file_id = coerce_domain_uuid(file_record_id, field_label="file_record_id")
+    if not trusted_internal:
+        _assert_sow_initiation_target_matches(
+            tenant_id=validated_tenant,
+            file_record_id=validated_file_id,
+            sponsored_project_id=project.id,
+        )
+
+    confirmed = confirm_uploaded_document(
+        tenant_id=validated_tenant,
+        file_record_id=validated_file_id,
+        caller_membership_id=actor.id,
+        caller_permissions=(
+            frozenset(caller_permissions)
+            if caller_permissions is not None
+            else frozenset()
+        ),
+        caller_scope=scope,
+        actor_user_id=actor_user_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+        dedicated_module_route=True,
+        target_resource_id=project.id,
+    )
+
+    with transaction.atomic():
+        locked_project = get_sponsored_project_for_scope(
+            tenant_id=validated_tenant,
+            sponsored_project_id=project.id,
+            scope=scope,
+            action_label="Confirming SOW documents for this sponsored project",
+            lock_for_update=True,
+            trusted_internal=trusted_internal,
+        )
+        record = validate_sow_pdf_for_linking(
+            tenant_id=validated_tenant,
+            file_record_id=confirmed.id,
+            lock_for_update=True,
+            scope=scope,
+            caller_membership_id=actor.id,
+            exclude_sponsored_project_id=locked_project.id,
+            allow_pending_confirmed_upload=True,
+            trusted_internal=trusted_internal,
+        )
+        existing_doc = (
+            IndustryDocument.objects.for_tenant(validated_tenant)
+            .filter(sponsored_project_id=locked_project.id, file_record_id=record.id)
+            .first()
+        )
+        if existing_doc is not None:
+            return SponsoredProjectSowConfirmResult(
+                document=cast(IndustryDocument, existing_doc),
+                file_record=record,
+            )
+
+        resolved_title = (
+            explicit_title
+            or (
+                (record.original_filename or "Statement of Work (SOW)").strip()[
+                    :MAX_INDUSTRY_DOCUMENT_TITLE_LENGTH
+                ]
+            )
+        )
+        doc = IndustryDocument(
+            tenant_id=validated_tenant,
+            company_id=None,
+            mou_id=None,
+            sponsored_project_id=locked_project.id,
+            file_record_id=record.id,
+            title=resolved_title,
+        )
+        run_model_clean(doc)
+        try:
+            with transaction.atomic():
+                doc.save()
+        except IntegrityError as exc:
+            raise DuplicateResourceError(
+                "This SOW file record is already attached to this sponsored project."
+            ) from exc
+
+        AuditService.log_tenant_event(
+            tenant_id=validated_tenant,
+            action="industryops.sponsored_project.sow_confirmed",
+            resource_type="sponsored_project",
+            resource_id=locked_project.id,
+            actor_user_id=actor_user_id,
+            actor_membership_id=actor.id,
+            changes={
+                "document_id": str(doc.id),
+                "file_record_id": str(record.id),
+                "title": doc.title,
+            },
+            ip_address=ip_address,
+            user_agent=user_agent,
+            request_id=request_id,
+        )
+        return SponsoredProjectSowConfirmResult(document=doc, file_record=record)
+
+
+def create_sponsored_project_sow_download_url(
+    *,
+    tenant_id: uuid.UUID,
+    sponsored_project_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    caller_membership_id: uuid.UUID | None = None,
+    expires_in: int = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS,
+    trusted_internal: bool = False,
+) -> SponsoredProjectSowDownloadResult:
+    """Issue a short-lived private S3 download URL for a SponsoredProject SOW PDF."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        SPONSORED_PROJECT_MANAGE_PERMISSIONS,
+        detail=(
+            "Downloading Statement of Work (SOW) documents requires "
+            "industryops.sponsored_projects.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    assert_no_owned_only_sponsored_project_scope(
+        scope=scope,
+        action_label="Downloading SOW documents for sponsored projects",
+        trusted_internal=trusted_internal,
+    )
+    project = get_sponsored_project_for_scope(
+        tenant_id=validated_tenant,
+        sponsored_project_id=sponsored_project_id,
+        scope=scope,
+        action_label="Downloading the SOW document for this sponsored project",
+        trusted_internal=trusted_internal,
+    )
+    doc = (
+        IndustryDocument.objects.for_tenant(validated_tenant)
+        .filter(sponsored_project_id=project.id)
+        .order_by("-created_at", "-id")
+        .first()
+    )
+    if doc is None:
+        raise ResourceNotFoundDomainError(
+            "No Statement of Work (SOW) PDF is attached to this sponsored project."
+        )
+    download = create_download_url(
+        tenant_id=validated_tenant,
+        file_record_id=doc.file_record_id,
+        caller_permissions=(
+            frozenset(caller_permissions) if caller_permissions is not None else None
+        ),
+        expires_in=expires_in,
+        required_module=DocumentModule.INDUSTRYOPS,
+        caller_scope=scope,
+        caller_membership_id=caller_membership_id,
+        trusted_internal=trusted_internal,
+    )
+    return SponsoredProjectSowDownloadResult(
+        document=cast(IndustryDocument, doc), download=download
     )

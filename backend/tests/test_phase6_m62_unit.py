@@ -1265,18 +1265,39 @@ def test_m62_documents_service_and_authorizer() -> None:
             return_value=actor,
         ),
     ):
-        # D-04: sponsored_projects.manage authorized on write
-        authorize_industryops_document_access(
-            DocumentAuthorizationContext(
-                tenant_id=tid,
-                module=DocumentModule.INDUSTRYOPS,
-                caller_membership_id=mid,
-                caller_scope=tenant_scope,
-                write=True,
-                resource_type="sponsored_project",
-                caller_permissions=sp_perms,
+        # D-04 + M6-PO-10-A5: sponsored_project blocked on generic upload/confirm,
+        # permitted only via dedicated SOW route with project target + PDF metadata
+        with pytest.raises(ValidationDomainError, match="dedicated"):
+            authorize_industryops_document_access(
+                DocumentAuthorizationContext(
+                    tenant_id=tid,
+                    module=DocumentModule.INDUSTRYOPS,
+                    caller_membership_id=mid,
+                    caller_scope=tenant_scope,
+                    write=True,
+                    resource_type="sponsored_project",
+                    caller_permissions=sp_perms,
+                )
             )
-        )
+        with patch(
+            "apps.industryops.services.documents.get_sponsored_project_for_scope",
+            return_value=SimpleNamespace(id=generate_uuid7()),
+        ):
+            authorize_industryops_document_access(
+                DocumentAuthorizationContext(
+                    tenant_id=tid,
+                    module=DocumentModule.INDUSTRYOPS,
+                    caller_membership_id=mid,
+                    caller_scope=tenant_scope,
+                    write=True,
+                    resource_type="sponsored_project",
+                    resource_id=generate_uuid7(),
+                    caller_permissions=sp_perms,
+                    original_filename="sow.pdf",
+                    mime_type="application/pdf",
+                    dedicated_module_route=True,
+                )
+            )
         # Company uploader without mous.manage rejected for MoU upload
         with pytest.raises(PermissionDeniedDomainError):
             authorize_industryops_document_access(
@@ -1641,13 +1662,21 @@ def test_m62_selectors_and_enrichment() -> None:
                 occurred_to=now,
                 search="kickoff",
             )
+            with pytest.raises(ValidationDomainError, match="sponsored_project_id"):
+                list_company_documents_queryset(
+                    tenant_id=tid,
+                    company_id=cid,
+                    scope=scope,
+                    caller_permissions=perms,
+                    mou_id=generate_uuid7(),
+                    sponsored_project_id=generate_uuid7(),
+                )
             list_company_documents_queryset(
                 tenant_id=tid,
                 company_id=cid,
                 scope=scope,
                 caller_permissions=perms,
                 mou_id=generate_uuid7(),
-                sponsored_project_id=generate_uuid7(),
             )
 
         with patch("apps.industryops.selectors.Membership.objects") as mock_mem:
@@ -2210,7 +2239,7 @@ def test_m62_remaining_service_selector_and_doc_branches() -> None:
                 "apps.industryops.services.documents.MouAgreement.objects"
             ) as mock_mou,
             patch(
-                "apps.industryops.services.documents.SponsoredProject.objects"
+                "apps.industryops.services.access.SponsoredProject.objects"
             ) as mock_sp,
             patch(
                 "apps.industryops.services.documents.IndustryDocument.objects"
@@ -2260,7 +2289,14 @@ def test_m62_remaining_service_selector_and_doc_branches() -> None:
                     )
                 )
             mock_sp.for_tenant.return_value = _make_fake_qs(
-                [SimpleNamespace(company_id=cid)]
+                [
+                    SimpleNamespace(
+                        id=generate_uuid7(),
+                        tenant_id=tid,
+                        campus_id=campus_scope.campus_ids[0],
+                        department_id=None,
+                    )
+                ]
             )
             authorize_industryops_document_access(
                 DocumentAuthorizationContext(
@@ -2274,6 +2310,9 @@ def test_m62_remaining_service_selector_and_doc_branches() -> None:
                     caller_permissions=frozenset(
                         {"industryops.sponsored_projects.manage"}
                     ),
+                    original_filename="sow.pdf",
+                    mime_type="application/pdf",
+                    dedicated_module_route=True,
                 )
             )
             # Read branches across non-MoU IndustryDocument & certificate
@@ -2304,7 +2343,7 @@ def test_m62_remaining_service_selector_and_doc_branches() -> None:
                     caller_permissions=frozenset(COMPANY_VIEW_PERMISSIONS),
                 )
             )
-            assert mock_gcs.call_count >= 3
+            assert mock_gcs.call_count == 2
 
         # Duplicate link check in validate_industryops_file_for_linking
         linked_file = SimpleNamespace(
@@ -2724,7 +2763,6 @@ def test_m62_remaining_http_view_and_query_param_branches() -> None:
                         "tenant_id": tid,
                         "company_id": cid,
                         "mou_id": None,
-                        "sponsored_project_id": None,
                         "file_record_id": generate_uuid7(),
                         "title": "Deck",
                         "original_filename": "deck.pdf",
@@ -3129,7 +3167,8 @@ def test_m62_remediation_document_upload_confirm_attach_authorization() -> None:
             caller_permissions=iro_perms,
         )
 
-    # 2. Industry relations officer: SOW upload -> confirm -> attach
+    # 2. M6-PO-10-A5 SOW isolation: generic routes & company attach reject SOW;
+    # dedicated SOW upload-url enforces .sponsored_projects.manage + scope + PDF-only
     sp_file_id = generate_uuid7()
     sp_s3_key = (
         f"tenants/{tid}/{DocumentModule.INDUSTRYOPS.value}/"
@@ -3167,7 +3206,7 @@ def test_m62_remediation_document_upload_confirm_attach_authorization() -> None:
         ),
         patch("apps.documents.services.AuditService.log_tenant_event"),
     ):
-        r_iro_presign = DocumentUploadUrlView.as_view()(
+        r_generic_sp_presign = DocumentUploadUrlView.as_view()(
             _bind_request(
                 factory.post(
                     "/api/v1/documents/upload-url/",
@@ -3186,9 +3225,9 @@ def test_m62_remediation_document_upload_confirm_attach_authorization() -> None:
                 scope=scope,
             )
         )
-        assert r_iro_presign.status_code == 201
+        assert r_generic_sp_presign.status_code == 400
 
-    # Confirm by different membership fails 403
+    # Confirm via generic /confirm/ rejected for wrong perm (403) & SOW (400)
     other_scope = _make_scope(
         scope_level=ScopeLevel.TENANT, tenant_id=tid, membership_id=other_mid
     )
@@ -3216,7 +3255,6 @@ def test_m62_remediation_document_upload_confirm_attach_authorization() -> None:
         )
         assert r_diff_conf.status_code == 403
 
-    # Confirm by uploader whose .sponsored_projects.manage permission was revoked -> 403
     with (
         _offline_dispatch(tenant_id=tid, perms=po_perms, sub_state=active_sub),
         patch(
@@ -3241,24 +3279,16 @@ def test_m62_remediation_document_upload_confirm_attach_authorization() -> None:
         )
         assert r_revoked_conf.status_code == 403
 
-    # Authorized IRO confirm succeeds -> AVAILABLE; then attach SOW
     with (
         _offline_dispatch(tenant_id=tid, perms=iro_perms, sub_state=active_sub),
         patch(
             "apps.documents.services.resolve_subscription_state",
             return_value=active_sub,
         ),
-        patch("apps.documents.services.transaction.atomic"),
-        patch("apps.documents.services.get_object_storage_config", return_value=cfg),
-        patch("apps.documents.services.create_s3_client", return_value=s3_mock),
         patch("apps.documents.services.FileRecord.objects") as mock_fr_mgr,
-        patch.object(sp_pending, "save"),
-        patch("apps.documents.services.AuditService.log_tenant_event"),
     ):
         mock_fr_mgr.filter.return_value.first.return_value = sp_pending
-        select_fr = mock_fr_mgr.select_for_update.return_value
-        select_fr.filter.return_value.first.return_value = sp_pending
-        r_iro_conf = DocumentConfirmView.as_view()(
+        r_generic_sp_conf = DocumentConfirmView.as_view()(
             _bind_request(
                 factory.post(
                     f"/api/v1/documents/{sp_file_id}/confirm/",
@@ -3271,9 +3301,10 @@ def test_m62_remediation_document_upload_confirm_attach_authorization() -> None:
             ),
             file_id=str(sp_file_id),
         )
-        assert r_iro_conf.status_code == 200
-        assert sp_pending.upload_status == FileUploadStatus.AVAILABLE
+        assert r_generic_sp_conf.status_code == 400
+        assert sp_pending.upload_status == FileUploadStatus.PENDING_UPLOAD
 
+    sp_pending.upload_status = FileUploadStatus.AVAILABLE
     with (
         patch("apps.core.tenancy.connection", MagicMock()),
         patch("apps.core.tenancy.transaction.atomic"),
@@ -3292,9 +3323,6 @@ def test_m62_remediation_document_upload_confirm_attach_authorization() -> None:
             return_value=comp,
         ),
         patch("apps.industryops.services.documents.FileRecord.objects") as mock_fr,
-        patch(
-            "apps.industryops.services.documents.SponsoredProject.objects"
-        ) as mock_sp,
         patch("apps.industryops.services.documents.MouAgreement.objects") as mock_mou,
         patch(
             "apps.industryops.services.documents.IndustryDocument.objects"
@@ -3306,27 +3334,12 @@ def test_m62_remediation_document_upload_confirm_attach_authorization() -> None:
         patch("apps.industryops.services.documents.AuditService.log_tenant_event"),
     ):
         mock_fr.for_tenant.return_value = _make_fake_qs([sp_pending])
-        mock_sp.for_tenant.return_value = _make_fake_qs([SimpleNamespace(id=sp_id)])
         mock_mou.for_tenant.return_value = _make_fake_qs([])
         mock_idoc.for_tenant.return_value = _make_fake_qs([])
         mock_si.for_tenant.return_value = _make_fake_qs([])
 
-        # IRO attaches sponsored project SOW cleanly
-        attached_sp = attach_company_document(
-            tenant_id=tid,
-            company_id=cid,
-            file_record_id=sp_file_id,
-            title="Sponsored IoT Lab SOW",
-            sponsored_project_id=sp_id,
-            scope=scope,
-            caller_permissions=iro_perms,
-            actor_user_id=uid,
-            actor_membership_id=mid,
-        )
-        assert attached_sp.sponsored_project_id == sp_id
-
-        # Placement officer attempting sponsored_project attach -> 403
-        with pytest.raises(PermissionDeniedDomainError):
+        # attach_company_document rejects sponsored_project_id per M6-PO-10-A5
+        with pytest.raises(ValidationDomainError, match="sponsored-projects"):
             attach_company_document(
                 tenant_id=tid,
                 company_id=cid,
@@ -3334,29 +3347,12 @@ def test_m62_remediation_document_upload_confirm_attach_authorization() -> None:
                 title="Sponsored IoT Lab SOW",
                 sponsored_project_id=sp_id,
                 scope=scope,
-                caller_permissions=po_perms,
+                caller_permissions=iro_perms,
                 actor_user_id=uid,
                 actor_membership_id=mid,
             )
 
-        # Passing BOTH mou_id & sponsored_project_id enforces BOTH perms
-        with pytest.raises(
-            PermissionDeniedDomainError, match="sponsored_projects.manage"
-        ):
-            attach_company_document(
-                tenant_id=tid,
-                company_id=cid,
-                file_record_id=sp_file_id,
-                title="Combined Doc",
-                mou_id=mou_id,
-                sponsored_project_id=sp_id,
-                scope=scope,
-                caller_permissions=mou_only_perms,
-                actor_user_id=uid,
-                actor_membership_id=mid,
-            )
-
-        # Cross-company MoU/sponsored-project rejected 404
+        # Cross-company MoU rejected 404
         mock_mou.for_tenant.return_value = _make_fake_qs([])
         with pytest.raises(ResourceNotFoundDomainError):
             attach_company_document(
@@ -3385,20 +3381,43 @@ def test_m62_remediation_document_upload_confirm_attach_authorization() -> None:
             )
 
         # Cross-company reuse of already attached FileRecord -> 409 CONFLICT
-        idoc_q = mock_idoc.for_tenant.return_value.filter.return_value
-        idoc_q.values_list.return_value = [other_cid]
-        with pytest.raises(DuplicateResourceError):
-            attach_company_document(
+        with (
+            patch(
+                "apps.industryops.services.access.MouAgreement.objects.for_tenant",
+                return_value=_make_fake_qs([]),
+            ),
+            patch(
+                "apps.industryops.services.documents.get_mou_for_scope",
+                return_value=SimpleNamespace(id=mou_id, company_id=cid),
+            ),
+        ):
+            idoc_q = mock_idoc.for_tenant.return_value.filter.return_value
+            idoc_q.values_list.return_value = [other_cid]
+            mou_rec = FileRecord(
+                id=sp_file_id,
                 tenant_id=tid,
-                company_id=cid,
-                file_record_id=sp_file_id,
-                title="Duplicate Link",
-                sponsored_project_id=sp_id,
-                scope=scope,
-                caller_permissions=iro_perms,
-                actor_user_id=uid,
-                actor_membership_id=mid,
+                module=DocumentModule.INDUSTRYOPS,
+                original_filename="mou.pdf",
+                s3_key=f"tenants/{tid}/{DocumentModule.INDUSTRYOPS.value}/mou/{sp_file_id}_mou.pdf",
+                mime_type="application/pdf",
+                size_bytes=len(pdf_bytes),
+                upload_status=FileUploadStatus.AVAILABLE,
+                scan_status=FileScanStatus.CLEAN,
+                uploaded_by_membership_id=mid,
             )
+            mock_fr.for_tenant.return_value = _make_fake_qs([mou_rec])
+            with pytest.raises(DuplicateResourceError):
+                attach_company_document(
+                    tenant_id=tid,
+                    company_id=cid,
+                    file_record_id=sp_file_id,
+                    title="Duplicate Link",
+                    mou_id=mou_id,
+                    scope=scope,
+                    caller_permissions=iro_perms,
+                    actor_user_id=uid,
+                    actor_membership_id=mid,
+                )
 
         # Cross-tenant call -> TenantContextMissingError; missing FileRecord -> 404
         with pytest.raises(TenantContextMissingError):
@@ -3863,7 +3882,8 @@ def test_m62_final_security_gate_document_confirmation() -> None:
     assert resp_mou_ok.status_code == 200
     assert rec_mou.upload_status == FileUploadStatus.AVAILABLE
 
-    # 3. Valid sponsored-project & internship confirmation + RBAC boundary
+    # 3. Sponsored-project SOW confirmation via generic /confirm/ rejected
+    # (403 for wrong perm, 400 for authorized role requiring dedicated /sow/confirm/)
     fid_sp = generate_uuid7()
     rec_sp = _make_pending(
         s3_key=f"tenants/{tid}/industryops/sponsored_project/{fid_sp}_artifact.pdf"
@@ -3876,9 +3896,10 @@ def test_m62_final_security_gate_document_confirmation() -> None:
     s3_mock.head_object.assert_not_called()
     assert (
         _confirm_http(rec=rec_sp, perms=iro_perms, scope=tenant_scope).status_code
-        == 200
+        == 400
     )
-    assert rec_sp.upload_status == FileUploadStatus.AVAILABLE
+    s3_mock.head_object.assert_not_called()
+    assert rec_sp.upload_status == FileUploadStatus.PENDING_UPLOAD
 
     fid_int = generate_uuid7()
     rec_int = _make_pending(

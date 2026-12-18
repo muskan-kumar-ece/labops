@@ -763,6 +763,10 @@ def test_m63_d02_pdf_only_and_download_exclusively_requires_mous_manage() -> Non
                 return_value=_fake_qs([]),
             ),
             patch(
+                "apps.industryops.services.documents.StudentInternship.objects.for_tenant",
+                return_value=_fake_qs([]),
+            ),
+            patch(
                 "apps.documents.services._MODULE_DOCUMENT_AUTHORIZERS",
                 {DocumentModule.INDUSTRYOPS: authorize_industryops_document_access},
             ),
@@ -803,6 +807,10 @@ def test_m63_d02_pdf_only_and_download_exclusively_requires_mous_manage() -> Non
                 return_value=_fake_qs([mou_c1]),
             ),
             patch(
+                "apps.industryops.services.documents.StudentInternship.objects.for_tenant",
+                return_value=_fake_qs([]),
+            ),
+            patch(
                 "apps.documents.services._MODULE_DOCUMENT_AUTHORIZERS",
                 {DocumentModule.INDUSTRYOPS: authorize_industryops_document_access},
             ),
@@ -829,6 +837,10 @@ def test_m63_d02_pdf_only_and_download_exclusively_requires_mous_manage() -> Non
             ),
             patch(
                 "apps.industryops.services.documents.IndustryDocument.objects.for_tenant",
+                return_value=_fake_qs([]),
+            ),
+            patch(
+                "apps.industryops.services.documents.StudentInternship.objects.for_tenant",
                 return_value=_fake_qs([]),
             ),
             patch(
@@ -937,6 +949,10 @@ def test_m63_d02_pdf_only_and_download_exclusively_requires_mous_manage() -> Non
             ),
             patch(
                 "apps.industryops.services.documents.IndustryDocument.objects.for_tenant",
+                return_value=_fake_qs([]),
+            ),
+            patch(
+                "apps.industryops.services.documents.StudentInternship.objects.for_tenant",
                 return_value=_fake_qs([]),
             ),
             patch(

@@ -130,6 +130,14 @@ _COMPLETE_PDF_INDUSTRYOPS_RESOURCE_TYPES: frozenset[str] = frozenset(
         "student_internship",
         "student_internships",
         "certificate",
+        "sow",
+        "sows",
+        "sow_document",
+        "sow_documents",
+        "statement_of_work",
+        "sponsored_project",
+        "sponsored_projects",
+        "sponsored_project_sow",
     }
 )
 
@@ -169,6 +177,7 @@ class DocumentAuthorizationContext:
     trusted_internal: bool = False
     original_filename: str = ""
     mime_type: str = ""
+    dedicated_module_route: bool = False
 
 
 DocumentScopeAuthorizerFn = Callable[[DocumentAuthorizationContext], None]
@@ -262,6 +271,7 @@ def create_presigned_upload(
     ip_address: str | None = None,
     user_agent: str = "",
     trusted_internal: bool = False,
+    dedicated_module_route: bool = False,
 ) -> PresignedUploadResult:
     """Validate file policy & quota, persist PENDING_UPLOAD record, and presign S3."""
     if active_tenant_id() != tenant_id:
@@ -284,6 +294,14 @@ def create_presigned_upload(
 
     clean_resource = normalize_resource_type(resource_type)
     authorizer = _MODULE_DOCUMENT_AUTHORIZERS.get(module)
+    if (
+        not trusted_internal
+        and module == DocumentModule.INDUSTRYOPS
+        and authorizer is None
+    ):
+        raise PermissionDeniedDomainError(
+            "IndustryOps document authorization handler is not registered."
+        )
     if authorizer is not None:
         authorizer(
             DocumentAuthorizationContext(
@@ -302,6 +320,7 @@ def create_presigned_upload(
                 trusted_internal=trusted_internal,
                 original_filename=original_filename,
                 mime_type=mime_type,
+                dedicated_module_route=dedicated_module_route,
             )
         )
     safe_name, normalized_mime, _ = validate_upload_metadata(
@@ -441,6 +460,8 @@ def confirm_uploaded_document(
     actor_user_id: uuid.UUID | None = None,
     ip_address: str | None = None,
     user_agent: str = "",
+    dedicated_module_route: bool = False,
+    target_resource_id: uuid.UUID | None = None,
 ) -> FileRecord:
     """Verify uploaded S3 object size, magic bytes & SHA-256 cleanly outside DB tx."""
     if tenant_id is None:
@@ -512,9 +533,12 @@ def confirm_uploaded_document(
                 write=True,
                 file_record=record,
                 resource_type=extracted_rtype,
-                resource_id=None,
+                resource_id=target_resource_id,
                 caller_permissions=frozenset(caller_permissions),
                 trusted_internal=False,
+                original_filename=record.original_filename,
+                mime_type=record.mime_type,
+                dedicated_module_route=dedicated_module_route,
             )
         )
     elif authorizer is not None and caller_scope is not None and extracted_rtype:
@@ -527,9 +551,12 @@ def confirm_uploaded_document(
                 write=True,
                 file_record=record,
                 resource_type=extracted_rtype,
-                resource_id=None,
+                resource_id=target_resource_id,
                 caller_permissions=frozenset(caller_permissions),
                 trusted_internal=False,
+                original_filename=record.original_filename,
+                mime_type=record.mime_type,
+                dedicated_module_route=dedicated_module_route,
             )
         )
 
@@ -744,6 +771,10 @@ def create_download_url(
             write=False,
         )
         authorizer = _MODULE_DOCUMENT_AUTHORIZERS.get(record.module)
+        if record.module == DocumentModule.INDUSTRYOPS and authorizer is None:
+            raise PermissionDeniedDomainError(
+                "IndustryOps document authorization handler is not registered."
+            )
         if authorizer is not None:
             authorizer(
                 DocumentAuthorizationContext(

@@ -99,6 +99,10 @@ from apps.industryops.serializers import (
     MouSignedDocumentUploadUrlRequestSerializer,
     MouStatusHistorySerializer,
     MouUpdateSerializer,
+    SponsoredProjectSowConfirmRequestSerializer,
+    SponsoredProjectSowConfirmResponseSerializer,
+    SponsoredProjectSowDownloadUrlResponseSerializer,
+    SponsoredProjectSowUploadUrlRequestSerializer,
     StudentInternshipCreateSerializer,
     StudentInternshipSerializer,
     StudentInternshipUpdateSerializer,
@@ -118,10 +122,12 @@ from apps.industryops.services import (
     MOU_DOCUMENT_MANAGE_PERMISSIONS,
     MOU_VIEW_PERMISSIONS,
     MOU_WRITE_PERMISSIONS,
+    SPONSORED_PROJECT_MANAGE_PERMISSIONS,
     VISIT_VIEW_PERMISSIONS,
     VISIT_WRITE_PERMISSIONS,
     assert_has_any_permission,
     attach_company_document,
+    confirm_sponsored_project_sow_upload,
     create_company,
     create_company_contact,
     create_company_document_download_url,
@@ -134,6 +140,8 @@ from apps.industryops.services import (
     create_mou,
     create_mou_signed_document_download_url,
     create_mou_signed_document_upload_url,
+    create_sponsored_project_sow_download_url,
+    create_sponsored_project_sow_upload_url,
     create_student_internship,
     create_visit,
     get_company_for_scope,
@@ -1038,18 +1046,11 @@ class CompanyDocumentListAttachView(TenantBoundAPIView):
                 OpenApiTypes.UUID,
                 "Filter documents linked to a specific MoU.",
             ),
-            _query_param(
-                "sponsored_project_id",
-                OpenApiTypes.UUID,
-                "Filter documents linked to a sponsored project.",
-            ),
         ],
         responses={200: CompanyDocumentSerializer(many=True)},
     )
     def get(self, request: Request, company_id: uuid.UUID) -> Response:
-        _assert_supported_query_params(
-            request, allowed={"mou_id", "sponsored_project_id", "page", "page_size"}
-        )
+        _assert_supported_query_params(request, allowed={"mou_id", "page", "page_size"})
         tenant_id, _, _ = _ctx_ids(request)
         qs = list_company_documents_queryset(
             tenant_id=tenant_id,
@@ -1058,10 +1059,6 @@ class CompanyDocumentListAttachView(TenantBoundAPIView):
             caller_permissions=_caller_permissions(request),
             mou_id=_coerce_optional_uuid(
                 request.query_params.get("mou_id"), param_name="mou_id"
-            ),
-            sponsored_project_id=_coerce_optional_uuid(
-                request.query_params.get("sponsored_project_id"),
-                param_name="sponsored_project_id",
             ),
         )
         page = self.paginate_queryset(qs)
@@ -1093,11 +1090,6 @@ class CompanyDocumentListAttachView(TenantBoundAPIView):
             "company_id": str(company_id),
             "file_record_id": str(data["file_record_id"]),
             "mou_id": str(data["mou_id"]) if data.get("mou_id") else None,
-            "sponsored_project_id": (
-                str(data["sponsored_project_id"])
-                if data.get("sponsored_project_id")
-                else None
-            ),
             "title": str(data["title"]),
         }
 
@@ -1108,7 +1100,6 @@ class CompanyDocumentListAttachView(TenantBoundAPIView):
                 file_record_id=data["file_record_id"],
                 title=str(data["title"]),
                 mou_id=data.get("mou_id"),
-                sponsored_project_id=data.get("sponsored_project_id"),
                 scope=_scope_obj(request),
                 caller_permissions=_caller_permissions(request),
                 actor_user_id=user_id,
@@ -3115,3 +3106,203 @@ class ExpertSessionDetailView(TenantBoundAPIView):
         )
         enriched = enrich_expert_sessions(tenant_id=tenant_id, rows=[session])
         return Response(ExpertSessionSerializer(enriched[0]).data, status=200)
+
+
+class SponsoredProjectSowUploadUrlView(TenantBoundAPIView):
+    """Issue a scoped PDF-only presigned upload URL for a SponsoredProject SOW."""
+
+    serializer_class = CompanyDocumentUploadUrlResponseSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=SPONSORED_PROJECT_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        request=SponsoredProjectSowUploadUrlRequestSerializer,
+        responses={
+            201: CompanyDocumentUploadUrlResponseSerializer,
+            403: OpenApiResponse(
+                description=(
+                    "Requires .sponsored_projects.manage + non-OWNED_ONLY org scope"
+                )
+            ),
+            404: OpenApiResponse(description="Sponsored project not found"),
+            413: OpenApiResponse(description="File too large"),
+            415: OpenApiResponse(description="Non-PDF extension or MIME rejected"),
+            429: OpenApiResponse(description="Rate limit exceeded"),
+        },
+    )
+    def post(self, request: Request, sponsored_project_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        enforce_rate_limit(
+            scope="documents_presign",
+            identifier=f"{tenant_id}:{user_id}",
+            max_attempts=20,
+            window_seconds=60,
+        )
+        serializer = SponsoredProjectSowUploadUrlRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        result = create_sponsored_project_sow_upload_url(
+            tenant_id=tenant_id,
+            sponsored_project_id=sponsored_project_id,
+            original_filename=str(data["original_filename"]),
+            mime_type=str(data["mime_type"]),
+            size_bytes=int(data["size_bytes"]),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            uploaded_by_membership_id=actor_member_id,
+            actor_user_id=user_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            {
+                "file_record_id": str(result.file_record.id),
+                "upload_url": result.upload_url,
+                "headers": result.headers,
+                "expires_in": result.expires_in,
+                "s3_key": result.file_record.s3_key,
+            },
+            status=201,
+        )
+
+
+class SponsoredProjectSowConfirmView(TenantBoundAPIView):
+    """Verify complete PDF structure/AV & associate an SOW upload with a project."""
+
+    serializer_class = SponsoredProjectSowConfirmResponseSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=SPONSORED_PROJECT_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        request=SponsoredProjectSowConfirmRequestSerializer,
+        responses={
+            200: SponsoredProjectSowConfirmResponseSerializer,
+            400: OpenApiResponse(
+                description="Malformed S3 path, blank title, or truncated/invalid PDF"
+            ),
+            403: OpenApiResponse(
+                description=(
+                    "Requires .sponsored_projects.manage + org scope or quarantine"
+                )
+            ),
+            404: OpenApiResponse(
+                description="Sponsored project or FileRecord not found"
+            ),
+            409: OpenApiResponse(
+                description="SOW conflict / already attached elsewhere"
+            ),
+            415: OpenApiResponse(
+                description="Non-PDF extension, MIME, or magic-byte mismatch"
+            ),
+        },
+    )
+    def post(self, request: Request, sponsored_project_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = SponsoredProjectSowConfirmRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        res = confirm_sponsored_project_sow_upload(
+            tenant_id=tenant_id,
+            sponsored_project_id=sponsored_project_id,
+            file_record_id=data["file_record_id"],
+            title=data.get("title"),
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            caller_membership_id=actor_member_id,
+            actor_user_id=user_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(
+            {
+                "document_id": str(res.document.id),
+                "sponsored_project_id": str(res.document.sponsored_project_id),
+                "file_record_id": str(res.file_record.id),
+                "title": res.document.title,
+                "original_filename": res.file_record.original_filename,
+                "mime_type": res.file_record.mime_type,
+                "size_bytes": res.file_record.size_bytes,
+                "upload_status": res.file_record.upload_status,
+                "scan_status": res.file_record.scan_status,
+                "created_at": res.document.created_at,
+            },
+            status=200,
+        )
+
+
+class SponsoredProjectSowDownloadUrlView(TenantBoundAPIView):
+    """Issue a short-lived private S3 download URL for a SponsoredProject SOW PDF."""
+
+    serializer_class = SponsoredProjectSowDownloadUrlResponseSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=SPONSORED_PROJECT_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "expires_in",
+                OpenApiTypes.INT,
+                "Requested signed TTL clamped to 60-300 seconds.",
+            )
+        ],
+        responses={
+            200: SponsoredProjectSowDownloadUrlResponseSerializer,
+            403: OpenApiResponse(
+                description=(
+                    "Restricted to .sponsored_projects.manage + org scope; quarantined"
+                )
+            ),
+            404: OpenApiResponse(
+                description="Sponsored project or attached SOW PDF not found"
+            ),
+        },
+    )
+    def get(self, request: Request, sponsored_project_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed={"expires_in"})
+        tenant_id, _, member_id = _ctx_ids(request)
+        raw_ttl = request.query_params.get("expires_in")
+        expires_in = DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
+        if raw_ttl is not None and raw_ttl != "":
+            try:
+                expires_in = int(raw_ttl)
+            except ValueError as exc:
+                raise ValidationDomainError(
+                    "expires_in must be an integer between 60 and 300 seconds."
+                ) from exc
+
+        res = create_sponsored_project_sow_download_url(
+            tenant_id=tenant_id,
+            sponsored_project_id=sponsored_project_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            caller_membership_id=member_id,
+            expires_in=expires_in,
+        )
+        return Response(
+            {
+                "document_id": str(res.document.id),
+                "sponsored_project_id": str(res.document.sponsored_project_id),
+                "file_record_id": str(res.download.file_record.id),
+                "download_url": res.download.download_url,
+                "expires_in": res.download.expires_in,
+                "original_filename": res.download.file_record.original_filename,
+                "mime_type": res.download.file_record.mime_type,
+            },
+            status=200,
+        )

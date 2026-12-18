@@ -736,6 +736,10 @@ def test_m64_certificate_security_pdf_quarantine_and_shared_download_fix() -> No
         # 1. TENANT companies.view / auditor cannot download cert via /documents/
         with (
             patch(
+                "apps.industryops.services.documents._collect_linked_sow_project_ids",
+                return_value=(False, []),
+            ),
+            patch(
                 "apps.industryops.services.documents._collect_linked_mou_records",
                 return_value=(False, []),
             ),

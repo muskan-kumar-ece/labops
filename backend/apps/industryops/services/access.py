@@ -31,6 +31,7 @@ from apps.industryops.models import (
     InternshipApplication,
     InternshipOpportunity,
     MouAgreement,
+    SponsoredProject,
     StudentInternship,
 )
 from apps.organizations.models import (
@@ -61,11 +62,12 @@ COMPANY_DOCUMENT_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
     "industryops.companies.view",
     "industryops.companies.manage",
     "industryops.mous.manage",
-    "industryops.sponsored_projects.manage",
 )
 COMPANY_DOCUMENT_WRITE_PERMISSIONS: Final[tuple[str, ...]] = (
     "industryops.companies.manage",
     "industryops.mous.manage",
+)
+SPONSORED_PROJECT_MANAGE_PERMISSIONS: Final[tuple[str, ...]] = (
     "industryops.sponsored_projects.manage",
 )
 MOU_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
@@ -158,6 +160,7 @@ __all__ = [
     "MOU_VIEW_PERMISSIONS",
     "MOU_WRITE_PERMISSIONS",
     "PROHIBITED_GOV024_INPUT_FIELDS",
+    "SPONSORED_PROJECT_MANAGE_PERMISSIONS",
     "VISIT_SESSION_OVERSIGHT_PERMISSIONS",
     "VISIT_SESSION_OVERSIGHT_ROLE_SLUGS",
     "VISIT_VIEW_PERMISSIONS",
@@ -171,6 +174,8 @@ __all__ = [
     "assert_internship_opportunity_in_scope",
     "assert_mou_in_scope",
     "assert_no_owned_only_internship_scope",
+    "assert_no_owned_only_sponsored_project_scope",
+    "assert_sponsored_project_in_scope",
     "assert_student_internship_in_scope",
     "assert_visit_in_scope",
     "build_member_scope_filter",
@@ -182,6 +187,7 @@ __all__ = [
     "filter_internship_opportunities_by_scope",
     "filter_members_owned_scope_placement",
     "filter_mous_by_scope",
+    "filter_sponsored_projects_by_scope",
     "filter_student_internships_by_scope",
     "filter_visits_by_scope",
     "get_company_for_scope",
@@ -189,6 +195,7 @@ __all__ = [
     "get_internship_application_for_scope",
     "get_internship_opportunity_for_scope",
     "get_mou_for_scope",
+    "get_sponsored_project_for_scope",
     "get_student_internship_for_scope",
     "get_visit_for_scope",
     "internship_opportunity_allowed_in_scope",
@@ -202,12 +209,16 @@ __all__ = [
     "resolve_and_validate_mou_hierarchy",
     "resolve_and_validate_non_inactive_company",
     "resolve_and_validate_owner_membership",
+    "resolve_and_validate_sponsored_project_hierarchy",
     "resolve_and_validate_visit_session_department",
     "resolve_and_validate_visit_session_member",
     "resolve_effective_caller_roles",
     "resolve_industryops_members_with_any_permission",
     "resolve_tenant_timezone",
     "run_model_clean",
+    "sponsored_project_allowed_in_scope",
+    "validate_mou_encloses_sponsored_project_scope",
+    "validate_sponsored_project_research_project_scope_match",
     "visit_allowed_in_scope",
 ]
 
@@ -452,6 +463,83 @@ def get_company_for_scope(
     return cast(Company, company)
 
 
+def _filter_hybrid_org_queryset(
+    *,
+    queryset: QuerySet[Any],
+    scope: ScopeResolver,
+    allow_owned_only: bool,
+) -> QuerySet[Any]:
+    """Filter a `(campus_id, department_id)` queryset via D-07 fail-closed rules."""
+    if scope.scope_level == ScopeLevel.TENANT:
+        return queryset
+    if scope.scope_level == ScopeLevel.CAMPUS:
+        if not scope.campus_ids:
+            return queryset.none()
+        return queryset.filter(campus_id__in=scope.campus_ids)
+    if scope.scope_level == ScopeLevel.DEPARTMENT:
+        if not scope.department_ids:
+            return queryset.none()
+        qs = queryset.filter(department_id__in=scope.department_ids)
+        if scope.campus_ids:
+            qs = qs.filter(campus_id__in=scope.campus_ids)
+        return qs
+    if scope.scope_level == ScopeLevel.OWNED_ONLY and allow_owned_only:
+        qs = queryset.filter(
+            created_by_membership_id=scope.membership.id,
+            campus_id__isnull=False,
+        )
+        if scope.campus_ids:
+            qs = qs.filter(campus_id__in=scope.campus_ids)
+        if scope.department_ids:
+            qs = qs.filter(department_id__in=scope.department_ids)
+        return qs
+    return queryset.none()
+
+
+def _hybrid_org_allowed_in_scope(
+    *,
+    campus_id: uuid.UUID | None,
+    department_id: uuid.UUID | None,
+    scope: ScopeResolver,
+    allow_owned_only: bool,
+    created_by_membership_id: uuid.UUID | None = None,
+) -> bool:
+    """Return True iff `(campus_id, department_id)` satisfies D-07 scope rules."""
+    if scope.scope_level == ScopeLevel.TENANT:
+        return True
+    if scope.scope_level == ScopeLevel.CAMPUS:
+        return (
+            bool(scope.campus_ids)
+            and campus_id is not None
+            and str(campus_id) in scope.campus_ids
+        )
+    if scope.scope_level == ScopeLevel.DEPARTMENT:
+        if not scope.department_ids or department_id is None:
+            return False
+        if str(department_id) not in scope.department_ids:
+            return False
+        return not (
+            scope.campus_ids
+            and (campus_id is None or str(campus_id) not in scope.campus_ids)
+        )
+    if scope.scope_level == ScopeLevel.OWNED_ONLY and allow_owned_only:
+        if created_by_membership_id is None or str(created_by_membership_id) != str(
+            scope.membership.id
+        ):
+            return False
+        if campus_id is None:
+            return False
+        if scope.campus_ids and str(campus_id) not in scope.campus_ids:
+            return False
+        return not (
+            scope.department_ids
+            and (
+                department_id is None or str(department_id) not in scope.department_ids
+            )
+        )
+    return False
+
+
 def filter_mous_by_scope(
     *,
     tenant_id: uuid.UUID,
@@ -473,66 +561,22 @@ def filter_mous_by_scope(
         raise PermissionDeniedDomainError(
             "Institutional workspace scope is required for accessing MoU agreements."
         )
-    if scope.scope_level == ScopeLevel.TENANT:
-        return queryset
-    if scope.scope_level == ScopeLevel.CAMPUS:
-        if not scope.campus_ids:
-            return queryset.none()
-        return queryset.filter(campus_id__in=scope.campus_ids)
-    if scope.scope_level == ScopeLevel.DEPARTMENT:
-        if not scope.department_ids:
-            return queryset.none()
-        qs = queryset.filter(department_id__in=scope.department_ids)
-        if scope.campus_ids:
-            qs = qs.filter(campus_id__in=scope.campus_ids)
-        return qs
-    if scope.scope_level == ScopeLevel.OWNED_ONLY:
-        qs = queryset.filter(
-            created_by_membership_id=scope.membership.id,
-            campus_id__isnull=False,
-        )
-        if scope.campus_ids:
-            qs = qs.filter(campus_id__in=scope.campus_ids)
-        if scope.department_ids:
-            qs = qs.filter(department_id__in=scope.department_ids)
-        return qs
-    return queryset.none()
+    return _filter_hybrid_org_queryset(
+        queryset=queryset,
+        scope=scope,
+        allow_owned_only=True,
+    )
 
 
 def mou_allowed_in_scope(*, mou: MouAgreement, scope: ScopeResolver) -> bool:
     """Return True iff `mou` satisfies strict fail-closed D-07 scope rules."""
-    if scope.scope_level == ScopeLevel.TENANT:
-        return True
-    if scope.scope_level == ScopeLevel.CAMPUS:
-        return (
-            bool(scope.campus_ids)
-            and mou.campus_id is not None
-            and str(mou.campus_id) in scope.campus_ids
-        )
-    if scope.scope_level == ScopeLevel.DEPARTMENT:
-        if not scope.department_ids or mou.department_id is None:
-            return False
-        if str(mou.department_id) not in scope.department_ids:
-            return False
-        return not (
-            scope.campus_ids
-            and (mou.campus_id is None or str(mou.campus_id) not in scope.campus_ids)
-        )
-    if scope.scope_level == ScopeLevel.OWNED_ONLY:
-        if str(mou.created_by_membership_id) != str(scope.membership.id):
-            return False
-        if mou.campus_id is None:
-            return False
-        if scope.campus_ids and str(mou.campus_id) not in scope.campus_ids:
-            return False
-        return not (
-            scope.department_ids
-            and (
-                mou.department_id is None
-                or str(mou.department_id) not in scope.department_ids
-            )
-        )
-    return False
+    return _hybrid_org_allowed_in_scope(
+        campus_id=mou.campus_id,
+        department_id=mou.department_id,
+        scope=scope,
+        allow_owned_only=True,
+        created_by_membership_id=getattr(mou, "created_by_membership_id", None),
+    )
 
 
 def assert_mou_in_scope(
@@ -649,17 +693,26 @@ def _auto_default_mou_hierarchy(
     return cid, did
 
 
-def resolve_and_validate_mou_hierarchy(
+def _resolve_and_validate_hybrid_org_hierarchy(
     *,
     tenant_id: uuid.UUID,
     campus_id: uuid.UUID | None,
     department_id: uuid.UUID | None,
     scope: ScopeResolver | None,
+    entity_singular: str,
+    entity_plural: str,
+    deny_owned_only: bool,
     trusted_internal: bool = False,
     auto_default_from_scope: bool = True,
 ) -> tuple[uuid.UUID | None, uuid.UUID | None]:
     """Validate `(campus_id, department_id)` consistency, auto-resolve campus & D-07."""
     validated_tenant = require_matching_tenant(tenant_id)
+    if not trusted_internal and deny_owned_only:
+        assert_no_owned_only_sponsored_project_scope(
+            scope=scope,
+            action_label=f"{entity_singular.capitalize()} management",
+        )
+
     cid = coerce_uuid(campus_id) if campus_id is not None else None
     did = coerce_uuid(department_id) if department_id is not None else None
 
@@ -740,12 +793,13 @@ def resolve_and_validate_mou_hierarchy(
     if not trusted_internal:
         if scope is None:
             raise PermissionDeniedDomainError(
-                "Institutional workspace scope is required for MoU placement."
+                f"Institutional workspace scope is required for {entity_singular} "
+                "placement."
             )
         if scope.scope_level == ScopeLevel.CAMPUS:
             if not scope.campus_ids or cid is None or str(cid) not in scope.campus_ids:
                 raise PermissionDeniedDomainError(
-                    "Campus-scoped officers must place MoUs inside "
+                    f"Campus-scoped officers must place {entity_plural} inside "
                     "their authorized campus."
                 )
         elif scope.scope_level == ScopeLevel.DEPARTMENT:
@@ -759,14 +813,14 @@ def resolve_and_validate_mou_hierarchy(
                 )
             ):
                 raise PermissionDeniedDomainError(
-                    "Department-scoped officers must place MoUs inside "
+                    f"Department-scoped officers must place {entity_plural} inside "
                     "their authorized department."
                 )
         elif scope.scope_level == ScopeLevel.OWNED_ONLY:
             if cid is None:
                 raise PermissionDeniedDomainError(
-                    "Institution-wide (NULL campus) MoUs can only be managed "
-                    "with TENANT scope."
+                    f"Institution-wide (NULL campus) {entity_plural} can only be "
+                    "managed with TENANT scope."
                 )
             if scope.campus_ids and str(cid) not in scope.campus_ids:
                 raise PermissionDeniedDomainError(
@@ -780,6 +834,29 @@ def resolve_and_validate_mou_hierarchy(
                 )
 
     return cid, did
+
+
+def resolve_and_validate_mou_hierarchy(
+    *,
+    tenant_id: uuid.UUID,
+    campus_id: uuid.UUID | None,
+    department_id: uuid.UUID | None,
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+    auto_default_from_scope: bool = True,
+) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    """Validate `(campus_id, department_id)` consistency, auto-resolve campus & D-07."""
+    return _resolve_and_validate_hybrid_org_hierarchy(
+        tenant_id=tenant_id,
+        campus_id=campus_id,
+        department_id=department_id,
+        scope=scope,
+        entity_singular="MoU",
+        entity_plural="MoUs",
+        deny_owned_only=False,
+        trusted_internal=trusted_internal,
+        auto_default_from_scope=auto_default_from_scope,
+    )
 
 
 def resolve_industryops_members_with_any_permission(
@@ -2103,3 +2180,275 @@ def resolve_and_validate_visit_session_member(
                 f"Selected {field_label} lies outside your assigned department scope."
             )
     return member
+
+
+# ---------------------------------------------------------------------------
+# M6.6 Stage 1: SponsoredProject Hybrid Organizational Scope & SOW Boundaries
+# ---------------------------------------------------------------------------
+
+
+def assert_no_owned_only_sponsored_project_scope(
+    *,
+    scope: ScopeResolver | None,
+    action_label: str,
+    trusted_internal: bool = False,
+) -> None:
+    """Enforce fail-closed non-OWNED_ONLY rule for SponsoredProject workflows."""
+    if trusted_internal:
+        return
+    if scope is None:
+        raise PermissionDeniedDomainError(
+            f"{action_label} requires an institutional workspace scope."
+        )
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        raise PermissionDeniedDomainError(
+            f"{action_label} is denied for OWNED_ONLY callers under M6-PO-10-A2/B1."
+        )
+
+
+def filter_sponsored_projects_by_scope(
+    *,
+    tenant_id: uuid.UUID,
+    queryset: QuerySet[SponsoredProject],
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+) -> QuerySet[SponsoredProject]:
+    """Apply fail-closed hybrid org scope filtering to SponsoredProjects (M6-PO-10-B1).
+
+    - TENANT: institution-wide `(NULL, NULL)`, campus, and department sponsorships.
+    - CAMPUS: `campus_id IN scope.campus_ids` (`NULL` never visible).
+    - DEPARTMENT: `department_id IN scope.department_ids` (+ campus check if set).
+    - OWNED_ONLY: denied with 403 (`PermissionDeniedDomainError`).
+    """
+    require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return queryset
+    assert_no_owned_only_sponsored_project_scope(
+        scope=scope,
+        action_label="Accessing sponsored projects",
+    )
+    assert scope is not None
+    return _filter_hybrid_org_queryset(
+        queryset=queryset,
+        scope=scope,
+        allow_owned_only=False,
+    )
+
+
+def sponsored_project_allowed_in_scope(
+    *, sponsored_project: SponsoredProject, scope: ScopeResolver
+) -> bool:
+    """Return True iff `sponsored_project` satisfies strict M6-PO-10-B1 scope."""
+    return _hybrid_org_allowed_in_scope(
+        campus_id=sponsored_project.campus_id,
+        department_id=sponsored_project.department_id,
+        scope=scope,
+        allow_owned_only=False,
+    )
+
+
+def assert_sponsored_project_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    sponsored_project: SponsoredProject,
+    scope: ScopeResolver | None,
+    action_label: str = "This sponsored project",
+    trusted_internal: bool = False,
+) -> None:
+    """Enforce tenant equality and M6-PO-10-B1 scope on a SponsoredProject."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if coerce_uuid(sponsored_project.tenant_id) != validated_tenant:
+        raise ResourceNotFoundDomainError("Referenced sponsored project was not found.")
+    if trusted_internal:
+        return
+    assert_no_owned_only_sponsored_project_scope(
+        scope=scope,
+        action_label=action_label,
+    )
+    assert scope is not None
+    if not sponsored_project_allowed_in_scope(
+        sponsored_project=sponsored_project,
+        scope=scope,
+    ):
+        raise PermissionDeniedDomainError(
+            f"{action_label} lies outside your institutional organizational scope."
+        )
+
+
+def get_sponsored_project_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    sponsored_project_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    action_label: str = "This sponsored project",
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> SponsoredProject:
+    """Load tenant SponsoredProject (optionally SELECT FOR UPDATE) and enforce scope."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_no_owned_only_sponsored_project_scope(
+        scope=scope,
+        action_label=action_label,
+        trusted_internal=trusted_internal,
+    )
+    target_id = coerce_uuid(sponsored_project_id)
+    qs = SponsoredProject.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    project = qs.filter(id=target_id).first()
+    if project is None:
+        raise ResourceNotFoundDomainError("Referenced sponsored project was not found.")
+    assert_sponsored_project_in_scope(
+        tenant_id=validated_tenant,
+        sponsored_project=project,
+        scope=scope,
+        action_label=action_label,
+        trusted_internal=trusted_internal,
+    )
+    return cast(SponsoredProject, project)
+
+
+def resolve_and_validate_sponsored_project_hierarchy(
+    *,
+    tenant_id: uuid.UUID,
+    campus_id: uuid.UUID | None,
+    department_id: uuid.UUID | None,
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+    auto_default_from_scope: bool = True,
+) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    """Validate `(campus_id, department_id)` placement for SponsoredProject."""
+    return _resolve_and_validate_hybrid_org_hierarchy(
+        tenant_id=tenant_id,
+        campus_id=campus_id,
+        department_id=department_id,
+        scope=scope,
+        entity_singular="sponsored project",
+        entity_plural="sponsored projects",
+        deny_owned_only=True,
+        trusted_internal=trusted_internal,
+        auto_default_from_scope=auto_default_from_scope,
+    )
+
+
+def validate_sponsored_project_research_project_scope_match(
+    *,
+    sponsorship_campus_id: uuid.UUID | None,
+    sponsorship_department_id: uuid.UUID | None,
+    research_project_campus_id: uuid.UUID | None,
+    research_project_department_id: uuid.UUID | None,
+) -> None:
+    """Enforce exact `(campus_id, department_id)` match across linked project."""
+    sp_cid = (
+        coerce_uuid(sponsorship_campus_id)
+        if sponsorship_campus_id is not None
+        else None
+    )
+    sp_did = (
+        coerce_uuid(sponsorship_department_id)
+        if sponsorship_department_id is not None
+        else None
+    )
+    rp_cid = (
+        coerce_uuid(research_project_campus_id)
+        if research_project_campus_id is not None
+        else None
+    )
+    rp_did = (
+        coerce_uuid(research_project_department_id)
+        if research_project_department_id is not None
+        else None
+    )
+    if (sp_cid, sp_did) != (rp_cid, rp_did):
+        raise ValidationDomainError(
+            "Linked ResearchProject organizational scope must match SponsoredProject "
+            "organizational scope exactly.",
+            field_errors={
+                "research_project_id": [
+                    {
+                        "code": "SCOPE_MISMATCH",
+                        "message": (
+                            "Research project campus and department must match the "
+                            "sponsored project organizational scope."
+                        ),
+                    }
+                ]
+            },
+        )
+
+
+def validate_mou_encloses_sponsored_project_scope(
+    *,
+    mou_campus_id: uuid.UUID | None,
+    mou_department_id: uuid.UUID | None,
+    sponsorship_campus_id: uuid.UUID | None,
+    sponsorship_department_id: uuid.UUID | None,
+) -> None:
+    """Enforce M6-PO-10-B1: optional linked MoU scope encloses SponsoredProject."""
+    m_cid = coerce_uuid(mou_campus_id) if mou_campus_id is not None else None
+    m_did = coerce_uuid(mou_department_id) if mou_department_id is not None else None
+    sp_cid = (
+        coerce_uuid(sponsorship_campus_id)
+        if sponsorship_campus_id is not None
+        else None
+    )
+    sp_did = (
+        coerce_uuid(sponsorship_department_id)
+        if sponsorship_department_id is not None
+        else None
+    )
+
+    if m_did is not None and m_cid is None:
+        raise ValidationDomainError(
+            "Linked MoU has invalid organizational scope.",
+            field_errors={
+                "mou_id": [
+                    {
+                        "code": "INVALID_MOU_SCOPE",
+                        "message": "MoU specifies a department without a campus.",
+                    }
+                ]
+            },
+        )
+
+    if m_cid is None and m_did is None:
+        # Tenant-wide MoU encloses tenant-wide, campus, and department projects.
+        return
+
+    if m_did is None:
+        # Campus-wide MoU encloses only same-campus projects (never NULL/tenant-wide).
+        if sp_cid != m_cid:
+            raise ValidationDomainError(
+                "Campus-scoped MoU cannot enclose a sponsored project outside "
+                "that campus.",
+                field_errors={
+                    "mou_id": [
+                        {
+                            "code": "SCOPE_MISMATCH",
+                            "message": (
+                                "Linked MoU campus scope must enclose the "
+                                "sponsored project."
+                            ),
+                        }
+                    ]
+                },
+            )
+        return
+
+    # Department-scoped MoU encloses only projects matching (campus_id, department_id).
+    if (sp_cid, sp_did) != (m_cid, m_did):
+        raise ValidationDomainError(
+            "Department-scoped MoU only encloses sponsored projects in the same "
+            "department.",
+            field_errors={
+                "mou_id": [
+                    {
+                        "code": "SCOPE_MISMATCH",
+                        "message": (
+                            "Linked MoU department scope must enclose the "
+                            "sponsored project."
+                        ),
+                    }
+                ]
+            },
+        )

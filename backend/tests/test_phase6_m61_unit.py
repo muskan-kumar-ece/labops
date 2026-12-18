@@ -1041,8 +1041,12 @@ def test_industryops_migration_graph_rls_fks_and_reversibility() -> None:
     )
     m3 = loader.get_migration("industryops", "0003_mou_predecessor_and_org_scope")
     m4 = loader.get_migration("industryops", "0004_student_internship_offered_default")
-    assert ("industryops", "0004_student_internship_offered_default") in (
+    m5 = loader.get_migration("industryops", "0005_sponsored_project_org_scope")
+    assert ("industryops", "0005_sponsored_project_org_scope") in (
         loader.graph.leaf_nodes("industryops")
+    )
+    assert ("industryops", "0004_student_internship_offered_default") in list(
+        m5.dependencies
     )
     assert ("industryops", "0003_mou_predecessor_and_org_scope") in list(
         m4.dependencies

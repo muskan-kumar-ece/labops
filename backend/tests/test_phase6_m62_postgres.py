@@ -603,7 +603,8 @@ class TestPhase6M62PostgresIntegration(TransactionTestCase):
                 return_value=(fake_s3, "test-bucket"),
             ),
         ):
-            # Shared D-04 permission check for sponsored_projects.manage
+            # Shared D-04 + M6-PO-10-A5 isolation check: generic /documents/upload-url/
+            # rejects sponsored_project SOW (requires /sponsored-projects/{id}/sow/)
             r_sp_up = iro_client_a.post(
                 "/api/v1/documents/upload-url/",
                 {
@@ -615,7 +616,7 @@ class TestPhase6M62PostgresIntegration(TransactionTestCase):
                 },
                 format="json",
             )
-            assert r_sp_up.status_code == 201
+            assert r_sp_up.status_code == 400
 
             r_up = iro_client_a.post(
                 f"/api/v1/industryops/companies/{comp1['id']}/documents/upload-url/",

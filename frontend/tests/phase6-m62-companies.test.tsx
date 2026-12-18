@@ -188,7 +188,6 @@ const SAMPLE_DOCUMENT: industryopsApi.CompanyDocumentRecord = {
   tenant_id: "tenant-1",
   company_id: "comp-1",
   mou_id: null,
-  sponsored_project_id: null,
   file_record_id: "file-1",
   title: "Corporate Partnership Profile 2026",
   original_filename: "acme-profile.pdf",

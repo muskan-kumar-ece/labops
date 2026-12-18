@@ -415,8 +415,23 @@ def list_company_documents_queryset(
     sponsored_project_id: uuid.UUID | None = None,
     trusted_internal: bool = False,
 ) -> QuerySet[IndustryDocument]:
-    """Return attached IndustryDocuments belonging to a scoped partner company."""
+    """Return attached non-SOW IndustryDocuments for a scoped partner company."""
     validated_tenant = require_matching_tenant(tenant_id)
+    if sponsored_project_id is not None:
+        raise ValidationDomainError(
+            "sponsored_project_id is not supported on company document endpoints; "
+            "use dedicated /api/v1/industryops/sponsored-projects/{id}/sow/ routes.",
+            field_errors={
+                "sponsored_project_id": [
+                    {
+                        "code": "UNSUPPORTED_FILTER",
+                        "message": (
+                            "SOW documents are isolated from company document listings."
+                        ),
+                    }
+                ]
+            },
+        )
     assert_has_any_permission(
         caller_permissions,
         COMPANY_DOCUMENT_VIEW_PERMISSIONS,
@@ -434,18 +449,16 @@ def list_company_documents_queryset(
     )
     qs: QuerySet[IndustryDocument] = IndustryDocument.objects.for_tenant(
         validated_tenant
-    ).filter(company_id=company.id)
+    ).filter(company_id=company.id, sponsored_project_id__isnull=True)
     if mou_id is not None:
         qs = qs.filter(mou_id=coerce_uuid(mou_id))
-    if sponsored_project_id is not None:
-        qs = qs.filter(sponsored_project_id=coerce_uuid(sponsored_project_id))
     return qs.order_by("-created_at", "id")
 
 
 def enrich_company_documents(
     *, tenant_id: uuid.UUID, rows: Iterable[IndustryDocument]
 ) -> list[dict[str, Any]]:
-    """Enrich IndustryDocument rows with private FileRecord metadata."""
+    """Enrich non-SOW IndustryDocument rows with private FileRecord metadata."""
     validated_tenant = require_matching_tenant(tenant_id)
     items = list(rows)
     if not items:
@@ -478,7 +491,6 @@ def enrich_company_documents(
                 "tenant_id": doc.tenant_id,
                 "company_id": doc.company_id,
                 "mou_id": doc.mou_id,
-                "sponsored_project_id": doc.sponsored_project_id,
                 "file_record_id": doc.file_record_id,
                 "title": doc.title,
                 "original_filename": fr.original_filename if fr else "",
