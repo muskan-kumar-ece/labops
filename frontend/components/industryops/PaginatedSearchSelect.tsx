@@ -209,30 +209,33 @@ export function PaginatedSearchSelect<T>({
       </label>
 
       <div className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--muted)]/40 p-2.5">
-        <div className="relative flex items-center">
-          <Search
-            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--muted-foreground)]"
-            aria-hidden="true"
-          />
-          <Input
-            id={searchId}
-            type="search"
-            aria-label={searchLabel}
-            placeholder={searchPlaceholder}
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            onKeyDown={handleSearchKeyDown}
-            disabled={!enabled}
-            className="h-9 pl-8 pr-8 text-[13px]"
-          />
+        <div className="flex items-center gap-1.5">
+          <div className="relative flex-1">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--muted-foreground)]"
+              aria-hidden="true"
+            />
+            <Input
+              id={searchId}
+              type="search"
+              aria-label={searchLabel}
+              placeholder={searchPlaceholder}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              onKeyDown={handleSearchKeyDown}
+              disabled={!enabled}
+              className="h-9 pl-8 pr-3 text-[13px]"
+            />
+          </div>
           {searchInput ? (
             <button
               type="button"
               aria-label={`Clear ${searchLabel.toLowerCase()}`}
               onClick={clearSearch}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-[var(--radius-sm)] p-0.5 text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
+              disabled={!enabled}
+              className="inline-flex size-9 shrink-0 items-center justify-center rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:pointer-events-none disabled:opacity-50"
             >
-              <X className="size-3.5" aria-hidden="true" />
+              <X className="size-4" aria-hidden="true" />
             </button>
           ) : null}
         </div>
@@ -293,7 +296,7 @@ export function PaginatedSearchSelect<T>({
                     <button
                       type="button"
                       onClick={clearSearch}
-                      className="font-medium text-[var(--primary)] underline underline-offset-2 hover:opacity-90"
+                      className="inline-flex min-h-7 items-center rounded-[var(--radius-sm)] px-1.5 font-medium text-[var(--primary)] underline underline-offset-2 hover:opacity-90"
                     >
                       Clear search
                     </button>
