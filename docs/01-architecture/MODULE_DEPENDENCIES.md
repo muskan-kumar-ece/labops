@@ -133,9 +133,9 @@ sequenceDiagram
     Note over Officer,Ind: Phase 1 — Partnership & Sponsorship (IndustryOps)
     Officer->>Ind: Register Company + Contacts + active MoU
     Officer->>Ind: Create Sponsored Project ("IoT Smart Grid Prototype")
-    Ind->>Res: Call researchops.services.create_linked_project(...) inside atomic tx
+    Ind->>Res: Call researchops.services.create_project_for_sponsorship(...) inside atomic tx
     Res-->>Ind: Return research_project_id (FK stored on sponsored_projects)
-    Ind->>Outbox: Enqueue industryops.sponsored_project.created
+    Ind->>Outbox: Enqueue industryops.sponsored_project.created (telemetry; no user alerts)
 
     Note over Faculty,Res: Phase 2 — Research Execution & Team (ResearchOps)
     Faculty->>Res: Assign Faculty Guide + Student Team (student_profiles) + Milestones
@@ -154,7 +154,7 @@ sequenceDiagram
     Faculty->>Res: Mark Milestones & Project COMPLETED; log Prototype & Patent
     Res->>Outbox: Enqueue researchops.project.completed
     Officer->>Ind: Record Collaboration Outcome referencing research_project_id & patent_id
-    Ind->>Outbox: Enqueue industryops.outcome.recorded
+    Ind->>Outbox: Enqueue industryops.outcome.recorded (telemetry; no user alerts)
     Outbox-->>Ana: Invalidate tenant analytics cache
     Dean->>Ana: View Unified Dashboard (1 Sponsored Project -> Research Output -> Lab Hours)
 ```
@@ -162,8 +162,8 @@ sequenceDiagram
 ### Boundary Enforcement During This Workflow
 1. **No Duplicate Records:** The IoT project title, team, and milestones live **once** in `research_projects`; `sponsored_projects` holds corporate sponsorship metadata (company, MoU, sponsorship terms) plus the explicit `research_project_id` FK.
 2. **Synchronous vs. Asynchronous Split:**
-   - **Synchronous (`transaction.atomic()`):** Creating `sponsored_projects` + linked `research_projects`, validating `bookings.research_project_id`, and checking PostgreSQL `EXCLUDE` overlap constraints.
-   - **Asynchronous (`outbox_events` → Celery):** Sending notifications to the assigned PI/Lab In-charge, logging secondary audit/timeline projections, and invalidating cached dashboard KPIs.
+   - **Synchronous (`transaction.atomic()`):** Creating `sponsored_projects` + bounded `researchops.services.create_project_for_sponsorship(...)` (`M6-PO-10-A1` enforcing caller `ScopeResolver`, `OWNED_ONLY` denial, `{DRAFT, PROPOSED}`, and `GOV-004` without granting general `researchops.projects.create`), validating `bookings.research_project_id`, and checking PostgreSQL `EXCLUDE` overlap constraints.
+   - **Asynchronous (`outbox_events` → Celery):** Persisting `industryops.sponsored_project.*` and `industryops.outcome.recorded` as **telemetry-only (`recipient_membership_ids: []` — zero M6.6 `P0` user notifications per `M6-PO-10-F3-B`)**, dispatching user notifications where configured (LabOps/ResearchOps/`M6-PO-01`/`02`), logging secondary audit/timeline projections, and invalidating cached dashboard KPIs.
 
 ---
 

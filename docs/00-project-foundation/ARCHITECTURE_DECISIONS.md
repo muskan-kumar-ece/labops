@@ -604,14 +604,14 @@ What exact relational foreign keys connect `IndustryOps`, `ResearchOps`, and `La
 
 #### A. Explicit Cross-Module Foreign Keys (All Tenant-Scoped via Composite FKs `(tenant_id, ...)`):
 1. **`IndustryOps → ResearchOps` (`sponsored_projects` ↔ `research_projects`):**
-   - `sponsored_projects` carries nullable `research_project_id` FK referencing `research_projects(tenant_id, id)` (`UNIQUE (tenant_id, research_project_id)` where not null, or 1:1 / explicit link).
-   - Creating a sponsored collaboration can either link an existing `research_project` or trigger ResearchOps' application service to create a linked `research_project` (never mutating `research_projects` directly from IndustryOps models without going through ResearchOps' service boundary per [Sec 11.3](../labops-master-prd-architecture.md#L1061)).
+   - `sponsored_projects` carries nullable `research_project_id` FK referencing `research_projects(tenant_id, id)` (`UNIQUE (tenant_id, research_project_id)` where not null, enforcing strict 1:1 link) plus M6.6 hybrid organizational scope (`campus_id`, `department_id` per `M6-PO-10-B1`).
+   - *(Planned M6.6 Contract — Not Yet Implemented)* Creating a sponsored collaboration will either link an existing eligible `research_project` (`M6-PO-10-C2-B`: exact org-scope match, statuses `{DRAFT, PROPOSED, UNDER_REVIEW, APPROVED, IN_PROGRESS, ON_HOLD}`, or `COMPLETED` strictly for direct historical `COMPLETED` backfill) or trigger ResearchOps' planned bounded internal adapter `researchops.services.create_project_for_sponsorship(...)` (`M6-PO-10-A1`/`C1-B`: `{DRAFT, PROPOSED}`, all 3 `ADR-008` types, enforcing `ScopeResolver` and `GOV-004` without granting general `researchops.projects.create`; never mutating `research_projects` directly from IndustryOps models per [Sec 11.3](../labops-master-prd-architecture.md#L1061)).
 2. **`ResearchOps ↔ LabOps` (`bookings` ↔ `research_projects` & `asset_usage_logs`):**
    - `bookings` includes nullable `research_project_id` FK referencing `research_projects(tenant_id, id)` so laboratory and asset bookings explicitly associate with a research or student project.
    - Optional `stock_transactions.research_project_id` (nullable FK) allows consumable usage to optionally reference a research project for grant/cost attribution.
    - Optional `asset_usage_logs` (or completed `bookings` duration + equipment metric aggregation) tracks equipment utilization associated with `research_projects`.
 3. **`ResearchOps → IndustryOps` (`collaboration_outcomes` ↔ `research_projects`):**
-   - `collaboration_outcomes` includes nullable FKs to `company_id` (required), `sponsored_project_id`, `mou_id`, `research_project_id`, `publication_id`, and `patent_id` (`tenant_id`-scoped), allowing formal linkage of research outputs to industry partnerships without duplicating metadata.
+   - `collaboration_outcomes` includes `company_id` (required), nullable FKs to `sponsored_project_id`, `mou_id`, `research_project_id`, `publication_id` (`VERIFIED` required per `M6-PO-10-E2-A`), and `patent_id` (`VERIFIED` required per `M6-PO-10-E2-A`) plus M6.6 hybrid organizational scope (`campus_id`, `department_id` with single-scope consistency per `M6-PO-10-B2` / `B2-C1`), allowing formal linkage of research outputs to industry partnerships without duplicating metadata.
 
 #### B. Transactional Outbox Schema (`outbox_events`):
 
@@ -641,14 +641,14 @@ What exact relational foreign keys connect `IndustryOps`, `ResearchOps`, and `La
 Composite tenant-scoped foreign keys enforce cross-module integrity at PostgreSQL level, while the outbox pattern prevents split-brain bugs between PostgreSQL commits and Celery/Redis notifications or async workflows.
 
 ### 9. Implementation Consequences
-- Module boundaries stay clean: `industryops` calls `researchops.services.create_project_for_sponsorship(...)` inside a controlled service boundary for synchronous linkage, while notifications, SLA checks, and cross-module activity projections flow asynchronously via `outbox_events`.
+- Module boundaries stay clean *(Planned M6.6 Contract — Not Yet Implemented)*: `industryops` will invoke the planned `researchops.services.create_project_for_sponsorship(...)` bounded adapter inside a controlled service boundary for synchronous linkage (`M6-PO-10-A1` with `ScopeResolver`, `OWNED_ONLY` denied, `{DRAFT, PROPOSED}`, and `GOV-004` checks preserved), while telemetry outbox events (`M6-PO-10-F2`/`F3-B`), analytics cache invalidation, and asynchronous projections will flow via `outbox_events`.
 - Requires an operations admin view/CLI command to inspect and replay `DEAD_LETTER` outbox events.
 
 ### 10. Security Implications
-Every `outbox_events` row carries `tenant_id`; consumers re-establish `tenant_context(event.tenant_id)` before processing so async workers respect RLS and never leak notifications across tenants.
+Every `outbox_events` row carries `tenant_id`; consumers re-establish `tenant_context(event.tenant_id)` before processing so async workers respect RLS and never leak notifications across tenants. Event payloads MUST exclude `sponsorship_amount_paise`, SOW metadata, B2B contact PII, and student PII (`M6-PO-10-F2`).
 
 ### 11. Database Implications
-Adds `outbox_events` and `outbox_processed_consumers` to Shared Core schema, plus composite cross-module FKs across `sponsored_projects`, `bookings`, `stock_transactions`, and `collaboration_outcomes`.
+Adds `outbox_events` and `outbox_processed_consumers` to Shared Core schema, plus composite cross-module FKs across `sponsored_projects` (M6.6 adds hybrid `campus_id`/`department_id` org scope), `bookings`, `stock_transactions`, and `collaboration_outcomes` (M6.6 adds hybrid `campus_id`/`department_id` org scope).
 
 ### 12. Related Documents
 - [labops-master-prd-architecture.md](../labops-master-prd-architecture.md) (Sections 5.1–5.3, 10.2–10.8, 11.3–11.4)

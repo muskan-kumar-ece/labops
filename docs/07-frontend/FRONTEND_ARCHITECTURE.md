@@ -79,10 +79,10 @@ frontend/
         companies/[id]/page.tsx
         mous/page.tsx
         internships/page.tsx
-        sponsored-projects/page.tsx
-        visits/page.tsx                 # M6.5 Faculty Industrial Visits (`M6-PO-09`; reads `.visits.manage || .companies.view`)
-        expert-sessions/page.tsx        # M6.5 Industry Expert Sessions (`M6-PO-09`; reads `.visits.manage || .companies.manage || .companies.view`)
-        outcomes/page.tsx
+        sponsored-projects/page.tsx     # M6.6 Sponsored Projects (`M6-PO-10`: `.sponsored_projects.manage` ONLY; SOW PDF & financial isolation; Not Yet Implemented)
+        visits/page.tsx                 # M6.5 Faculty Industrial Visits (`M6-PO-09`; reads `.visits.manage || .companies.view`; Merged `PR #21`)
+        expert-sessions/page.tsx        # M6.5 Industry Expert Sessions (`M6-PO-09`; reads `.visits.manage || .companies.manage || .companies.view`; Merged `PR #21`)
+        outcomes/page.tsx               # M6.6 Collaboration Outcomes (`M6-PO-10`: `.outcomes.manage` writes; `A3` scoped non-fin verifier/audit reads; Not Yet Implemented)
 
     (platform-admin)/platform/          # Isolated Super Admin Control Plane
       layout.tsx                        # Verifies is_platform_admin + mfa=true

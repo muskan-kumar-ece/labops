@@ -101,10 +101,12 @@ If a booking is approved or a sponsored project is created and PostgreSQL rolls 
     "sponsored_project_id": "...",
     "company_id": "...",
     "mou_id": "...",
-    "research_project_id": "..."
+    "research_project_id": "...",
+    "status": "PROPOSED"
   }
 }
 ```
+*(Per `M6-PO-10-F2`, M6.6 event payloads MUST omit `sponsorship_amount_paise`, SOW file metadata, B2B contact PII, and student PII.)*
 
 ### 5.3 MVP Domain Event Catalog
 
@@ -119,9 +121,9 @@ If a booking is approved or a sponsored project is created and PostgreSQL rolls 
 | `researchops.project.created` / `.approved` / `.completed` | `researchops` | `notifications`, `analytics` |
 | `researchops.milestone.approaching` / `.overdue` | `researchops` (Beat) | `notifications`, `analytics` |
 | `industryops.mou.expiring` | `industryops` (Beat) | `notifications` |
-| `industryops.sponsored_project.created` | `industryops` | `notifications`, `analytics` |
+| `industryops.sponsored_project.created` / `.completed` / `.cancelled` | `industryops` | `analytics`, `audit` (`M6-PO-10-F3-B`: **telemetry-only**, `recipient_membership_ids: []`, zero M6.6 `P0` user notifications) |
 | `industryops.internship.deadline_approaching` | `industryops` (Beat) | `notifications` |
-| `industryops.outcome.recorded` | `industryops` | `analytics`, `notifications` |
+| `industryops.outcome.recorded` | `industryops` | `analytics`, `audit` (`M6-PO-10-F3-B`: **telemetry-only**, `recipient_membership_ids: []`, zero M6.6 `P0` user notifications) |
 | `billing.subscription.activated` / `.renewal_due` / `.grace_entered` / `.expired` | `billing` / `subscriptions` | `notifications`, `analytics` cache invalidation |
 
 ---
@@ -224,9 +226,9 @@ All future external providers sit behind clean adapters inside `apps/integration
 - **Synchronous (`transaction.atomic`):** Validate caller permission (`researchops.projects.create`), department/campus FK, `GOV-004` project-type quota (`max_research_projects` / `max_student_projects` / configurable `max_innovation_projects`), and guide/member memberships → insert `research_projects`, initial `project_status_history`, `research_project_members`, `project_guides` → insert `outbox_events` (`researchops.project.created`).
 - **Asynchronous (`Outbox -> Celery`):** Notify assigned Faculty Guide and HOD (`notifications`), record secondary activity feed, invalidate `analytics` research KPI cache.
 
-### Flow 2 — Industry-Sponsored Project Creation
-- **Synchronous (`transaction.atomic`):** Validate `industryops.sponsored_projects.manage` + company/MoU tenant integrity → IndustryOps invokes `researchops.services.create_project_for_sponsorship(...)` (creating `research_projects` row inside same DB transaction) → insert `sponsored_projects` with `research_project_id` FK → insert `outbox_events` (`industryops.sponsored_project.created`).
-- **Asynchronous (`Outbox -> Celery`):** Notify Industry Officer, assigned Faculty PI, and Research Director; invalidate cross-module dashboard cache.
+### Flow 2 — Industry-Sponsored Project Creation (`M6-PO-05` & `M6-PO-10`)
+- **Synchronous (`transaction.atomic`):** Enforce mandatory `Idempotency-Key` + PostgreSQL transaction advisory lock (`M6-PO-10-F1-A`) → validate `industryops.sponsored_projects.manage` (`403` for `OWNED_ONLY` or missing perm) + non-`INACTIVE` `company_id` + enclosing `mou_id` (`M6-PO-10-D3`) + `M6-PO-10-B1`/`B2-C1` org scope + `sponsorship_amount_paise > 0` → under deterministic lock ordering (`Idempotency Advisory Lock → existing ResearchProject [FOR UPDATE] → Quota entitlement/project counts [if inline PROPOSED] → Company/MoU → SponsoredProject`), IndustryOps either links an existing eligible `research_projects` row (`M6-PO-10-C2-B`: exact org scope match, `{DRAFT..ON_HOLD}` or `COMPLETED` for historical backfill) or invokes `researchops.services.create_project_for_sponsorship(...)` (`M6-PO-10-A1`/`C1-B`: bounded internal adapter enforcing `ScopeResolver`, `OWNED_ONLY` denial, `{DRAFT, PROPOSED}`, and `GOV-004` without requiring `researchops.projects.create`) → insert `sponsored_projects` + `AuditService` event → insert `outbox_events` (`industryops.sponsored_project.created`, key `spon_cr:{sponsored_project_id}`, zero amounts/SOW/PII).
+- **Asynchronous (`Outbox -> Celery`):** Per `M6-PO-10-F3-B`, M6.6 outbox events are **telemetry-only (`recipient_membership_ids = []`; zero M6.6 `P0` user In-App or Email notifications)**; outbox workers record consumer idempotency and invalidate cross-module analytics cache cleanly.
 
 ### Flow 3 — Lab Booking for a Research Project
 
