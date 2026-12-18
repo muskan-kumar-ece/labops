@@ -38,6 +38,7 @@ from apps.billing.views import (
     BillingInvoiceListView,
     BillingInvoicePaymentSubmitView,
     BillingSubscriptionView,
+    BillingSupportTicketListCreateView,
 )
 from apps.core.exceptions import (
     IdempotencyKeyMismatchError,
@@ -872,3 +873,132 @@ def test_billing_invoice_pdf_rejection_and_support_service() -> None:
             reason="Verified with team",
         )
         assert updated_t.status == SupportTicketStatus.RESOLVED
+
+
+@pytest.mark.unit
+def test_billing_views_invoices_and_support_tickets_scoping() -> None:
+    """Cover billing invoice unpaginated fallback & member vs admin ticket scoping."""
+    tid = generate_uuid7()
+    uid = generate_uuid7()
+    mid = generate_uuid7()
+    factory = APIRequestFactory()
+    tc_cm = MagicMock()
+    tc_cm.__enter__ = MagicMock(return_value=None)
+    tc_cm.__exit__ = MagicMock(return_value=False)
+
+    user = SimpleNamespace(
+        id=uid,
+        is_authenticated=True,
+        is_platform_admin=False,
+        mfa_enabled=True,
+        status="ACTIVE",
+    )
+    membership = SimpleNamespace(
+        id=mid,
+        tenant_id=tid,
+        status="ACTIVE",
+        scope_level="TENANT",
+        scoped_campus_ids=[],
+        scoped_department_ids=[],
+        primary_campus_id=None,
+        primary_department_id=None,
+    )
+    ticket = SupportTicket(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        submitted_by_membership_id=mid,
+        subject="Invoice question",
+        description="Need GST copy",
+        priority=SupportTicketPriority.NORMAL,
+        status=SupportTicketStatus.OPEN,
+    )
+
+    def _bind(req: object, perms: frozenset[str]) -> object:
+        bind_verified_request_context(
+            req, tenant_id=tid, user=user, membership=membership, mfa_verified=True
+        )
+        force_authenticate(req, user=user)
+        req.labops_rbac = SimpleNamespace(permissions=perms, requires_mfa=False)  # type: ignore[attr-defined]
+        return req
+
+    with (
+        patch("apps.billing.views.tenant_context", return_value=tc_cm),
+        patch(
+            "apps.permissions.evaluator.TenantWorkspaceMemberRequired.has_permission",
+            return_value=True,
+        ),
+        patch(
+            "apps.permissions.evaluator.evaluate_membership_rbac",
+            return_value=SimpleNamespace(
+                permissions=frozenset({"billing.subscription.view"}), requires_mfa=False
+            ),
+        ),
+        patch("apps.billing.views.BillingInvoice.objects") as mock_im,
+        patch.object(BillingInvoiceListView, "paginate_queryset", return_value=None),
+    ):
+        mock_im.for_tenant.return_value.prefetch_related.return_value.order_by.return_value = (  # noqa: E501
+            []
+        )
+        r_inv = _bind(
+            factory.get("/api/v1/billing/invoices/"),
+            frozenset({"billing.subscription.view"}),
+        )
+        resp_inv = BillingInvoiceListView.as_view()(r_inv)
+        assert resp_inv.status_code == 200 and resp_inv.data == {"results": []}
+
+    # Regular workspace member sees only self-submitted tickets; admin sees all
+    with (
+        patch("apps.billing.views.tenant_context", return_value=tc_cm),
+        patch(
+            "apps.permissions.evaluator.TenantWorkspaceMemberRequired.has_permission",
+            return_value=True,
+        ),
+        patch("apps.billing.views.SupportTicket.objects") as mock_st,
+        patch.object(
+            BillingSupportTicketListCreateView, "paginate_queryset", return_value=None
+        ),
+    ):
+        qs_all = MagicMock()
+        qs_own = MagicMock()
+        qs_own.__iter__ = MagicMock(return_value=iter([ticket]))
+        qs_all.__iter__ = MagicMock(return_value=iter([ticket]))
+        qs_all.filter.return_value = qs_own
+        mock_st.filter.return_value.order_by.return_value = qs_all
+
+        r_member = _bind(factory.get("/api/v1/billing/support-tickets/"), frozenset())
+        resp_member = BillingSupportTicketListCreateView.as_view()(r_member)
+        assert resp_member.status_code == 200
+        qs_all.filter.assert_called_once_with(submitted_by_membership_id=mid)
+
+        qs_all.filter.reset_mock()
+        r_admin = _bind(
+            factory.get("/api/v1/billing/support-tickets/"),
+            frozenset({"billing.subscription.view"}),
+        )
+        resp_admin = BillingSupportTicketListCreateView.as_view()(r_admin)
+        assert resp_admin.status_code == 200
+        qs_all.filter.assert_not_called()
+
+    with (
+        patch("apps.billing.views.tenant_context", return_value=tc_cm),
+        patch(
+            "apps.permissions.evaluator.TenantWorkspaceMemberRequired.has_permission",
+            return_value=True,
+        ),
+        patch(
+            "apps.billing.views.SupportTicketService.create_ticket",
+            return_value=ticket,
+        ) as mock_ct,
+    ):
+        r_post = _bind(
+            factory.post(
+                "/api/v1/billing/support-tickets/",
+                {"subject": "Help", "description": "Need invoice", "priority": "HIGH"},
+                format="json",
+            ),
+            frozenset(),
+        )
+        resp_post = BillingSupportTicketListCreateView.as_view()(r_post)
+        assert resp_post.status_code == 201
+        mock_ct.assert_called_once()
+        assert resp_post.data["subject"] == "Invoice question"
