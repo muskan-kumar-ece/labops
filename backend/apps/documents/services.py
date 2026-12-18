@@ -294,6 +294,14 @@ def create_presigned_upload(
 
     clean_resource = normalize_resource_type(resource_type)
     authorizer = _MODULE_DOCUMENT_AUTHORIZERS.get(module)
+    if (
+        not trusted_internal
+        and module == DocumentModule.INDUSTRYOPS
+        and authorizer is None
+    ):
+        raise PermissionDeniedDomainError(
+            "IndustryOps document authorization handler is not registered."
+        )
     if authorizer is not None:
         authorizer(
             DocumentAuthorizationContext(
@@ -763,6 +771,10 @@ def create_download_url(
             write=False,
         )
         authorizer = _MODULE_DOCUMENT_AUTHORIZERS.get(record.module)
+        if record.module == DocumentModule.INDUSTRYOPS and authorizer is None:
+            raise PermissionDeniedDomainError(
+                "IndustryOps document authorization handler is not registered."
+            )
         if authorizer is not None:
             authorizer(
                 DocumentAuthorizationContext(

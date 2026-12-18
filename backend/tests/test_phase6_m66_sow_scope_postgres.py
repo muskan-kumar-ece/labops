@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import uuid
 from collections.abc import Mapping
+from datetime import date
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
 
@@ -25,11 +27,19 @@ from apps.documents.models import (
     FileScanStatus,
     FileUploadStatus,
 )
-from apps.industryops.enums import CompanyStatus, SponsoredProjectStatus
+from apps.documents.tasks import scan_uploaded_document
+from apps.industryops.enums import (
+    CompanyStatus,
+    MouStatus,
+    SponsoredProjectStatus,
+    StudentInternshipStatus,
+)
 from apps.industryops.models import (
     Company,
     IndustryDocument,
+    MouAgreement,
     SponsoredProject,
+    StudentInternship,
 )
 from apps.industryops.services import (
     filter_sponsored_projects_by_scope,
@@ -54,6 +64,7 @@ from apps.permissions.models import (
     RolePermission,
 )
 from apps.permissions.role_services import seed_tenant_default_roles
+from apps.researchops.models import StudentProfile
 from apps.subscriptions.models import EntitlementKey, SubscriptionStatus
 from apps.subscriptions.services import provision_subscription_for_tenant
 from config.db_routers import platform_admin_db_context
@@ -958,4 +969,689 @@ class TestPhase6M66Stage1PostgresIntegration(TransactionTestCase):
                     f"/api/v1/documents/{outcome_rec.id}/download-url/"
                 ).status_code
                 == 400
+            )
+
+    def test_m66_stage1_sow_av_scan_lifecycle_and_mixed_legacy_isolation_pg16(
+        self,
+    ) -> None:
+        """Verify AV-enabled SOW lifecycle & mixed-target download isolation on PG16."""
+        suffix = uuid.uuid4().hex[:6]
+        t1 = self._seed_tenant(suffix=suffix)
+        t2 = self._seed_tenant(suffix=f"x{suffix[:5]}")
+        ten1 = t1["tenant"]
+        c_a, c_b = t1["campuses"]
+        d_a, d_b = t1["departments"]
+        comp1 = t1["company"]
+        sp_dept_a = t1["projects"]["dept_a"]
+        sp_dept_b = t1["projects"]["dept_b"]
+
+        valid_pdf = b"%PDF-1.4\n1 0 obj\n<< /Title (SOW PG16 AV) >>\nendobj\n%%EOF\n"
+        truncated_pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n"
+        deleted_keys: list[str] = []
+
+        class _TrackingFakeS3:
+            def __init__(self, payload: bytes) -> None:
+                self._payload = payload
+
+            def generate_presigned_url(
+                self, operation: str, Params: dict[str, Any], ExpiresIn: int
+            ) -> str:
+                key = Params.get("Key", "object")
+                return (
+                    f"https://s3.labops.test/{operation}?key={key}&expires={ExpiresIn}"
+                )
+
+            def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+                del Bucket, Key
+                return {
+                    "ContentLength": len(self._payload),
+                    "ContentType": "application/pdf",
+                    "ETag": "etag-av-pg16",
+                }
+
+            def get_object(
+                self, Bucket: str, Key: str, Range: str | None = None
+            ) -> dict[str, Any]:
+                del Bucket, Key
+                body = self._payload[:64] if Range else self._payload
+                return {"Body": io.BytesIO(body), "ETag": "etag-av-pg16"}
+
+            def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+                del Bucket
+                deleted_keys.append(Key)
+                return {}
+
+        c_iro = _auth_client_for_member(
+            user=t1["users"]["iro"], tenant_id=ten1.id, membership=t1["members"]["iro"]
+        )
+        c_sp_dept_a = _auth_client_for_member(
+            user=t1["users"]["sp_dept_a"],
+            tenant_id=ten1.id,
+            membership=t1["members"]["sp_dept_a"],
+        )
+        c_mou_mgr = _auth_client_for_member(
+            user=t1["users"]["mou_mgr"],
+            tenant_id=ten1.id,
+            membership=t1["members"]["mou_mgr"],
+        )
+        c_t2_iro = _auth_client_for_member(
+            user=t2["users"]["iro"],
+            tenant_id=t2["tenant"].id,
+            membership=t2["members"]["iro"],
+        )
+
+        storage_cfg = SimpleNamespace(
+            is_configured=True, bucket_name="labops-test-bucket"
+        )
+        sow_upload_path_a = (
+            f"/api/v1/industryops/sponsored-projects/{sp_dept_a.id}/sow/upload-url/"
+        )
+        sow_confirm_path_a = (
+            f"/api/v1/industryops/sponsored-projects/{sp_dept_a.id}/sow/confirm/"
+        )
+        sow_dl_path_a = (
+            f"/api/v1/industryops/sponsored-projects/{sp_dept_a.id}/sow/download-url/"
+        )
+
+        # Part A: MALWARE_SCAN_ENABLED=True Safe Pending-Association SOW lifecycle
+        s3_valid = _TrackingFakeS3(valid_pdf)
+        with (
+            override_settings(MALWARE_SCAN_ENABLED=True),
+            patch(
+                "apps.documents.services.get_object_storage_config",
+                return_value=storage_cfg,
+            ),
+            patch("apps.documents.services.create_s3_client", return_value=s3_valid),
+            patch(
+                "apps.documents.tasks.get_object_storage_config",
+                return_value=storage_cfg,
+            ),
+            patch("apps.documents.tasks.create_s3_client", return_value=s3_valid),
+            patch("apps.documents.services._enqueue_av_scan") as mock_enqueue,
+        ):
+            r_up = c_sp_dept_a.post(
+                sow_upload_path_a,
+                {
+                    "original_filename": "av_sow.pdf",
+                    "mime_type": "application/pdf",
+                    "size_bytes": len(valid_pdf),
+                },
+                format="json",
+            )
+            assert r_up.status_code == 201
+            sow_fid = r_up.json()["file_record_id"]
+
+            r_conf = c_sp_dept_a.post(
+                sow_confirm_path_a,
+                {"file_record_id": sow_fid, "title": "AV Pending SOW"},
+                format="json",
+            )
+            assert r_conf.status_code == 200
+            conf_data = r_conf.json()
+            assert conf_data["upload_status"] == FileUploadStatus.PENDING_UPLOAD
+            assert conf_data["scan_status"] == FileScanStatus.PENDING
+            assert conf_data["sponsored_project_id"] == str(sp_dept_a.id)
+            mock_enqueue.assert_called_once_with(ten1.id, uuid.UUID(sow_fid))
+
+            with tenant_context(ten1.id):
+                assert (
+                    IndustryDocument.objects.for_tenant(ten1.id)
+                    .filter(sponsored_project_id=sp_dept_a.id, file_record_id=sow_fid)
+                    .count()
+                    == 1
+                )
+
+            # Pending downloads fail closed 409 on dedicated and shared endpoints
+            assert c_sp_dept_a.get(sow_dl_path_a).status_code == 409
+            assert (
+                c_sp_dept_a.get(
+                    f"/api/v1/documents/{sow_fid}/download-url/"
+                ).status_code
+                == 409
+            )
+
+            # Repeated /sow/confirm/ while still PENDING_UPLOAD is idempotent
+            r_conf_dup = c_sp_dept_a.post(
+                sow_confirm_path_a,
+                {"file_record_id": sow_fid, "title": "AV Pending SOW"},
+                format="json",
+            )
+            assert r_conf_dup.status_code == 200
+            with tenant_context(ten1.id):
+                assert (
+                    IndustryDocument.objects.for_tenant(ten1.id)
+                    .filter(sponsored_project_id=sp_dept_a.id, file_record_id=sow_fid)
+                    .count()
+                    == 1
+                )
+
+            # Clean ClamAV scan promotes PENDING_UPLOAD -> AVAILABLE/CLEAN
+            with patch(
+                "apps.documents.tasks.scan_stream_with_clamav",
+                return_value=(True, "ok"),
+            ):
+                assert scan_uploaded_document(str(ten1.id), sow_fid) == "CLEAN"
+                assert scan_uploaded_document(str(ten1.id), sow_fid) == "NOOP"
+
+            with tenant_context(ten1.id):
+                promoted = FileRecord.objects.for_tenant(ten1.id).get(id=sow_fid)
+                assert promoted.upload_status == FileUploadStatus.AVAILABLE
+                assert promoted.scan_status == FileScanStatus.CLEAN
+
+            # Post-scan /sow/confirm/ remains idempotent with zero duplicate links
+            assert (
+                c_sp_dept_a.post(
+                    sow_confirm_path_a,
+                    {"file_record_id": sow_fid},
+                    format="json",
+                ).status_code
+                == 200
+            )
+            with tenant_context(ten1.id):
+                assert (
+                    IndustryDocument.objects.for_tenant(ten1.id)
+                    .filter(sponsored_project_id=sp_dept_a.id, file_record_id=sow_fid)
+                    .count()
+                    == 1
+                )
+
+            # Both dedicated and shared downloads succeed 200 once AVAILABLE/CLEAN
+            assert c_sp_dept_a.get(sow_dl_path_a).status_code == 200
+            assert (
+                c_sp_dept_a.get(
+                    f"/api/v1/documents/{sow_fid}/download-url/"
+                ).status_code
+                == 200
+            )
+
+            # Infected SOW upload confirms pending, then AV task quarantines
+            with tenant_context(ten1.id):
+                sp_inf_a = SponsoredProject.objects.create(
+                    tenant_id=ten1.id,
+                    company_id=comp1.id,
+                    campus_id=c_a.id,
+                    department_id=d_a.id,
+                    title="Dept A Infected SOW Test Grant",
+                    sponsorship_amount_paise=1_500_000,
+                    status=SponsoredProjectStatus.ACTIVE,
+                    managed_by_membership_id=t1["members"]["iro"].id,
+                )
+            inf_upload_path = (
+                f"/api/v1/industryops/sponsored-projects/{sp_inf_a.id}/sow/upload-url/"
+            )
+            inf_confirm_path = (
+                f"/api/v1/industryops/sponsored-projects/{sp_inf_a.id}/sow/confirm/"
+            )
+            inf_dl_path = (
+                "/api/v1/industryops/sponsored-projects/"
+                f"{sp_inf_a.id}/sow/download-url/"
+            )
+            r_inf_up = c_sp_dept_a.post(
+                inf_upload_path,
+                {
+                    "original_filename": "infected_sow.pdf",
+                    "mime_type": "application/pdf",
+                    "size_bytes": len(valid_pdf),
+                },
+                format="json",
+            )
+            assert r_inf_up.status_code == 201
+            inf_fid = r_inf_up.json()["file_record_id"]
+            assert (
+                c_sp_dept_a.post(
+                    inf_confirm_path,
+                    {"file_record_id": inf_fid, "title": "Infected Candidate"},
+                    format="json",
+                ).status_code
+                == 200
+            )
+            with patch(
+                "apps.documents.tasks.scan_stream_with_clamav",
+                return_value=(False, "stream: Eicar-Test-Signature FOUND"),
+            ):
+                assert scan_uploaded_document(str(ten1.id), inf_fid) == "QUARANTINED"
+
+            with tenant_context(ten1.id):
+                inf_rec = FileRecord.objects.for_tenant(ten1.id).get(id=inf_fid)
+                assert inf_rec.upload_status == FileUploadStatus.QUARANTINED
+                assert inf_rec.scan_status == FileScanStatus.INFECTED
+                assert inf_rec.s3_key in deleted_keys
+
+            assert c_sp_dept_a.get(inf_dl_path).status_code == 403
+            assert (
+                c_sp_dept_a.get(
+                    f"/api/v1/documents/{inf_fid}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_sp_dept_a.post(
+                    inf_confirm_path,
+                    {"file_record_id": inf_fid},
+                    format="json",
+                ).status_code
+                == 409
+            )
+
+        # Truncated-EOF PDF rejected 415 during /sow/confirm/ under AV enabled
+        s3_trunc = _TrackingFakeS3(truncated_pdf)
+        with (
+            override_settings(MALWARE_SCAN_ENABLED=True),
+            patch(
+                "apps.documents.services.get_object_storage_config",
+                return_value=storage_cfg,
+            ),
+            patch("apps.documents.services.create_s3_client", return_value=s3_trunc),
+        ):
+            r_tr_up = c_sp_dept_a.post(
+                sow_upload_path_a,
+                {
+                    "original_filename": "trunc.pdf",
+                    "mime_type": "application/pdf",
+                    "size_bytes": len(truncated_pdf),
+                },
+                format="json",
+            )
+            assert r_tr_up.status_code == 201
+            tr_fid = r_tr_up.json()["file_record_id"]
+            assert (
+                c_sp_dept_a.post(
+                    sow_confirm_path_a,
+                    {"file_record_id": tr_fid},
+                    format="json",
+                ).status_code
+                == 415
+            )
+            with tenant_context(ten1.id):
+                tr_rec = FileRecord.objects.for_tenant(ten1.id).get(id=tr_fid)
+                assert tr_rec.upload_status == FileUploadStatus.QUARANTINED
+                assert tr_rec.scan_status == FileScanStatus.INFECTED
+                assert not IndustryDocument.objects.filter(
+                    file_record_id=tr_fid
+                ).exists()
+            assert (
+                c_sp_dept_a.get(f"/api/v1/documents/{tr_fid}/download-url/").status_code
+                == 403
+            )
+
+        # Part B: All 9 AUD-M66S1-02 shared download scenarios against real PG16 & RLS
+        with platform_admin_db_context():
+            extra_users: dict[str, User] = {}
+            for utag in (
+                "dual_a",
+                "dual_b",
+                "dual_own_a",
+                "mou_a",
+                "intern_a",
+                "intern_b",
+            ):
+                u = User.objects.create_user(
+                    email=f"{utag}-{suffix}@labops.internal",
+                    password="StrongPassword!123",
+                    full_name=f"{utag.upper()} {suffix}",
+                    status=UserStatus.ACTIVE,
+                )
+                extra_users[utag] = u
+                self._cleanup_users.append(u.id)
+
+        with tenant_context(ten1.id):
+            role_dual = Role.objects.create(
+                tenant_id=ten1.id,
+                name="Dual MoU+SP",
+                slug=f"dual_{suffix}",
+                default_scope=ScopeLevel.DEPARTMENT,
+            )
+            for code in (
+                "industryops.mous.manage",
+                "industryops.sponsored_projects.manage",
+            ):
+                RolePermission.objects.create(
+                    tenant_id=ten1.id,
+                    role_id=role_dual.id,
+                    permission=Permission.objects.get(code=code),
+                )
+            role_mou_only = Role.objects.create(
+                tenant_id=ten1.id,
+                name="Dept MoU",
+                slug=f"mou_only_{suffix}",
+                default_scope=ScopeLevel.DEPARTMENT,
+            )
+            RolePermission.objects.create(
+                tenant_id=ten1.id,
+                role_id=role_mou_only.id,
+                permission=Permission.objects.get(code="industryops.mous.manage"),
+            )
+            role_intern = Role.objects.create(
+                tenant_id=ten1.id,
+                name="Dept Intern",
+                slug=f"intern_{suffix}",
+                default_scope=ScopeLevel.DEPARTMENT,
+            )
+            RolePermission.objects.create(
+                tenant_id=ten1.id,
+                role_id=role_intern.id,
+                permission=Permission.objects.get(
+                    code="industryops.internships.manage"
+                ),
+            )
+
+            def _mk_extra_mem(
+                utag: str,
+                *,
+                scope_level: str,
+                role_obj: Role,
+                cid: uuid.UUID,
+                did: uuid.UUID,
+            ) -> Membership:
+                m = Membership.objects.create(
+                    tenant_id=ten1.id,
+                    user=extra_users[utag],
+                    employee_code=f"{utag.upper()}-{suffix}",
+                    primary_campus_id=cid,
+                    primary_department_id=did,
+                    scope_level=scope_level,
+                    scoped_campus_ids=[str(cid)],
+                    scoped_department_ids=[str(did)],
+                )
+                MembershipRole.objects.create(
+                    tenant_id=ten1.id,
+                    membership_id=m.id,
+                    role_id=role_obj.id,
+                )
+                return cast(Membership, m)
+
+            m_dual_a = _mk_extra_mem(
+                "dual_a",
+                scope_level=ScopeLevel.DEPARTMENT,
+                role_obj=role_dual,
+                cid=c_a.id,
+                did=d_a.id,
+            )
+            m_dual_b = _mk_extra_mem(
+                "dual_b",
+                scope_level=ScopeLevel.DEPARTMENT,
+                role_obj=role_dual,
+                cid=c_b.id,
+                did=d_b.id,
+            )
+            m_dual_own_a = _mk_extra_mem(
+                "dual_own_a",
+                scope_level=ScopeLevel.OWNED_ONLY,
+                role_obj=role_dual,
+                cid=c_a.id,
+                did=d_a.id,
+            )
+            m_mou_a = _mk_extra_mem(
+                "mou_a",
+                scope_level=ScopeLevel.DEPARTMENT,
+                role_obj=role_mou_only,
+                cid=c_a.id,
+                did=d_a.id,
+            )
+            m_intern_a = _mk_extra_mem(
+                "intern_a",
+                scope_level=ScopeLevel.DEPARTMENT,
+                role_obj=role_intern,
+                cid=c_a.id,
+                did=d_a.id,
+            )
+            m_intern_b = _mk_extra_mem(
+                "intern_b",
+                scope_level=ScopeLevel.DEPARTMENT,
+                role_obj=role_intern,
+                cid=c_b.id,
+                did=d_b.id,
+            )
+
+            def _mk_avail_file(rtype: str, fname: str) -> FileRecord:
+                fid = uuid.uuid4()
+                return cast(
+                    FileRecord,
+                    FileRecord.objects.create(
+                        id=fid,
+                        tenant_id=ten1.id,
+                        module=DocumentModule.INDUSTRYOPS,
+                        original_filename=fname,
+                        s3_key=f"tenants/{ten1.id}/industryops/{rtype}/{fid}_{fname}",
+                        mime_type="application/pdf",
+                        size_bytes=len(valid_pdf),
+                        sha256_checksum="a" * 64,
+                        upload_status=FileUploadStatus.AVAILABLE,
+                        scan_status=FileScanStatus.CLEAN,
+                        uploaded_by_membership_id=t1["members"]["iro"].id,
+                    ),
+                )
+
+            f_mou_only = _mk_avail_file("mou", "mou_only.pdf")
+            f_sp_only = _mk_avail_file("sponsored_project", "sp_only.pdf")
+            f_mixed_d1 = _mk_avail_file("mou", "legacy_mixed_d1.pdf")
+            f_mixed_bad_mou = _mk_avail_file("mou", "legacy_mixed_bad_mou.pdf")
+            f_mixed_bad_sp = _mk_avail_file("mou", "legacy_mixed_bad_sp.pdf")
+            f_cert = _mk_avail_file("student_internship", "cert_d1.pdf")
+
+            mou_a = MouAgreement.objects.create(
+                tenant_id=ten1.id,
+                company_id=comp1.id,
+                campus_id=c_a.id,
+                department_id=d_a.id,
+                reference_number=f"MOU-D1-{suffix}",
+                title="Dept A MoU",
+                start_date=date(2026, 1, 1),
+                status=MouStatus.ACTIVE,
+                signed_document_id=f_mou_only.id,
+                created_by_membership_id=t1["members"]["iro"].id,
+            )
+            mou_mix_a = MouAgreement.objects.create(
+                tenant_id=ten1.id,
+                company_id=comp1.id,
+                campus_id=c_a.id,
+                department_id=d_a.id,
+                reference_number=f"MOU-MIX-{suffix}",
+                title="Dept A Mixed MoU",
+                start_date=date(2026, 1, 1),
+                status=MouStatus.ACTIVE,
+                created_by_membership_id=t1["members"]["iro"].id,
+            )
+            mou_b = MouAgreement.objects.create(
+                tenant_id=ten1.id,
+                company_id=comp1.id,
+                campus_id=c_b.id,
+                department_id=d_b.id,
+                reference_number=f"MOU-D2-{suffix}",
+                title="Dept B MoU",
+                start_date=date(2026, 1, 1),
+                status=MouStatus.ACTIVE,
+                created_by_membership_id=t1["members"]["iro"].id,
+            )
+            IndustryDocument.objects.create(
+                tenant_id=ten1.id,
+                mou_id=mou_a.id,
+                file_record_id=f_mou_only.id,
+                title="MoU Only",
+            )
+            IndustryDocument.objects.create(
+                tenant_id=ten1.id,
+                sponsored_project_id=sp_dept_a.id,
+                file_record_id=f_sp_only.id,
+                title="SP Only",
+            )
+            IndustryDocument.objects.create(
+                tenant_id=ten1.id,
+                mou_id=mou_mix_a.id,
+                sponsored_project_id=sp_dept_a.id,
+                file_record_id=f_mixed_d1.id,
+                title="Legacy Mixed D1",
+            )
+            IndustryDocument.objects.create(
+                tenant_id=ten1.id,
+                mou_id=mou_b.id,
+                sponsored_project_id=sp_dept_a.id,
+                file_record_id=f_mixed_bad_mou.id,
+                title="Legacy Mixed Out-Of-Scope MoU",
+            )
+            IndustryDocument.objects.create(
+                tenant_id=ten1.id,
+                mou_id=mou_mix_a.id,
+                sponsored_project_id=sp_dept_b.id,
+                file_record_id=f_mixed_bad_sp.id,
+                title="Legacy Mixed Out-Of-Scope SOW",
+            )
+            stu_a = StudentProfile.objects.create(
+                tenant_id=ten1.id,
+                campus_id=c_a.id,
+                department_id=d_a.id,
+                roll_number=f"22CS{suffix[:4]}77",
+                full_name="Meera Krishnan",
+                program="BTech CSE",
+                current_semester=6,
+                graduation_year=2027,
+            )
+            StudentInternship.objects.create(
+                tenant_id=ten1.id,
+                student_profile_id=stu_a.id,
+                company_id=comp1.id,
+                role_title="Research Intern",
+                start_date=date(2026, 6, 1),
+                status=StudentInternshipStatus.COMPLETED,
+                certificate_file_id=f_cert.id,
+            )
+
+        c_dual_a = _auth_client_for_member(
+            user=extra_users["dual_a"], tenant_id=ten1.id, membership=m_dual_a
+        )
+        c_dual_b = _auth_client_for_member(
+            user=extra_users["dual_b"], tenant_id=ten1.id, membership=m_dual_b
+        )
+        c_dual_own_a = _auth_client_for_member(
+            user=extra_users["dual_own_a"],
+            tenant_id=ten1.id,
+            membership=m_dual_own_a,
+        )
+        c_mou_a = _auth_client_for_member(
+            user=extra_users["mou_a"], tenant_id=ten1.id, membership=m_mou_a
+        )
+        c_intern_a = _auth_client_for_member(
+            user=extra_users["intern_a"], tenant_id=ten1.id, membership=m_intern_a
+        )
+        c_intern_b = _auth_client_for_member(
+            user=extra_users["intern_b"], tenant_id=ten1.id, membership=m_intern_b
+        )
+
+        with patch(
+            "apps.documents.services._require_configured_s3",
+            return_value=(_TrackingFakeS3(valid_pdf), "labops-test-bucket"),
+        ):
+            # 1. MoU-only remains intact
+            assert (
+                c_mou_a.get(
+                    f"/api/v1/documents/{f_mou_only.id}/download-url/"
+                ).status_code
+                == 200
+            )
+            assert (
+                c_sp_dept_a.get(
+                    f"/api/v1/documents/{f_mou_only.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            # 2. SponsoredProject-only
+            assert (
+                c_sp_dept_a.get(
+                    f"/api/v1/documents/{f_sp_only.id}/download-url/"
+                ).status_code
+                == 200
+            )
+            assert (
+                c_dual_b.get(
+                    f"/api/v1/documents/{f_sp_only.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            # 3 & 4. Legacy mixed blocked for single-perm callers (.mous or .sp only)
+            assert (
+                c_mou_mgr.get(
+                    f"/api/v1/documents/{f_mixed_d1.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_mou_a.get(
+                    f"/api/v1/documents/{f_mixed_d1.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_sp_dept_a.get(
+                    f"/api/v1/documents/{f_mixed_d1.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            # 5. Legacy mixed blocked for OWNED_ONLY even with dual perms
+            assert (
+                c_dual_own_a.get(
+                    f"/api/v1/documents/{f_mixed_d1.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            # 6. Legacy mixed blocked when either SOW or MoU lies outside scope
+            assert (
+                c_dual_b.get(
+                    f"/api/v1/documents/{f_mixed_d1.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_dual_a.get(
+                    f"/api/v1/documents/{f_mixed_bad_mou.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_dual_a.get(
+                    f"/api/v1/documents/{f_mixed_bad_sp.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            # 7. Legacy mixed succeeds when both perms and both scopes match
+            assert (
+                c_dual_a.get(
+                    f"/api/v1/documents/{f_mixed_d1.id}/download-url/"
+                ).status_code
+                == 200
+            )
+            assert (
+                c_iro.get(
+                    f"/api/v1/documents/{f_mixed_d1.id}/download-url/"
+                ).status_code
+                == 200
+            )
+            # 8. Cross-tenant isolation returns 404
+            assert (
+                c_t2_iro.get(
+                    f"/api/v1/documents/{f_mixed_d1.id}/download-url/"
+                ).status_code
+                == 404
+            )
+            # 9. Internship certificate download remains intact
+            assert (
+                c_intern_a.get(
+                    f"/api/v1/documents/{f_cert.id}/download-url/"
+                ).status_code
+                == 200
+            )
+            assert (
+                c_intern_b.get(
+                    f"/api/v1/documents/{f_cert.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_mou_mgr.get(
+                    f"/api/v1/documents/{f_cert.id}/download-url/"
+                ).status_code
+                == 403
+            )
+            assert (
+                c_iro.get(f"/api/v1/documents/{f_cert.id}/download-url/").status_code
+                == 200
             )

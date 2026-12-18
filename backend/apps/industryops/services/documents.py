@@ -629,10 +629,10 @@ def authorize_industryops_document_access(
                     "Managing Statement of Work (SOW) for this sponsored project"
                 ),
             )
-            if (
-                auth_ctx.file_record is not None
-                and getattr(auth_ctx.file_record, "upload_status", None)
+            if auth_ctx.file_record is not None and (
+                getattr(auth_ctx.file_record, "upload_status", None)
                 == FileUploadStatus.AVAILABLE
+                or bool(getattr(auth_ctx.file_record, "sha256_checksum", ""))
             ):
                 _assert_file_not_linked_elsewhere(
                     tenant_id=validated_tenant,
@@ -643,10 +643,10 @@ def authorize_industryops_document_access(
 
         if scope is None or scope.scope_level == ScopeLevel.TENANT:
             return
-        if (
-            auth_ctx.file_record is not None
-            and getattr(auth_ctx.file_record, "upload_status", None)
+        if auth_ctx.file_record is not None and (
+            getattr(auth_ctx.file_record, "upload_status", None)
             == FileUploadStatus.AVAILABLE
+            or bool(getattr(auth_ctx.file_record, "sha256_checksum", ""))
         ):
             linked_mou, linked_mous = _collect_linked_mou_records(
                 tenant_id=validated_tenant,
@@ -752,109 +752,105 @@ def authorize_industryops_document_access(
                 f"Unsupported IndustryOps document resource_type '{parsed_rtype}'."
             )
 
-    is_mou_doc, linked_mous = _collect_linked_mou_records(
-        tenant_id=validated_tenant,
-        record=record,
-    )
-    if is_mou_doc:
-        if not auth_ctx.trusted_internal:
-            assert_has_any_permission(
-                auth_ctx.caller_permissions,
-                MOU_DOCUMENT_MANAGE_PERMISSIONS,
-                detail=(
-                    "Accessing signed MoU documents requires "
-                    "industryops.mous.manage permission."
-                ),
-            )
-            assert scope is not None
-            if not linked_mous:
-                raise PermissionDeniedDomainError(
-                    "Unlinked signed MoU files cannot be downloaded directly."
-                )
-            for mou in linked_mous:
-                assert_mou_in_scope(
-                    tenant_id=validated_tenant,
-                    mou=mou,
-                    scope=scope,
-                    action_label="Accessing this signed MoU document",
-                )
-            if scope.scope_level != ScopeLevel.TENANT:
-                _authorize_linked_company_records(
-                    tenant_id=validated_tenant,
-                    record=record,
-                    scope=scope,
-                )
-        return
-
-    is_cert_doc, linked_internships = _collect_linked_internship_certificate_records(
-        tenant_id=validated_tenant,
-        record=record,
-    )
-    if is_cert_doc:
-        if not auth_ctx.trusted_internal:
-            assert_has_any_permission(
-                auth_ctx.caller_permissions,
-                INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS,
-                detail=(
-                    "Accessing internship completion certificates requires "
-                    "industryops.internships.manage permission."
-                ),
-            )
-            assert_no_owned_only_internship_scope(
-                scope=scope,
-                action_label="Accessing this internship completion certificate",
-            )
-            if not linked_internships:
-                raise PermissionDeniedDomainError(
-                    "Unlinked internship certificate files cannot be downloaded "
-                    "directly."
-                )
-            for internship in linked_internships:
-                assert_student_internship_in_scope(
-                    tenant_id=validated_tenant,
-                    internship=internship,
-                    scope=scope,
-                    action_label="Accessing this internship completion certificate",
-                )
-        return
-
     is_sow_doc, linked_sow_project_ids = _collect_linked_sow_project_ids(
         tenant_id=validated_tenant,
         record=record,
         s3_rtype=s3_rtype or None,
     )
-    if is_sow_doc:
-        if not auth_ctx.trusted_internal:
-            assert_has_any_permission(
-                auth_ctx.caller_permissions,
-                SPONSORED_PROJECT_MANAGE_PERMISSIONS,
-                detail=(
-                    "Downloading Statement of Work (SOW) documents requires "
-                    "industryops.sponsored_projects.manage permission."
-                ),
-            )
-            assert_no_owned_only_sponsored_project_scope(
-                scope=scope,
-                action_label="Accessing this Statement of Work (SOW) document",
-            )
-            if not linked_sow_project_ids:
-                raise PermissionDeniedDomainError(
-                    "Unlinked Statement of Work (SOW) files cannot be downloaded "
-                    "directly."
-                )
-            for sp_id in linked_sow_project_ids:
-                get_sponsored_project_for_scope(
-                    tenant_id=validated_tenant,
-                    sponsored_project_id=sp_id,
-                    scope=scope,
-                    action_label="Accessing this Statement of Work (SOW) document",
-                )
-        return
+    is_mou_doc, linked_mous = _collect_linked_mou_records(
+        tenant_id=validated_tenant,
+        record=record,
+    )
+    is_cert_doc, linked_internships = _collect_linked_internship_certificate_records(
+        tenant_id=validated_tenant,
+        record=record,
+    )
 
     if auth_ctx.trusted_internal:
         return
 
+    if is_sow_doc:
+        assert_has_any_permission(
+            auth_ctx.caller_permissions,
+            SPONSORED_PROJECT_MANAGE_PERMISSIONS,
+            detail=(
+                "Downloading Statement of Work (SOW) documents requires "
+                "industryops.sponsored_projects.manage permission."
+            ),
+        )
+        assert_no_owned_only_sponsored_project_scope(
+            scope=scope,
+            action_label="Accessing this Statement of Work (SOW) document",
+        )
+        if not linked_sow_project_ids:
+            raise PermissionDeniedDomainError(
+                "Unlinked Statement of Work (SOW) files cannot be downloaded directly."
+            )
+        for sp_id in linked_sow_project_ids:
+            get_sponsored_project_for_scope(
+                tenant_id=validated_tenant,
+                sponsored_project_id=sp_id,
+                scope=scope,
+                action_label="Accessing this Statement of Work (SOW) document",
+            )
+
+    if is_mou_doc:
+        assert_has_any_permission(
+            auth_ctx.caller_permissions,
+            MOU_DOCUMENT_MANAGE_PERMISSIONS,
+            detail=(
+                "Accessing signed MoU documents requires "
+                "industryops.mous.manage permission."
+            ),
+        )
+        assert scope is not None
+        if not linked_mous:
+            raise PermissionDeniedDomainError(
+                "Unlinked signed MoU files cannot be downloaded directly."
+            )
+        for mou in linked_mous:
+            assert_mou_in_scope(
+                tenant_id=validated_tenant,
+                mou=mou,
+                scope=scope,
+                action_label="Accessing this signed MoU document",
+            )
+
+    if is_cert_doc:
+        assert_has_any_permission(
+            auth_ctx.caller_permissions,
+            INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS,
+            detail=(
+                "Accessing internship completion certificates requires "
+                "industryops.internships.manage permission."
+            ),
+        )
+        assert_no_owned_only_internship_scope(
+            scope=scope,
+            action_label="Accessing this internship completion certificate",
+        )
+        if not linked_internships:
+            raise PermissionDeniedDomainError(
+                "Unlinked internship certificate files cannot be downloaded directly."
+            )
+        for internship in linked_internships:
+            assert_student_internship_in_scope(
+                tenant_id=validated_tenant,
+                internship=internship,
+                scope=scope,
+                action_label="Accessing this internship completion certificate",
+            )
+
     assert scope is not None
+    if is_sow_doc or is_mou_doc or is_cert_doc:
+        if scope.scope_level != ScopeLevel.TENANT:
+            _authorize_linked_company_records(
+                tenant_id=validated_tenant,
+                record=record,
+                scope=scope,
+            )
+        return
+
     assert_has_any_permission(
         auth_ctx.caller_permissions,
         COMPANY_VIEW_PERMISSIONS,
@@ -965,9 +961,10 @@ def validate_industryops_file_for_linking(
     exclude_company_id: uuid.UUID | None = None,
     allowed_resource_types: AbstractSet[str] | None = None,
     ensure_unattached: bool = True,
+    allow_pending_confirmed_upload: bool = False,
     trusted_internal: bool = False,
 ) -> FileRecord:
-    """Validate an INDUSTRYOPS AVAILABLE FileRecord before attaching."""
+    """Validate an INDUSTRYOPS FileRecord before attaching."""
     validated_tenant = require_matching_tenant(tenant_id)
     qs = FileRecord.objects.for_tenant(validated_tenant)
     if lock_for_update:
@@ -988,7 +985,18 @@ def validate_industryops_file_for_linking(
         raise ValidationDomainError(
             "Only INDUSTRYOPS module file uploads can be linked to IndustryOps records."
         )
-    if record.upload_status != FileUploadStatus.AVAILABLE:
+    if allow_pending_confirmed_upload:
+        if record.upload_status == FileUploadStatus.PENDING_UPLOAD:
+            if not (record.sha256_checksum or "").strip():
+                raise ValidationDomainError(
+                    "Referenced file upload must complete content verification "
+                    "before linking."
+                )
+        elif record.upload_status != FileUploadStatus.AVAILABLE:
+            raise ValidationDomainError(
+                "Referenced file upload must be confirmed AVAILABLE before attaching."
+            )
+    elif record.upload_status != FileUploadStatus.AVAILABLE:
         raise ValidationDomainError(
             "Referenced file upload must be confirmed AVAILABLE before attaching."
         )
@@ -1669,9 +1677,10 @@ def validate_sow_pdf_for_linking(
     scope: ScopeResolver | None = None,
     caller_membership_id: uuid.UUID | None = None,
     exclude_sponsored_project_id: uuid.UUID | None = None,
+    allow_pending_confirmed_upload: bool = False,
     trusted_internal: bool = False,
 ) -> FileRecord:
-    """Validate an AVAILABLE IndustryOps PDF FileRecord before SOW association."""
+    """Validate a confirmed IndustryOps PDF FileRecord before SOW association."""
     validated_tenant = require_matching_tenant(tenant_id)
     assert_no_owned_only_sponsored_project_scope(
         scope=scope,
@@ -1687,6 +1696,7 @@ def validate_sow_pdf_for_linking(
         check_unlinked_ownership=False,
         allowed_resource_types=_SPONSORED_PROJECT_RESOURCE_TYPES,
         ensure_unattached=False,
+        allow_pending_confirmed_upload=allow_pending_confirmed_upload,
         trusted_internal=trusted_internal,
     )
     assert_pdf_only_upload_metadata(
@@ -1938,6 +1948,7 @@ def confirm_sponsored_project_sow_upload(
             scope=scope,
             caller_membership_id=actor.id,
             exclude_sponsored_project_id=locked_project.id,
+            allow_pending_confirmed_upload=True,
             trusted_internal=trusted_internal,
         )
         existing_doc = (
