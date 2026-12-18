@@ -1480,7 +1480,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `research_project_id` | `UUID` | NULL | `NULL` | Composite FK → `research_projects(tenant_id, id)` | Optional ResearchOps project (not `CANCELLED`/`REJECTED`, scope-consistent) |
 | `publication_id` | `UUID` | NULL | `NULL` | Composite FK → `publications(tenant_id, id)` | Optional joint publication (`M6-PO-10-E2-A`: MUST hold `verification_status = 'VERIFIED'`, scope-consistent) |
 | `patent_id` | `UUID` | NULL | `NULL` | Composite FK → `patents(tenant_id, id)` | Optional joint patent (`M6-PO-10-E2-A`: MUST hold `verification_status = 'VERIFIED'`, scope-consistent) |
-| `outcome_type` | `VARCHAR(32)` | NOT NULL | — | Check | Outcome classification (`E3`: standalone non-`PLACEMENT` & manual/aggregate `PLACEMENT_CONVERSION` w/ zero student PII) |
+| `outcome_type` | `VARCHAR(32)` | NOT NULL | — | Check | Outcome classification (`E3`: standalone company-only types `PROTOTYPE_DELIVERED`, `CONSULTANCY`, `LAB_SETUP`, `OTHER` — alongside linked `JOINT_PATENT` / `JOINT_PUBLICATION` — vs. distinct manual/aggregate `PLACEMENT_CONVERSION` decoupled from `student_internships.converted_to_full_time` w/ zero student PII) |
 | `title` | `VARCHAR(220)` | NOT NULL | — | — | Result headline |
 | `description` | `TEXT` | NOT NULL | `''` | — | Impact summary (zero student PII per `GOV-024`) |
 | `achieved_date` | `DATE` | NOT NULL | — | — | Date achieved (`E3`: `<= tenant_local_today` on create/update) |
@@ -1490,7 +1490,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 6.13 `industry_documents` *(Architectural Retention — Relational Attachments)*
 - **Domain / Module:** IndustryOps (`industryops`)
-- **Purpose:** Relational link table attaching `file_records` to companies, MoUs, or sponsored projects *(intentionally create-only join record matching `project_documents`; `updated_at` omitted cleanly; **`M6-PO-10-E4-A` keeps `collaboration_outcome_id` attachments deferred out of M6.6**, and **`M6-PO-10-A5`/`D4-A`** isolates `sponsored_project_id` PDF-only SOWs strictly behind `industryops.sponsored_projects.manage` + org scope out of `/companies/{id}/documents/`)*.
+- **Purpose:** Relational link table attaching `file_records` to companies, MoUs, or sponsored projects *(intentionally create-only join record matching `project_documents`; `updated_at` omitted cleanly; **`M6-PO-10-E4-A` keeps `collaboration_outcome_id` attachments deferred out of M6.6**, and **`M6-PO-10-A5`/`D4-A`** keeps `sponsored_project_id` PDF-only SOWs strictly on dedicated `/sponsored-projects/{id}/sow/*` endpoints behind `industryops.sponsored_projects.manage` + sponsorship org scope, rejecting/excluding SOWs from the `/companies/{id}/documents/` company-document workflow — open pre-M6.6 remediation prerequisite)*.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
 - **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `num_nonnulls(company_id, mou_id, sponsored_project_id) >= 1`
 - **Index:** `(tenant_id, company_id)`; `(tenant_id, mou_id)`
