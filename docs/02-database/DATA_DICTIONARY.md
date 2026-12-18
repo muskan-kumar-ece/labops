@@ -1436,7 +1436,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency (`expected_updated_at` `409`) / update timestamp (`D-06`, `D2-A`) |
 
-> *(SOW Attachment Linkage — `M6-PO-10-A5`/`D4-A`): SOW PDFs link via `industry_documents.sponsored_project_id` / `file_records` and dedicated `/api/v1/industryops/sponsored-projects/{id}/sow/*` endpoints — gated strictly on `industryops.sponsored_projects.manage` + sponsorship `(campus_id, department_id)` org scope across both dedicated and `/api/v1/documents/{file_id}/download-url/` paths and excluded from `/companies/{id}/documents/`.)*
+> *(SOW Attachment Linkage — `M6-PO-10-A5`/`D4-A`, Not Yet Implemented): SOW PDFs link via `industry_documents.sponsored_project_id` / `file_records` solely through dedicated `/api/v1/industryops/sponsored-projects/{id}/sow/upload-url/` and `/sow/confirm/` routes (generic `POST /api/v1/documents/upload-url/` and `POST /api/v1/documents/{file_id}/confirm/` reject `sow`/`sponsored_project` fail-closed), with only `/sow/download-url/` and retained shared `GET /api/v1/documents/{file_id}/download-url/` gated on `industryops.sponsored_projects.manage` + sponsorship `(campus_id, department_id)` org scope; SOWs NEVER enter `/companies/{id}/documents/`.)*
 
 ### 6.11 `expert_sessions`
 - **Domain / Module:** IndustryOps (`industryops.sessions`)
