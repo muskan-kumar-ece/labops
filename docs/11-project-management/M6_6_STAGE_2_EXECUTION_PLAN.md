@@ -41,8 +41,8 @@ M6.6 is not complete until Stage 2A, 2B and 2C pass their acceptance gates. A gr
 1. **Authorization:** Every SponsoredProject read/write, selector, financial field and SOW operation requires `industryops.sponsored_projects.manage` plus the approved organization scope. Do not add or modify permission-catalog entries; preserve `GOV-015` disabled.
 2. **Bounded ResearchOps delegation:** Add the specifically approved `researchops.services.create_project_for_sponsorship(...)` service contract. The IndustryOps officer must not receive `researchops.projects.create` by virtue of this workflow. Do not write directly to ResearchOps tables from IndustryOps.
 3. **Create-or-link XOR:** A request creates a new ResearchProject through the bounded adapter OR links one eligible existing ResearchProject, never both.
-4. **Inline project types:** Support `FACULTY_RESEARCH` (PI required), `STUDENT_PROJECT` (PI optional), and `INNOVATION` (`DRAFT` only under `GOV-004`). New linked ResearchProjects start only in `DRAFT` or `PROPOSED`; preserve separate `max_research_projects` and `max_student_projects` quota keys.
-5. **Existing project linking:** Permit the approved non-terminal statuses; allow `COMPLETED` only for direct historical `COMPLETED` SponsoredProject backfill; always exclude `CANCELLED` and `REJECTED`.
+4. **Inline project types and quotas:** Support `FACULTY_RESEARCH` (PI required; `max_research_projects` is consumed when `PROPOSED`), `STUDENT_PROJECT` (PI optional; `max_student_projects` is consumed when `PROPOSED`), and `INNOVATION` (required TRL/innovation payload; `DRAFT` only under `GOV-004`). New linked ResearchProjects start only in `DRAFT` or `PROPOSED`; preserve the separate quota keys and existing fail-closed treatment of unresolved numeric limits.
+5. **Existing project linking:** Permit `DRAFT`, `PROPOSED`, `UNDER_REVIEW`, `APPROVED`, `IN_PROGRESS`, and `ON_HOLD`; allow `COMPLETED` only when creating a direct historical `COMPLETED` SponsoredProject backfill; always exclude `CANCELLED` and `REJECTED`.
 6. **Scope consistency:** The linked ResearchProject scope must exactly equal the SponsoredProject scope. A linked MoU must enclose the SponsoredProject scope. Do not infer organizational ownership from company owner membership or company location.
 7. **Company/MoU eligibility:** Reject new create/reassignment to an `INACTIVE` company. New MoU links/reassignments must satisfy the approved same-company, scope and status rules; preserve historical records when linked entities later become inactive/expired.
 8. **Lifecycle:** Create as `PROPOSED` by default; allow approved initial `ACTIVE` and direct historical `COMPLETED` creation. Reject initial `CANCELLED`. Transitions: `PROPOSED → ACTIVE | CANCELLED`; `ACTIVE → COMPLETED | CANCELLED`; `COMPLETED` and `CANCELLED` terminal. No DELETE (405).
@@ -59,7 +59,7 @@ M6.6 is not complete until Stage 2A, 2B and 2C pass their acceptance gates. A gr
 
 - Add nullable `campus_id` and `department_id` to `collaboration_outcomes`.
 - Add `chk_outcomes_dept_requires_campus`, tenant-aware composite organizational foreign keys and required indexes.
-- Backfill only from linked ResearchProject, Publication, Patent, SponsoredProject or MoU records when their scopes agree. Conflicts and unresolvable historical rows remain `(NULL, NULL)`; never infer from company ownership or location.
+- Backfill only from linked ResearchProject, Publication, Patent, SponsoredProject or MoU records when their scopes agree. Conflicts and unresolvable historical rows remain `(NULL, NULL)`; never infer from company ownership or location. ResearchProject, Publication and Patent organizational scope remains non-null as required by M6-PO-10-B2.
 - Preserve FORCE RLS, tenant composite-FK protections and all historical records.
 - Deliver paginated `GET /api/v1/industryops/outcomes/`, `POST /api/v1/industryops/outcomes/`, `GET /api/v1/industryops/outcomes/{id}/`, and `PATCH /api/v1/industryops/outcomes/{id}/`.
 
@@ -68,7 +68,7 @@ M6.6 is not complete until Stage 2A, 2B and 2C pass their acceptance gates. A gr
 1. **Read/write split:** Scoped non-financial reads follow M6-PO-10-A3; writes require `industryops.outcomes.manage` only. Never expose sponsorship amounts in outcome responses.
 2. **Strict single-scope consistency:** Every linked ResearchProject, Publication, Patent, SponsoredProject and MoU must satisfy B2-C1. Reject conflicting organizational scopes with 400. An enclosing MoU must contain the outcome scope.
 3. **Link eligibility:** Publications and patents must be `VERIFIED`; ResearchProjects cannot be `CANCELLED` or `REJECTED`; company and linked SponsoredProject/MoU relationships must obey approved same-company and lifecycle rules.
-4. **Standalone outcomes:** Support approved company-only types and manual aggregate `PLACEMENT_CONVERSION`. Require approved explicit organizational placement for non-TENANT callers.
+4. **Standalone outcomes:** Support company-only `CONSULTANCY`, `LAB_SETUP`, `PROTOTYPE_DELIVERED`, `PLACEMENT_CONVERSION`, and `OTHER` outcomes, including manual aggregate `PLACEMENT_CONVERSION`. Require approved explicit organizational placement for non-TENANT callers.
 5. **Privacy and separation:** No student PII, no automatic duplication/synchronization with M6.4 `StudentInternship.converted_to_full_time`, and no outcome attachments in M6.6.
 6. **Audit and concurrency:** Log-only lifecycle, audit every mutation, require `expected_updated_at` on updates, return 409 on stale writes, and reject DELETE with 405.
 7. **Outbox:** Emit `industryops.outcome.recorded` as telemetry only. No P0 notifications; `recipient_membership_ids` remains empty. Payloads exclude financial amounts, SOW metadata and PII.
