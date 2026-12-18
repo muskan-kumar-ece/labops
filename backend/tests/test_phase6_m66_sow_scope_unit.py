@@ -517,6 +517,13 @@ def test_m66_stage1_scope_resolver_and_b2_c1_hierarchy_rules() -> None:
                 sponsorship_campus_id=bad_sp[0],
                 sponsorship_department_id=bad_sp[1],
             )
+    with pytest.raises(ValidationDomainError):
+        validate_mou_encloses_sponsored_project_scope(
+            mou_campus_id=None,
+            mou_department_id=d1,
+            sponsorship_campus_id=None,
+            sponsorship_department_id=None,
+        )
 
 
 def test_m66_stage1_sow_isolation_fail_closed_matrix() -> None:

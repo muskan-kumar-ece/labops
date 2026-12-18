@@ -469,7 +469,7 @@ class TestPhase6M66Stage1PostgresIntegration(TransactionTestCase):
                 filter_sponsored_projects_by_scope(
                     tenant_id=tenant1.id,
                     queryset=sp_all,
-                    scope=ScopeResolver.from_membership(t1["members"]["sp_ten"]),
+                    scope=ScopeResolver(t1["members"]["sp_ten"]),
                 ).values_list("id", flat=True)
             )
             assert ten_ids == {p.id for p in t1["projects"].values()}
@@ -478,7 +478,7 @@ class TestPhase6M66Stage1PostgresIntegration(TransactionTestCase):
                 filter_sponsored_projects_by_scope(
                     tenant_id=tenant1.id,
                     queryset=sp_all,
-                    scope=ScopeResolver.from_membership(t1["members"]["sp_camp_a"]),
+                    scope=ScopeResolver(t1["members"]["sp_camp_a"]),
                 ).values_list("id", flat=True)
             )
             assert camp_ids == {
@@ -491,18 +491,18 @@ class TestPhase6M66Stage1PostgresIntegration(TransactionTestCase):
                 filter_sponsored_projects_by_scope(
                     tenant_id=tenant1.id,
                     queryset=sp_all,
-                    scope=ScopeResolver.from_membership(t1["members"]["sp_dept_a"]),
+                    scope=ScopeResolver(t1["members"]["sp_dept_a"]),
                 ).values_list("id", flat=True)
             )
             assert dept_ids == {t1["projects"]["dept_a"].id}
 
             # Non-TENANT hierarchy resolution blocks institution-wide NULL placement
-            sp_camp_scope = ScopeResolver.from_membership(t1["members"]["sp_camp_a"])
+            sp_camp_scope = ScopeResolver(t1["members"]["sp_camp_a"])
             assert resolve_and_validate_sponsored_project_hierarchy(
                 tenant_id=tenant1.id,
                 campus_id=None,
                 department_id=d_a.id,
-                scope=ScopeResolver.from_membership(t1["members"]["sp_ten"]),
+                scope=ScopeResolver(t1["members"]["sp_ten"]),
             ) == (c_a.id, d_a.id)
             with pytest.raises(PermissionDeniedDomainError):
                 resolve_and_validate_sponsored_project_hierarchy(
