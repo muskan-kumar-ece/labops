@@ -227,6 +227,7 @@ erDiagram
 
     companies ||--o{ collaboration_outcomes : "achieves"
     sponsored_projects o|--o{ collaboration_outcomes : "from sponsorship"
+    mou_agreements o|--o{ collaboration_outcomes : "under MoU"
     research_projects o|--o{ collaboration_outcomes : "links project"
     publications o|--o{ collaboration_outcomes : "links paper"
     patents o|--o{ collaboration_outcomes : "links patent"
@@ -234,6 +235,7 @@ erDiagram
     tenants ||--o{ industry_documents : "scopes"
     companies ||--o{ industry_documents : "attaches to"
     mou_agreements o|--o{ industry_documents : "MoU document"
+    sponsored_projects o|--o{ industry_documents : "SOW PDF (M6.6)"
     file_records ||--o{ industry_documents : "stored via"
 ```
 

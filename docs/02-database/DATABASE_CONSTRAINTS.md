@@ -175,6 +175,23 @@ ALTER TABLE sponsored_projects
     ADD CONSTRAINT chk_sponsored_projects_amount_pos CHECK (sponsorship_amount_paise > 0),
     ADD CONSTRAINT chk_sponsored_projects_dates CHECK (end_date IS NULL OR start_date IS NULL OR end_date >= start_date);
 
+-- M6.6 Additive Migration Prerequisite (`M6-PO-10-B1` / `M6-PO-10-B2` — Hybrid Organizational Scope):
+-- Separately authorized M6.6 migration adds nullable `campus_id UUID NULL` & `department_id UUID NULL`
+-- on BOTH `sponsored_projects` (`Option B1-D`) and `collaboration_outcomes` (`Option B2-C`), deterministically
+-- backfills resolvable historical rows inside `_temporary_owner_policies` migration context (leaving
+-- unresolvable historical rows `(NULL, NULL)` `TENANT`-only; zero inference from `Company` owner/city),
+-- preserves M6.1–M6.5 rows, FORCE RLS, and composite FKs, and enforces:
+--   ALTER TABLE sponsored_projects
+--       ADD CONSTRAINT fk_spon_proj_campus FOREIGN KEY (tenant_id, campus_id) REFERENCES campuses (tenant_id, id) ON DELETE RESTRICT,
+--       ADD CONSTRAINT fk_spon_proj_department FOREIGN KEY (tenant_id, department_id) REFERENCES departments (tenant_id, id) ON DELETE RESTRICT,
+--       ADD CONSTRAINT fk_spon_proj_campus_department FOREIGN KEY (tenant_id, campus_id, department_id) REFERENCES departments (tenant_id, campus_id, id) ON DELETE RESTRICT,
+--       ADD CONSTRAINT chk_spon_proj_dept_requires_campus CHECK (department_id IS NULL OR campus_id IS NOT NULL);
+--   ALTER TABLE collaboration_outcomes
+--       ADD CONSTRAINT fk_outcomes_campus FOREIGN KEY (tenant_id, campus_id) REFERENCES campuses (tenant_id, id) ON DELETE RESTRICT,
+--       ADD CONSTRAINT fk_outcomes_department FOREIGN KEY (tenant_id, department_id) REFERENCES departments (tenant_id, id) ON DELETE RESTRICT,
+--       ADD CONSTRAINT fk_outcomes_campus_department FOREIGN KEY (tenant_id, campus_id, department_id) REFERENCES departments (tenant_id, campus_id, id) ON DELETE RESTRICT,
+--       ADD CONSTRAINT chk_outcomes_dept_requires_campus CHECK (department_id IS NULL OR campus_id IS NOT NULL);
+
 ALTER TABLE faculty_industry_visits
     ADD CONSTRAINT chk_visits_participants_nonneg CHECK (participant_count >= 0);
 
@@ -183,10 +200,11 @@ ALTER TABLE expert_sessions
 
 ALTER TABLE industry_documents
     ADD CONSTRAINT chk_industry_documents_target CHECK (num_nonnulls(company_id, mou_id, sponsored_project_id) >= 1);
--- M6.5 Zero-Migration Boundary (GOV-010 & M6-PO-09-C/E): Existing M6.1 constraints already permit
--- `participant_count = 0` and `attendee_count = 0` (including on `COMPLETED` records) and restrict
--- `industry_documents` strictly to `(company_id, mou_id, sponsored_project_id)`. Zero DB migration
--- is required for M6.5; `PSC-07` (`visit_participants` / `visit_id`) and `PSC-08` (`report_file_id`) remain deferred `P1`.
+-- M6.5 & M6.6 Document Boundaries (`GOV-010`, `M6-PO-09-C/E`, & `M6-PO-10-E4-A`): Existing M6.1 constraints already
+-- permit `participant_count = 0` and `attendee_count = 0` (including on `COMPLETED` records) and restrict
+-- `industry_documents` strictly to `(company_id, mou_id, sponsored_project_id)`. Zero DB migration was required
+-- for M6.5 (`PR #21`), `PSC-07`/`PSC-08` remain deferred `P1`, and `M6-PO-10-E4-A` keeps `collaboration_outcome_id`
+-- attachments deferred out of M6.6 (`industry_documents` schema remains unchanged in M6.6).
 ```
 
 ---
@@ -219,6 +237,7 @@ Core composite B-tree indexes always begin with `tenant_id`:
 - `idx_stock_tx_history ON stock_transactions (tenant_id, consumable_id, location_id, created_at DESC)`
 - `idx_bookings_schedule ON bookings (tenant_id, status, starts_at, ends_at)`
 - `idx_projects_scope ON research_projects (tenant_id, campus_id, department_id, project_type, status)`
+- `idx_spon_proj_org_scope ON sponsored_projects (tenant_id, campus_id, department_id, status)` *(M6.6 additive org scope `M6-PO-10-B1`)* & `idx_outcomes_org_scope ON collaboration_outcomes (tenant_id, campus_id, department_id, achieved_date DESC)` *(M6.6 additive org scope `M6-PO-10-B2`)*
 - `idx_companies_tenant_status ON companies (tenant_id, status, name)`
 - `idx_mous_expiry ON mou_agreements (tenant_id, status, end_date)` alongside partial `idx_mous_active_end_date ON mou_agreements (tenant_id, end_date) WHERE status IN ('ACTIVE', 'EXPIRING_SOON')` and `idx_mous_company ON mou_agreements (tenant_id, company_id)` *(plus M6.3 planned partial unique `uq_mou_predecessor` indexing `(tenant_id, predecessor_mou_id)` for O(1) renewal lineage lookups)*
 - `idx_audit_timeline ON audit_logs (tenant_id, created_at DESC)` and `(tenant_id, resource_type, resource_id, created_at DESC)`

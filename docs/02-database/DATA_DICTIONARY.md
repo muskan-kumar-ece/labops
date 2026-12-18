@@ -1412,27 +1412,31 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 6.10 `sponsored_projects`
 - **Domain / Module:** IndustryOps (`industryops.sponsored_projects`)
-- **Purpose:** Corporate-sponsored R&D / prototype collaborations linked directly to `ResearchOps` (`ADR-010`).
-- **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional` / `Financial`
-- **PK:** `id` | **Unique:** `(tenant_id, id)`, Partial unique `(tenant_id, research_project_id) WHERE research_project_id IS NOT NULL`
-- **Check:** `sponsorship_amount_paise > 0` (`chk_sponsored_projects_amount_pos` — strictly positive monetary commitment in integer paise; zero and negatives invalid and zero is never interpreted as in-kind; in-kind-only sponsorships deferred until a separate non-cash contribution model is designed and approved; preserves `GOV-006` integer-paise & tax-exclusive rules); `end_date IS NULL OR start_date IS NULL OR end_date >= start_date` (`D-06`); `status IN ('PROPOSED', 'ACTIVE', 'COMPLETED', 'CANCELLED')`
-- **Index:** `(tenant_id, company_id, status)`; `(tenant_id, research_project_id)`
+- **Purpose:** Corporate-sponsored R&D / prototype collaborations linked directly to `ResearchOps` (`ADR-010`, `M6-PO-05` Option A, & `M6-PO-10-A`/`B`/`C`/`D` — **additive M6.6 migration required for hybrid org scope before M6.6 completion; implementation NOT yet started**).
+- **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional` / `Financial` *(Per `M6-PO-10-A4`, `sponsorship_amount_paise` is restricted exclusively to `industryops.sponsored_projects.manage` inside authorized org scope; omitted from outcomes, outbox events, notifications, and non-authorized projections.)*
+- **PK:** `id` | **Unique:** `(tenant_id, id)`, Partial unique `(tenant_id, research_project_id) WHERE research_project_id IS NOT NULL` (`uq_sponsored_research_project`)
+- **Check:** `sponsorship_amount_paise > 0` (`chk_sponsored_projects_amount_pos` — strictly positive monetary commitment in integer paise; zero and negatives invalid and zero is never interpreted as in-kind; in-kind-only sponsorships deferred until a separate non-cash contribution model is designed and approved; preserves `GOV-006` integer-paise & tax-exclusive rules); `end_date IS NULL OR start_date IS NULL OR end_date >= start_date` (`D-06`); `status IN ('PROPOSED', 'ACTIVE', 'COMPLETED', 'CANCELLED')`; **`chk_spon_proj_dept_requires_campus`** *(Additive M6.6 Migration — `M6-PO-10-B1` Option B1-D)*: `department_id IS NULL OR campus_id IS NOT NULL`
+- **Index:** `(tenant_id, company_id, status)`; `(tenant_id, research_project_id)`; `(tenant_id, campus_id, department_id, status)` *(Additive M6.6)*
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
 | `id` | `UUID` | NOT NULL | `uuid7()` | PK | Sponsored project ID |
 | `tenant_id` | `UUID` | NOT NULL | — | FK → `tenants(id)` | Owning tenant |
-| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Sponsoring company |
-| `mou_id` | `UUID` | NULL | `NULL` | Composite FK → `mou_agreements(tenant_id, id)` | Optional governing MoU |
-| `research_project_id` | `UUID` | NULL | `NULL` | Composite FK → `research_projects(tenant_id, id)` | Linked ResearchOps execution project (`ADR-010`) |
+| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Sponsoring non-`INACTIVE` company (`M6-PO-10-D3`: historical rows retained if company later deactivated) |
+| `mou_id` | `UUID` | NULL | `NULL` | Composite FK → `mou_agreements(tenant_id, id)` | Optional governing MoU (`M6-PO-10-B2-C1`: enclosing org scope; `D3`: `ACTIVE`/`EXPIRING_SOON` on link or `EXPIRED`/`RENEWED` for historical `COMPLETED` backfill) |
+| `research_project_id` | `UUID` | NULL | `NULL` | Composite FK → `research_projects(tenant_id, id)` `ON DELETE RESTRICT` | Linked ResearchOps execution project (`ADR-010`, `M6-PO-10-B2-C1` exact org-scope match, `C1-B`/`C2-B`) |
+| `campus_id` | `UUID` | NULL | `NULL` | Composite FK → `campuses(tenant_id, id)` `ON DELETE RESTRICT` | *(Additive M6.6 Migration — `M6-PO-10-B1`)* Campus scope (`TENANT` sees all incl. `NULL, NULL`; `CAMPUS`/`DEPARTMENT` fail-closed; non-`TENANT` cannot create `(NULL, NULL)`) |
+| `department_id` | `UUID` | NULL | `NULL` | Composite FK → `departments(tenant_id, id)` & `(tenant_id, campus_id, department_id)` → `departments(tenant_id, campus_id, id)` `ON DELETE RESTRICT` | *(Additive M6.6 Migration — `M6-PO-10-B1`)* Department scope (auto-resolves `campus_id`; `chk_spon_proj_dept_requires_campus`) |
 | `title` | `VARCHAR(220)` | NOT NULL | — | — | Collaboration title |
-| `sponsorship_amount_paise` | `BIGINT` | NOT NULL | — | Check (`> 0`) | Committed tax-exclusive monetary industry funding in integer paise (`GOV-006`) |
+| `sponsorship_amount_paise` | `BIGINT` | NOT NULL | — | Check (`> 0`) | Committed tax-exclusive monetary industry funding in integer paise (`GOV-006`; `D2-A`: editable in `PROPOSED`, `ACTIVE` only w/ `expected_updated_at` + audited `amendment_reason`, immutable in `COMPLETED`/`CANCELLED`; omitted per `A4`) |
 | `start_date` | `DATE` | NULL | `NULL` | — | Start date |
-| `end_date` | `DATE` | NULL | `NULL` | — | End date |
-| `status` | `VARCHAR(20)` | NOT NULL | `'PROPOSED'` | Check | Collaboration status |
-| `managed_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Industry officer |
+| `end_date` | `DATE` | NULL | `NULL` | — | End date (`D1-B`: required `<= tenant_local_today` on direct `COMPLETED` backfill) |
+| `status` | `VARCHAR(20)` | NOT NULL | `'PROPOSED'` | Check | Collaboration status (`D1-B`: create `PROPOSED`, `ACTIVE`, or direct historical `COMPLETED`; `COMPLETED`/`CANCELLED` terminal) |
+| `managed_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Industry officer / manager |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Update timestamp |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency (`expected_updated_at` `409`) / update timestamp (`D-06`, `D2-A`) |
+
+> *(SOW Attachment Linkage — `M6-PO-10-A5`/`D4-A`): SOW PDFs link via `industry_documents.sponsored_project_id` / `file_records` and dedicated `/api/v1/industryops/sponsored-projects/{id}/sow/*` endpoints — gated strictly on `industryops.sponsored_projects.manage` + sponsorship `(campus_id, department_id)` org scope across both dedicated and `/api/v1/documents/{file_id}/download-url/` paths and excluded from `/companies/{id}/documents/`.)*
 
 ### 6.11 `expert_sessions`
 - **Domain / Module:** IndustryOps (`industryops.sessions`)
@@ -1459,32 +1463,34 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 6.12 `collaboration_outcomes`
 - **Domain / Module:** IndustryOps (`industryops.outcomes`)
-- **Purpose:** Tangible results achieved through industry collaborations, linking back to `ResearchOps` artifacts (`ADR-010`).
+- **Purpose:** Tangible log-only audited results achieved through industry collaborations, linking back to `ResearchOps` artifacts (`ADR-010`, `M6-PO-10-B2`/`B2-C1`/`E1`–`E4` — **additive M6.6 migration required for hybrid org scope; implementation NOT yet started**; standalone `PLACEMENT_CONVERSION` stays strictly manual/aggregate and decoupled from M6.4 `student_internships.converted_to_full_time` per `M6-PO-08-D` & `M6-PO-10-E3`; file attachments stay deferred out of M6.6 per `M6-PO-10-E4-A`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
-- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `outcome_type IN ('PROTOTYPE_DELIVERED', 'JOINT_PATENT', 'JOINT_PUBLICATION', 'CONSULTANCY', 'LAB_SETUP', 'PLACEMENT_CONVERSION', 'OTHER')`
-- **Index:** `(tenant_id, company_id, achieved_date DESC)`; `(tenant_id, research_project_id)`
+- **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `outcome_type IN ('PROTOTYPE_DELIVERED', 'JOINT_PATENT', 'JOINT_PUBLICATION', 'CONSULTANCY', 'LAB_SETUP', 'PLACEMENT_CONVERSION', 'OTHER')`; **`chk_outcomes_dept_requires_campus`** *(Additive M6.6 Migration — `M6-PO-10-B2` Option B2-C)*: `department_id IS NULL OR campus_id IS NOT NULL`
+- **Index:** `(tenant_id, company_id, achieved_date DESC)`; `(tenant_id, research_project_id)`; `(tenant_id, campus_id, department_id, achieved_date DESC)` *(Additive M6.6)*
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
 |---|---|---|---|---|---|
 | `id` | `UUID` | NOT NULL | `uuid7()` | PK | Outcome ID |
 | `tenant_id` | `UUID` | NOT NULL | — | FK → `tenants(id)` | Owning tenant |
-| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Industry partner |
-| `sponsored_project_id` | `UUID` | NULL | `NULL` | Composite FK → `sponsored_projects(tenant_id, id)` | Optional sponsored project |
-| `mou_id` | `UUID` | NULL | `NULL` | Composite FK → `mou_agreements(tenant_id, id)` | Optional MoU |
-| `research_project_id` | `UUID` | NULL | `NULL` | Composite FK → `research_projects(tenant_id, id)` | Optional ResearchOps project |
-| `publication_id` | `UUID` | NULL | `NULL` | Composite FK → `publications(tenant_id, id)` | Optional joint publication |
-| `patent_id` | `UUID` | NULL | `NULL` | Composite FK → `patents(tenant_id, id)` | Optional joint patent |
-| `outcome_type` | `VARCHAR(32)` | NOT NULL | — | Check | Outcome classification |
+| `company_id` | `UUID` | NOT NULL | — | Composite FK → `companies(tenant_id, id)` | Industry partner (`E2-A`: cannot be `INACTIVE` on create) |
+| `campus_id` | `UUID` | NULL | `NULL` | Composite FK → `campuses(tenant_id, id)` `ON DELETE RESTRICT` | *(Additive M6.6 Migration — `M6-PO-10-B2` / `B2-C1`)* Campus scope (`TENANT` sees all incl. `NULL, NULL`; `CAMPUS`/`DEPARTMENT` fail-closed; single-scope consistency across linked records; never inferred from company owner/city) |
+| `department_id` | `UUID` | NULL | `NULL` | Composite FK → `departments(tenant_id, id)` & `(tenant_id, campus_id, department_id)` → `departments(tenant_id, campus_id, id)` `ON DELETE RESTRICT` | *(Additive M6.6 Migration — `M6-PO-10-B2`)* Department scope (auto-resolves `campus_id`; `chk_outcomes_dept_requires_campus`) |
+| `sponsored_project_id` | `UUID` | NULL | `NULL` | Composite FK → `sponsored_projects(tenant_id, id)` | Optional sponsored project (`E2-A`: same `company_id`, not `CANCELLED`, scope-consistent; amount never exposed per `A4`) |
+| `mou_id` | `UUID` | NULL | `NULL` | Composite FK → `mou_agreements(tenant_id, id)` | Optional MoU (same `company_id`, enclosing scope) |
+| `research_project_id` | `UUID` | NULL | `NULL` | Composite FK → `research_projects(tenant_id, id)` | Optional ResearchOps project (not `CANCELLED`/`REJECTED`, scope-consistent) |
+| `publication_id` | `UUID` | NULL | `NULL` | Composite FK → `publications(tenant_id, id)` | Optional joint publication (`M6-PO-10-E2-A`: MUST hold `verification_status = 'VERIFIED'`, scope-consistent) |
+| `patent_id` | `UUID` | NULL | `NULL` | Composite FK → `patents(tenant_id, id)` | Optional joint patent (`M6-PO-10-E2-A`: MUST hold `verification_status = 'VERIFIED'`, scope-consistent) |
+| `outcome_type` | `VARCHAR(32)` | NOT NULL | — | Check | Outcome classification (`E3`: standalone non-`PLACEMENT` & manual/aggregate `PLACEMENT_CONVERSION` w/ zero student PII) |
 | `title` | `VARCHAR(220)` | NOT NULL | — | — | Result headline |
-| `description` | `TEXT` | NOT NULL | `''` | — | Impact summary |
-| `achieved_date` | `DATE` | NOT NULL | — | — | Date achieved |
+| `description` | `TEXT` | NOT NULL | `''` | — | Impact summary (zero student PII per `GOV-024`) |
+| `achieved_date` | `DATE` | NOT NULL | — | — | Date achieved (`E3`: `<= tenant_local_today` on create/update) |
 | `recorded_by_membership_id` | `UUID` | NOT NULL | — | Composite FK → `memberships(tenant_id, id)` | Officer |
 | `created_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency / update timestamp (`D-06`) |
+| `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Optimistic concurrency (`expected_updated_at` `409`) / update timestamp (`D-06`, `E1-A`) |
 
 ### 6.13 `industry_documents` *(Architectural Retention — Relational Attachments)*
 - **Domain / Module:** IndustryOps (`industryops`)
-- **Purpose:** Relational link table attaching `file_records` to companies, MoUs, or sponsored projects *(intentionally create-only join record matching `project_documents`; `updated_at` omitted cleanly)*.
+- **Purpose:** Relational link table attaching `file_records` to companies, MoUs, or sponsored projects *(intentionally create-only join record matching `project_documents`; `updated_at` omitted cleanly; **`M6-PO-10-E4-A` keeps `collaboration_outcome_id` attachments deferred out of M6.6**, and **`M6-PO-10-A5`/`D4-A`** isolates `sponsored_project_id` PDF-only SOWs strictly behind `industryops.sponsored_projects.manage` + org scope out of `/companies/{id}/documents/`)*.
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Confidential Institutional`
 - **PK:** `id` | **Unique:** `(tenant_id, id)` | **Check:** `num_nonnulls(company_id, mou_id, sponsored_project_id) >= 1`
 - **Index:** `(tenant_id, company_id)`; `(tenant_id, mou_id)`

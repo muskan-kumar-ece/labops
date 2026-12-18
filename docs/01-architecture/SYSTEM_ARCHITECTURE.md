@@ -313,7 +313,7 @@ flowchart LR
 ## 12. Notification Architecture
 
 - **Channels (MVP):** In-app notification center (`notifications` table, read/unread state, deep links) + Email notifications (`EmailMultiAlternatives` via configured provider). WhatsApp/SMS deferred post-MVP.
-- **Event Sources:** Triggered either immediately via `outbox_events` (`labops.maintenance.reported`, `labops.booking.approved`, `industryops.sponsored_project.created`, etc.) or daily by Celery Beat (`calibration` due in 30/7/0 days, `mou_agreements` expiring in 60/30/7 days, overdue `project_milestones`, `consumables` below threshold, subscription renewal reminders).
+- **Event Sources:** Triggered either immediately via `outbox_events` (user alerts such as `labops.maintenance.reported` / `labops.booking.approved`, alongside telemetry-only outbox events such as `industryops.sponsored_project.*` & `industryops.outcome.recorded` per `M6-PO-10-F3-B` without P0 user notifications) or daily by Celery Beat (`calibration` due in 30/7/0 days, `mou_agreements` expiring in 60/30/7 days, `internship_opportunities` deadline in 3 days, overdue `project_milestones`, `consumables` below threshold, subscription renewal reminders).
 - **Preferences & Deduplication:** Checked against `notification_preferences` (allowing users to toggle email per category while keeping critical security/billing notices active) and deduplicated per `(tenant_id, recipient_membership_id, event_key, window)` so scheduled sweeps do not spam users daily for the same threshold crossing.
 
 ---
