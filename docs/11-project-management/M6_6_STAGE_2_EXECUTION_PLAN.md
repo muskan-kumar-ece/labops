@@ -1,9 +1,9 @@
 # M6.6 Stage 2 — Sponsored Projects & Collaboration Outcomes Execution Plan
 
-**Status:** Product Owner approved scope and sequence; documentation reconciliation in progress. **Stage 2 implementation is not yet authorized.**  
-**Baseline:** `main` at `cfc71e2770665908d55be3560fbb0d964ff710ef`  
-**Stage 1:** Merged via [PR #23](https://github.com/muskan-kumar-ece/labops/pull/23), merge commit `cfc71e2770665908d55be3560fbb0d964ff710ef`; post-merge CI run [`50342961850`](https://github.com/muskan-kumar-ece/labops/actions/runs/50342961850) completed successfully (4/4 jobs).  
-**Governance:** M6-PO-05 and M6-PO-10-A1–F3 are approved. This plan organizes the remaining approved requirements; it does not create new permissions, waive pending governance, or authorize code changes.
+- **Status:** Product Owner approved scope and sequence; canonical documentation reconciled on [PR #24](https://github.com/muskan-kumar-ece/labops/pull/24). **Stage 2 implementation is not yet authorized.**
+- **Baseline:** `main` at `cfc71e2770665908d55be3560fbb0d964ff710ef`
+- **Stage 1:** Merged via [PR #23](https://github.com/muskan-kumar-ece/labops/pull/23), merge commit `cfc71e2770665908d55be3560fbb0d964ff710ef`; post-merge CI run [`50342961850`](https://github.com/muskan-kumar-ece/labops/actions/runs/50342961850) completed successfully (4/4 jobs).
+- **Governance:** M6-PO-05 and M6-PO-10-A1–F3 are approved. This plan organizes the remaining approved requirements; it does not create new permissions, waive pending governance, or authorize code changes.
 
 ---
 
@@ -61,7 +61,10 @@ M6.6 is not complete until Stage 2A, 2B and 2C pass their acceptance gates. A gr
 - Add `chk_outcomes_dept_requires_campus`, tenant-aware composite organizational foreign keys and required indexes.
 - Backfill only from linked ResearchProject, Publication, Patent, SponsoredProject or MoU records when their scopes agree. Conflicts and unresolvable historical rows remain `(NULL, NULL)`; never infer from company ownership or location. ResearchProject, Publication and Patent organizational scope remains non-null as required by M6-PO-10-B2.
 - Preserve FORCE RLS, tenant composite-FK protections and all historical records.
-- Deliver paginated `GET /api/v1/industryops/outcomes/`, `POST /api/v1/industryops/outcomes/`, `GET /api/v1/industryops/outcomes/{id}/`, and `PATCH /api/v1/industryops/outcomes/{id}/`.
+- `GET /api/v1/industryops/outcomes/` — paginated listing (`M6-PO-10-A3` scoped non-financial read RBAC).
+- `POST /api/v1/industryops/outcomes/` — create audited outcome (supports optional `Idempotency-Key` per `M6-PO-10-F1-A`).
+- `GET /api/v1/industryops/outcomes/{id}/` — detail.
+- `PATCH /api/v1/industryops/outcomes/{id}/` — audited metadata updates with `expected_updated_at`.
 
 ### Required behavior
 
@@ -108,7 +111,7 @@ The independent Stage 1 re-audit passed and recommended merge. The following non
 |---|---|
 | `AUD-M66S1-04` — optional idempotency for dedicated SOW operations | Decide whether to add optional replay protection in Stage 2A without changing mandatory sponsored-project creation idempotency. |
 | `AUD-M66S1-06` — additional defense-in-depth for rare mixed company/SOW document arrangements | Reassess against Stage 1's existing all-linked-entity authorization checks; add only if a concrete uncovered path is demonstrated. |
-| `AUD-M66S1-07` — additional test permutations | Incorporate the relevant permutations into Stage 2A security regression coverage. |
+| `AUD-M66S1-07` — additional test permutations | Incorporate the relevant permutations into Stage 2A security regression coverage (preserving Stage 1 SOW audit action `industryops.sponsored_project.sow_confirmed` and `documents.file.*` logging). |
 
 ## 7. Mandatory verification and merge gates
 
