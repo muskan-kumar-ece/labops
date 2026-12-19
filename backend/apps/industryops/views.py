@@ -10,6 +10,7 @@ from typing import Any, cast
 from django.utils.dateparse import parse_date, parse_datetime
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.request import Request
 from rest_framework.response import Response
 
@@ -25,6 +26,7 @@ from apps.core.tenancy import coerce_uuid
 from apps.documents.models import FileUploadStatus
 from apps.documents.services import DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
 from apps.industryops.enums import (
+    CollaborationOutcomeType,
     CompanyStatus,
     ExpertSessionStatus,
     IndustryVisitStatus,
@@ -37,6 +39,7 @@ from apps.industryops.enums import (
 )
 from apps.industryops.quota_guards import get_company_quota_status
 from apps.industryops.selectors import (
+    enrich_collaboration_outcomes,
     enrich_companies,
     enrich_company_documents,
     enrich_company_interactions,
@@ -51,6 +54,7 @@ from apps.industryops.selectors import (
     enrich_sponsored_projects,
     enrich_student_internships,
     enrich_visits,
+    list_collaboration_outcomes_queryset,
     list_companies_queryset,
     list_company_contacts_queryset,
     list_company_documents_queryset,
@@ -70,6 +74,9 @@ from apps.industryops.selectors import (
     list_visits_queryset,
 )
 from apps.industryops.serializers import (
+    CollaborationOutcomeCreateSerializer,
+    CollaborationOutcomeSerializer,
+    CollaborationOutcomeUpdateSerializer,
     CompanyContactCreateSerializer,
     CompanyContactSerializer,
     CompanyContactUpdateSerializer,
@@ -136,13 +143,16 @@ from apps.industryops.services import (
     MOU_DOCUMENT_MANAGE_PERMISSIONS,
     MOU_VIEW_PERMISSIONS,
     MOU_WRITE_PERMISSIONS,
+    OUTCOME_WRITE_PERMISSIONS,
     SPONSORED_PROJECT_MANAGE_PERMISSIONS,
     VISIT_VIEW_PERMISSIONS,
     VISIT_WRITE_PERMISSIONS,
     InlineResearchProjectCreateInput,
+    assert_can_read_outcomes,
     assert_has_any_permission,
     attach_company_document,
     confirm_sponsored_project_sow_upload,
+    create_collaboration_outcome,
     create_company,
     create_company_contact,
     create_company_document_download_url,
@@ -165,11 +175,13 @@ from apps.industryops.services import (
     get_internship_application_for_scope,
     get_internship_opportunity_for_scope,
     get_mou_for_scope,
+    get_outcome_for_scope,
     get_sponsored_project_for_scope,
     get_student_internship_for_scope,
     get_visit_for_scope,
     log_company_interaction,
     renew_mou,
+    update_collaboration_outcome,
     update_company,
     update_company_contact,
     update_expert_session,
@@ -180,9 +192,11 @@ from apps.industryops.services import (
     update_student_internship,
     update_visit,
 )
+from apps.organizations.models import ScopeLevel
 from apps.permissions.evaluator import (
     EvaluatedRBAC,
     ScopeResolver,
+    TenantWorkspaceMemberRequired,
     require_tenant_permissions,
 )
 from apps.permissions.org_views import TenantBoundAPIView, _ctx_ids, _rbac, _scope, _ua
@@ -3923,3 +3937,385 @@ class SponsoredProjectSowDownloadUrlView(TenantBoundAPIView):
             },
             status=200,
         )
+
+
+class OutcomeReadOrManagePermission(TenantWorkspaceMemberRequired):
+    """M6-PO-10-A3/A4 RBAC gate separating scoped outcome reads vs manage writes."""
+
+    def has_permission(self, request: Request, view: Any) -> bool:
+        if not super().has_permission(request, view):
+            return False
+        rbac = cast(EvaluatedRBAC | None, _rbac(request))
+        if rbac is None:
+            return False
+        scope = _scope_obj(request)
+        if scope is not None and scope.scope_level == ScopeLevel.OWNED_ONLY:
+            raise PermissionDeniedDomainError(
+                "Collaboration outcomes do not allow OWNED_ONLY access (M6-PO-10-B2)."
+            )
+        if request.method in SAFE_METHODS:
+            assert_can_read_outcomes(rbac.permissions)
+            return True
+        assert_has_any_permission(
+            rbac.permissions,
+            OUTCOME_WRITE_PERMISSIONS,
+            detail=(
+                "Recording or updating collaboration outcomes requires "
+                "industryops.outcomes.manage permission."
+            ),
+        )
+        return True
+
+
+class CollaborationOutcomeListCreateView(TenantBoundAPIView):
+    """List scoped collaboration outcomes or record a log-only outcome."""
+
+    serializer_class = CollaborationOutcomeSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            OutcomeReadOrManagePermission(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "campus_id",
+                OpenApiTypes.UUID,
+                "Filter by enclosing campus UUID.",
+            ),
+            _query_param(
+                "department_id",
+                OpenApiTypes.UUID,
+                "Filter by enclosing department UUID.",
+            ),
+            _query_param(
+                "company_id",
+                OpenApiTypes.UUID,
+                "Filter by partner company UUID.",
+            ),
+            _query_param(
+                "outcome_type",
+                OpenApiTypes.STR,
+                "Filter by collaboration outcome type.",
+                enum=list(CollaborationOutcomeType.values),
+            ),
+            _query_param(
+                "sponsored_project_id",
+                OpenApiTypes.UUID,
+                "Filter by linked SponsoredProject UUID.",
+            ),
+            _query_param(
+                "mou_id",
+                OpenApiTypes.UUID,
+                "Filter by linked MoU UUID.",
+            ),
+            _query_param(
+                "research_project_id",
+                OpenApiTypes.UUID,
+                "Filter by linked ResearchProject UUID.",
+            ),
+            _query_param(
+                "publication_id",
+                OpenApiTypes.UUID,
+                "Filter by linked VERIFIED Publication UUID.",
+            ),
+            _query_param(
+                "patent_id",
+                OpenApiTypes.UUID,
+                "Filter by linked VERIFIED Patent UUID.",
+            ),
+            _query_param(
+                "date_from",
+                OpenApiTypes.DATE,
+                "Filter achieved_date >= YYYY-MM-DD.",
+            ),
+            _query_param(
+                "date_to",
+                OpenApiTypes.DATE,
+                "Filter achieved_date <= YYYY-MM-DD.",
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                (
+                    "Search outcome title/description or linked company, MoU, "
+                    "project, publication, or patent."
+                ),
+            ),
+        ],
+        responses={
+            200: CollaborationOutcomeSerializer(many=True),
+            400: OpenApiResponse(
+                description="Invalid filter or unsupported query param"
+            ),
+            403: OpenApiResponse(
+                description=(
+                    "Requires .outcomes.manage or analytics+verify/audit; "
+                    "OWNED_ONLY denied"
+                )
+            ),
+        },
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "campus_id",
+                "department_id",
+                "company_id",
+                "outcome_type",
+                "sponsored_project_id",
+                "mou_id",
+                "research_project_id",
+                "publication_id",
+                "patent_id",
+                "date_from",
+                "date_to",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_collaboration_outcomes_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            company_id=_coerce_optional_uuid(
+                request.query_params.get("company_id"), param_name="company_id"
+            ),
+            outcome_type=request.query_params.get("outcome_type") or None,
+            sponsored_project_id=_coerce_optional_uuid(
+                request.query_params.get("sponsored_project_id"),
+                param_name="sponsored_project_id",
+            ),
+            mou_id=_coerce_optional_uuid(
+                request.query_params.get("mou_id"), param_name="mou_id"
+            ),
+            research_project_id=_coerce_optional_uuid(
+                request.query_params.get("research_project_id"),
+                param_name="research_project_id",
+            ),
+            publication_id=_coerce_optional_uuid(
+                request.query_params.get("publication_id"),
+                param_name="publication_id",
+            ),
+            patent_id=_coerce_optional_uuid(
+                request.query_params.get("patent_id"), param_name="patent_id"
+            ),
+            date_from=_coerce_optional_date(
+                request.query_params.get("date_from"), param_name="date_from"
+            ),
+            date_to=_coerce_optional_date(
+                request.query_params.get("date_to"), param_name="date_to"
+            ),
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = CollaborationOutcomeSerializer(
+            enrich_collaboration_outcomes(tenant_id=tenant_id, rows=rows), many=True
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param()],
+        request=CollaborationOutcomeCreateSerializer,
+        responses={
+            201: CollaborationOutcomeSerializer,
+            400: OpenApiResponse(description="Validation error or prohibited fields"),
+            403: OpenApiResponse(
+                description="Requires .outcomes.manage + non-OWNED_ONLY org scope"
+            ),
+            404: OpenApiResponse(description="Scoped target resource not found"),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = CollaborationOutcomeCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        campus_provided = isinstance(request.data, dict) and "campus_id" in request.data
+        department_provided = (
+            isinstance(request.data, dict) and "department_id" in request.data
+        )
+        achieved_dt = data["achieved_date"]
+        payload = {
+            "company_id": str(data["company_id"]),
+            "campus_id": str(data["campus_id"]) if data.get("campus_id") else None,
+            "campus_provided": campus_provided,
+            "department_id": (
+                str(data["department_id"]) if data.get("department_id") else None
+            ),
+            "department_provided": department_provided,
+            "sponsored_project_id": (
+                str(data["sponsored_project_id"])
+                if data.get("sponsored_project_id")
+                else None
+            ),
+            "mou_id": str(data["mou_id"]) if data.get("mou_id") else None,
+            "research_project_id": (
+                str(data["research_project_id"])
+                if data.get("research_project_id")
+                else None
+            ),
+            "publication_id": (
+                str(data["publication_id"]) if data.get("publication_id") else None
+            ),
+            "patent_id": str(data["patent_id"]) if data.get("patent_id") else None,
+            "outcome_type": str(data["outcome_type"]),
+            "title": str(data["title"]),
+            "description": str(data.get("description") or ""),
+            "achieved_date": achieved_dt.isoformat(),
+        }
+
+        def _handler() -> tuple[int, dict[str, Any]]:
+            outcome = create_collaboration_outcome(
+                tenant_id=tenant_id,
+                company_id=data["company_id"],
+                outcome_type=str(data["outcome_type"]),
+                title=str(data["title"]),
+                achieved_date=achieved_dt,
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                description=str(data.get("description") or ""),
+                campus_id=data.get("campus_id"),
+                campus_provided=campus_provided,
+                department_id=data.get("department_id"),
+                department_provided=department_provided,
+                sponsored_project_id=data.get("sponsored_project_id"),
+                mou_id=data.get("mou_id"),
+                research_project_id=data.get("research_project_id"),
+                publication_id=data.get("publication_id"),
+                patent_id=data.get("patent_id"),
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+                request_id=_req_id(request),
+            )
+            enriched = enrich_collaboration_outcomes(
+                tenant_id=tenant_id, rows=[outcome]
+            )
+            return 201, cast(
+                dict[str, Any], CollaborationOutcomeSerializer(enriched[0]).data
+            )
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/industryops/outcomes/",
+            request_payload=payload,
+            handler=_handler,
+        )
+
+
+class CollaborationOutcomeDetailView(TenantBoundAPIView):
+    """Retrieve or update a scoped CollaborationOutcome (no DELETE -> 405)."""
+
+    serializer_class = CollaborationOutcomeSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            OutcomeReadOrManagePermission(),
+        ]
+
+    @extend_schema(
+        responses={
+            200: CollaborationOutcomeSerializer,
+            400: OpenApiResponse(description="Unsupported query parameter"),
+            403: OpenApiResponse(
+                description=(
+                    "Requires .outcomes.manage or analytics+verify/audit; "
+                    "OWNED_ONLY denied"
+                )
+            ),
+            404: OpenApiResponse(description="Collaboration outcome not found"),
+        }
+    )
+    def get(self, request: Request, outcome_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed=set())
+        tenant_id, _, _ = _ctx_ids(request)
+        assert_can_read_outcomes(_caller_permissions(request))
+        outcome = get_outcome_for_scope(
+            tenant_id=tenant_id,
+            outcome_id=outcome_id,
+            scope=_scope_obj(request),
+            action_label="Viewing this collaboration outcome",
+        )
+        enriched = enrich_collaboration_outcomes(tenant_id=tenant_id, rows=[outcome])
+        return Response(CollaborationOutcomeSerializer(enriched[0]).data, status=200)
+
+    @extend_schema(
+        request=CollaborationOutcomeUpdateSerializer,
+        responses={
+            200: CollaborationOutcomeSerializer,
+            400: OpenApiResponse(
+                description="Missing expected_updated_at or validation error"
+            ),
+            403: OpenApiResponse(
+                description="Requires .outcomes.manage + non-OWNED_ONLY org scope"
+            ),
+            404: OpenApiResponse(description="Collaboration outcome not found"),
+            409: OpenApiResponse(description="Stale expected_updated_at conflict"),
+        },
+    )
+    def patch(self, request: Request, outcome_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = CollaborationOutcomeUpdateSerializer(
+            data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        raw_body = request.data if isinstance(request.data, dict) else {}
+        outcome = update_collaboration_outcome(
+            tenant_id=tenant_id,
+            outcome_id=outcome_id,
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            company_id=data.get("company_id"),
+            company_id_provided="company_id" in raw_body,
+            campus_id=data.get("campus_id"),
+            campus_id_provided="campus_id" in raw_body,
+            department_id=data.get("department_id"),
+            department_id_provided="department_id" in raw_body,
+            sponsored_project_id=data.get("sponsored_project_id"),
+            sponsored_project_id_provided="sponsored_project_id" in raw_body,
+            mou_id=data.get("mou_id"),
+            mou_id_provided="mou_id" in raw_body,
+            research_project_id=data.get("research_project_id"),
+            research_project_id_provided="research_project_id" in raw_body,
+            publication_id=data.get("publication_id"),
+            publication_id_provided="publication_id" in raw_body,
+            patent_id=data.get("patent_id"),
+            patent_id_provided="patent_id" in raw_body,
+            outcome_type=data.get("outcome_type"),
+            title=data.get("title"),
+            description=data.get("description"),
+            expected_updated_at=data.get("expected_updated_at"),
+            achieved_date=data.get("achieved_date"),
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+            request_id=_req_id(request),
+        )
+        enriched = enrich_collaboration_outcomes(tenant_id=tenant_id, rows=[outcome])
+        return Response(CollaborationOutcomeSerializer(enriched[0]).data, status=200)

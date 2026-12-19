@@ -43,7 +43,6 @@ from apps.documents.services import (
 from apps.documents.tasks import scan_uploaded_document
 from apps.documents.views import DocumentDownloadUrlView
 from apps.industryops.models import (
-    CollaborationOutcome,
     IndustryDocument,
     MouAgreement,
     SponsoredProject,
@@ -171,8 +170,13 @@ def test_m66_stage1_schema_migration_0005_and_outcomes_untouched() -> None:
     }
     assert "idx_spon_proj_org_scope" in {i.name for i in SponsoredProject._meta.indexes}
 
-    # CollaborationOutcome MUST NOT gain org columns in Stage 1
-    co_field_names = {f.name for f in CollaborationOutcome._meta.get_fields()}
+    # CollaborationOutcome gained org columns in Stage 2B (0006), NOT Stage 1 (0005)
+    stage1_loader = MigrationLoader(None, ignore_no_migrations=True)
+    stage1_state = stage1_loader.project_state(
+        ("industryops", "0005_sponsored_project_org_scope")
+    )
+    co_stage1_model = stage1_state.apps.get_model("industryops", "CollaborationOutcome")
+    co_field_names = {f.name for f in co_stage1_model._meta.get_fields()}
     assert "campus_id" not in co_field_names
     assert "department_id" not in co_field_names
 
@@ -206,10 +210,12 @@ def test_m66_stage1_schema_migration_0005_and_outcomes_untouched() -> None:
     loader = MigrationLoader(None, ignore_no_migrations=True)
     loader.build_graph()
     assert not loader.detect_conflicts()
-    assert ("industryops", "0005_sponsored_project_org_scope") in (
+    assert ("industryops", "0006_collaboration_outcome_org_scope") in (
         loader.graph.leaf_nodes("industryops")
     )
     m5 = loader.get_migration("industryops", "0005_sponsored_project_org_scope")
+    m6 = loader.get_migration("industryops", "0006_collaboration_outcome_org_scope")
+    assert ("industryops", "0005_sponsored_project_org_scope") in list(m6.dependencies)
     assert set(m5.dependencies) == {
         ("industryops", "0004_student_internship_offered_default"),
         ("organizations", "0002_hierarchy_constraints_and_rls"),
