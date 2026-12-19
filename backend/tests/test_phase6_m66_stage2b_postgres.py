@@ -1099,7 +1099,10 @@ class TestPhase6M66Stage2BPostgresIntegration(TransactionTestCase):
                 idempotency_key=f"out_rec:{linked_id}"
             )
             assert ev.event_type == "industryops.outcome.recorded"
-            assert ev.payload["recipient_membership_ids"] == []
+            out_data = ev.payload["data"]
+            assert out_data["recipient_membership_ids"] == []
+            assert out_data["outcome_id"] == linked_id
+            assert "sponsorship_amount_paise" not in out_data
             assert "sponsorship_amount_paise" not in ev.payload
             notif_count_before = Notification.objects.for_tenant(t1.id).count()
             created_notifs = handle_outbox_event_for_notifications(ev)

@@ -889,7 +889,7 @@ def test_m66_stage2b_standalone_placement_outbox_audit_and_notifications() -> No
                 aggregate_type=okw["aggregate_type"],
                 aggregate_id=okw["aggregate_id"],
                 idempotency_key=okw["idempotency_key"],
-                payload=okw["data"],
+                payload={"data": okw["data"]},
             )
             with patch(
                 "apps.notifications.services.dispatch_notification_to_member"
