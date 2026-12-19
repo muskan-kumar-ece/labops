@@ -19,7 +19,7 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import User, UserSession, UserStatus
 from apps.audit.models import AuditLog
-from apps.core.tenancy import tenant_context
+from apps.core.tenancy import TenantContextMissingError, tenant_context
 from apps.documents.models import FileRecord, FileScanStatus, FileUploadStatus
 from apps.industryops.enums import (
     CompanyStatus,
@@ -415,9 +415,16 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
             membership=s2["memberships"]["iro"],
         )
 
-        # Unset tenant_context returns 0 rows via FORCE RLS on labops_app
-        assert SponsoredProject.objects.all().count() == 0
-        assert ResearchProject.objects.all().count() == 0
+        # Unset tenant_context fails closed at ORM manager AND returns 0 rows in PG16
+        with pytest.raises(TenantContextMissingError):
+            SponsoredProject.objects.all().count()
+        with pytest.raises(TenantContextMissingError):
+            ResearchProject.objects.all().count()
+        with connections["default"].cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM sponsored_projects")
+            assert cur.fetchone()[0] == 0
+            cur.execute("SELECT COUNT(*) FROM research_projects")
+            assert cur.fetchone()[0] == 0
 
         # IRO lacks researchops.projects.create, so direct ResearchOps POST -> 403
         assert (
@@ -1018,7 +1025,8 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
         with platform_admin_db_context():
             Subscription.objects.filter(tenant_id=t.id).update(
                 status=SubscriptionStatus.GRACE_PERIOD,
-                grace_until=date.today() + timedelta(days=5),
+                expires_at=timezone.now() - timedelta(days=1),
+                grace_period_days=5,
             )
         assert (
             iro_client.patch(
