@@ -14,10 +14,15 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from apps.accounts.rate_limit import enforce_rate_limit, extract_client_ip
-from apps.billing.services import execute_idempotent_operation
+from apps.billing.services import (
+    execute_idempotent_operation,
+    execute_non_transactional_idempotent_operation,
+)
 from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainError
+from apps.core.logging import get_current_request_id
 from apps.core.pagination import LabOpsPagination
 from apps.core.tenancy import coerce_uuid
+from apps.documents.models import FileUploadStatus
 from apps.documents.services import DEFAULT_DOWNLOAD_URL_EXPIRY_SECONDS
 from apps.industryops.enums import (
     CompanyStatus,
@@ -200,6 +205,13 @@ def _caller_roles(request: Request) -> tuple[str, ...]:
     return tuple(rbac.roles) if rbac is not None else ()
 
 
+def _req_id(request: Request) -> str | None:
+    raw_req = getattr(request, "_request", request)
+    val = getattr(raw_req, "request_id", None) or get_current_request_id() or ""
+    clean = str(val).strip()
+    return clean[:64] if clean else None
+
+
 def _require_member_id(member_id: uuid.UUID | None) -> uuid.UUID:
     if member_id is None:
         raise PermissionDeniedDomainError(
@@ -301,22 +313,11 @@ def _idempotency_header_param(*, required: bool = False) -> OpenApiParameter:
     )
 
 
-def _run_mandatory_idempotent_post(
-    *,
-    request: Request,
-    tenant_id: uuid.UUID,
-    endpoint: str,
-    request_payload: dict[str, Any],
-    handler: Callable[[], tuple[int, dict[str, Any]]],
-) -> Response:
+def _parse_idempotency_key_header(request: Request, *, mandatory: bool) -> str | None:
     raw_key = request.headers.get("Idempotency-Key")
-    if (
-        raw_key is None
-        or not isinstance(raw_key, str)
-        or not raw_key
-        or len(raw_key) > 160
-        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw_key)
-    ):
+    if raw_key is None:
+        if not mandatory:
+            return None
         raise ValidationDomainError(
             "A valid Idempotency-Key header (1-160 non-whitespace characters) "
             "is required.",
@@ -332,6 +333,39 @@ def _run_mandatory_idempotent_post(
                 ]
             },
         )
+    if (
+        not isinstance(raw_key, str)
+        or not raw_key
+        or len(raw_key) > 160
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw_key)
+    ):
+        raise ValidationDomainError(
+            "Idempotency-Key header must be 1-160 non-whitespace characters.",
+            field_errors={
+                "Idempotency-Key": [
+                    {
+                        "code": "INVALID_IDEMPOTENCY_KEY",
+                        "message": (
+                            "Idempotency-Key header must be 1-160 "
+                            "non-whitespace characters."
+                        ),
+                    }
+                ]
+            },
+        )
+    return raw_key
+
+
+def _run_mandatory_idempotent_post(
+    *,
+    request: Request,
+    tenant_id: uuid.UUID,
+    endpoint: str,
+    request_payload: dict[str, Any],
+    handler: Callable[[], tuple[int, dict[str, Any]]],
+) -> Response:
+    raw_key = _parse_idempotency_key_header(request, mandatory=True)
+    assert raw_key is not None
     status_code, body, replayed = execute_idempotent_operation(
         tenant_id=tenant_id,
         endpoint=endpoint,
@@ -353,17 +387,8 @@ def _run_optional_idempotent_post(
     request_payload: dict[str, Any],
     handler: Callable[[], tuple[int, dict[str, Any]]],
 ) -> Response:
-    raw_key = request.headers.get("Idempotency-Key")
+    raw_key = _parse_idempotency_key_header(request, mandatory=False)
     if raw_key is not None:
-        if (
-            not isinstance(raw_key, str)
-            or not raw_key
-            or len(raw_key) > 160
-            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw_key)
-        ):
-            raise ValidationDomainError(
-                "Idempotency-Key header must be 1-160 non-whitespace characters."
-            )
         status_code, body, replayed = execute_idempotent_operation(
             tenant_id=tenant_id,
             endpoint=endpoint,
@@ -376,6 +401,31 @@ def _run_optional_idempotent_post(
             resp["X-Idempotent-Replay"] = "true"
         return resp
     status_code, body = handler()
+    return Response(body, status=status_code)
+
+
+def _run_optional_non_tx_idempotent_post(
+    *,
+    request: Request,
+    tenant_id: uuid.UUID,
+    endpoint: str,
+    request_payload: dict[str, Any],
+    handler: Callable[[], tuple[int, dict[str, Any], bool]],
+) -> Response:
+    raw_key = _parse_idempotency_key_header(request, mandatory=False)
+    if raw_key is not None:
+        status_code, body, replayed = execute_non_transactional_idempotent_operation(
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            idempotency_key=raw_key,
+            request_payload=request_payload,
+            handler=handler,
+        )
+        resp = Response(body, status=status_code)
+        if replayed:
+            resp["X-Idempotent-Replay"] = "true"
+        return resp
+    status_code, body, _ = handler()
     return Response(body, status=status_code)
 
 
@@ -3392,29 +3442,7 @@ class SponsoredProjectListCreateView(TenantBoundAPIView):
     def post(self, request: Request) -> Response:
         tenant_id, user_id, member_id = _ctx_ids(request)
         actor_member_id = _require_member_id(member_id)
-        raw_idem = request.headers.get("Idempotency-Key")
-        if (
-            raw_idem is None
-            or not isinstance(raw_idem, str)
-            or not raw_idem
-            or len(raw_idem) > 160
-            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw_idem)
-        ):
-            raise ValidationDomainError(
-                "A valid Idempotency-Key header (1-160 non-whitespace characters) "
-                "is required.",
-                field_errors={
-                    "Idempotency-Key": [
-                        {
-                            "code": "INVALID_IDEMPOTENCY_KEY",
-                            "message": (
-                                "Mandatory 1-160 character non-whitespace "
-                                "Idempotency-Key header is required."
-                            ),
-                        }
-                    ]
-                },
-            )
+        _parse_idempotency_key_header(request, mandatory=True)
 
         serializer = SponsoredProjectCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -3543,6 +3571,7 @@ class SponsoredProjectListCreateView(TenantBoundAPIView):
                 actor_membership_id=actor_member_id,
                 ip_address=extract_client_ip(request._request),
                 user_agent=_ua(request),
+                request_id=_req_id(request),
             )
             enriched = enrich_sponsored_projects(tenant_id=tenant_id, rows=[sp])
             return 201, cast(
@@ -3649,6 +3678,7 @@ class SponsoredProjectDetailView(TenantBoundAPIView):
             expected_updated_at=data.get("expected_updated_at"),
             ip_address=extract_client_ip(request._request),
             user_agent=_ua(request),
+            request_id=_req_id(request),
         )
         enriched = enrich_sponsored_projects(tenant_id=tenant_id, rows=[sp])
         return Response(SponsoredProjectSerializer(enriched[0]).data, status=200)
@@ -3785,7 +3815,7 @@ class SponsoredProjectSowConfirmView(TenantBoundAPIView):
             "title": data.get("title"),
         }
 
-        def _handler() -> tuple[int, dict[str, Any]]:
+        def _handler() -> tuple[int, dict[str, Any], bool]:
             res = confirm_sponsored_project_sow_upload(
                 tenant_id=tenant_id,
                 sponsored_project_id=sponsored_project_id,
@@ -3797,21 +3827,27 @@ class SponsoredProjectSowConfirmView(TenantBoundAPIView):
                 actor_user_id=user_id,
                 ip_address=extract_client_ip(request._request),
                 user_agent=_ua(request),
+                request_id=_req_id(request),
             )
-            return 200, {
-                "document_id": str(res.document.id),
-                "sponsored_project_id": str(res.document.sponsored_project_id),
-                "file_record_id": str(res.file_record.id),
-                "title": res.document.title,
-                "original_filename": res.file_record.original_filename,
-                "mime_type": res.file_record.mime_type,
-                "size_bytes": res.file_record.size_bytes,
-                "upload_status": res.file_record.upload_status,
-                "scan_status": res.file_record.scan_status,
-                "created_at": res.document.created_at,
-            }
+            should_cache = res.file_record.upload_status == FileUploadStatus.AVAILABLE
+            return (
+                200,
+                {
+                    "document_id": str(res.document.id),
+                    "sponsored_project_id": str(res.document.sponsored_project_id),
+                    "file_record_id": str(res.file_record.id),
+                    "title": res.document.title,
+                    "original_filename": res.file_record.original_filename,
+                    "mime_type": res.file_record.mime_type,
+                    "size_bytes": res.file_record.size_bytes,
+                    "upload_status": res.file_record.upload_status,
+                    "scan_status": res.file_record.scan_status,
+                    "created_at": res.document.created_at,
+                },
+                should_cache,
+            )
 
-        return _run_optional_idempotent_post(
+        return _run_optional_non_tx_idempotent_post(
             request=request,
             tenant_id=tenant_id,
             endpoint=(

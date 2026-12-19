@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import threading
 import uuid
 from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
@@ -14,14 +15,16 @@ import pytest
 from django.core import mail
 from django.core.cache import cache
 from django.db import connections
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User, UserSession, UserStatus
 from apps.audit.models import AuditLog
+from apps.billing.models import IdempotencyRecord
 from apps.core.tenancy import TenantContextMissingError, tenant_context
 from apps.documents.models import FileRecord, FileScanStatus, FileUploadStatus
+from apps.documents.tasks import scan_uploaded_document
 from apps.industryops.enums import (
     CompanyStatus,
     MouStatus,
@@ -94,7 +97,15 @@ def _auth_client_for_member(
 
 def _fake_s3_client(
     payload_bytes: bytes = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n",
+    *,
+    content_length: int | None = None,
+    content_type: str = "application/pdf",
+    deleted_keys: list[str] | None = None,
 ) -> Any:
+    effective_length = (
+        len(payload_bytes) if content_length is None else int(content_length)
+    )
+
     class _FakeS3:
         def generate_presigned_url(
             self, operation: str, Params: dict[str, Any], ExpiresIn: int
@@ -104,8 +115,8 @@ def _fake_s3_client(
 
         def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
             return {
-                "ContentLength": len(payload_bytes),
-                "ContentType": "application/pdf",
+                "ContentLength": effective_length,
+                "ContentType": content_type,
                 "ETag": "etag-s2a",
             }
 
@@ -114,6 +125,11 @@ def _fake_s3_client(
         ) -> dict[str, Any]:
             body = payload_bytes[:64] if Range else payload_bytes
             return {"Body": io.BytesIO(body), "ETag": "etag-s2a"}
+
+        def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+            if deleted_keys is not None:
+                deleted_keys.append(Key)
+            return {}
 
     return _FakeS3()
 
@@ -419,16 +435,11 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
             membership=s2["memberships"]["iro"],
         )
 
-        # Unset tenant_context fails closed at ORM manager AND returns 0 rows in PG16
+        # Unset tenant_context fails closed at ORM manager; non-empty RLS verified below
         with pytest.raises(TenantContextMissingError):
             SponsoredProject.objects.all().count()
         with pytest.raises(TenantContextMissingError):
             ResearchProject.objects.all().count()
-        with connections["default"].cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM sponsored_projects")
-            assert cur.fetchone()[0] == 0
-            cur.execute("SELECT COUNT(*) FROM research_projects")
-            assert cur.fetchone()[0] == 0
 
         # IRO lacks researchops.projects.create, so direct ResearchOps POST -> 403
         assert (
@@ -525,6 +536,7 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
             create_payload,
             format="json",
             HTTP_IDEMPOTENCY_KEY="s2a-create-iot-1",
+            HTTP_X_REQUEST_ID="req-s2a-create-01",
         )
         assert r_create.status_code == 201
         sp_id = r_create.data["id"]
@@ -535,6 +547,47 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
         assert r_create.data["research_project"]["project_type"] == (
             ResearchProjectType.INNOVATION
         )
+
+        # Populated PG16 tables under FORCE RLS (labops_app, !rolbypassrls):
+        # unset GUC sees 0 committed rows while tenant_context(t1.id) sees the row.
+        with connections["default"].cursor() as cur:
+            cur.execute("SELECT current_user")
+            assert cur.fetchone()[0] == "labops_app"
+            cur.execute(
+                "SELECT COALESCE(current_setting('app.current_tenant_id', true), '')"
+            )
+            assert cur.fetchone()[0] == ""
+            cur.execute(
+                "SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user"
+            )
+            assert cur.fetchone()[0] is False
+            cur.execute(
+                "SELECT relname, relrowsecurity, relforcerowsecurity FROM pg_class "
+                "WHERE relname IN ('sponsored_projects', 'research_projects')"
+            )
+            rls_flags = {row[0]: (row[1], row[2]) for row in cur.fetchall()}
+            assert rls_flags == {
+                "sponsored_projects": (True, True),
+                "research_projects": (True, True),
+            }
+            cur.execute("SELECT COUNT(*) FROM sponsored_projects")
+            assert cur.fetchone()[0] == 0
+            cur.execute("SELECT COUNT(*) FROM research_projects")
+            assert cur.fetchone()[0] == 0
+
+        with tenant_context(t1.id), connections["default"].cursor() as cur:
+            cur.execute("SELECT current_setting('app.current_tenant_id', true)")
+            assert cur.fetchone()[0] == str(t1.id)
+            cur.execute("SELECT COUNT(*) FROM sponsored_projects")
+            assert cur.fetchone()[0] == 1
+            cur.execute("SELECT COUNT(*) FROM research_projects")
+            assert cur.fetchone()[0] == 1
+
+        with tenant_context(t2.id), connections["default"].cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM sponsored_projects")
+            assert cur.fetchone()[0] == 0
+            cur.execute("SELECT COUNT(*) FROM research_projects")
+            assert cur.fetchone()[0] == 0
 
         r_replay = iro_client.post(
             "/api/v1/industryops/sponsored-projects/",
@@ -827,11 +880,19 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
             audits = list(
                 AuditLog.objects.for_tenant(t1.id)
                 .filter(resource_id=sp_id)
-                .values_list("action", flat=True)
+                .values_list("action", "request_id")
             )
-            assert "industryops.sponsored_project.created" in audits
-            assert "industryops.sponsored_project.amount_amended" in audits
-            assert "industryops.sponsored_project.status_changed" in audits
+            audit_actions = [a for a, _ in audits]
+            assert "industryops.sponsored_project.created" in audit_actions
+            assert "industryops.sponsored_project.amount_amended" in audit_actions
+            assert "industryops.sponsored_project.status_changed" in audit_actions
+            assert all(bool(req_id) for _, req_id in audits)
+            created_req_ids = [
+                req_id
+                for action, req_id in audits
+                if action == "industryops.sponsored_project.created"
+            ]
+            assert created_req_ids == ["req-s2a-create-01"]
 
         # DELETE stays 405
         assert (
@@ -847,7 +908,6 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
         seed = self._seed_tenant(
             suffix=uuid.uuid4().hex[:8],
             max_research_projects=1,
-            max_student_projects=1,
         )
         t: Tenant = seed["tenant"]
         c_a, _ = seed["campuses"]
@@ -924,11 +984,14 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
             assert OutboxEvent.objects.for_tenant(t.id).count() == 0
 
         # Race 1: Concurrent inline FACULTY_RESEARCH PROPOSED with final quota slot = 1
+        quota_barrier = threading.Barrier(2, timeout=15)
+
         def _race_quota(worker_idx: int) -> int:
             cli = _auth_client_for_member(
                 user=seed["users"]["iro"], tenant_id=t.id, membership=m_iro
             )
             try:
+                quota_barrier.wait()
                 resp = cli.post(
                     "/api/v1/industryops/sponsored-projects/",
                     {
@@ -971,11 +1034,14 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
                 status=ResearchProjectStatus.DRAFT,
             )
 
+        link_barrier = threading.Barrier(2, timeout=15)
+
         def _race_link(worker_idx: int) -> int:
             cli = _auth_client_for_member(
                 user=seed["users"]["iro"], tenant_id=t.id, membership=m_iro
             )
             try:
+                link_barrier.wait()
                 resp = cli.post(
                     "/api/v1/industryops/sponsored-projects/",
                     {
@@ -1002,12 +1068,14 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
                 research_project_id=rp_target.id
             )
         stale_ts = sp_active.updated_at.isoformat()
+        amend_barrier = threading.Barrier(2, timeout=15)
 
         def _race_amend(worker_idx: int) -> int:
             cli = _auth_client_for_member(
                 user=seed["users"]["iro"], tenant_id=t.id, membership=m_iro
             )
             try:
+                amend_barrier.wait()
                 resp = cli.patch(
                     f"/api/v1/industryops/sponsored-projects/{sp_active.id}/",
                     {
@@ -1024,6 +1092,76 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             amend_statuses = sorted(pool.map(_race_amend, [1, 2]))
         assert amend_statuses == [200, 409]
+
+        # Race 4: Concurrent duplicate Idempotency-Key creation -> advisory lock replay
+        idem_barrier = threading.Barrier(2, timeout=15)
+        idem_payload = {
+            "company_id": str(comp_active.id),
+            "title": "Concurrent Idem Grant",
+            "sponsorship_amount_paise": 425_000,
+            "create_research_project": {
+                "department_id": str(d_a.id),
+                "project_code": "RACE-IDEM-1",
+                "title": "Concurrent Idem RP",
+                "project_type": ResearchProjectType.STUDENT_PROJECT,
+                "initial_status": ResearchProjectStatus.DRAFT,
+            },
+        }
+
+        def _race_idem(_worker_idx: int) -> tuple[int, str, str, str | None]:
+            cli = _auth_client_for_member(
+                user=seed["users"]["iro"], tenant_id=t.id, membership=m_iro
+            )
+            try:
+                idem_barrier.wait()
+                resp = cli.post(
+                    "/api/v1/industryops/sponsored-projects/",
+                    idem_payload,
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY="race-idem-concurrent-1",
+                )
+                return (
+                    int(resp.status_code),
+                    str(resp.data["id"]),
+                    str(resp.data["research_project_id"]),
+                    resp.get("X-Idempotent-Replay"),
+                )
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            idem_results = list(pool.map(_race_idem, [1, 2]))
+        assert [row[0] for row in idem_results] == [201, 201]
+        assert len({row[1] for row in idem_results}) == 1
+        assert len({row[2] for row in idem_results}) == 1
+        assert sorted(row[3] is not None for row in idem_results) == [False, True]
+        idem_sp_id = uuid.UUID(idem_results[0][1])
+        with tenant_context(t.id):
+            assert (
+                SponsoredProject.objects.for_tenant(t.id).filter(id=idem_sp_id).count()
+                == 1
+            )
+            assert (
+                ResearchProject.objects.for_tenant(t.id)
+                .filter(project_code="RACE-IDEM-1")
+                .count()
+                == 1
+            )
+            assert (
+                OutboxEvent.objects.for_tenant(t.id)
+                .filter(
+                    aggregate_id=idem_sp_id,
+                    event_type="industryops.sponsored_project.created",
+                )
+                .count()
+                == 1
+            )
+            assert (
+                IdempotencyRecord.objects.for_tenant(t.id)
+                .filter(idempotency_key="race-idem-concurrent-1")
+                .count()
+                == 1
+            )
 
         # GOV-005 GRACE_PERIOD write restriction blocks POST & PATCH with 403
         with platform_admin_db_context():
@@ -1063,3 +1201,313 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
             == 403
         )
         _ = SubscriptionEntitlement
+
+    def test_m66_stage2a_sow_idempotency_quarantine_and_av_pg16(self) -> None:
+        """Verify SOW confirm persists quarantine on 413/415 & skips PENDING cache."""
+        seed = self._seed_tenant(suffix=uuid.uuid4().hex[:8])
+        t: Tenant = seed["tenant"]
+        d_a, _, _ = seed["depts"]
+        comp_active, _ = seed["companies"]
+        m_iro = seed["memberships"]["iro"]
+        iro_client = _auth_client_for_member(
+            user=seed["users"]["iro"], tenant_id=t.id, membership=m_iro
+        )
+
+        def _create_sp(code: str, title: str) -> str:
+            resp = iro_client.post(
+                "/api/v1/industryops/sponsored-projects/",
+                {
+                    "company_id": str(comp_active.id),
+                    "title": title,
+                    "sponsorship_amount_paise": 500_000,
+                    "create_research_project": {
+                        "department_id": str(d_a.id),
+                        "project_code": code,
+                        "title": f"RP {code}",
+                        "project_type": ResearchProjectType.STUDENT_PROJECT,
+                        "initial_status": ResearchProjectStatus.DRAFT,
+                    },
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY=f"s2a-sow-sp-{code}",
+            )
+            assert resp.status_code == 201
+            return str(resp.data["id"])
+
+        sp_quarantine = _create_sp("SOWQ-01", "Quarantine SOW Project")
+        sp_av_clean = _create_sp("SOWAV-01", "AV Clean SOW Project")
+        sp_av_inf = _create_sp("SOWAV-02", "AV Infected SOW Project")
+
+        valid_pdf = b"%PDF-1.4\n1 0 obj\n<< /Title (Valid SOW) >>\nendobj\n%%EOF\n"
+        bad_magic = b"MZ\x90\x00renamed-executable-not-pdf"
+        s3_settings = {
+            "S3_BUCKET_NAME": "labops-test-bucket",
+            "S3_ACCESS_KEY_ID": "test-access-key",
+            "S3_SECRET_ACCESS_KEY": "test-secret-key",
+            "S3_ENDPOINT_URL": "https://s3.labops.test",
+            "MALWARE_SCAN_ENABLED": False,
+        }
+
+        # Case 1: Invalid non-PDF (415) + Idempotency-Key -> quarantine, uncached
+        deleted_non_pdf: list[str] = []
+        s3_bad_magic = _fake_s3_client(bad_magic, deleted_keys=deleted_non_pdf)
+        with (
+            override_settings(**s3_settings),
+            patch(
+                "apps.documents.services.create_s3_client",
+                return_value=s3_bad_magic,
+            ),
+        ):
+            up_bad = iro_client.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_quarantine}/sow/upload-url/",
+                {
+                    "original_filename": "fake-sow.pdf",
+                    "mime_type": "application/pdf",
+                    "size_bytes": len(bad_magic),
+                },
+                format="json",
+            )
+            assert up_bad.status_code == 201
+            f_bad_id = up_bad.data["file_record_id"]
+            f_bad_key = up_bad.data["s3_key"]
+
+            cf_bad = iro_client.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_quarantine}/sow/confirm/",
+                {"file_record_id": f_bad_id, "title": "Bad Magic SOW"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="sow-idem-bad-magic",
+                HTTP_X_REQUEST_ID="req-sow-bad-magic-01",
+            )
+            assert cf_bad.status_code == 415
+            assert deleted_non_pdf == [f_bad_key]
+
+            with tenant_context(t.id):
+                f_bad = FileRecord.objects.for_tenant(t.id).get(id=f_bad_id)
+                assert f_bad.upload_status == FileUploadStatus.QUARANTINED
+                assert f_bad.scan_status == FileScanStatus.INFECTED
+                assert (
+                    IdempotencyRecord.objects.for_tenant(t.id)
+                    .filter(idempotency_key="sow-idem-bad-magic")
+                    .count()
+                    == 0
+                )
+                assert (
+                    AuditLog.objects.for_tenant(t.id)
+                    .filter(
+                        resource_type="file_record",
+                        resource_id=uuid.UUID(str(f_bad_id)),
+                        action="document.quarantined",
+                    )
+                    .exists()
+                )
+
+            # Retry with same Idempotency-Key runs live and rejects QUARANTINED -> 409
+            cf_bad_retry = iro_client.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_quarantine}/sow/confirm/",
+                {"file_record_id": f_bad_id, "title": "Bad Magic SOW"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="sow-idem-bad-magic",
+            )
+            assert cf_bad_retry.status_code == 409
+
+        # Case 2: Oversized S3 upload (413) with Idempotency-Key -> quarantine commits
+        deleted_oversized: list[str] = []
+        s3_oversized = _fake_s3_client(
+            valid_pdf,
+            content_length=100 * 1024 * 1024,
+            deleted_keys=deleted_oversized,
+        )
+        with (
+            override_settings(**s3_settings),
+            patch(
+                "apps.documents.services.create_s3_client",
+                return_value=s3_oversized,
+            ),
+        ):
+            up_big = iro_client.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_quarantine}/sow/upload-url/",
+                {
+                    "original_filename": "oversized-sow.pdf",
+                    "mime_type": "application/pdf",
+                    "size_bytes": len(valid_pdf),
+                },
+                format="json",
+            )
+            assert up_big.status_code == 201
+            f_big_id = up_big.data["file_record_id"]
+            f_big_key = up_big.data["s3_key"]
+
+            cf_big = iro_client.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_quarantine}/sow/confirm/",
+                {"file_record_id": f_big_id, "title": "Oversized SOW"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="sow-idem-oversized",
+            )
+            assert cf_big.status_code == 413
+            assert deleted_oversized == [f_big_key]
+
+            with tenant_context(t.id):
+                f_big = FileRecord.objects.for_tenant(t.id).get(id=f_big_id)
+                assert f_big.upload_status == FileUploadStatus.QUARANTINED
+                assert f_big.scan_status == FileScanStatus.INFECTED
+                assert (
+                    IdempotencyRecord.objects.for_tenant(t.id)
+                    .filter(idempotency_key="sow-idem-oversized")
+                    .count()
+                    == 0
+                )
+                assert (
+                    AuditLog.objects.for_tenant(t.id)
+                    .filter(
+                        resource_type="file_record",
+                        resource_id=uuid.UUID(str(f_big_id)),
+                        action="document.quarantined",
+                    )
+                    .exists()
+                )
+
+            assert (
+                iro_client.post(
+                    f"/api/v1/industryops/sponsored-projects/{sp_quarantine}/sow/confirm/",
+                    {"file_record_id": f_big_id, "title": "Oversized SOW"},
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY="sow-idem-oversized",
+                ).status_code
+                == 409
+            )
+
+        # Case 3: MALWARE_SCAN_ENABLED=True -> PENDING uncached -> AV -> replay
+        deleted_av: list[str] = []
+        s3_av = _fake_s3_client(valid_pdf, deleted_keys=deleted_av)
+        av_settings = {**s3_settings, "MALWARE_SCAN_ENABLED": True}
+        with (
+            override_settings(**av_settings),
+            patch("apps.documents.services.create_s3_client", return_value=s3_av),
+            patch("apps.documents.tasks.create_s3_client", return_value=s3_av),
+        ):
+            up_av = iro_client.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_av_clean}/sow/upload-url/",
+                {
+                    "original_filename": "av-clean-sow.pdf",
+                    "mime_type": "application/pdf",
+                    "size_bytes": len(valid_pdf),
+                },
+                format="json",
+            )
+            assert up_av.status_code == 201
+            f_clean_id = up_av.data["file_record_id"]
+
+            cf_pending = iro_client.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_av_clean}/sow/confirm/",
+                {"file_record_id": f_clean_id, "title": "AV Pending SOW"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="sow-idem-av-clean",
+            )
+            assert cf_pending.status_code == 200
+            assert cf_pending.data["upload_status"] == FileUploadStatus.PENDING_UPLOAD
+            assert cf_pending.data["scan_status"] == FileScanStatus.PENDING
+            assert "X-Idempotent-Replay" not in cf_pending
+
+            with tenant_context(t.id):
+                assert (
+                    IdempotencyRecord.objects.for_tenant(t.id)
+                    .filter(idempotency_key="sow-idem-av-clean")
+                    .count()
+                    == 0
+                )
+
+            with patch(
+                "apps.documents.tasks.scan_stream_with_clamav",
+                return_value=(True, "OK"),
+            ):
+                assert scan_uploaded_document(str(t.id), str(f_clean_id)) == "CLEAN"
+
+            # Same key post-scan hits live handler -> AVAILABLE (200) & caches record
+            cf_live_avail = iro_client.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_av_clean}/sow/confirm/",
+                {"file_record_id": f_clean_id, "title": "AV Pending SOW"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="sow-idem-av-clean",
+            )
+            assert cf_live_avail.status_code == 200
+            assert cf_live_avail.data["upload_status"] == FileUploadStatus.AVAILABLE
+            assert cf_live_avail.data["scan_status"] == FileScanStatus.CLEAN
+            assert "X-Idempotent-Replay" not in cf_live_avail
+
+            with tenant_context(t.id):
+                assert (
+                    IdempotencyRecord.objects.for_tenant(t.id)
+                    .filter(idempotency_key="sow-idem-av-clean")
+                    .count()
+                    == 1
+                )
+
+            # Next identical retry replays cached AVAILABLE response with header
+            cf_avail_replay = iro_client.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_av_clean}/sow/confirm/",
+                {"file_record_id": f_clean_id, "title": "AV Pending SOW"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="sow-idem-av-clean",
+            )
+            assert cf_avail_replay.status_code == 200
+            assert cf_avail_replay.data["upload_status"] == FileUploadStatus.AVAILABLE
+            assert cf_avail_replay["X-Idempotent-Replay"] == "true"
+
+            # Same key + changed payload -> 422 IdempotencyKeyMismatchError
+            assert (
+                iro_client.post(
+                    f"/api/v1/industryops/sponsored-projects/{sp_av_clean}/sow/confirm/",
+                    {"file_record_id": f_clean_id, "title": "Tampered SOW Title"},
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY="sow-idem-av-clean",
+                ).status_code
+                == 422
+            )
+
+            # Infected AV scan after PENDING_UPLOAD confirm -> QUARANTINED + retry 409
+            up_inf = iro_client.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_av_inf}/sow/upload-url/",
+                {
+                    "original_filename": "av-infected-sow.pdf",
+                    "mime_type": "application/pdf",
+                    "size_bytes": len(valid_pdf),
+                },
+                format="json",
+            )
+            assert up_inf.status_code == 201
+            f_inf_id = up_inf.data["file_record_id"]
+            f_inf_key = up_inf.data["s3_key"]
+
+            cf_inf_pending = iro_client.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_av_inf}/sow/confirm/",
+                {"file_record_id": f_inf_id, "title": "AV Infected SOW"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="sow-idem-av-inf",
+            )
+            assert cf_inf_pending.status_code == 200
+            assert (
+                cf_inf_pending.data["upload_status"] == FileUploadStatus.PENDING_UPLOAD
+            )
+
+            with patch(
+                "apps.documents.tasks.scan_stream_with_clamav",
+                return_value=(False, "Win.Test.EICAR_HDB-1"),
+            ):
+                assert scan_uploaded_document(str(t.id), str(f_inf_id)) == "INFECTED"
+            assert deleted_av == [f_inf_key]
+
+            assert (
+                iro_client.post(
+                    f"/api/v1/industryops/sponsored-projects/{sp_av_inf}/sow/confirm/",
+                    {"file_record_id": f_inf_id, "title": "AV Infected SOW"},
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY="sow-idem-av-inf",
+                ).status_code
+                == 409
+            )
+            assert (
+                iro_client.get(
+                    f"/api/v1/industryops/sponsored-projects/{sp_av_inf}/sow/download-url/",
+                ).status_code
+                == 403
+            )

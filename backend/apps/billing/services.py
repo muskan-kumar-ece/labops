@@ -71,15 +71,12 @@ def compute_request_hash(payload: Any) -> str:
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
 
 
-def execute_idempotent_operation(
+def _prepare_idempotency_execution(
     *,
     tenant_id: uuid.UUID | None,
-    endpoint: str,
     idempotency_key: str,
     request_payload: Any,
-    handler: Callable[[], tuple[int, dict[str, Any]]],
-) -> tuple[int, dict[str, Any], bool]:
-    """Run operation with 24h DB idempotency replay, savepoints & PG advisory locks."""
+) -> tuple[str, str, Any, str]:
     clean_key = (idempotency_key or "").strip()
     if (
         not clean_key
@@ -92,49 +89,125 @@ def execute_idempotent_operation(
         )
 
     req_hash = compute_request_hash(request_payload)
-    now = timezone.now()
     db_alias = "platform_admin" if tenant_id is None else "default"
-
-    def _lookup() -> IdempotencyRecord | None:
-        qs = IdempotencyRecord.objects.filter(
-            endpoint=endpoint, idempotency_key=clean_key
-        )
-        if tenant_id is not None:
-            qs = qs.filter(tenant_id=tenant_id)
-        else:
-            qs = qs.filter(tenant_id__isnull=True)
-        existing = qs.first()
-        if existing is None:
-            return None
-        if existing.expires_at <= now:
-            with (
-                platform_admin_db_context(),
-                transaction.atomic(using="platform_admin"),
-            ):
-                IdempotencyRecord.objects.filter(id=existing.id).using(
-                    "platform_admin"
-                ).delete()
-            return None
-        return cast(IdempotencyRecord, existing)
-
     if tenant_id is None:
         outer_ctx: Any = platform_admin_db_context()
     elif active_tenant_id() == tenant_id:
         outer_ctx = nullcontext()
     else:
         outer_ctx = tenant_context(tenant_id)
+    return clean_key, req_hash, outer_ctx, db_alias
+
+
+def _lookup_idempotency_record(
+    *,
+    tenant_id: uuid.UUID | None,
+    endpoint: str,
+    clean_key: str,
+    now: Any,
+) -> IdempotencyRecord | None:
+    qs = IdempotencyRecord.objects.filter(endpoint=endpoint, idempotency_key=clean_key)
+    if tenant_id is not None:
+        qs = qs.filter(tenant_id=tenant_id)
+    else:
+        qs = qs.filter(tenant_id__isnull=True)
+    existing = qs.first()
+    if existing is None:
+        return None
+    if existing.expires_at <= now:
+        with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+            IdempotencyRecord.objects.filter(id=existing.id).using(
+                "platform_admin"
+            ).delete()
+        return None
+    return cast(IdempotencyRecord, existing)
+
+
+def _acquire_idempotency_advisory_lock(
+    *,
+    db_alias: str,
+    tenant_id: uuid.UUID | None,
+    endpoint: str,
+    clean_key: str,
+) -> None:
+    conn = connections[db_alias]
+    if conn.vendor == "postgresql":
+        lock_scope = str(tenant_id) if tenant_id is not None else "platform"
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                [f"idem:{lock_scope}:{endpoint}:{clean_key}"],
+            )
+
+
+def _persist_idempotent_response(
+    *,
+    tenant_id: uuid.UUID | None,
+    endpoint: str,
+    clean_key: str,
+    req_hash: str,
+    status_code: int,
+    response_data: dict[str, Any],
+    now: Any,
+    db_alias: str,
+) -> tuple[int, dict[str, Any], bool]:
+    try:
+        with transaction.atomic(using=db_alias):
+            IdempotencyRecord.objects.create(
+                tenant_id=tenant_id,
+                endpoint=endpoint,
+                idempotency_key=clean_key,
+                request_hash=req_hash,
+                response_status=status_code,
+                response_body=response_data,
+                expires_at=now + timedelta(hours=IDEMPOTENCY_TTL_HOURS),
+            )
+    except IntegrityError:
+        replay = _lookup_idempotency_record(
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            clean_key=clean_key,
+            now=now,
+        )
+        if replay is not None:
+            if replay.request_hash != req_hash:
+                raise IdempotencyKeyMismatchError(
+                    "Idempotency-Key reused with mismatched payload."
+                ) from None
+            return int(replay.response_status), dict(replay.response_body), True
+        raise
+    return status_code, response_data, False
+
+
+def execute_idempotent_operation(
+    *,
+    tenant_id: uuid.UUID | None,
+    endpoint: str,
+    idempotency_key: str,
+    request_payload: Any,
+    handler: Callable[[], tuple[int, dict[str, Any]]],
+) -> tuple[int, dict[str, Any], bool]:
+    """Run operation with 24h DB idempotency replay, savepoints & PG advisory locks."""
+    clean_key, req_hash, outer_ctx, db_alias = _prepare_idempotency_execution(
+        tenant_id=tenant_id,
+        idempotency_key=idempotency_key,
+        request_payload=request_payload,
+    )
+    now = timezone.now()
 
     with outer_ctx, transaction.atomic(using=db_alias):
-        conn = connections[db_alias]
-        if conn.vendor == "postgresql":
-            lock_scope = str(tenant_id) if tenant_id is not None else "platform"
-            with conn.cursor() as cursor:
-                cursor.execute(
-                    "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
-                    [f"idem:{lock_scope}:{endpoint}:{clean_key}"],
-                )
-
-        found = _lookup()
+        _acquire_idempotency_advisory_lock(
+            db_alias=db_alias,
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            clean_key=clean_key,
+        )
+        found = _lookup_idempotency_record(
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            clean_key=clean_key,
+            now=now,
+        )
         if found is not None:
             if found.request_hash != req_hash:
                 raise IdempotencyKeyMismatchError(
@@ -148,29 +221,91 @@ def execute_idempotent_operation(
             dict[str, Any],
             json.loads(json.dumps(raw_response_data, cls=DjangoJSONEncoder)),
         )
+        return _persist_idempotent_response(
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            clean_key=clean_key,
+            req_hash=req_hash,
+            status_code=status_code,
+            response_data=response_data,
+            now=now,
+            db_alias=db_alias,
+        )
 
-        try:
-            with transaction.atomic(using=db_alias):
-                IdempotencyRecord.objects.create(
-                    tenant_id=tenant_id,
-                    endpoint=endpoint,
-                    idempotency_key=clean_key,
-                    request_hash=req_hash,
-                    response_status=status_code,
-                    response_body=response_data,
-                    expires_at=now + timedelta(hours=IDEMPOTENCY_TTL_HOURS),
+
+def execute_non_transactional_idempotent_operation(
+    *,
+    tenant_id: uuid.UUID | None,
+    endpoint: str,
+    idempotency_key: str,
+    request_payload: Any,
+    handler: Callable[[], tuple[int, dict[str, Any], bool]],
+) -> tuple[int, dict[str, Any], bool]:
+    """Run external S3/quarantine work outside DB tx and cache finalized results only.
+
+    Prevents outer transaction rollback of persisted QUARANTINED state and audit logs
+    on S3 validation failures, avoids holding DB locks across S3 streaming, and skips
+    storing IdempotencyRecord entries while malware scanning remains pending.
+    """
+    clean_key, req_hash, outer_ctx, db_alias = _prepare_idempotency_execution(
+        tenant_id=tenant_id,
+        idempotency_key=idempotency_key,
+        request_payload=request_payload,
+    )
+    now = timezone.now()
+
+    with outer_ctx, transaction.atomic(using=db_alias):
+        found = _lookup_idempotency_record(
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            clean_key=clean_key,
+            now=now,
+        )
+        if found is not None:
+            if found.request_hash != req_hash:
+                raise IdempotencyKeyMismatchError(
+                    "Idempotency-Key cannot be reused with a different request payload."
                 )
-        except IntegrityError:
-            replay = _lookup()
-            if replay is not None:
-                if replay.request_hash != req_hash:
-                    raise IdempotencyKeyMismatchError(
-                        "Idempotency-Key reused with mismatched payload."
-                    ) from None
-                return int(replay.response_status), dict(replay.response_body), True
-            raise
+            return int(found.response_status), dict(found.response_body), True
 
+    status_code, raw_response_data, should_cache = handler()
+    response_data = cast(
+        dict[str, Any],
+        json.loads(json.dumps(raw_response_data, cls=DjangoJSONEncoder)),
+    )
+    if not should_cache:
         return status_code, response_data, False
+
+    store_now = timezone.now()
+    with outer_ctx, transaction.atomic(using=db_alias):
+        _acquire_idempotency_advisory_lock(
+            db_alias=db_alias,
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            clean_key=clean_key,
+        )
+        found = _lookup_idempotency_record(
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            clean_key=clean_key,
+            now=store_now,
+        )
+        if found is not None:
+            if found.request_hash != req_hash:
+                raise IdempotencyKeyMismatchError(
+                    "Idempotency-Key cannot be reused with a different request payload."
+                )
+            return int(found.response_status), dict(found.response_body), True
+        return _persist_idempotent_response(
+            tenant_id=tenant_id,
+            endpoint=endpoint,
+            clean_key=clean_key,
+            req_hash=req_hash,
+            status_code=status_code,
+            response_data=response_data,
+            now=store_now,
+            db_alias=db_alias,
+        )
 
 
 def _next_invoice_number() -> str:

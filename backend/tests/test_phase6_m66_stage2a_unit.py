@@ -1618,6 +1618,25 @@ def test_m66_stage2a_sow_optional_idempotency_and_detail_query_validation() -> N
         seen_sow_keys[k] = (request_payload, st, body)
         return st, body, False
 
+    def _fake_non_tx_exec_idem(
+        *,
+        tenant_id: uuid.UUID | None,
+        endpoint: str,
+        idempotency_key: str,
+        request_payload: Any,
+        handler: Any,
+    ) -> tuple[int, dict[str, Any], bool]:
+        k = f"{tenant_id}:{endpoint}:{idempotency_key}"
+        if k in seen_sow_keys:
+            prev_payload, prev_status, prev_body = seen_sow_keys[k]
+            if prev_payload != request_payload:
+                raise IdempotencyKeyMismatchError("Mismatch")
+            return prev_status, prev_body, True
+        st, body, should_cache = handler()
+        if should_cache:
+            seen_sow_keys[k] = (request_payload, st, body)
+        return st, body, False
+
     fid = generate_uuid7()
     with (
         patch(
@@ -1627,6 +1646,10 @@ def test_m66_stage2a_sow_optional_idempotency_and_detail_query_validation() -> N
         patch(
             "apps.industryops.views.execute_idempotent_operation",
             side_effect=_fake_exec_idem,
+        ),
+        patch(
+            "apps.industryops.views.execute_non_transactional_idempotent_operation",
+            side_effect=_fake_non_tx_exec_idem,
         ),
         patch(
             "apps.industryops.views.create_sponsored_project_sow_upload_url"
@@ -1709,7 +1732,100 @@ def test_m66_stage2a_sow_optional_idempotency_and_detail_query_validation() -> N
         assert res_sow_mismatch.status_code == 422
         assert res_sow_mismatch.data["error"]["code"] == "IDEMPOTENCY_KEY_MISMATCH"
 
-        # SOW confirm optional Idempotency-Key replay
+        # PENDING_UPLOAD AV response must NOT be cached by SOW confirm idempotency
+        mock_confirm.return_value = SimpleNamespace(
+            document=SimpleNamespace(
+                id=generate_uuid7(),
+                sponsored_project_id=sp_id,
+                title="Pending AV SOW",
+                created_at=datetime(2026, 12, 18, tzinfo=UTC),
+            ),
+            file_record=SimpleNamespace(
+                id=fid,
+                original_filename="sow.pdf",
+                mime_type="application/pdf",
+                size_bytes=1024,
+                upload_status=FileUploadStatus.PENDING_UPLOAD,
+                scan_status=FileScanStatus.PENDING,
+            ),
+        )
+        p1_resp = _dispatch_view(
+            SponsoredProjectSowConfirmView,
+            factory.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_id}/sow/confirm/",
+                {"file_record_id": str(fid), "title": "Pending AV SOW"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="sow-conf-av-1",
+            ),
+            tenant_id=tid,
+            user_id=uid,
+            scope=dept_scope,
+            perms=sp_perms,
+            sponsored_project_id=sp_id,
+        )
+        assert p1_resp.status_code == 200
+        assert p1_resp.data["upload_status"] == FileUploadStatus.PENDING_UPLOAD
+        assert "X-Idempotent-Replay" not in p1_resp.headers
+
+        # Once ClamAV promotes PENDING -> AVAILABLE, retry returns live & caches
+        mock_confirm.return_value.file_record.upload_status = FileUploadStatus.AVAILABLE
+        mock_confirm.return_value.file_record.scan_status = FileScanStatus.CLEAN
+        p2_resp = _dispatch_view(
+            SponsoredProjectSowConfirmView,
+            factory.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_id}/sow/confirm/",
+                {"file_record_id": str(fid), "title": "Pending AV SOW"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="sow-conf-av-1",
+            ),
+            tenant_id=tid,
+            user_id=uid,
+            scope=dept_scope,
+            perms=sp_perms,
+            sponsored_project_id=sp_id,
+        )
+        assert p2_resp.status_code == 200
+        assert p2_resp.data["upload_status"] == FileUploadStatus.AVAILABLE
+        assert "X-Idempotent-Replay" not in p2_resp.headers
+
+        # Subsequent retry replays cached AVAILABLE response cleanly
+        p3_resp = _dispatch_view(
+            SponsoredProjectSowConfirmView,
+            factory.post(
+                f"/api/v1/industryops/sponsored-projects/{sp_id}/sow/confirm/",
+                {"file_record_id": str(fid), "title": "Pending AV SOW"},
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="sow-conf-av-1",
+            ),
+            tenant_id=tid,
+            user_id=uid,
+            scope=dept_scope,
+            perms=sp_perms,
+            sponsored_project_id=sp_id,
+        )
+        assert p3_resp.status_code == 200
+        assert p3_resp.headers["X-Idempotent-Replay"] == "true"
+
+        # AUD-M66S2A-04: X-Request-ID / Middleware request_id forwarded cleanly
+        req_corr = factory.post(
+            f"/api/v1/industryops/sponsored-projects/{sp_id}/sow/confirm/",
+            {"file_record_id": str(fid), "title": "Corr SOW"},
+            format="json",
+        )
+        req_corr.request_id = "req-corr-s2a-unit-01"
+        _dispatch_view(
+            SponsoredProjectSowConfirmView,
+            req_corr,
+            tenant_id=tid,
+            user_id=uid,
+            scope=dept_scope,
+            perms=sp_perms,
+            sponsored_project_id=sp_id,
+        )
+        assert mock_confirm.call_args.kwargs["request_id"] == "req-corr-s2a-unit-01"
+
+        # SOW confirm optional Idempotency-Key replay when already AVAILABLE
+        mock_confirm.reset_mock()
         mock_confirm.return_value = SimpleNamespace(
             document=SimpleNamespace(
                 id=generate_uuid7(),
