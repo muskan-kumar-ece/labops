@@ -22,10 +22,16 @@ from apps.core.exceptions import (
 )
 from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerce_uuid
 from apps.organizations.models import ScopeLevel
-from apps.researchops.enums import ResearchProjectStatus, StudentProfileStatus
+from apps.researchops.enums import (
+    ResearchProjectStatus,
+    StudentProfileStatus,
+    VerificationStatus,
+)
 from apps.researchops.exceptions import InvalidStateTransitionError
 from apps.researchops.models import (
     ACTIVE_RESEARCH_PROJECT_STATUSES,
+    Patent,
+    Publication,
     ResearchProject,
     StudentProfile,
 )
@@ -41,6 +47,12 @@ SPONSORABLE_ACTIVE_RESEARCH_PROJECT_STATUSES: Final[tuple[str, ...]] = (
 SPONSORABLE_BACKFILL_RESEARCH_PROJECT_STATUSES: Final[tuple[str, ...]] = (
     *SPONSORABLE_ACTIVE_RESEARCH_PROJECT_STATUSES,
     ResearchProjectStatus.COMPLETED,
+)
+OUTCOME_EXCLUDED_RESEARCH_PROJECT_STATUSES: Final[frozenset[str]] = frozenset(
+    {
+        ResearchProjectStatus.CANCELLED,
+        ResearchProjectStatus.REJECTED,
+    }
 )
 
 if TYPE_CHECKING:
@@ -591,3 +603,367 @@ def find_research_project_ids_matching_search(
         )
         .values_list("id", flat=True)
     )
+
+
+@dataclass(frozen=True, slots=True)
+class PublicationSummary:
+    """Immutable read-only non-PII Publication projection for Stage 2B outcomes."""
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    campus_id: uuid.UUID
+    department_id: uuid.UUID
+    research_project_id: uuid.UUID | None
+    title: str
+    publication_type: str
+    venue_name: str
+    doi: str
+    publication_year: int
+    verification_status: str
+
+
+@dataclass(frozen=True, slots=True)
+class PatentSummary:
+    """Immutable read-only non-PII Patent projection for Stage 2B outcomes."""
+
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    campus_id: uuid.UUID
+    department_id: uuid.UUID
+    research_project_id: uuid.UUID | None
+    title: str
+    application_number: str
+    patent_number: str
+    jurisdiction: str
+    status: str
+    verification_status: str
+
+
+def _to_publication_summary(pub: Publication) -> PublicationSummary:
+    return PublicationSummary(
+        id=pub.id,
+        tenant_id=pub.tenant_id,
+        campus_id=pub.campus_id,
+        department_id=pub.department_id,
+        research_project_id=pub.research_project_id,
+        title=pub.title,
+        publication_type=pub.publication_type,
+        venue_name=pub.venue_name,
+        doi=pub.doi,
+        publication_year=pub.publication_year,
+        verification_status=pub.verification_status,
+    )
+
+
+def _to_patent_summary(pat: Patent) -> PatentSummary:
+    return PatentSummary(
+        id=pat.id,
+        tenant_id=pat.tenant_id,
+        campus_id=pat.campus_id,
+        department_id=pat.department_id,
+        research_project_id=pat.research_project_id,
+        title=pat.title,
+        application_number=pat.application_number,
+        patent_number=pat.patent_number,
+        jurisdiction=pat.jurisdiction,
+        status=pat.status,
+        verification_status=pat.verification_status,
+    )
+
+
+def get_publication_summaries_by_ids(
+    *,
+    tenant_id: uuid.UUID | str,
+    publication_ids: Collection[uuid.UUID],
+) -> dict[uuid.UUID, PublicationSummary]:
+    """Return read-only Publication summaries indexed by ID inside active tenant."""
+    ids = list({pid for pid in publication_ids if pid is not None})
+    if not ids:
+        return {}
+    validated_tenant = _require_matching_tenant(tenant_id)
+    rows = (
+        Publication.objects.for_tenant(validated_tenant)
+        .filter(id__in=ids)
+        .only(
+            "id",
+            "tenant_id",
+            "campus_id",
+            "department_id",
+            "research_project_id",
+            "title",
+            "publication_type",
+            "venue_name",
+            "doi",
+            "publication_year",
+            "verification_status",
+        )
+    )
+    return {row.id: _to_publication_summary(row) for row in rows}
+
+
+def get_patent_summaries_by_ids(
+    *,
+    tenant_id: uuid.UUID | str,
+    patent_ids: Collection[uuid.UUID],
+) -> dict[uuid.UUID, PatentSummary]:
+    """Return read-only Patent summaries indexed by ID inside active tenant."""
+    ids = list({pid for pid in patent_ids if pid is not None})
+    if not ids:
+        return {}
+    validated_tenant = _require_matching_tenant(tenant_id)
+    rows = (
+        Patent.objects.for_tenant(validated_tenant)
+        .filter(id__in=ids)
+        .only(
+            "id",
+            "tenant_id",
+            "campus_id",
+            "department_id",
+            "research_project_id",
+            "title",
+            "application_number",
+            "patent_number",
+            "jurisdiction",
+            "status",
+            "verification_status",
+        )
+    )
+    return {row.id: _to_patent_summary(row) for row in rows}
+
+
+def find_publication_ids_matching_search(
+    *,
+    tenant_id: uuid.UUID | str,
+    search: str,
+) -> tuple[uuid.UUID, ...]:
+    """Return tenant Publication IDs matching title, venue, or DOI search text."""
+    validated_tenant = _require_matching_tenant(tenant_id)
+    clean_search = (search or "").strip()
+    if not clean_search:
+        return ()
+    return tuple(
+        Publication.objects.for_tenant(validated_tenant)
+        .filter(
+            Q(title__icontains=clean_search)
+            | Q(venue_name__icontains=clean_search)
+            | Q(doi__icontains=clean_search)
+        )
+        .values_list("id", flat=True)
+    )
+
+
+def find_patent_ids_matching_search(
+    *,
+    tenant_id: uuid.UUID | str,
+    search: str,
+) -> tuple[uuid.UUID, ...]:
+    """Return tenant Patent IDs matching title, application/patent no, or country."""
+    validated_tenant = _require_matching_tenant(tenant_id)
+    clean_search = (search or "").strip()
+    if not clean_search:
+        return ()
+    return tuple(
+        Patent.objects.for_tenant(validated_tenant)
+        .filter(
+            Q(title__icontains=clean_search)
+            | Q(application_number__icontains=clean_search)
+            | Q(patent_number__icontains=clean_search)
+            | Q(jurisdiction__icontains=clean_search)
+        )
+        .values_list("id", flat=True)
+    )
+
+
+def require_linkable_research_project_for_outcome(
+    *,
+    tenant_id: uuid.UUID | str,
+    project_id: uuid.UUID | str,
+    scope: ScopeResolver | None,
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> ResearchProjectSummary:
+    """Resolve non-CANCELLED/non-REJECTED ResearchProject for CollaborationOutcome."""
+    validated_tenant = _require_matching_tenant(tenant_id)
+    _assert_non_owned_industryops_scope(
+        scope=scope,
+        action_label="linking a collaboration outcome to a research project",
+        trusted_internal=trusted_internal,
+    )
+    validated_project = coerce_uuid(project_id)
+    qs = ResearchProject.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    project = (
+        qs.filter(id=validated_project)
+        .only(
+            "id",
+            "tenant_id",
+            "campus_id",
+            "department_id",
+            "project_code",
+            "title",
+            "project_type",
+            "status",
+        )
+        .first()
+    )
+    if project is None:
+        raise ResourceNotFoundDomainError("Referenced research project was not found.")
+    if not trusted_internal:
+        assert scope is not None
+        if not scope.allows_location(
+            campus_id=project.campus_id,
+            department_id=project.department_id,
+        ):
+            raise PermissionDeniedDomainError(
+                "Referenced research project lies outside your institutional scope."
+            )
+    if project.status in OUTCOME_EXCLUDED_RESEARCH_PROJECT_STATUSES:
+        raise ValidationDomainError(
+            f"Research project '{project.project_code}' is '{project.status}' and "
+            "cannot be linked to a collaboration outcome.",
+            field_errors={
+                "research_project_id": [
+                    {
+                        "code": "INVALID_PROJECT_STATUS",
+                        "message": (
+                            "CANCELLED and REJECTED research projects cannot be linked "
+                            "to collaboration outcomes."
+                        ),
+                    }
+                ]
+            },
+        )
+    return _to_summary(project)
+
+
+def require_verified_publication_for_outcome(
+    *,
+    tenant_id: uuid.UUID | str,
+    publication_id: uuid.UUID | str,
+    scope: ScopeResolver | None,
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> PublicationSummary:
+    """Resolve a VERIFIED Publication in tenant & caller scope (M6-PO-10-E2-A)."""
+    validated_tenant = _require_matching_tenant(tenant_id)
+    _assert_non_owned_industryops_scope(
+        scope=scope,
+        action_label="linking a collaboration outcome to a publication",
+        trusted_internal=trusted_internal,
+    )
+    validated_pub = coerce_uuid(publication_id)
+    qs = Publication.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    pub = (
+        qs.filter(id=validated_pub)
+        .only(
+            "id",
+            "tenant_id",
+            "campus_id",
+            "department_id",
+            "research_project_id",
+            "title",
+            "publication_type",
+            "venue_name",
+            "doi",
+            "publication_year",
+            "verification_status",
+        )
+        .first()
+    )
+    if pub is None:
+        raise ResourceNotFoundDomainError("Referenced publication was not found.")
+    if not trusted_internal:
+        assert scope is not None
+        if not scope.allows_location(
+            campus_id=pub.campus_id,
+            department_id=pub.department_id,
+        ):
+            raise PermissionDeniedDomainError(
+                "Referenced publication lies outside your institutional scope."
+            )
+    if pub.verification_status != VerificationStatus.VERIFIED:
+        raise ValidationDomainError(
+            "Only VERIFIED publications can be linked to collaboration outcomes "
+            "(M6-PO-10-E2-A).",
+            field_errors={
+                "publication_id": [
+                    {
+                        "code": "UNVERIFIED_PUBLICATION",
+                        "message": (
+                            f"Publication must be VERIFIED (current status: "
+                            f"{pub.verification_status})."
+                        ),
+                    }
+                ]
+            },
+        )
+    return _to_publication_summary(pub)
+
+
+def require_verified_patent_for_outcome(
+    *,
+    tenant_id: uuid.UUID | str,
+    patent_id: uuid.UUID | str,
+    scope: ScopeResolver | None,
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> PatentSummary:
+    """Resolve a VERIFIED Patent in tenant & caller scope (M6-PO-10-E2-A)."""
+    validated_tenant = _require_matching_tenant(tenant_id)
+    _assert_non_owned_industryops_scope(
+        scope=scope,
+        action_label="linking a collaboration outcome to a patent",
+        trusted_internal=trusted_internal,
+    )
+    validated_pat = coerce_uuid(patent_id)
+    qs = Patent.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    pat = (
+        qs.filter(id=validated_pat)
+        .only(
+            "id",
+            "tenant_id",
+            "campus_id",
+            "department_id",
+            "research_project_id",
+            "title",
+            "application_number",
+            "patent_number",
+            "jurisdiction",
+            "status",
+            "verification_status",
+        )
+        .first()
+    )
+    if pat is None:
+        raise ResourceNotFoundDomainError("Referenced patent was not found.")
+    if not trusted_internal:
+        assert scope is not None
+        if not scope.allows_location(
+            campus_id=pat.campus_id,
+            department_id=pat.department_id,
+        ):
+            raise PermissionDeniedDomainError(
+                "Referenced patent lies outside your institutional scope."
+            )
+    if pat.verification_status != VerificationStatus.VERIFIED:
+        raise ValidationDomainError(
+            "Only VERIFIED patents can be linked to collaboration outcomes "
+            "(M6-PO-10-E2-A).",
+            field_errors={
+                "patent_id": [
+                    {
+                        "code": "UNVERIFIED_PATENT",
+                        "message": (
+                            f"Patent must be VERIFIED (current status: "
+                            f"{pat.verification_status})."
+                        ),
+                    }
+                ]
+            },
+        )
+    return _to_patent_summary(pat)
