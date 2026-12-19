@@ -276,9 +276,9 @@ sequenceDiagram
 - **Storage Provider:** Private S3-compatible object storage bucket (zero public ACLs / zero public bucket policies).
 - **Object Key Structure:** `tenants/{tenant_id}/{module}/{resource_type}/{resource_id}/{file_uuid}_{sanitized_filename}`
 - **Upload Lifecycle:**
-  1. Client requests upload intent (`POST /api/v1/documents/upload-url/`) with `filename`, `mime_type`, `size_bytes`, `module`, `resource_type`, `resource_id`.
+  1. Client requests upload intent (`POST /api/v1/documents/upload-url/`, or module-specific routes such as `/api/v1/industryops/sponsored-projects/{id}/sow/upload-url/` for PDF-only SOWs) with `filename`/`original_filename`, `mime_type`, `size_bytes`, and target metadata.
   2. Backend checks RBAC permission, validates allowed MIME/extension whitelist and max file size, verifies tenant `max_storage_bytes` subscription quota (`SUM(file_records.size_bytes)`), creates `file_records` row (`status = PENDING_UPLOAD`), and returns a short-lived pre-signed S3 `PUT` URL (e.g., 5 minutes).
-  3. Client uploads directly to S3; client confirms completion (`POST /api/v1/documents/{id}/confirm/`) -> backend verifies S3 object existence/size/magic bytes (`status = AVAILABLE`; optional async AV scan state).
+  3. Client uploads directly to S3; client confirms completion (`POST /api/v1/documents/{id}/confirm/`, or `/api/v1/industryops/sponsored-projects/{id}/sow/confirm/` exclusively for SOW PDFs, where generic `/documents/upload-url/` and `/documents/{id}/confirm/` fail closed for `sow`/`sponsored_project`) -> backend verifies S3 object existence/size/magic bytes/complete PDF structure (`status = AVAILABLE`; optional async AV scan state).
 - **Download Lifecycle:** Authenticated user requests download (`GET /api/v1/documents/{id}/download-url/`) -> backend enforces RLS, RBAC, and module ownership -> returns short-lived pre-signed `GET` URL (e.g., 60–300 seconds) with `Content-Disposition: attachment` for untrusted user uploads.
 
 ---
