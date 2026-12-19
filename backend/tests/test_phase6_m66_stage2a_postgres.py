@@ -1349,7 +1349,7 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
             with tenant_context(t.id):
                 f_big = FileRecord.objects.for_tenant(t.id).get(id=f_big_id)
                 assert f_big.upload_status == FileUploadStatus.QUARANTINED
-                assert f_big.scan_status == FileScanStatus.INFECTED
+                assert f_big.scan_status == FileScanStatus.SKIPPED
                 assert (
                     IdempotencyRecord.objects.for_tenant(t.id)
                     .filter(idempotency_key="sow-idem-oversized")
@@ -1493,8 +1493,28 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
                 "apps.documents.tasks.scan_stream_with_clamav",
                 return_value=(False, "Win.Test.EICAR_HDB-1"),
             ):
-                assert scan_uploaded_document(str(t.id), str(f_inf_id)) == "INFECTED"
+                assert scan_uploaded_document(str(t.id), str(f_inf_id)) == "QUARANTINED"
             assert deleted_av == [f_inf_key]
+
+            with tenant_context(t.id):
+                f_inf = FileRecord.objects.for_tenant(t.id).get(id=f_inf_id)
+                assert f_inf.upload_status == FileUploadStatus.QUARANTINED
+                assert f_inf.scan_status == FileScanStatus.INFECTED
+                assert (
+                    IdempotencyRecord.objects.for_tenant(t.id)
+                    .filter(idempotency_key="sow-idem-av-inf")
+                    .count()
+                    == 0
+                )
+                assert (
+                    AuditLog.objects.for_tenant(t.id)
+                    .filter(
+                        resource_type="file_record",
+                        resource_id=uuid.UUID(str(f_inf_id)),
+                        action="document.quarantined",
+                    )
+                    .exists()
+                )
 
             assert (
                 iro_client.post(
