@@ -366,6 +366,7 @@ class TestPhase6M66Stage2BPostgresIntegration(TransactionTestCase):
                 department_id=d_a.id,
                 reference_number=f"MOU-S2B-DRF-{suffix}",
                 title="Unsigned Draft MoU",
+                start_date=date(2026, 1, 1),
                 status=MouStatus.DRAFT,
                 created_by_membership_id=m_iro.id,
             )
@@ -1143,13 +1144,16 @@ class TestPhase6M66Stage2BPostgresIntegration(TransactionTestCase):
 
         def _worker(idx: int) -> int:
             cli = _auth_client_for_member(user=user, tenant_id=t1.id, membership=iro)
-            barrier.wait(timeout=10)
-            resp = cli.patch(
-                f"/api/v1/industryops/outcomes/{oid}/",
-                {"title": f"Winner-{idx}", "expected_updated_at": ts},
-                format="json",
-            )
-            return int(resp.status_code)
+            try:
+                barrier.wait(timeout=10)
+                resp = cli.patch(
+                    f"/api/v1/industryops/outcomes/{oid}/",
+                    {"title": f"Winner-{idx}", "expected_updated_at": ts},
+                    format="json",
+                )
+                return int(resp.status_code)
+            finally:
+                connections.close_all()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             statuses = list(pool.map(_worker, (1, 2)))
