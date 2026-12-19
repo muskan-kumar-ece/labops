@@ -1,8 +1,10 @@
 # M6.6 Stage 2 — Sponsored Projects & Collaboration Outcomes Execution Plan
 
-- **Status:** Product Owner approved scope and sequence; canonical documentation reconciled on [PR #24](https://github.com/muskan-kumar-ece/labops/pull/24). **Stage 2 implementation is not yet authorized.**
-- **Baseline:** `main` at `cfc71e2770665908d55be3560fbb0d964ff710ef`
+- **Status:** Product Owner approved scope and sequence; canonical documentation reconciled on [PR #24](https://github.com/muskan-kumar-ece/labops/pull/24); **Stage 1 (`PR #23`), Stage 2A (`PR #25`), and Stage 2B (`PR #26`) are merged and verified on `main`**. **Stage 2C implementation is not yet authorized.**
+- **Baseline:** `main` at `65581364ba8645bf6ba19aac7dc255c6dd5b20f2`
 - **Stage 1:** Merged via [PR #23](https://github.com/muskan-kumar-ece/labops/pull/23), merge commit `cfc71e2770665908d55be3560fbb0d964ff710ef`; post-merge CI run [`50342961850`](https://github.com/muskan-kumar-ece/labops/actions/runs/50342961850) completed successfully (4/4 jobs).
+- **Stage 2A:** Merged via [PR #25](https://github.com/muskan-kumar-ece/labops/pull/25), merge commit `5c934996393827990b2b080d460ae2a8c2e0c301`; post-merge CI run `#325` ([`50487346477`](https://github.com/muskan-kumar-ece/labops/actions/runs/50487346477)) completed successfully (4/4 jobs).
+- **Stage 2B:** Merged via [PR #26](https://github.com/muskan-kumar-ece/labops/pull/26), merge commit `65581364ba8645bf6ba19aac7dc255c6dd5b20f2`; post-merge CI run `#334` ([`50516798826`](https://github.com/muskan-kumar-ece/labops/actions/runs/50516798826)) completed successfully (4/4 jobs).
 - **Governance:** M6-PO-05 and M6-PO-10-A1–F3 are approved. This plan organizes the remaining approved requirements; it does not create new permissions, waive pending governance, or authorize code changes.
 
 ---
@@ -12,15 +14,15 @@
 | Work package | Scope | State |
 |---|---|---|
 | M6.6 Stage 1 | SponsoredProject hybrid organizational scope, deterministic historical backfill, dedicated SOW upload/confirm/download security, shared-download authorization, fail-closed authorizer behavior, malware-scan lifecycle | **Merged and CI green** |
-| Stage 2A | SponsoredProject domain services and APIs, bounded ResearchOps delegation, quota/transaction integration, lifecycle, financial amendments, idempotency and outbox | Planned; not implemented |
-| Stage 2B | CollaborationOutcome org-scope migration, deterministic backfill, services/APIs, strict linked-record scope consistency, audited optimistic updates | Planned; not implemented |
+| Stage 2A | SponsoredProject domain services and APIs, bounded ResearchOps delegation, quota/transaction integration, lifecycle, financial amendments, idempotency and outbox | **Merged and CI green** (`PR #25`, `5c934996`, CI `#325`) |
+| Stage 2B | CollaborationOutcome org-scope migration, deterministic backfill, services/APIs, strict linked-record scope consistency, audited optimistic updates | **Merged and CI green** (`PR #26`, `65581364`, CI `#334`) |
 | Stage 2C | Sponsored Projects and Outcomes frontend workspaces, API integration, end-to-end and accessibility verification | Planned; not implemented |
 | M6.7 | IndustryOps analytics/dashboard work | Separate milestone; not part of M6.6 Stage 2 |
 | Phase 7 | ResearchOps “Sponsored By” indicator | Deferred per M6-PO-10-A6 |
 
-M6.6 is not complete until Stage 2A, 2B and 2C pass their acceptance gates. A green Stage 1 CI run is not evidence that the remaining SponsoredProject CRUD/lifecycle or CollaborationOutcome workflows exist.
+M6.6 is not complete until Stage 2C also passes its acceptance gates. Green CI runs on Stage 1, Stage 2A, and Stage 2B verify the backend scope, APIs, migrations, and SOW security foundation, not Stage 2C frontend workspace and E2E readiness.
 
-## 2. Stage 2A — SponsoredProject backend
+## 2. Stage 2A — SponsoredProject backend *(Merged — `PR #25`, `5c934996393827990b2b080d460ae2a8c2e0c301`, CI `#325`)*
 
 **Objective:** Deliver the approved SponsoredProject lifecycle and cross-module project linkage on top of the Stage 1 database and SOW security foundation.
 
@@ -51,7 +53,7 @@ M6.6 is not complete until Stage 2A, 2B and 2C pass their acceptance gates. A gr
 11. **Atomicity and quotas:** Keep the approved transaction boundary and lock ordering. Quota failure, ResearchOps creation/link failure, or company/MoU validation failure must roll back the complete operation. Exercise concurrent creation and quota races on real PostgreSQL 16.
 12. **Idempotency and outbox:** Mandatory creation `Idempotency-Key` with existing 24-hour replay and 422 payload-mismatch behavior. Emit only the approved transactional outbox events: `industryops.sponsored_project.created`, `.completed`, and `.cancelled`. Payloads must exclude amounts, SOW metadata, B2B contact PII and student PII.
 
-## 3. Stage 2B — CollaborationOutcome backend
+## 3. Stage 2B — CollaborationOutcome backend *(Merged — `PR #26`, `65581364ba8645bf6ba19aac7dc255c6dd5b20f2`, CI `#334`)*
 
 **Objective:** Deliver scoped, audited, non-financial collaboration-outcome recording.
 
@@ -109,9 +111,9 @@ The independent Stage 1 re-audit passed and recommended merge. The following non
 
 | Finding | Planned disposition |
 |---|---|
-| `AUD-M66S1-04` — optional idempotency for dedicated SOW operations | Decide whether to add optional replay protection in Stage 2A without changing mandatory sponsored-project creation idempotency. |
-| `AUD-M66S1-06` — additional defense-in-depth for rare mixed company/SOW document arrangements | Reassess against Stage 1's existing all-linked-entity authorization checks; add only if a concrete uncovered path is demonstrated. |
-| `AUD-M66S1-07` — additional test permutations | Incorporate the relevant permutations into Stage 2A security regression coverage (preserving Stage 1 SOW audit action `industryops.sponsored_project.sow_confirmed` and `documents.file.*` logging). |
+| `AUD-M66S1-04` — optional idempotency for dedicated SOW operations | **Resolved in Stage 2A (`PR #25`):** optional `Idempotency-Key` replay and `422` mismatch protection added on `/sow/upload-url/` and `/sow/confirm/` while preserving mandatory `Idempotency-Key` on `POST /sponsored-projects/`. |
+| `AUD-M66S1-06` — additional defense-in-depth for rare mixed company/SOW document arrangements | **Retained / verified:** relies on Stage 1's existing all-linked-entity authorization checks and strict `/companies/{id}/documents/` SOW exclusion in `industryops/services/documents.py` (`test_phase6_m66_sow_scope_*.py`). |
+| `AUD-M66S1-07` — additional test permutations | **Resolved in Stage 2A (`PR #25`):** SOW confirm and shared download failure permutations added in `test_phase6_m66_stage2a_unit.py` alongside Stage 1 SOW audit actions (`industryops.sponsored_project.sow_confirmed`, `documents.file.*`). |
 
 ## 7. Mandatory verification and merge gates
 
@@ -128,4 +130,4 @@ A green CI run on one stage does not waive the gates for later stages. Do not me
 
 ## 8. Authorization boundary
 
-This document records the approved Stage 2 scope and order only. It is **not** implementation authorization. No Stage 2 code, migrations, frontend changes, deployment or production action may begin until the Product Owner explicitly authorizes the relevant implementation stage after the documentation PR has passed independent audit.
+This document records the approved Stage 2 scope and order only. Stage 1 (`PR #23`), Stage 2A (`PR #25`), and Stage 2B (`PR #26`) backend milestones are merged and verified on `main`; **Stage 2C** frontend code, tests, deployment, or production action remain **not authorized** until the Product Owner explicitly authorizes Stage 2C implementation.
