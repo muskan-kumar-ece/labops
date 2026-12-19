@@ -522,6 +522,9 @@ SPECTACULAR_SETTINGS = {
         "ExpertSessionStatusEnum": (
             "apps.industryops.enums.ExpertSessionStatus.choices"
         ),
+        "SponsoredProjectStatusEnum": (
+            "apps.industryops.enums.SponsoredProjectStatus.choices"
+        ),
     },
 }
 

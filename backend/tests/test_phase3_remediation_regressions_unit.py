@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -27,11 +28,13 @@ from apps.billing.services import (
     SupportTicketService,
     cleanup_expired_idempotency_records,
     execute_idempotent_operation,
+    execute_non_transactional_idempotent_operation,
     submit_payment_proof,
     verify_payment_transaction,
 )
 from apps.billing.tasks import cleanup_expired_idempotency_records_task
 from apps.core.exceptions import (
+    IdempotencyKeyMismatchError,
     LabOpsAPIError,
     ServiceUnavailableDomainError,
     SubscriptionExpiredError,
@@ -693,6 +696,97 @@ def test_h06_h07_h08_h09_m03_m06_documents_outbox_notifications_reports() -> Non
         )
         is False
     )
+
+    # Non-transactional idempotency skips PENDING writes & runs S3 outside DB tx
+    stored: dict[str, SimpleNamespace] = {}
+    cm_tx = MagicMock()
+    cm_tx.__enter__ = MagicMock(return_value=None)
+    cm_tx.__exit__ = MagicMock(return_value=False)
+
+    with (
+        patch("apps.billing.services.active_tenant_id", return_value=tid),
+        patch(
+            "apps.billing.services.connections",
+            {"default": SimpleNamespace(vendor="sqlite")},
+        ),
+        patch(
+            "apps.billing.services.transaction.atomic", return_value=cm_tx
+        ) as mock_nt_atomic,
+        patch("apps.billing.services.IdempotencyRecord.objects") as mock_im_nt,
+    ):
+
+        def _nt_lookup(**kw: Any) -> Any:
+            key = kw.get("idempotency_key", "")
+            return SimpleNamespace(
+                filter=lambda **_inner: SimpleNamespace(first=lambda: stored.get(key))
+            )
+
+        def _nt_create(**kw: Any) -> Any:
+            k = kw["idempotency_key"]
+            stored[k] = SimpleNamespace(
+                request_hash=kw["request_hash"],
+                response_status=kw["response_status"],
+                response_body=kw["response_body"],
+                expires_at=timezone.now() + timedelta(hours=24),
+            )
+            return stored[k]
+
+        mock_im_nt.filter.side_effect = _nt_lookup
+        mock_im_nt.create.side_effect = _nt_create
+
+        # Failed handler (e.g. quarantine raises inside handler) runs OUTSIDE outer tx
+        with pytest.raises(ValidationDomainError, match="malformed"):
+            execute_non_transactional_idempotent_operation(
+                tenant_id=tid,
+                endpoint="POST:/sow/confirm",
+                idempotency_key="nt-bad-1",
+                request_payload={"f": 1},
+                handler=lambda: (_ for _ in ()).throw(
+                    ValidationDomainError("malformed")
+                ),
+            )
+        assert mock_im_nt.create.call_count == 0
+        # Phase 1 lookup tx entered cleanly and exited BEFORE handler raised
+        assert mock_nt_atomic.call_count == 1
+
+        # PENDING AV response (should_cache=False) is NOT permanently cached
+        s_pend, b_pend, r_pend = execute_non_transactional_idempotent_operation(
+            tenant_id=tid,
+            endpoint="POST:/sow/confirm",
+            idempotency_key="nt-av-1",
+            request_payload={"f": 2},
+            handler=lambda: (200, {"upload_status": "PENDING_UPLOAD"}, False),
+        )
+        assert s_pend == 200
+        assert b_pend["upload_status"] == "PENDING_UPLOAD"
+        assert r_pend is False
+        assert "nt-av-1" not in stored
+
+        # Finalized AVAILABLE response (should_cache=True) caches cleanly & replays
+        s_ok, b_ok, r_ok = execute_non_transactional_idempotent_operation(
+            tenant_id=tid,
+            endpoint="POST:/sow/confirm",
+            idempotency_key="nt-av-1",
+            request_payload={"f": 2},
+            handler=lambda: (200, {"upload_status": "AVAILABLE"}, True),
+        )
+        assert (s_ok, b_ok["upload_status"], r_ok) == (200, "AVAILABLE", False)
+        s_rep, b_rep, r_rep = execute_non_transactional_idempotent_operation(
+            tenant_id=tid,
+            endpoint="POST:/sow/confirm",
+            idempotency_key="nt-av-1",
+            request_payload={"f": 2},
+            handler=lambda: (500, {"unexpected": True}, True),
+        )
+        assert (s_rep, b_rep["upload_status"], r_rep) == (200, "AVAILABLE", True)
+        with pytest.raises(IdempotencyKeyMismatchError):
+            execute_non_transactional_idempotent_operation(
+                tenant_id=tid,
+                endpoint="POST:/sow/confirm",
+                idempotency_key="nt-av-1",
+                request_payload={"f": 999},
+                handler=lambda: (200, {}, True),
+            )
 
     # Check unused imports stay referenced cleanly
     _ = (
