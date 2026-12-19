@@ -31,7 +31,9 @@ def main() -> int:
         choices=(
             "institution_owner",
             "institution_admin",
+            "campus_admin",
             "department_head",
+            "research_director",
             "research_coordinator",
             "faculty_member",
             "inventory_manager",
@@ -40,6 +42,7 @@ def main() -> int:
             "student_portal_user",
             "industry_relations_officer",
             "placement_officer",
+            "auditor",
         ),
     )
     parser.add_argument(

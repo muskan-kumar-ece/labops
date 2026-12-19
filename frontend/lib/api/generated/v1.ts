@@ -819,6 +819,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/industryops/outcomes/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped collaboration outcomes or record a log-only outcome. */
+        get: operations["api_v1_industryops_outcomes_list"];
+        put?: never;
+        /** @description List scoped collaboration outcomes or record a log-only outcome. */
+        post: operations["api_v1_industryops_outcomes_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/outcomes/{outcome_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update a scoped CollaborationOutcome (no DELETE -> 405). */
+        get: operations["api_v1_industryops_outcomes_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update a scoped CollaborationOutcome (no DELETE -> 405). */
+        patch: operations["api_v1_industryops_outcomes_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/industryops/research-projects/options/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Paginated selector returning unsponsored in-scope ResearchProject options. */
+        get: operations["api_v1_industryops_research_projects_options_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/sponsored-projects/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List scoped SponsoredProjects or create with mandatory Idempotency-Key. */
+        get: operations["api_v1_industryops_sponsored_projects_list"];
+        put?: never;
+        /** @description List scoped SponsoredProjects or create with mandatory Idempotency-Key. */
+        post: operations["api_v1_industryops_sponsored_projects_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/industryops/sponsored-projects/{sponsored_project_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update/amend a scoped SponsoredProject (no DELETE -> 405). */
+        get: operations["api_v1_industryops_sponsored_projects_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update/amend a scoped SponsoredProject (no DELETE -> 405). */
+        patch: operations["api_v1_industryops_sponsored_projects_partial_update"];
+        trace?: never;
+    };
     "/api/v1/industryops/sponsored-projects/{sponsored_project_id}/sow/confirm/": {
         parameters: {
             query?: never;
@@ -4302,6 +4391,77 @@ export interface components {
             is_default?: boolean;
             status?: components["schemas"]["OrgUnitStatusEnum"];
         };
+        /** @description Enriched non-financial read representation of a CollaborationOutcome. */
+        CollaborationOutcome: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            readonly company_name: string | null;
+            readonly company_status: (components["schemas"]["CompanyStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            readonly campus_name: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            readonly department_name: string | null;
+            /** Format: uuid */
+            readonly sponsored_project_id: string | null;
+            readonly sponsored_project: components["schemas"]["OutcomeSponsoredProjectSummary"] | null;
+            /** Format: uuid */
+            readonly mou_id: string | null;
+            readonly mou_reference_number: string | null;
+            readonly mou_title: string | null;
+            readonly mou_status: (components["schemas"]["MouStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: uuid */
+            readonly research_project_id: string | null;
+            readonly research_project: components["schemas"]["SponsoredProjectLinkedResearchSummary"] | null;
+            /** Format: uuid */
+            readonly publication_id: string | null;
+            readonly publication: components["schemas"]["OutcomePublicationSummary"] | null;
+            /** Format: uuid */
+            readonly patent_id: string | null;
+            readonly patent: components["schemas"]["OutcomePatentSummary"] | null;
+            readonly outcome_type: components["schemas"]["OutcomeTypeEnum"];
+            readonly title: string;
+            readonly description: string;
+            /** Format: date */
+            readonly achieved_date: string;
+            /** Format: uuid */
+            readonly recorded_by_membership_id: string;
+            readonly recorded_by_name: string | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create a scoped, non-financial, log-only CollaborationOutcome. */
+        CollaborationOutcomeCreateRequest: {
+            /** Format: uuid */
+            company_id: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            /** Format: uuid */
+            sponsored_project_id?: string | null;
+            /** Format: uuid */
+            mou_id?: string | null;
+            /** Format: uuid */
+            research_project_id?: string | null;
+            /** Format: uuid */
+            publication_id?: string | null;
+            /** Format: uuid */
+            patent_id?: string | null;
+            outcome_type: components["schemas"]["OutcomeTypeEnum"];
+            title: string;
+            /** @default  */
+            description: string;
+            /** Format: date */
+            achieved_date: string;
+        };
         /** @description Enriched read representation of a partner Company. */
         Company: {
             /** Format: uuid */
@@ -5167,6 +5327,38 @@ export interface components {
          * @enum {string}
          */
         IndustryVisitStatusEnum: "PLANNED" | "COMPLETED" | "CANCELLED";
+        /** @description Bounded inline ResearchProject creation payload on POST /sponsored-projects/. */
+        InlineResearchProjectCreateRequest: {
+            /** Format: uuid */
+            department_id: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            project_code: string;
+            title: string;
+            /** @default  */
+            description: string;
+            project_type: components["schemas"]["ResearchProjectTypeEnum"];
+            /** Format: uuid */
+            principal_investigator_id?: string | null;
+            /** @default DRAFT */
+            initial_status: components["schemas"]["ResearchProjectStatusEnum"];
+            /** Format: date */
+            start_date?: string | null;
+            /** Format: date */
+            expected_end_date?: string | null;
+            innovation?: components["schemas"]["InlineResearchProjectInnovationCreateRequest"] | null;
+        };
+        /** @description Required innovation metadata when creating an inline INNOVATION project. */
+        InlineResearchProjectInnovationCreateRequest: {
+            /** @default  */
+            problem_statement: string;
+            /** @default 1 */
+            trl_level: number;
+            /** @default IDEATION */
+            incubation_stage: components["schemas"]["IncubationStageEnum"];
+            /** @default  */
+            target_sector: string;
+        };
         /** @description Read representation of 1:1 InnovationProject TRL & incubation extension. */
         InnovationProject: {
             /** Format: uuid */
@@ -6215,6 +6407,46 @@ export interface components {
          * @enum {string}
          */
         OrgUnitStatusEnum: "ACTIVE" | "INACTIVE";
+        /** @description Read-only projection of linked VERIFIED Patent on an outcome. */
+        OutcomePatentSummary: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly title: string;
+            readonly application_number: string;
+            readonly patent_number: string;
+            readonly jurisdiction: string;
+            readonly status: components["schemas"]["PatentStatusEnum"];
+            readonly verification_status: components["schemas"]["VerificationStatusEnum"];
+        };
+        /** @description Read-only projection of linked VERIFIED Publication on an outcome. */
+        OutcomePublicationSummary: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly title: string;
+            readonly publication_type: components["schemas"]["PublicationTypeEnum"];
+            readonly venue_name: string;
+            readonly doi: string;
+            readonly publication_year: number;
+            readonly verification_status: components["schemas"]["VerificationStatusEnum"];
+        };
+        /** @description Strictly non-financial projection of linked SponsoredProject (M6-PO-10-A4). */
+        OutcomeSponsoredProjectSummary: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly title: string;
+            readonly status: components["schemas"]["SponsoredProjectStatusEnum"];
+        };
+        /**
+         * @description * `PROTOTYPE_DELIVERED` - Prototype Delivered
+         *     * `JOINT_PATENT` - Joint Patent
+         *     * `JOINT_PUBLICATION` - Joint Publication
+         *     * `CONSULTANCY` - Consultancy
+         *     * `LAB_SETUP` - Lab Setup
+         *     * `PLACEMENT_CONVERSION` - Placement Conversion
+         *     * `OTHER` - Other
+         * @enum {string}
+         */
+        OutcomeTypeEnum: "PROTOTYPE_DELIVERED" | "JOINT_PATENT" | "JOINT_PUBLICATION" | "CONSULTANCY" | "LAB_SETUP" | "PLACEMENT_CONVERSION" | "OTHER";
         /** @description Single GRANT or DENY membership override entry. */
         OverrideItemRequest: {
             permission_code: string;
@@ -6341,6 +6573,21 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["Campus"][];
+        };
+        PaginatedCollaborationOutcomeList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["CollaborationOutcome"][];
         };
         PaginatedCompanyContactList: {
             /** @example 123 */
@@ -7057,6 +7304,36 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["RoleDetail"][];
         };
+        PaginatedSponsorableResearchProjectOptionList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["SponsorableResearchProjectOption"][];
+        };
+        PaginatedSponsoredProjectList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["SponsoredProject"][];
+        };
         PaginatedStockAdjustmentList: {
             /** @example 123 */
             count: number;
@@ -7250,6 +7527,32 @@ export interface components {
             address?: string;
             is_default?: boolean;
             status?: components["schemas"]["OrgUnitStatusEnum"];
+        };
+        /** @description Partial update on CollaborationOutcome requiring expected_updated_at. */
+        PatchedCollaborationOutcomeUpdateRequest: {
+            /** Format: uuid */
+            company_id?: string;
+            /** Format: uuid */
+            campus_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            /** Format: uuid */
+            sponsored_project_id?: string | null;
+            /** Format: uuid */
+            mou_id?: string | null;
+            /** Format: uuid */
+            research_project_id?: string | null;
+            /** Format: uuid */
+            publication_id?: string | null;
+            /** Format: uuid */
+            patent_id?: string | null;
+            outcome_type?: components["schemas"]["OutcomeTypeEnum"];
+            title?: string;
+            description?: string;
+            /** Format: date */
+            achieved_date?: string;
+            /** Format: date-time */
+            expected_updated_at?: string | null;
         };
         /** @description Partial update / soft deactivation payload for CompanyContact. */
         PatchedCompanyContactUpdateRequest: {
@@ -7598,6 +7901,22 @@ export interface components {
             default_scope?: components["schemas"]["ScopeLevelEnum"];
             is_active?: boolean;
             permission_codes?: string[];
+        };
+        /** @description Partial update / lifecycle transition / audited amendment on SponsoredProject. */
+        PatchedSponsoredProjectUpdateRequest: {
+            title?: string;
+            /** Format: uuid */
+            mou_id?: string | null;
+            /** Format: date */
+            start_date?: string | null;
+            /** Format: date */
+            end_date?: string | null;
+            /** Format: int64 */
+            sponsorship_amount_paise?: number;
+            amendment_reason?: string;
+            status?: components["schemas"]["SponsoredProjectStatusEnum"];
+            /** Format: date-time */
+            expected_updated_at?: string | null;
         };
         /** @description Lifecycle, PPO conversion & PDF certificate linking payload. */
         PatchedStudentInternshipUpdateRequest: {
@@ -8753,6 +9072,101 @@ export interface components {
          * @enum {string}
          */
         ScopeLevelEnum: "TENANT" | "CAMPUS" | "DEPARTMENT" | "OWNED_ONLY";
+        /** @description Minimal paginated ResearchProject candidate option for M6.6 sponsorship. */
+        SponsorableResearchProjectOption: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly project_code: string;
+            readonly title: string;
+            readonly project_type: components["schemas"]["ResearchProjectTypeEnum"];
+            readonly status: components["schemas"]["ResearchProjectStatusEnum"];
+            /** Format: uuid */
+            readonly campus_id: string;
+            readonly campus_name: string | null;
+            /** Format: uuid */
+            readonly department_id: string;
+            readonly department_name: string | null;
+            /** Format: date */
+            readonly start_date: string | null;
+            /** Format: date */
+            readonly expected_end_date: string | null;
+        };
+        /** @description Enriched read representation of a scoped M6.6 SponsoredProject. */
+        SponsoredProject: {
+            /** Format: uuid */
+            readonly id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly company_id: string;
+            readonly company_name: string | null;
+            readonly company_status: (components["schemas"]["CompanyStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: uuid */
+            readonly mou_id: string | null;
+            readonly mou_reference_number: string | null;
+            readonly mou_title: string | null;
+            readonly mou_status: (components["schemas"]["MouStatusEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: uuid */
+            readonly research_project_id: string | null;
+            readonly research_project: components["schemas"]["SponsoredProjectLinkedResearchSummary"] | null;
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            readonly campus_name: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            readonly department_name: string | null;
+            readonly title: string;
+            readonly sponsorship_amount_paise: number;
+            /** Format: date */
+            readonly start_date: string | null;
+            /** Format: date */
+            readonly end_date: string | null;
+            readonly status: components["schemas"]["SponsoredProjectStatusEnum"];
+            /** Format: uuid */
+            readonly managed_by_membership_id: string;
+            readonly managed_by_name: string | null;
+            readonly sow_document: components["schemas"]["SponsoredProjectSowSummary"] | null;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+        };
+        /** @description Create a SponsoredProject linked 1:1 with existing or new ResearchProject. */
+        SponsoredProjectCreateRequest: {
+            /** Format: uuid */
+            company_id: string;
+            /** Format: uuid */
+            mou_id?: string | null;
+            /** Format: uuid */
+            campus_id?: string | null;
+            /** Format: uuid */
+            department_id?: string | null;
+            title: string;
+            /** Format: int64 */
+            sponsorship_amount_paise: number;
+            /** Format: date */
+            start_date?: string | null;
+            /** Format: date */
+            end_date?: string | null;
+            /** @default PROPOSED */
+            status: components["schemas"]["SponsoredProjectStatusEnum"];
+            /** Format: uuid */
+            research_project_id?: string | null;
+            create_research_project?: components["schemas"]["InlineResearchProjectCreateRequest"] | null;
+        };
+        /** @description Read-only projection of linked ResearchProject on a SponsoredProject. */
+        SponsoredProjectLinkedResearchSummary: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly project_code: string;
+            readonly title: string;
+            readonly project_type: components["schemas"]["ResearchProjectTypeEnum"];
+            readonly status: components["schemas"]["ResearchProjectStatusEnum"];
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+        };
         /** @description Confirm and associate a completed SOW PDF upload with a SponsoredProject. */
         SponsoredProjectSowConfirmRequestRequest: {
             /** Format: uuid */
@@ -8789,12 +9203,35 @@ export interface components {
             readonly original_filename: string;
             readonly mime_type: string;
         };
+        /** @description Latest attached SOW PDF metadata summary (private URL via /sow/download-url/). */
+        SponsoredProjectSowSummary: {
+            /** Format: uuid */
+            readonly document_id: string;
+            /** Format: uuid */
+            readonly file_record_id: string;
+            readonly title: string;
+            readonly original_filename: string;
+            readonly mime_type: string;
+            readonly size_bytes: number;
+            readonly upload_status: string;
+            readonly scan_status: string;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
         /** @description Presign PDF-only upload request for a sponsored project SOW. */
         SponsoredProjectSowUploadUrlRequestRequest: {
             original_filename: string;
             mime_type: string;
             size_bytes: number;
         };
+        /**
+         * @description * `PROPOSED` - Proposed
+         *     * `ACTIVE` - Active
+         *     * `COMPLETED` - Completed
+         *     * `CANCELLED` - Cancelled
+         * @enum {string}
+         */
+        SponsoredProjectStatusEnum: "PROPOSED" | "ACTIVE" | "COMPLETED" | "CANCELLED";
         /** @description Approval-gated stock variance adjustment request projection. */
         StockAdjustment: {
             /** Format: uuid */
@@ -11352,10 +11789,484 @@ export interface operations {
             };
         };
     };
-    api_v1_industryops_sponsored_projects_sow_confirm_create: {
+    api_v1_industryops_outcomes_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by enclosing campus UUID. */
+                campus_id?: string;
+                /** @description Filter by partner company UUID. */
+                company_id?: string;
+                /** @description Filter achieved_date >= YYYY-MM-DD. */
+                date_from?: string;
+                /** @description Filter achieved_date <= YYYY-MM-DD. */
+                date_to?: string;
+                /** @description Filter by enclosing department UUID. */
+                department_id?: string;
+                /** @description Filter by linked MoU UUID. */
+                mou_id?: string;
+                /** @description Filter by collaboration outcome type. */
+                outcome_type?: "CONSULTANCY" | "JOINT_PATENT" | "JOINT_PUBLICATION" | "LAB_SETUP" | "OTHER" | "PLACEMENT_CONVERSION" | "PROTOTYPE_DELIVERED";
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Filter by linked VERIFIED Patent UUID. */
+                patent_id?: string;
+                /** @description Filter by linked VERIFIED Publication UUID. */
+                publication_id?: string;
+                /** @description Filter by linked ResearchProject UUID. */
+                research_project_id?: string;
+                /** @description Search outcome title/description or linked company, MoU, project, publication, or patent. */
+                search?: string;
+                /** @description Filter by linked SponsoredProject UUID. */
+                sponsored_project_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCollaborationOutcomeList"];
+                };
+            };
+            /** @description Invalid filter or unsupported query param */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .outcomes.manage or analytics+verify/audit; OWNED_ONLY denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_outcomes_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationOutcomeCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["CollaborationOutcomeCreateRequest"];
+                "multipart/form-data": components["schemas"]["CollaborationOutcomeCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaborationOutcome"];
+                };
+            };
+            /** @description Validation error or prohibited fields */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .outcomes.manage + non-OWNED_ONLY org scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Scoped target resource not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_outcomes_retrieve: {
         parameters: {
             query?: never;
             header?: never;
+            path: {
+                outcome_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaborationOutcome"];
+                };
+            };
+            /** @description Unsupported query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .outcomes.manage or analytics+verify/audit; OWNED_ONLY denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Collaboration outcome not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_outcomes_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                outcome_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedCollaborationOutcomeUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedCollaborationOutcomeUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedCollaborationOutcomeUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaborationOutcome"];
+                };
+            };
+            /** @description Missing expected_updated_at or validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .outcomes.manage + non-OWNED_ONLY org scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Collaboration outcome not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Stale expected_updated_at conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_research_projects_options_list: {
+        parameters: {
+            query?: {
+                /** @description Filter candidate projects by campus UUID. */
+                campus_id?: string;
+                /** @description Filter candidate projects by department UUID. */
+                department_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search project_code or title. */
+                search?: string;
+                /** @description Target sponsorship status (COMPLETED includes COMPLETED projects). */
+                target_status?: "ACTIVE" | "COMPLETED" | "PROPOSED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedSponsorableResearchProjectOptionList"];
+                };
+            };
+            /** @description Invalid filter parameter or target_status */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .sponsored_projects.manage + non-OWNED_ONLY scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_sponsored_projects_list: {
+        parameters: {
+            query?: {
+                /** @description Filter by campus UUID. */
+                campus_id?: string;
+                /** @description Filter by partner company UUID. */
+                company_id?: string;
+                /** @description Filter by department UUID. */
+                department_id?: string;
+                /** @description Filter by linked MoU agreement UUID. */
+                mou_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Search title, partner company, MoU reference, or ResearchProject. */
+                search?: string;
+                /** @description Filter by sponsored project status. */
+                status?: "ACTIVE" | "CANCELLED" | "COMPLETED" | "PROPOSED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedSponsoredProjectList"];
+                };
+            };
+            /** @description Invalid filter parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .sponsored_projects.manage + non-OWNED_ONLY scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_sponsored_projects_create: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Mandatory 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SponsoredProjectCreateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["SponsoredProjectCreateRequest"];
+                "multipart/form-data": components["schemas"]["SponsoredProjectCreateRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SponsoredProject"];
+                };
+            };
+            /** @description Missing Idempotency-Key or validation/scope/XOR error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description RBAC, OWNED_ONLY, GOV-004, quota, or subscription error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Referenced ResearchProject not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Duplicate research_project_id link or ineligible RP state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_sponsored_projects_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sponsored_project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SponsoredProject"];
+                };
+            };
+            /** @description Unsupported query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .sponsored_projects.manage + non-OWNED_ONLY scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sponsored project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_sponsored_projects_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sponsored_project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedSponsoredProjectUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedSponsoredProjectUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedSponsoredProjectUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SponsoredProject"];
+                };
+            };
+            /** @description Missing amendment_reason, expected_updated_at, or invalid field */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires .sponsored_projects.manage + non-OWNED_ONLY scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Sponsored project not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Stale expected_updated_at or invalid state transition */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_industryops_sponsored_projects_sow_confirm_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 sponsored_project_id: string;
             };
@@ -11412,6 +12323,13 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     api_v1_industryops_sponsored_projects_sow_download_url_retrieve: {
@@ -11455,7 +12373,10 @@ export interface operations {
     api_v1_industryops_sponsored_projects_sow_upload_url_create: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional 1-160 char non-whitespace idempotency key (24h replay window). */
+                "Idempotency-Key"?: string;
+            };
             path: {
                 sponsored_project_id: string;
             };
@@ -11500,6 +12421,13 @@ export interface operations {
             };
             /** @description Non-PDF extension or MIME rejected */
             415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Idempotency-Key payload mismatch */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

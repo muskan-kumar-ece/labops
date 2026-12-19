@@ -2,6 +2,7 @@
 
 import {
   Activity,
+  Award,
   Bell,
   Briefcase,
   Building2,
@@ -19,6 +20,7 @@ import {
   Handshake,
   BookOpen,
   KeyRound,
+  Landmark,
   LayoutDashboard,
   LogOut,
   MapPin,
@@ -38,6 +40,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { ReactNode, useState } from "react";
 
+import {
+  canAccessSponsoredProjects,
+  canReadCollaborationOutcomes,
+} from "@/components/industryops/M66Helpers";
 import { NotificationBell } from "@/components/layout/NotificationBell";
 import { SubscriptionBanner } from "@/components/layout/SubscriptionBanner";
 import { WorkspaceSwitcher } from "@/components/layout/WorkspaceSwitcher";
@@ -149,6 +155,18 @@ export function AppShell({ children }: { children: ReactNode }) {
         "industryops.companies.manage",
         "industryops.companies.view"
       ),
+    },
+    {
+      href: "/industryops/sponsored-projects",
+      label: "Sponsored Projects",
+      icon: Landmark,
+      visible: canAccessSponsoredProjects(can, auth?.membership?.scope_level),
+    },
+    {
+      href: "/industryops/outcomes",
+      label: "Collaboration Outcomes",
+      icon: Award,
+      visible: canReadCollaborationOutcomes(can, canAny, auth?.membership?.scope_level),
     },
     {
       href: "/labops/laboratories",

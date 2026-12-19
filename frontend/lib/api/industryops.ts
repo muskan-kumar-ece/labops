@@ -130,6 +130,68 @@ export type ExpertSessionCreateInput = Omit<
 export type ExpertSessionUpdateInput =
   components["schemas"]["PatchedExpertSessionUpdateRequest"];
 
+export type ResearchProjectType = components["schemas"]["ResearchProjectTypeEnum"];
+export type ResearchProjectStatus = components["schemas"]["ResearchProjectStatusEnum"];
+export type IncubationStage = components["schemas"]["IncubationStageEnum"];
+
+export type SponsoredProjectStatus = components["schemas"]["SponsoredProjectStatusEnum"];
+export type SponsoredProjectLinkedResearchSummary =
+  components["schemas"]["SponsoredProjectLinkedResearchSummary"];
+export type SponsoredProjectSowSummary =
+  components["schemas"]["SponsoredProjectSowSummary"];
+export type SponsoredProjectRecord = components["schemas"]["SponsoredProject"];
+export type SponsorableResearchProjectOptionRecord =
+  components["schemas"]["SponsorableResearchProjectOption"];
+export type InlineResearchProjectInnovationInput =
+  components["schemas"]["InlineResearchProjectInnovationCreateRequest"];
+export type InlineResearchProjectCreatePayload =
+  components["schemas"]["InlineResearchProjectCreateRequest"];
+export type InlineResearchProjectCreateInput = Omit<
+  InlineResearchProjectCreatePayload,
+  "description" | "initial_status" | "innovation"
+> & {
+  description?: string;
+  initial_status?: ResearchProjectStatus;
+  innovation?: Partial<InlineResearchProjectInnovationInput> | null;
+};
+export type SponsoredProjectCreatePayload =
+  components["schemas"]["SponsoredProjectCreateRequest"];
+export type SponsoredProjectCreateInput = Omit<
+  SponsoredProjectCreatePayload,
+  "status" | "create_research_project"
+> & {
+  status?: SponsoredProjectStatus;
+  create_research_project?: InlineResearchProjectCreateInput | null;
+};
+export type SponsoredProjectUpdateInput =
+  components["schemas"]["PatchedSponsoredProjectUpdateRequest"];
+export type SponsoredProjectSowUploadUrlRequest =
+  components["schemas"]["SponsoredProjectSowUploadUrlRequestRequest"];
+export type SponsoredProjectSowConfirmRequest =
+  components["schemas"]["SponsoredProjectSowConfirmRequestRequest"];
+export type SponsoredProjectSowConfirmResponse =
+  components["schemas"]["SponsoredProjectSowConfirmResponse"];
+export type SponsoredProjectSowDownloadUrlResponse =
+  components["schemas"]["SponsoredProjectSowDownloadUrlResponse"];
+
+export type CollaborationOutcomeType = components["schemas"]["OutcomeTypeEnum"];
+export type OutcomeSponsoredProjectSummary =
+  components["schemas"]["OutcomeSponsoredProjectSummary"];
+export type OutcomePublicationSummary =
+  components["schemas"]["OutcomePublicationSummary"];
+export type OutcomePatentSummary = components["schemas"]["OutcomePatentSummary"];
+export type CollaborationOutcomeRecord = components["schemas"]["CollaborationOutcome"];
+export type CollaborationOutcomeCreatePayload =
+  components["schemas"]["CollaborationOutcomeCreateRequest"];
+export type CollaborationOutcomeCreateInput = Omit<
+  CollaborationOutcomeCreatePayload,
+  "description"
+> & {
+  description?: string;
+};
+export type CollaborationOutcomeUpdateInput =
+  components["schemas"]["PatchedCollaborationOutcomeUpdateRequest"];
+
 export type MouCreateInput = Omit<
   MouCreateRequestPayload,
   "scope_summary" | "renewal_status" | "status" | "remarks"
@@ -149,6 +211,7 @@ export type { CampusRecord, DepartmentRecord };
 export interface IndustryOpsFormError {
   message: string;
   code?: string;
+  status?: number;
   requestId?: string;
   fieldErrors?: Record<string, string>;
 }
@@ -237,6 +300,7 @@ export function toIndustryOpsFormError(
     return {
       message: err.message,
       code: err.code,
+      status: err.status,
       requestId: err.requestId,
       fieldErrors: Object.keys(fieldErrors).length > 0 ? fieldErrors : undefined,
     };
@@ -573,26 +637,38 @@ export function listIndustryOpsDepartments(): Promise<DepartmentRecord[]> {
   return listAllOrganizationDepartments();
 }
 
-export function validateMouSignedPdfFile(
-  file: File
+function validatePdfOnlyFile(
+  file: File,
+  messages: {
+    extension: string;
+    mime: (received: string) => string;
+    size: string;
+  }
 ): { mimeType: "application/pdf" } | { error: string } {
   const dotIdx = file.name.lastIndexOf(".");
   const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
   if (ext !== ".pdf") {
-    return {
-      error: `Signed MoU agreements must be PDF files (.pdf extension). Selected '${file.name}'.`,
-    };
+    return { error: messages.extension };
   }
   const normalizedMime = file.type.split(";")[0]?.trim().toLowerCase() ?? "";
   if (normalizedMime && normalizedMime !== "application/pdf") {
-    return {
-      error: `Signed MoU agreements must use application/pdf MIME type (received '${normalizedMime}').`,
-    };
+    return { error: messages.mime(normalizedMime) };
   }
   if (file.size <= 0 || file.size > MAX_INDUSTRYOPS_UPLOAD_BYTES) {
-    return { error: "Signed MoU PDF size must be between 1 byte and 25 MB." };
+    return { error: messages.size };
   }
   return { mimeType: "application/pdf" };
+}
+
+export function validateMouSignedPdfFile(
+  file: File
+): { mimeType: "application/pdf" } | { error: string } {
+  return validatePdfOnlyFile(file, {
+    extension: `Signed MoU agreements must be PDF files (.pdf extension). Selected '${file.name}'.`,
+    mime: (received) =>
+      `Signed MoU agreements must use application/pdf MIME type (received '${received}').`,
+    size: "Signed MoU PDF size must be between 1 byte and 25 MB.",
+  });
 }
 
 export function listMous(
@@ -783,25 +859,13 @@ export function getMouSignedDocumentDownloadUrl(
 
 export function validateInternshipCertificatePdfFile(
   file: File
-): { mimeType: string } | { error: string } {
-  const dotIdx = file.name.lastIndexOf(".");
-  const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : "";
-  const cleanMime = (file.type || "").split(";", 1)[0]?.trim().toLowerCase() ?? "";
-  if (ext !== ".pdf") {
-    return {
-      error: "Internship completion certificates must be PDF files (.pdf extension).",
-    };
-  }
-  if (cleanMime && cleanMime !== "application/pdf") {
-    return {
-      error:
-        "Internship completion certificates must carry the application/pdf MIME type.",
-    };
-  }
-  if (file.size <= 0 || file.size > MAX_INDUSTRYOPS_UPLOAD_BYTES) {
-    return { error: "Certificate PDF size must be between 1 byte and 25 MB." };
-  }
-  return { mimeType: "application/pdf" };
+): { mimeType: "application/pdf" } | { error: string } {
+  return validatePdfOnlyFile(file, {
+    extension: "Internship completion certificates must be PDF files (.pdf extension).",
+    mime: () =>
+      "Internship completion certificates must carry the application/pdf MIME type.",
+    size: "Certificate PDF size must be between 1 byte and 25 MB.",
+  });
 }
 
 export function listIndustryOpsStudents(
@@ -1167,6 +1231,325 @@ export function updateExpertSession(
   payload: ExpertSessionUpdateInput
 ): Promise<ExpertSessionRecord> {
   return apiFetch<ExpertSessionRecord>(`/industryops/expert-sessions/${sessionId}/`, {
+    method: "PATCH",
+    body: payload,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// M6.6 Stage 2C: Sponsored Projects, Isolated SOW PDFs & Collaboration Outcomes
+// ---------------------------------------------------------------------------
+
+export function formatSponsorableResearchProjectOptionLabel(
+  project: Pick<
+    SponsorableResearchProjectOptionRecord,
+    "project_code" | "title" | "project_type" | "status"
+  >
+): string {
+  return `${project.project_code} — ${project.title} (${project.project_type}, ${project.status})`;
+}
+
+export function validateSponsoredProjectSowPdfFile(
+  file: File
+): { mimeType: "application/pdf" } | { error: string } {
+  return validatePdfOnlyFile(file, {
+    extension: `Statement of Work documents must be PDF files (.pdf extension). Selected '${file.name}'.`,
+    mime: (received) =>
+      `Statement of Work documents must use application/pdf MIME type (received '${received}').`,
+    size: "Statement of Work PDF size must be between 1 byte and 25 MB.",
+  });
+}
+
+export function listSponsorableResearchProjectOptions(
+  params: {
+    campus_id?: string;
+    department_id?: string;
+    target_status?: SponsoredProjectStatus;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  } = {}
+): Promise<PaginatedResult<SponsorableResearchProjectOptionRecord>> {
+  const qs = buildQuery({
+    campus_id: params.campus_id,
+    department_id: params.department_id,
+    target_status: params.target_status,
+    search: params.search,
+    page: params.page,
+    page_size: params.page_size,
+  });
+  return apiFetch<PaginatedResult<SponsorableResearchProjectOptionRecord>>(
+    `/industryops/research-projects/options/${qs}`
+  );
+}
+
+export function listSponsoredProjects(
+  params: {
+    campus_id?: string;
+    department_id?: string;
+    company_id?: string;
+    mou_id?: string;
+    status?: SponsoredProjectStatus | "";
+    search?: string;
+    page?: number;
+    page_size?: number;
+  } = {}
+): Promise<PaginatedResult<SponsoredProjectRecord>> {
+  const qs = buildQuery({
+    campus_id: params.campus_id,
+    department_id: params.department_id,
+    company_id: params.company_id,
+    mou_id: params.mou_id,
+    status: params.status || undefined,
+    search: params.search,
+    page: params.page,
+    page_size: params.page_size,
+  });
+  return apiFetch<PaginatedResult<SponsoredProjectRecord>>(
+    `/industryops/sponsored-projects/${qs}`
+  );
+}
+
+export function getSponsoredProject(
+  sponsoredProjectId: string
+): Promise<SponsoredProjectRecord> {
+  return apiFetch<SponsoredProjectRecord>(
+    `/industryops/sponsored-projects/${sponsoredProjectId}/`
+  );
+}
+
+export function createSponsoredProject(
+  payload: SponsoredProjectCreateInput,
+  options: { idempotencyKey: string }
+): Promise<SponsoredProjectRecord> {
+  const key = options.idempotencyKey.trim();
+  if (!key) {
+    throw new Error(
+      "A non-empty Idempotency-Key header is required to create a sponsored project."
+    );
+  }
+  const inlinePayload: InlineResearchProjectCreatePayload | null | undefined =
+    payload.create_research_project
+      ? {
+          department_id: payload.create_research_project.department_id,
+          campus_id: payload.create_research_project.campus_id ?? null,
+          project_code: payload.create_research_project.project_code,
+          title: payload.create_research_project.title,
+          description: payload.create_research_project.description ?? "",
+          project_type: payload.create_research_project.project_type,
+          principal_investigator_id:
+            payload.create_research_project.principal_investigator_id ?? null,
+          initial_status: payload.create_research_project.initial_status ?? "DRAFT",
+          start_date: payload.create_research_project.start_date ?? null,
+          expected_end_date: payload.create_research_project.expected_end_date ?? null,
+          innovation: payload.create_research_project.innovation
+            ? {
+                problem_statement:
+                  payload.create_research_project.innovation.problem_statement ?? "",
+                trl_level: payload.create_research_project.innovation.trl_level ?? 1,
+                incubation_stage:
+                  payload.create_research_project.innovation.incubation_stage ??
+                  "IDEATION",
+                target_sector:
+                  payload.create_research_project.innovation.target_sector ?? "",
+              }
+            : null,
+        }
+      : (payload.create_research_project ?? null);
+
+  const body: SponsoredProjectCreatePayload = {
+    company_id: payload.company_id,
+    mou_id: payload.mou_id ?? null,
+    campus_id: payload.campus_id ?? null,
+    department_id: payload.department_id ?? null,
+    title: payload.title,
+    sponsorship_amount_paise: payload.sponsorship_amount_paise,
+    start_date: payload.start_date ?? null,
+    end_date: payload.end_date ?? null,
+    status: payload.status ?? "PROPOSED",
+    research_project_id: payload.research_project_id ?? null,
+    create_research_project: inlinePayload,
+  };
+  return apiFetch<SponsoredProjectRecord>("/industryops/sponsored-projects/", {
+    method: "POST",
+    body,
+    headers: { "Idempotency-Key": key },
+  });
+}
+
+export function updateSponsoredProject(
+  sponsoredProjectId: string,
+  payload: SponsoredProjectUpdateInput
+): Promise<SponsoredProjectRecord> {
+  return apiFetch<SponsoredProjectRecord>(
+    `/industryops/sponsored-projects/${sponsoredProjectId}/`,
+    {
+      method: "PATCH",
+      body: payload,
+    }
+  );
+}
+
+export function requestSponsoredProjectSowUploadUrl(
+  sponsoredProjectId: string,
+  payload: SponsoredProjectSowUploadUrlRequest,
+  options?: { idempotencyKey?: string }
+): Promise<CompanyDocumentUploadUrlResponse> {
+  return apiFetch<CompanyDocumentUploadUrlResponse>(
+    `/industryops/sponsored-projects/${sponsoredProjectId}/sow/upload-url/`,
+    {
+      method: "POST",
+      body: payload,
+      headers: buildOptionalIdempotencyHeaders(options?.idempotencyKey),
+    }
+  );
+}
+
+export function confirmSponsoredProjectSowUpload(
+  sponsoredProjectId: string,
+  payload: SponsoredProjectSowConfirmRequest,
+  options?: { idempotencyKey?: string }
+): Promise<SponsoredProjectSowConfirmResponse> {
+  return apiFetch<SponsoredProjectSowConfirmResponse>(
+    `/industryops/sponsored-projects/${sponsoredProjectId}/sow/confirm/`,
+    {
+      method: "POST",
+      body: payload,
+      headers: buildOptionalIdempotencyHeaders(options?.idempotencyKey),
+    }
+  );
+}
+
+export async function uploadAndConfirmSponsoredProjectSowPdf(params: {
+  sponsoredProjectId: string;
+  file: File;
+  title?: string;
+  onPhaseChange?: (phase: string) => void;
+}): Promise<SponsoredProjectSowConfirmResponse> {
+  const checked = validateSponsoredProjectSowPdfFile(params.file);
+  if ("error" in checked) {
+    throw new Error(checked.error);
+  }
+  const uploadKey = createIndustryOpsIdempotencyKey();
+  const confirmKey = createIndustryOpsIdempotencyKey();
+  params.onPhaseChange?.("Requesting isolated SOW upload slot...");
+  const presign = await requestSponsoredProjectSowUploadUrl(
+    params.sponsoredProjectId,
+    {
+      original_filename: params.file.name,
+      mime_type: checked.mimeType,
+      size_bytes: params.file.size,
+    },
+    { idempotencyKey: uploadKey }
+  );
+
+  params.onPhaseChange?.("Uploading SOW PDF to private storage...");
+  const putRes = await fetch(presign.upload_url, {
+    method: "PUT",
+    headers: presign.headers,
+    body: params.file,
+  });
+  if (!putRes.ok) {
+    throw new Error(`Object storage upload failed (${putRes.status}).`);
+  }
+
+  params.onPhaseChange?.("Verifying SOW PDF structure and antivirus scan...");
+  const cleanTitle = params.title?.trim();
+  return confirmSponsoredProjectSowUpload(
+    params.sponsoredProjectId,
+    {
+      file_record_id: presign.file_record_id,
+      title: cleanTitle ? cleanTitle : null,
+    },
+    { idempotencyKey: confirmKey }
+  );
+}
+
+export function getSponsoredProjectSowDownloadUrl(
+  sponsoredProjectId: string,
+  params: { expires_in?: number } = {}
+): Promise<SponsoredProjectSowDownloadUrlResponse> {
+  const qs = buildQuery({ expires_in: params.expires_in });
+  return apiFetch<SponsoredProjectSowDownloadUrlResponse>(
+    `/industryops/sponsored-projects/${sponsoredProjectId}/sow/download-url/${qs}`
+  );
+}
+
+export function listCollaborationOutcomes(
+  params: {
+    campus_id?: string;
+    department_id?: string;
+    company_id?: string;
+    outcome_type?: CollaborationOutcomeType | "";
+    sponsored_project_id?: string;
+    mou_id?: string;
+    research_project_id?: string;
+    publication_id?: string;
+    patent_id?: string;
+    date_from?: string;
+    date_to?: string;
+    search?: string;
+    page?: number;
+    page_size?: number;
+  } = {}
+): Promise<PaginatedResult<CollaborationOutcomeRecord>> {
+  const qs = buildQuery({
+    campus_id: params.campus_id,
+    department_id: params.department_id,
+    company_id: params.company_id,
+    outcome_type: params.outcome_type || undefined,
+    sponsored_project_id: params.sponsored_project_id,
+    mou_id: params.mou_id,
+    research_project_id: params.research_project_id,
+    publication_id: params.publication_id,
+    patent_id: params.patent_id,
+    date_from: params.date_from,
+    date_to: params.date_to,
+    search: params.search,
+    page: params.page,
+    page_size: params.page_size,
+  });
+  return apiFetch<PaginatedResult<CollaborationOutcomeRecord>>(
+    `/industryops/outcomes/${qs}`
+  );
+}
+
+export function getCollaborationOutcome(
+  outcomeId: string
+): Promise<CollaborationOutcomeRecord> {
+  return apiFetch<CollaborationOutcomeRecord>(`/industryops/outcomes/${outcomeId}/`);
+}
+
+export function createCollaborationOutcome(
+  payload: CollaborationOutcomeCreateInput,
+  options?: { idempotencyKey?: string }
+): Promise<CollaborationOutcomeRecord> {
+  const body: CollaborationOutcomeCreatePayload = {
+    company_id: payload.company_id,
+    campus_id: payload.campus_id ?? null,
+    department_id: payload.department_id ?? null,
+    sponsored_project_id: payload.sponsored_project_id ?? null,
+    mou_id: payload.mou_id ?? null,
+    research_project_id: payload.research_project_id ?? null,
+    publication_id: payload.publication_id ?? null,
+    patent_id: payload.patent_id ?? null,
+    outcome_type: payload.outcome_type,
+    title: payload.title,
+    description: payload.description ?? "",
+    achieved_date: payload.achieved_date,
+  };
+  return apiFetch<CollaborationOutcomeRecord>("/industryops/outcomes/", {
+    method: "POST",
+    body,
+    headers: buildOptionalIdempotencyHeaders(options?.idempotencyKey),
+  });
+}
+
+export function updateCollaborationOutcome(
+  outcomeId: string,
+  payload: CollaborationOutcomeUpdateInput
+): Promise<CollaborationOutcomeRecord> {
+  return apiFetch<CollaborationOutcomeRecord>(`/industryops/outcomes/${outcomeId}/`, {
     method: "PATCH",
     body: payload,
   });
