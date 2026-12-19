@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 from django.core import mail
+from django.core.cache import cache
 from django.db import connections
 from django.test import TransactionTestCase
 from django.utils import timezone
@@ -60,7 +61,10 @@ from apps.subscriptions.models import (
     SubscriptionEntitlement,
     SubscriptionStatus,
 )
-from apps.subscriptions.services import provision_subscription_for_tenant
+from apps.subscriptions.services import (
+    provision_subscription_for_tenant,
+    sub_state_cache_key,
+)
 from config.db_routers import platform_admin_db_context
 from tests.db_safety import (
     assert_disposable_postgres_test_environment,
@@ -1029,6 +1033,7 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
                 expires_at=timezone.now() - timedelta(days=1),
                 grace_period_days=5,
             )
+        cache.delete(sub_state_cache_key(t.id))
         assert (
             iro_client.get(
                 f"/api/v1/industryops/sponsored-projects/{sp_active.id}/"
