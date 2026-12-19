@@ -1097,6 +1097,12 @@ class CollaborationOutcome(TenantScopedModel):
     patent_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = models.UUIDField(
         null=True, blank=True
     )
+    campus_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = models.UUIDField(
+        null=True, blank=True
+    )
+    department_id: models.UUIDField[uuid.UUID | None, uuid.UUID | None] = (
+        models.UUIDField(null=True, blank=True)
+    )
     outcome_type: models.CharField[str, str] = models.CharField(
         max_length=32,
         choices=CollaborationOutcomeType.choices,
@@ -1121,6 +1127,10 @@ class CollaborationOutcome(TenantScopedModel):
                 condition=Q(outcome_type__in=CollaborationOutcomeType.values),
                 name="chk_outcomes_type",
             ),
+            models.CheckConstraint(
+                condition=Q(department_id__isnull=True) | Q(campus_id__isnull=False),
+                name="chk_outcomes_dept_requires_campus",
+            ),
         ]
         indexes = [
             models.Index(
@@ -1130,6 +1140,10 @@ class CollaborationOutcome(TenantScopedModel):
             models.Index(
                 fields=["tenant_id", "research_project_id"],
                 name="idx_outcomes_res_proj",
+            ),
+            models.Index(
+                fields=["tenant_id", "campus_id", "department_id", "-achieved_date"],
+                name="idx_outcomes_org_scope",
             ),
         ]
 
@@ -1144,6 +1158,10 @@ class CollaborationOutcome(TenantScopedModel):
             self.title, field_name="title", max_length=220, required=True
         )
         self.description = _normalize_text(self.description, field_name="description")
+        if self.department_id is not None and self.campus_id is None:
+            raise ValidationError(
+                {"campus_id": "Campus is required when department is specified."}
+            )
 
     def __str__(self) -> str:
         return f"{self.outcome_type}: {self.title}"

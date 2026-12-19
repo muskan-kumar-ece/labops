@@ -25,6 +25,7 @@ from apps.core.quotas import resolve_subscription_state
 from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerce_uuid
 from apps.industryops.exceptions import GovernanceBlockerError
 from apps.industryops.models import (
+    CollaborationOutcome,
     Company,
     ExpertSession,
     FacultyIndustryVisit,
@@ -69,6 +70,13 @@ COMPANY_DOCUMENT_WRITE_PERMISSIONS: Final[tuple[str, ...]] = (
 )
 SPONSORED_PROJECT_MANAGE_PERMISSIONS: Final[tuple[str, ...]] = (
     "industryops.sponsored_projects.manage",
+)
+OUTCOME_WRITE_PERMISSIONS: Final[tuple[str, ...]] = ("industryops.outcomes.manage",)
+OUTCOME_COMPOSITE_READ_ANCHOR_PERMISSION: Final[str] = "analytics.dashboard.view"
+OUTCOME_COMPOSITE_READ_SECONDARY_PERMISSIONS: Final[tuple[str, ...]] = (
+    "researchops.publications.verify",
+    "researchops.patents.verify",
+    "organization.audit.view",
 )
 MOU_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
     "industryops.mous.manage",
@@ -159,12 +167,16 @@ __all__ = [
     "MOU_DOCUMENT_MANAGE_PERMISSIONS",
     "MOU_VIEW_PERMISSIONS",
     "MOU_WRITE_PERMISSIONS",
+    "OUTCOME_COMPOSITE_READ_ANCHOR_PERMISSION",
+    "OUTCOME_COMPOSITE_READ_SECONDARY_PERMISSIONS",
+    "OUTCOME_WRITE_PERMISSIONS",
     "PROHIBITED_GOV024_INPUT_FIELDS",
     "SPONSORED_PROJECT_MANAGE_PERMISSIONS",
     "VISIT_SESSION_OVERSIGHT_PERMISSIONS",
     "VISIT_SESSION_OVERSIGHT_ROLE_SLUGS",
     "VISIT_VIEW_PERMISSIONS",
     "VISIT_WRITE_PERMISSIONS",
+    "assert_can_read_outcomes",
     "assert_company_in_scope",
     "assert_expected_updated_at",
     "assert_expert_session_in_scope",
@@ -174,7 +186,9 @@ __all__ = [
     "assert_internship_opportunity_in_scope",
     "assert_mou_in_scope",
     "assert_no_owned_only_internship_scope",
+    "assert_no_owned_only_outcome_scope",
     "assert_no_owned_only_sponsored_project_scope",
+    "assert_outcome_in_scope",
     "assert_sponsored_project_in_scope",
     "assert_student_internship_in_scope",
     "assert_visit_in_scope",
@@ -187,6 +201,7 @@ __all__ = [
     "filter_internship_opportunities_by_scope",
     "filter_members_owned_scope_placement",
     "filter_mous_by_scope",
+    "filter_outcomes_by_scope",
     "filter_sponsored_projects_by_scope",
     "filter_student_internships_by_scope",
     "filter_visits_by_scope",
@@ -195,19 +210,23 @@ __all__ = [
     "get_internship_application_for_scope",
     "get_internship_opportunity_for_scope",
     "get_mou_for_scope",
+    "get_outcome_for_scope",
     "get_sponsored_project_for_scope",
     "get_student_internship_for_scope",
     "get_visit_for_scope",
+    "has_outcome_read_permission",
     "internship_opportunity_allowed_in_scope",
     "is_visit_or_session_self_only",
     "mask_contact_audit_changes",
     "mou_allowed_in_scope",
+    "outcome_allowed_in_scope",
     "require_active_membership",
     "require_matching_tenant",
     "require_writable_subscription",
     "resolve_and_validate_internship_department",
     "resolve_and_validate_mou_hierarchy",
     "resolve_and_validate_non_inactive_company",
+    "resolve_and_validate_outcome_hierarchy",
     "resolve_and_validate_owner_membership",
     "resolve_and_validate_sponsored_project_hierarchy",
     "resolve_and_validate_visit_session_department",
@@ -217,7 +236,10 @@ __all__ = [
     "resolve_tenant_timezone",
     "run_model_clean",
     "sponsored_project_allowed_in_scope",
+    "validate_mou_encloses_org_scope",
+    "validate_mou_encloses_outcome_scope",
     "validate_mou_encloses_sponsored_project_scope",
+    "validate_outcome_link_scope_match",
     "validate_sponsored_project_research_project_scope_match",
     "visit_allowed_in_scope",
 ]
@@ -2377,25 +2399,20 @@ def validate_sponsored_project_research_project_scope_match(
         )
 
 
-def validate_mou_encloses_sponsored_project_scope(
+def validate_mou_encloses_org_scope(
     *,
     mou_campus_id: uuid.UUID | None,
     mou_department_id: uuid.UUID | None,
-    sponsorship_campus_id: uuid.UUID | None,
-    sponsorship_department_id: uuid.UUID | None,
+    target_campus_id: uuid.UUID | None,
+    target_department_id: uuid.UUID | None,
+    entity_label: str = "sponsored project",
 ) -> None:
-    """Enforce M6-PO-10-B1: optional linked MoU scope encloses SponsoredProject."""
+    """Enforce M6-PO-10-B1/B2: optional linked MoU scope encloses target entity."""
     m_cid = coerce_uuid(mou_campus_id) if mou_campus_id is not None else None
     m_did = coerce_uuid(mou_department_id) if mou_department_id is not None else None
-    sp_cid = (
-        coerce_uuid(sponsorship_campus_id)
-        if sponsorship_campus_id is not None
-        else None
-    )
-    sp_did = (
-        coerce_uuid(sponsorship_department_id)
-        if sponsorship_department_id is not None
-        else None
+    t_cid = coerce_uuid(target_campus_id) if target_campus_id is not None else None
+    t_did = (
+        coerce_uuid(target_department_id) if target_department_id is not None else None
     )
 
     if m_did is not None and m_cid is None:
@@ -2412,14 +2429,12 @@ def validate_mou_encloses_sponsored_project_scope(
         )
 
     if m_cid is None and m_did is None:
-        # Tenant-wide MoU encloses tenant-wide, campus, and department projects.
         return
 
     if m_did is None:
-        # Campus-wide MoU encloses only same-campus projects (never NULL/tenant-wide).
-        if sp_cid != m_cid:
+        if t_cid != m_cid:
             raise ValidationDomainError(
-                "Campus-scoped MoU cannot enclose a sponsored project outside "
+                f"Campus-scoped MoU cannot enclose a {entity_label} outside "
                 "that campus.",
                 field_errors={
                     "mou_id": [
@@ -2427,7 +2442,7 @@ def validate_mou_encloses_sponsored_project_scope(
                             "code": "SCOPE_MISMATCH",
                             "message": (
                                 "Linked MoU campus scope must enclose the "
-                                "sponsored project."
+                                f"{entity_label}."
                             ),
                         }
                     ]
@@ -2435,10 +2450,9 @@ def validate_mou_encloses_sponsored_project_scope(
             )
         return
 
-    # Department-scoped MoU encloses only projects matching (campus_id, department_id).
-    if (sp_cid, sp_did) != (m_cid, m_did):
+    if (t_cid, t_did) != (m_cid, m_did):
         raise ValidationDomainError(
-            "Department-scoped MoU only encloses sponsored projects in the same "
+            f"Department-scoped MoU only encloses {entity_label}s in the same "
             "department.",
             field_errors={
                 "mou_id": [
@@ -2446,7 +2460,253 @@ def validate_mou_encloses_sponsored_project_scope(
                         "code": "SCOPE_MISMATCH",
                         "message": (
                             "Linked MoU department scope must enclose the "
-                            "sponsored project."
+                            f"{entity_label}."
+                        ),
+                    }
+                ]
+            },
+        )
+
+
+def validate_mou_encloses_sponsored_project_scope(
+    *,
+    mou_campus_id: uuid.UUID | None,
+    mou_department_id: uuid.UUID | None,
+    sponsorship_campus_id: uuid.UUID | None,
+    sponsorship_department_id: uuid.UUID | None,
+) -> None:
+    """Enforce M6-PO-10-B1: optional linked MoU scope encloses SponsoredProject."""
+    validate_mou_encloses_org_scope(
+        mou_campus_id=mou_campus_id,
+        mou_department_id=mou_department_id,
+        target_campus_id=sponsorship_campus_id,
+        target_department_id=sponsorship_department_id,
+        entity_label="sponsored project",
+    )
+
+
+# ---------------------------------------------------------------------------
+# M6.6 Stage 2B: CollaborationOutcome Scoped Read/Write RBAC & D-07 Hybrid Org
+# ---------------------------------------------------------------------------
+
+
+def has_outcome_read_permission(caller_permissions: AbstractSet[str] | None) -> bool:
+    """Return True iff caller meets M6-PO-10-A3 CollaborationOutcome read RBAC."""
+    if caller_permissions is None:
+        return False
+    if "industryops.outcomes.manage" in caller_permissions:
+        return True
+    if OUTCOME_COMPOSITE_READ_ANCHOR_PERMISSION not in caller_permissions:
+        return False
+    return any(
+        code in caller_permissions
+        for code in OUTCOME_COMPOSITE_READ_SECONDARY_PERMISSIONS
+    )
+
+
+def assert_can_read_outcomes(
+    caller_permissions: AbstractSet[str] | None,
+    *,
+    detail: str = (
+        "Viewing collaboration outcomes requires industryops.outcomes.manage or "
+        "authorized research verification / audit analytics oversight."
+    ),
+    trusted_internal: bool = False,
+) -> None:
+    """Fail-closed guard enforcing M6-PO-10-A3 read RBAC separation."""
+    if trusted_internal:
+        return
+    if not has_outcome_read_permission(caller_permissions):
+        raise PermissionDeniedDomainError(detail)
+
+
+def assert_no_owned_only_outcome_scope(
+    *,
+    scope: ScopeResolver | None,
+    action_label: str,
+    trusted_internal: bool = False,
+) -> None:
+    """Enforce fail-closed non-OWNED_ONLY rule for CollaborationOutcome workflows."""
+    if trusted_internal:
+        return
+    if scope is None:
+        raise PermissionDeniedDomainError(
+            f"{action_label} requires an institutional workspace scope."
+        )
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        raise PermissionDeniedDomainError(
+            f"{action_label} is denied for OWNED_ONLY callers under M6-PO-10-A3/B2."
+        )
+
+
+def filter_outcomes_by_scope(
+    *,
+    tenant_id: uuid.UUID,
+    queryset: QuerySet[CollaborationOutcome],
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+) -> QuerySet[CollaborationOutcome]:
+    """Apply fail-closed hybrid org scope filtering to CollaborationOutcomes."""
+    require_matching_tenant(tenant_id)
+    if trusted_internal:
+        return queryset
+    assert_no_owned_only_outcome_scope(
+        scope=scope,
+        action_label="Accessing collaboration outcomes",
+    )
+    assert scope is not None
+    return _filter_hybrid_org_queryset(
+        queryset=queryset,
+        scope=scope,
+        allow_owned_only=False,
+    )
+
+
+def outcome_allowed_in_scope(
+    *, outcome: CollaborationOutcome, scope: ScopeResolver
+) -> bool:
+    """Return True iff `outcome` satisfies strict M6-PO-10-B2 scope."""
+    return _hybrid_org_allowed_in_scope(
+        campus_id=outcome.campus_id,
+        department_id=outcome.department_id,
+        scope=scope,
+        allow_owned_only=False,
+    )
+
+
+def assert_outcome_in_scope(
+    *,
+    tenant_id: uuid.UUID,
+    outcome: CollaborationOutcome,
+    scope: ScopeResolver | None,
+    action_label: str = "This collaboration outcome",
+    trusted_internal: bool = False,
+) -> None:
+    """Enforce tenant equality and M6-PO-10-B2 scope on a CollaborationOutcome."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    if coerce_uuid(outcome.tenant_id) != validated_tenant:
+        raise ResourceNotFoundDomainError(
+            "Referenced collaboration outcome was not found."
+        )
+    if trusted_internal:
+        return
+    assert_no_owned_only_outcome_scope(
+        scope=scope,
+        action_label=action_label,
+    )
+    assert scope is not None
+    if not outcome_allowed_in_scope(outcome=outcome, scope=scope):
+        raise PermissionDeniedDomainError(
+            f"{action_label} lies outside your institutional organizational scope."
+        )
+
+
+def get_outcome_for_scope(
+    *,
+    tenant_id: uuid.UUID,
+    outcome_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    action_label: str = "This collaboration outcome",
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> CollaborationOutcome:
+    """Load tenant CollaborationOutcome (optionally FOR UPDATE) and enforce scope."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_no_owned_only_outcome_scope(
+        scope=scope,
+        action_label=action_label,
+        trusted_internal=trusted_internal,
+    )
+    target_id = coerce_uuid(outcome_id)
+    qs = CollaborationOutcome.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    outcome = qs.filter(id=target_id).first()
+    if outcome is None:
+        raise ResourceNotFoundDomainError(
+            "Referenced collaboration outcome was not found."
+        )
+    assert_outcome_in_scope(
+        tenant_id=validated_tenant,
+        outcome=outcome,
+        scope=scope,
+        action_label=action_label,
+        trusted_internal=trusted_internal,
+    )
+    return cast(CollaborationOutcome, outcome)
+
+
+def resolve_and_validate_outcome_hierarchy(
+    *,
+    tenant_id: uuid.UUID,
+    campus_id: uuid.UUID | None,
+    department_id: uuid.UUID | None,
+    scope: ScopeResolver | None,
+    trusted_internal: bool = False,
+    auto_default_from_scope: bool = False,
+) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    """Validate `(campus_id, department_id)` placement for CollaborationOutcome."""
+    return _resolve_and_validate_hybrid_org_hierarchy(
+        tenant_id=tenant_id,
+        campus_id=campus_id,
+        department_id=department_id,
+        scope=scope,
+        entity_singular="collaboration outcome",
+        entity_plural="collaboration outcomes",
+        deny_owned_only=True,
+        trusted_internal=trusted_internal,
+        auto_default_from_scope=auto_default_from_scope,
+    )
+
+
+def validate_mou_encloses_outcome_scope(
+    *,
+    mou_campus_id: uuid.UUID | None,
+    mou_department_id: uuid.UUID | None,
+    outcome_campus_id: uuid.UUID | None,
+    outcome_department_id: uuid.UUID | None,
+) -> None:
+    """Enforce M6-PO-10-B2-C1: optional MoU scope encloses CollaborationOutcome."""
+    validate_mou_encloses_org_scope(
+        mou_campus_id=mou_campus_id,
+        mou_department_id=mou_department_id,
+        target_campus_id=outcome_campus_id,
+        target_department_id=outcome_department_id,
+        entity_label="collaboration outcome",
+    )
+
+
+def validate_outcome_link_scope_match(
+    *,
+    field_name: str,
+    entity_label: str,
+    outcome_campus_id: uuid.UUID | None,
+    outcome_department_id: uuid.UUID | None,
+    link_campus_id: uuid.UUID | None,
+    link_department_id: uuid.UUID | None,
+) -> None:
+    """Enforce M6-PO-10-B2-C1 single-scope consistency with a linked entity."""
+    out_pair = (
+        coerce_uuid(outcome_campus_id) if outcome_campus_id is not None else None,
+        coerce_uuid(outcome_department_id)
+        if outcome_department_id is not None
+        else None,
+    )
+    link_pair = (
+        coerce_uuid(link_campus_id) if link_campus_id is not None else None,
+        coerce_uuid(link_department_id) if link_department_id is not None else None,
+    )
+    if out_pair != link_pair:
+        raise ValidationDomainError(
+            f"Linked {entity_label} organizational scope conflicts with collaboration "
+            "outcome organizational scope (M6-PO-10-B2-C1).",
+            field_errors={
+                field_name: [
+                    {
+                        "code": "SCOPE_MISMATCH",
+                        "message": (
+                            f"{entity_label} campus and department must match the "
+                            "collaboration outcome organizational scope."
                         ),
                     }
                 ]

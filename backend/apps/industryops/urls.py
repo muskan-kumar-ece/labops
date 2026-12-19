@@ -5,6 +5,8 @@ from __future__ import annotations
 from django.urls import path
 
 from apps.industryops.views import (
+    CollaborationOutcomeDetailView,
+    CollaborationOutcomeListCreateView,
     CompanyContactDetailView,
     CompanyContactListCreateView,
     CompanyDetailView,
@@ -229,5 +231,15 @@ urlpatterns = [
         "sponsored-projects/<uuid:sponsored_project_id>/sow/download-url/",
         SponsoredProjectSowDownloadUrlView.as_view(),
         name="industryops-sponsored-project-sow-download-url",
+    ),
+    path(
+        "outcomes/",
+        CollaborationOutcomeListCreateView.as_view(),
+        name="industryops-outcomes",
+    ),
+    path(
+        "outcomes/<uuid:outcome_id>/",
+        CollaborationOutcomeDetailView.as_view(),
+        name="industryops-outcome-detail",
     ),
 ]

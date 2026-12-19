@@ -1347,6 +1347,164 @@ jobs:
             PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d industryops_mig0005_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_cnt INT; BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'industryops' AND name = '0005_sponsored_project_org_scope') THEN RAISE EXCEPTION 'REGRESSION: industryops/0005 missing after re-apply'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'sponsored_projects' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing after 0005 re-apply'; END IF; SELECT COUNT(*) INTO v_cnt FROM pg_constraint WHERE conrelid = 'public.sponsored_projects'::regclass AND conname IN ('chk_spon_proj_dept_requires_campus','fk_spon_proj_campus','fk_spon_proj_department','fk_spon_proj_campus_department'); IF v_cnt <> 4 THEN RAISE EXCEPTION 'REGRESSION: expected 4 constraints after 0005 re-apply, got %', v_cnt; END IF; END \$\$;"
           )
 
+          # 9. Verify industryops/0006 PG16 populated-DB backfill, rollback (0006 -> 0005), and re-apply (0005 -> 0006)
+          (
+            set -e -o pipefail
+            cleanup_industryops_mig0006_test() {
+              local rc=$?
+              trap - EXIT INT TERM
+              set +e
+              PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS industryops_mig0006_test WITH (FORCE);"
+              local drop_rc=$?
+              if [ "$rc" -ne 0 ]; then
+                if [ "$drop_rc" -ne 0 ]; then
+                  echo "ERROR: cleanup of industryops_mig0006_test failed with exit code $drop_rc; preserving original exit code $rc" >&2
+                fi
+                exit "$rc"
+              fi
+              if [ "$drop_rc" -ne 0 ]; then
+                echo "ERROR: cleanup of industryops_mig0006_test failed with exit code $drop_rc" >&2
+                exit "$drop_rc"
+              fi
+              exit 0
+            }
+            trap 'exit 130' INT
+            trap 'exit 143' TERM
+            trap cleanup_industryops_mig0006_test EXIT
+            PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS industryops_mig0006_test WITH (FORCE);" -c "CREATE DATABASE industryops_mig0006_test;"
+            PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d industryops_mig0006_test -v ON_ERROR_STOP=1 -f ../infra/postgres/init/01-init-roles-and-extensions.sql
+            DATABASE_NAME=industryops_mig0006_test python manage.py migrate --noinput
+            DATABASE_NAME=industryops_mig0006_test python manage.py migrate industryops 0005 --noinput
+            DATABASE_NAME=industryops_mig0006_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import django
+          django.setup()
+          from datetime import date
+          from django.db import connections
+          from apps.accounts.models import User, UserStatus
+          from apps.core.tenancy import tenant_context
+          from apps.industryops.enums import CollaborationOutcomeType, CompanyStatus, MouStatus, SponsoredProjectStatus
+          from apps.industryops.models import Company, MouAgreement, SponsoredProject
+          from apps.organizations.models import Campus, Department, InstitutionType, Membership, ScopeLevel, Tenant, TenantStatus
+          from apps.researchops.enums import PatentStatus, PublicationType, ResearchProjectStatus, ResearchProjectType, VerificationStatus
+          from apps.researchops.models import Patent, Publication, ResearchProject
+          from config.db_routers import platform_admin_db_context
+
+          with platform_admin_db_context():
+              t = Tenant.objects.create(
+                  name="Ind0006 Guard Tenant",
+                  slug="ind0006-guard-tenant",
+                  institution_type=InstitutionType.MULTI_CAMPUS_UNIVERSITY,
+                  legal_name="Ind0006 Trust",
+                  billing_email="ind0006@labops.internal",
+                  status=TenantStatus.ACTIVE,
+              )
+              u = User.objects.create_user(
+                  email="ind0006@labops.internal",
+                  password="StrongPassword!123",
+                  full_name="Ind0006 Admin",
+                  status=UserStatus.ACTIVE,
+              )
+          with tenant_context(t.id):
+              c_a = Campus.objects.create(tenant_id=t.id, name="Campus A", code="CA06")
+              c_b = Campus.objects.create(tenant_id=t.id, name="Campus B", code="CB06")
+              d_a = Department.objects.create(tenant_id=t.id, campus_id=c_a.id, name="CSE", code="CSE06")
+              d_b = Department.objects.create(tenant_id=t.id, campus_id=c_b.id, name="ECE", code="ECE06")
+              mem = Membership.objects.create(tenant_id=t.id, user=u, employee_code="IND06-1", primary_campus_id=c_a.id, primary_department_id=d_a.id, scope_level=ScopeLevel.TENANT)
+              comp = Company.objects.create(tenant_id=t.id, name="Ind0006 Partner", status=CompanyStatus.ACTIVE, owner_membership_id=mem.id)
+              mou_camp_a = MouAgreement.objects.create(tenant_id=t.id, company_id=comp.id, campus_id=c_a.id, department_id=None, reference_number="MOU-06-CA", title="MoU CA", start_date=date(2026, 1, 1), status=MouStatus.DRAFT, created_by_membership_id=mem.id)
+              mou_dept_b = MouAgreement.objects.create(tenant_id=t.id, company_id=comp.id, campus_id=c_b.id, department_id=d_b.id, reference_number="MOU-06-DB", title="MoU DB", start_date=date(2026, 1, 1), status=MouStatus.DRAFT, created_by_membership_id=mem.id)
+              mou_null = MouAgreement.objects.create(tenant_id=t.id, company_id=comp.id, campus_id=None, department_id=None, reference_number="MOU-06-NULL", title="MoU Null", start_date=date(2026, 1, 1), status=MouStatus.DRAFT, created_by_membership_id=mem.id)
+              rp_a = ResearchProject.objects.create(tenant_id=t.id, campus_id=c_a.id, department_id=d_a.id, project_code="RP-06-A", title="RP A", project_type=ResearchProjectType.STUDENT_PROJECT, created_by_membership_id=mem.id, status=ResearchProjectStatus.APPROVED)
+              pub_a = Publication.objects.create(tenant_id=t.id, campus_id=c_a.id, department_id=d_a.id, research_project_id=rp_a.id, title="Pub A", publication_type=PublicationType.JOURNAL, venue_name="IEEE", publication_year=2026, verification_status=VerificationStatus.VERIFIED, created_by_membership_id=mem.id)
+              pub_b = Publication.objects.create(tenant_id=t.id, campus_id=c_b.id, department_id=d_b.id, title="Pub B", publication_type=PublicationType.CONFERENCE, venue_name="ACM", publication_year=2026, verification_status=VerificationStatus.VERIFIED, created_by_membership_id=mem.id)
+              pat_a = Patent.objects.create(tenant_id=t.id, campus_id=c_a.id, department_id=d_a.id, research_project_id=rp_a.id, title="Pat A", application_number="APP-06-A", filing_date=date(2026, 1, 10), status=PatentStatus.FILED, verification_status=VerificationStatus.VERIFIED, created_by_membership_id=mem.id)
+              sp_a = SponsoredProject.objects.create(tenant_id=t.id, company_id=comp.id, campus_id=c_a.id, department_id=d_a.id, mou_id=mou_camp_a.id, research_project_id=rp_a.id, title="SP A", sponsorship_amount_paise=1000, status=SponsoredProjectStatus.ACTIVE, managed_by_membership_id=mem.id)
+              with connections["default"].cursor() as cur:
+                  cur.execute(
+                      "INSERT INTO collaboration_outcomes (id, tenant_id, company_id, sponsored_project_id, mou_id, research_project_id, publication_id, patent_id, outcome_type, title, description, achieved_date, recorded_by_membership_id, created_at, updated_at) VALUES "
+                      "(gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s, %s, 'CO Agreed All', '', '2026-02-01', %s, now(), now()), "
+                      "(gen_random_uuid(), %s, %s, NULL, %s, NULL, %s, NULL, %s, 'CO NullMoU Narrow', '', '2026-02-02', %s, now(), now()), "
+                      "(gen_random_uuid(), %s, %s, NULL, NULL, %s, %s, NULL, %s, 'CO Link Conflict', '', '2026-02-03', %s, now(), now()), "
+                      "(gen_random_uuid(), %s, %s, NULL, %s, NULL, %s, NULL, %s, 'CO MoU Conflict', '', '2026-02-04', %s, now(), now()), "
+                      "(gen_random_uuid(), %s, %s, NULL, %s, NULL, NULL, NULL, %s, 'CO MoU Only', '', '2026-02-05', %s, now(), now()), "
+                      "(gen_random_uuid(), %s, %s, NULL, NULL, NULL, NULL, NULL, %s, 'CO Unlinked', '', '2026-02-06', %s, now(), now())",
+                      [
+                          t.id, comp.id, sp_a.id, mou_camp_a.id, rp_a.id, pub_a.id, pat_a.id, CollaborationOutcomeType.JOINT_PATENT, mem.id,
+                          t.id, comp.id, mou_null.id, pub_a.id, CollaborationOutcomeType.JOINT_PUBLICATION, mem.id,
+                          t.id, comp.id, rp_a.id, pub_b.id, CollaborationOutcomeType.JOINT_PUBLICATION, mem.id,
+                          t.id, comp.id, mou_dept_b.id, pub_a.id, CollaborationOutcomeType.JOINT_PUBLICATION, mem.id,
+                          t.id, comp.id, mou_camp_a.id, CollaborationOutcomeType.CONSULTANCY, mem.id,
+                          t.id, comp.id, CollaborationOutcomeType.OTHER, mem.id,
+                      ],
+                  )
+          PY
+            DATABASE_NAME=industryops_mig0006_test python manage.py migrate industryops 0006 --noinput
+            PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d industryops_mig0006_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_cnt INT; BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'industryops' AND name = '0006_collaboration_outcome_org_scope') THEN RAISE EXCEPTION 'REGRESSION: industryops/0006 missing after upgrade'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'collaboration_outcomes' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing on collaboration_outcomes'; END IF; IF EXISTS (SELECT 1 FROM pg_policies WHERE policyname LIKE '_tmp_m66_out_backfill_%') THEN RAISE EXCEPTION 'REGRESSION: temporary backfill RLS policy leaked'; END IF; SELECT COUNT(*) INTO v_cnt FROM pg_constraint WHERE conrelid = 'public.collaboration_outcomes'::regclass AND conname IN ('chk_outcomes_dept_requires_campus','fk_outcomes_campus','fk_outcomes_department','fk_outcomes_campus_department'); IF v_cnt <> 4 THEN RAISE EXCEPTION 'REGRESSION: expected 4 constraints from 0006, got %', v_cnt; END IF; IF NOT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = 'public' AND tablename = 'collaboration_outcomes' AND indexname = 'idx_outcomes_org_scope') THEN RAISE EXCEPTION 'REGRESSION: idx_outcomes_org_scope missing'; END IF; END \$\$;"
+            DATABASE_NAME=industryops_mig0006_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import django
+          django.setup()
+          from datetime import date
+          from apps.core.tenancy import tenant_context
+          from apps.industryops.enums import CollaborationOutcomeType
+          from apps.industryops.models import CollaborationOutcome, Company
+          from apps.organizations.models import Campus, Department, Membership, Tenant
+          from config.db_routers import platform_admin_db_context
+
+          with platform_admin_db_context():
+              t = Tenant.objects.get(slug="ind0006-guard-tenant")
+          with tenant_context(t.id):
+              c_a = Campus.objects.get(tenant_id=t.id, code="CA06")
+              d_a = Department.objects.get(tenant_id=t.id, code="CSE06")
+              expected = {
+                  "CO Agreed All": (c_a.id, d_a.id),
+                  "CO NullMoU Narrow": (c_a.id, d_a.id),
+                  "CO Link Conflict": (None, None),
+                  "CO MoU Conflict": (None, None),
+                  "CO MoU Only": (c_a.id, None),
+                  "CO Unlinked": (None, None),
+              }
+              assert CollaborationOutcome.objects.for_tenant(t.id).count() == 6
+              for title, pair in expected.items():
+                  row = CollaborationOutcome.objects.for_tenant(t.id).get(title=title)
+                  assert (row.campus_id, row.department_id) == pair, f"Mismatch for {title}"
+          PY
+            DATABASE_NAME=industryops_mig0006_test python manage.py migrate industryops 0005 --noinput
+            PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d industryops_mig0006_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_hidden INT; BEGIN IF EXISTS (SELECT 1 FROM django_migrations WHERE app = 'industryops' AND name = '0006_collaboration_outcome_org_scope') THEN RAISE EXCEPTION 'REGRESSION: industryops/0006 still recorded after reverse'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'collaboration_outcomes' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing after reverse to 0005'; END IF; SELECT COUNT(*) INTO v_hidden FROM collaboration_outcomes; IF v_hidden <> 0 THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS failed to hide collaboration_outcomes without tenant_id, saw %', v_hidden; END IF; END \$\$;"
+            PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d industryops_mig0006_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_rows INT; BEGIN SELECT COUNT(*) INTO v_rows FROM collaboration_outcomes; IF v_rows <> 6 THEN RAISE EXCEPTION 'REGRESSION: expected 6 physical rows preserved on reverse, got %', v_rows; END IF; END \$\$;"
+            DATABASE_NAME=industryops_mig0006_test python manage.py migrate industryops 0006 --noinput
+            PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d industryops_mig0006_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_cnt INT; BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'industryops' AND name = '0006_collaboration_outcome_org_scope') THEN RAISE EXCEPTION 'REGRESSION: industryops/0006 missing after re-apply'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'collaboration_outcomes' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing after 0006 re-apply'; END IF; SELECT COUNT(*) INTO v_cnt FROM pg_constraint WHERE conrelid = 'public.collaboration_outcomes'::regclass AND conname IN ('chk_outcomes_dept_requires_campus','fk_outcomes_campus','fk_outcomes_department','fk_outcomes_campus_department'); IF v_cnt <> 4 THEN RAISE EXCEPTION 'REGRESSION: expected 4 constraints after 0006 re-apply, got %', v_cnt; END IF; END \$\$;"
+            DATABASE_NAME=industryops_mig0006_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import django
+          django.setup()
+          from datetime import date
+          from apps.core.tenancy import tenant_context
+          from apps.industryops.enums import CollaborationOutcomeType
+          from apps.industryops.models import CollaborationOutcome, Company
+          from apps.organizations.models import Campus, Department, Membership, Tenant
+          from config.db_routers import platform_admin_db_context
+
+          with platform_admin_db_context():
+              t = Tenant.objects.get(slug="ind0006-guard-tenant")
+          with tenant_context(t.id):
+              c_a = Campus.objects.get(tenant_id=t.id, code="CA06")
+              d_a = Department.objects.get(tenant_id=t.id, code="CSE06")
+              comp = Company.objects.for_tenant(t.id).first()
+              mem = Membership.objects.for_tenant(t.id).first()
+              assert CollaborationOutcome.objects.for_tenant(t.id).count() == 6
+              created = CollaborationOutcome.objects.create(
+                  tenant_id=t.id,
+                  company_id=comp.id,
+                  campus_id=c_a.id,
+                  department_id=d_a.id,
+                  outcome_type=CollaborationOutcomeType.CONSULTANCY,
+                  title="CO Post Reapply",
+                  achieved_date=date(2026, 2, 10),
+                  recorded_by_membership_id=mem.id,
+              )
+              assert (created.campus_id, created.department_id) == (c_a.id, d_a.id)
+          PY
+          )
+
       - name: Stage 7b — Verify OpenAPI schema & live PG/Redis connectivity as labops_app
         working-directory: backend
         env:

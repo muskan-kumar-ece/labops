@@ -11,6 +11,7 @@ from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
 
 from apps.industryops.enums import (
+    CollaborationOutcomeType,
     CompanyStatus,
     ExpertSessionStatus,
     IndustryVisitStatus,
@@ -40,6 +41,7 @@ from apps.industryops.services import (
     MAX_MOU_REFERENCE_LENGTH,
     MAX_MOU_TITLE_LENGTH,
     MAX_OPPORTUNITY_TITLE_LENGTH,
+    MAX_OUTCOME_TITLE_LENGTH,
     MAX_SECTOR_LENGTH,
     MAX_SESSION_TOPIC_LENGTH,
     MAX_SPEAKER_DESIGNATION_LENGTH,
@@ -51,9 +53,12 @@ from apps.industryops.services import (
 )
 from apps.researchops.enums import (
     IncubationStage,
+    PatentStatus,
+    PublicationType,
     ResearchProjectStatus,
     ResearchProjectType,
     StudentProfileStatus,
+    VerificationStatus,
 )
 from apps.researchops.services import (
     INNOVATION_TRL_MAX,
@@ -1589,3 +1594,195 @@ class SponsorableResearchProjectOptionSerializer(serializers.Serializer[Any]):
     department_name = serializers.CharField(allow_null=True, read_only=True)
     start_date = serializers.DateField(allow_null=True, read_only=True)
     expected_end_date = serializers.DateField(allow_null=True, read_only=True)
+
+
+_PROHIBITED_OUTCOME_EXTRA_FIELDS: frozenset[str] = frozenset(
+    {
+        "sponsorship_amount_paise",
+        "amount_paise",
+        "file_record_id",
+        "attachment_id",
+        "document_id",
+        "sow_document_id",
+        "student_profile_id",
+        "student_id",
+        "student_ids",
+        "students",
+        "student_internship_id",
+    }
+)
+
+
+def _reject_prohibited_outcome_fields(raw_data: Any) -> None:
+    _reject_prohibited_m64_fields(raw_data)
+    if not isinstance(raw_data, Mapping):
+        return
+    found: dict[str, str] = {}
+    for raw_key in raw_data:
+        if not isinstance(raw_key, str):
+            continue
+        norm = raw_key.strip().lower()
+        if norm in _PROHIBITED_OUTCOME_EXTRA_FIELDS:
+            found[raw_key] = (
+                f"Field '{raw_key}' is prohibited on collaboration outcomes "
+                "(M6-PO-10-A4 / E3 / E4-A)."
+            )
+    if found:
+        raise serializers.ValidationError(found)
+
+
+class OutcomeSponsoredProjectSummarySerializer(serializers.Serializer[Any]):
+    """Strictly non-financial projection of linked SponsoredProject (M6-PO-10-A4)."""
+
+    id = serializers.UUIDField(read_only=True)
+    title = serializers.CharField(read_only=True)
+    status = serializers.ChoiceField(
+        choices=SponsoredProjectStatus.choices, read_only=True
+    )
+
+
+class OutcomePublicationSummarySerializer(serializers.Serializer[Any]):
+    """Read-only projection of linked VERIFIED Publication on an outcome."""
+
+    id = serializers.UUIDField(read_only=True)
+    title = serializers.CharField(read_only=True)
+    publication_type = serializers.ChoiceField(
+        choices=PublicationType.choices, read_only=True
+    )
+    venue_name = serializers.CharField(read_only=True)
+    doi = serializers.CharField(read_only=True)
+    publication_year = serializers.IntegerField(read_only=True)
+    verification_status = serializers.ChoiceField(
+        choices=VerificationStatus.choices, read_only=True
+    )
+
+
+class OutcomePatentSummarySerializer(serializers.Serializer[Any]):
+    """Read-only projection of linked VERIFIED Patent on an outcome."""
+
+    id = serializers.UUIDField(read_only=True)
+    title = serializers.CharField(read_only=True)
+    application_number = serializers.CharField(read_only=True)
+    patent_number = serializers.CharField(read_only=True)
+    jurisdiction = serializers.CharField(read_only=True)
+    status = serializers.ChoiceField(choices=PatentStatus.choices, read_only=True)
+    verification_status = serializers.ChoiceField(
+        choices=VerificationStatus.choices, read_only=True
+    )
+
+
+class CollaborationOutcomeSerializer(serializers.Serializer[Any]):
+    """Enriched non-financial read representation of a CollaborationOutcome."""
+
+    id = serializers.UUIDField(read_only=True)
+    tenant_id = serializers.UUIDField(read_only=True)
+    company_id = serializers.UUIDField(read_only=True)
+    company_name = serializers.CharField(allow_null=True, read_only=True)
+    company_status = serializers.ChoiceField(
+        choices=CompanyStatus.choices, allow_null=True, read_only=True
+    )
+    campus_id = serializers.UUIDField(allow_null=True, read_only=True)
+    campus_name = serializers.CharField(allow_null=True, read_only=True)
+    department_id = serializers.UUIDField(allow_null=True, read_only=True)
+    department_name = serializers.CharField(allow_null=True, read_only=True)
+    sponsored_project_id = serializers.UUIDField(allow_null=True, read_only=True)
+    sponsored_project = OutcomeSponsoredProjectSummarySerializer(
+        allow_null=True, read_only=True
+    )
+    mou_id = serializers.UUIDField(allow_null=True, read_only=True)
+    mou_reference_number = serializers.CharField(allow_null=True, read_only=True)
+    mou_title = serializers.CharField(allow_null=True, read_only=True)
+    mou_status = serializers.ChoiceField(
+        choices=MouStatus.choices, allow_null=True, read_only=True
+    )
+    research_project_id = serializers.UUIDField(allow_null=True, read_only=True)
+    research_project = SponsoredProjectLinkedResearchSummarySerializer(
+        allow_null=True, read_only=True
+    )
+    publication_id = serializers.UUIDField(allow_null=True, read_only=True)
+    publication = OutcomePublicationSummarySerializer(allow_null=True, read_only=True)
+    patent_id = serializers.UUIDField(allow_null=True, read_only=True)
+    patent = OutcomePatentSummarySerializer(allow_null=True, read_only=True)
+    outcome_type = serializers.ChoiceField(
+        choices=CollaborationOutcomeType.choices, read_only=True
+    )
+    title = serializers.CharField(read_only=True)
+    description = serializers.CharField(read_only=True)
+    achieved_date = serializers.DateField(read_only=True)
+    recorded_by_membership_id = serializers.UUIDField(read_only=True)
+    recorded_by_name = serializers.CharField(allow_null=True, read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+
+
+class CollaborationOutcomeCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create a scoped, non-financial, log-only CollaborationOutcome."""
+
+    company_id = serializers.UUIDField()
+    campus_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    department_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    sponsored_project_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    mou_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    research_project_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    publication_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    patent_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    outcome_type = serializers.ChoiceField(choices=CollaborationOutcomeType.choices)
+    title = serializers.CharField(max_length=MAX_OUTCOME_TITLE_LENGTH)
+    description = serializers.CharField(
+        required=False, allow_blank=True, default="", max_length=10000
+    )
+    achieved_date = serializers.DateField()
+
+    def validate_title(self, value: str) -> str:
+        return _strip_text(
+            value, field_label="Collaboration outcome title", allow_blank=False
+        )
+
+    def validate_description(self, value: str) -> str:
+        return value.strip()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_outcome_fields(getattr(self, "initial_data", None))
+        return attrs
+
+
+class CollaborationOutcomeUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Partial update on CollaborationOutcome requiring expected_updated_at."""
+
+    company_id = serializers.UUIDField(required=False)
+    campus_id = serializers.UUIDField(required=False, allow_null=True)
+    department_id = serializers.UUIDField(required=False, allow_null=True)
+    sponsored_project_id = serializers.UUIDField(required=False, allow_null=True)
+    mou_id = serializers.UUIDField(required=False, allow_null=True)
+    research_project_id = serializers.UUIDField(required=False, allow_null=True)
+    publication_id = serializers.UUIDField(required=False, allow_null=True)
+    patent_id = serializers.UUIDField(required=False, allow_null=True)
+    outcome_type = serializers.ChoiceField(
+        required=False, choices=CollaborationOutcomeType.choices
+    )
+    title = serializers.CharField(required=False, max_length=MAX_OUTCOME_TITLE_LENGTH)
+    description = serializers.CharField(
+        required=False, allow_blank=True, max_length=10000
+    )
+    achieved_date = serializers.DateField(required=False)
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_title(self, value: str) -> str:
+        return _strip_text(
+            value, field_label="Collaboration outcome title", allow_blank=False
+        )
+
+    def validate_description(self, value: str) -> str:
+        return value.strip()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_outcome_fields(getattr(self, "initial_data", None))
+        return attrs

@@ -15,6 +15,7 @@ from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainEr
 from apps.core.tenancy import coerce_uuid
 from apps.documents.models import FileRecord
 from apps.industryops.enums import (
+    CollaborationOutcomeType,
     CompanyStatus,
     ExpertSessionStatus,
     IndustryVisitStatus,
@@ -26,6 +27,7 @@ from apps.industryops.enums import (
     StudentInternshipStatus,
 )
 from apps.industryops.models import (
+    CollaborationOutcome,
     Company,
     CompanyContact,
     CompanyInteraction,
@@ -49,8 +51,10 @@ from apps.industryops.services.access import (
     MOU_VIEW_PERMISSIONS,
     SPONSORED_PROJECT_MANAGE_PERMISSIONS,
     VISIT_VIEW_PERMISSIONS,
+    assert_can_read_outcomes,
     assert_has_any_permission,
     assert_no_owned_only_internship_scope,
+    assert_no_owned_only_outcome_scope,
     assert_no_owned_only_sponsored_project_scope,
     build_member_scope_filter,
     filter_companies_by_scope,
@@ -58,6 +62,7 @@ from apps.industryops.services.access import (
     filter_internship_applications_by_scope,
     filter_internship_opportunities_by_scope,
     filter_mous_by_scope,
+    filter_outcomes_by_scope,
     filter_sponsored_projects_by_scope,
     filter_student_internships_by_scope,
     filter_visits_by_scope,
@@ -73,7 +78,11 @@ from apps.industryops.services.mous import (
 from apps.organizations.models import Campus, Department, Membership, MembershipStatus
 from apps.permissions.evaluator import ScopeResolver
 from apps.researchops.selectors import (
+    find_patent_ids_matching_search,
+    find_publication_ids_matching_search,
     find_research_project_ids_matching_search,
+    get_patent_summaries_by_ids,
+    get_publication_summaries_by_ids,
     get_research_project_summaries_by_ids,
     list_sponsorable_research_projects_queryset,
     list_student_profiles_for_industryops_queryset,
@@ -81,6 +90,7 @@ from apps.researchops.selectors import (
 )
 
 __all__ = [
+    "enrich_collaboration_outcomes",
     "enrich_companies",
     "enrich_company_documents",
     "enrich_company_interactions",
@@ -95,6 +105,7 @@ __all__ = [
     "enrich_sponsored_projects",
     "enrich_student_internships",
     "enrich_visits",
+    "list_collaboration_outcomes_queryset",
     "list_companies_queryset",
     "list_company_contacts_queryset",
     "list_company_documents_queryset",
@@ -2137,3 +2148,315 @@ def enrich_sponsorable_research_project_options(
         }
         for p in projects
     ]
+
+
+def list_collaboration_outcomes_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    company_id: uuid.UUID | None = None,
+    outcome_type: str | None = None,
+    sponsored_project_id: uuid.UUID | None = None,
+    mou_id: uuid.UUID | None = None,
+    research_project_id: uuid.UUID | None = None,
+    publication_id: uuid.UUID | None = None,
+    patent_id: uuid.UUID | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[CollaborationOutcome]:
+    """Return M6-PO-10-A3/B2 scoped non-financial CollaborationOutcome queryset."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_can_read_outcomes(
+        caller_permissions,
+        trusted_internal=trusted_internal,
+    )
+    assert_no_owned_only_outcome_scope(
+        scope=scope,
+        action_label="Viewing collaboration outcomes",
+        trusted_internal=trusted_internal,
+    )
+    _assert_date_range(date_from, date_to)
+
+    qs: QuerySet[CollaborationOutcome] = CollaborationOutcome.objects.for_tenant(
+        validated_tenant
+    )
+    qs = filter_outcomes_by_scope(
+        tenant_id=validated_tenant,
+        queryset=qs,
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    if campus_id is not None:
+        qs = qs.filter(campus_id=coerce_uuid(campus_id))
+    if department_id is not None:
+        qs = qs.filter(department_id=coerce_uuid(department_id))
+    if company_id is not None:
+        qs = qs.filter(company_id=coerce_uuid(company_id))
+    if sponsored_project_id is not None:
+        qs = qs.filter(sponsored_project_id=coerce_uuid(sponsored_project_id))
+    if mou_id is not None:
+        qs = qs.filter(mou_id=coerce_uuid(mou_id))
+    if research_project_id is not None:
+        qs = qs.filter(research_project_id=coerce_uuid(research_project_id))
+    if publication_id is not None:
+        qs = qs.filter(publication_id=coerce_uuid(publication_id))
+    if patent_id is not None:
+        qs = qs.filter(patent_id=coerce_uuid(patent_id))
+    if outcome_type:
+        clean_type = outcome_type.strip().upper()
+        if clean_type not in CollaborationOutcomeType.values:
+            raise ValidationDomainError(
+                f"Unsupported collaboration outcome_type '{outcome_type}'."
+            )
+        qs = qs.filter(outcome_type=clean_type)
+    if date_from is not None:
+        qs = qs.filter(achieved_date__gte=date_from)
+    if date_to is not None:
+        qs = qs.filter(achieved_date__lte=date_to)
+
+    clean_search = (search or "").strip()
+    if clean_search:
+        matching_company_ids = (
+            Company.objects.for_tenant(validated_tenant)
+            .filter(name__icontains=clean_search)
+            .values("id")
+        )
+        matching_mou_ids = (
+            MouAgreement.objects.for_tenant(validated_tenant)
+            .filter(
+                Q(reference_number__icontains=clean_search)
+                | Q(title__icontains=clean_search)
+            )
+            .values("id")
+        )
+        matching_sp_ids = (
+            SponsoredProject.objects.for_tenant(validated_tenant)
+            .filter(title__icontains=clean_search)
+            .values("id")
+        )
+        matching_rp_ids = find_research_project_ids_matching_search(
+            tenant_id=validated_tenant,
+            search=clean_search,
+        )
+        matching_pub_ids = find_publication_ids_matching_search(
+            tenant_id=validated_tenant,
+            search=clean_search,
+        )
+        matching_pat_ids = find_patent_ids_matching_search(
+            tenant_id=validated_tenant,
+            search=clean_search,
+        )
+        search_q = (
+            Q(title__icontains=clean_search)
+            | Q(description__icontains=clean_search)
+            | Q(company_id__in=Subquery(matching_company_ids))
+            | Q(mou_id__in=Subquery(matching_mou_ids))
+            | Q(sponsored_project_id__in=Subquery(matching_sp_ids))
+        )
+        if matching_rp_ids:
+            search_q |= Q(research_project_id__in=matching_rp_ids)
+        if matching_pub_ids:
+            search_q |= Q(publication_id__in=matching_pub_ids)
+        if matching_pat_ids:
+            search_q |= Q(patent_id__in=matching_pat_ids)
+        qs = qs.filter(search_q)
+
+    return qs.order_by("-achieved_date", "-created_at", "id")
+
+
+def enrich_collaboration_outcomes(
+    *,
+    tenant_id: uuid.UUID,
+    rows: Iterable[CollaborationOutcome],
+) -> list[dict[str, Any]]:
+    """Enrich CollaborationOutcomes via O(1) lookups with ZERO financial or PII."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    items = list(rows)
+    if not items:
+        return []
+
+    company_ids = {item.company_id for item in items}
+    campus_ids = {item.campus_id for item in items if item.campus_id is not None}
+    department_ids = {
+        item.department_id for item in items if item.department_id is not None
+    }
+    sp_ids = {
+        item.sponsored_project_id
+        for item in items
+        if item.sponsored_project_id is not None
+    }
+    mou_ids = {item.mou_id for item in items if item.mou_id is not None}
+    rp_ids = {
+        item.research_project_id
+        for item in items
+        if item.research_project_id is not None
+    }
+    pub_ids = {item.publication_id for item in items if item.publication_id is not None}
+    pat_ids = {item.patent_id for item in items if item.patent_id is not None}
+    recorder_ids = {item.recorded_by_membership_id for item in items}
+
+    companies_by_id: dict[uuid.UUID, tuple[str, str]] = {
+        cid: (str(name), str(st))
+        for cid, name, st in Company.objects.for_tenant(validated_tenant)
+        .filter(id__in=company_ids)
+        .values_list("id", "name", "status")
+    }
+    campuses_by_id: dict[uuid.UUID, str] = (
+        {
+            cid: str(name)
+            for cid, name in Campus.objects.for_tenant(validated_tenant)
+            .filter(id__in=campus_ids)
+            .values_list("id", "name")
+        }
+        if campus_ids
+        else {}
+    )
+    depts_by_id: dict[uuid.UUID, str] = (
+        {
+            did: str(name)
+            for did, name in Department.objects.for_tenant(validated_tenant)
+            .filter(id__in=department_ids)
+            .values_list("id", "name")
+        }
+        if department_ids
+        else {}
+    )
+    # Strict M6-PO-10-A4 isolation: read ONLY id, title, status (NEVER amount_paise).
+    sps_by_id: dict[uuid.UUID, tuple[str, str]] = (
+        {
+            sid: (str(ttl), str(st))
+            for sid, ttl, st in SponsoredProject.objects.for_tenant(validated_tenant)
+            .filter(id__in=sp_ids)
+            .values_list("id", "title", "status")
+        }
+        if sp_ids
+        else {}
+    )
+    mous_by_id: dict[uuid.UUID, tuple[str, str, str]] = (
+        {
+            mid: (str(ref), str(ttl), str(st))
+            for mid, ref, ttl, st in MouAgreement.objects.for_tenant(validated_tenant)
+            .filter(id__in=mou_ids)
+            .values_list("id", "reference_number", "title", "status")
+        }
+        if mou_ids
+        else {}
+    )
+    rp_map = get_research_project_summaries_by_ids(
+        tenant_id=validated_tenant, project_ids=rp_ids
+    )
+    pub_map = get_publication_summaries_by_ids(
+        tenant_id=validated_tenant, publication_ids=pub_ids
+    )
+    pat_map = get_patent_summaries_by_ids(
+        tenant_id=validated_tenant, patent_ids=pat_ids
+    )
+    members_map = _member_name_map(
+        tenant_id=validated_tenant, membership_ids=recorder_ids
+    )
+
+    result: list[dict[str, Any]] = []
+    for item in items:
+        comp_name, comp_status = companies_by_id.get(item.company_id, ("", ""))
+        sp_info = (
+            sps_by_id.get(item.sponsored_project_id)
+            if item.sponsored_project_id is not None
+            else None
+        )
+        mou_info = mous_by_id.get(item.mou_id) if item.mou_id is not None else None
+        rp = rp_map.get(item.research_project_id) if item.research_project_id else None
+        pub = pub_map.get(item.publication_id) if item.publication_id else None
+        pat = pat_map.get(item.patent_id) if item.patent_id else None
+        rec_name, _ = members_map.get(item.recorded_by_membership_id, ("", ""))
+
+        result.append(
+            {
+                "id": item.id,
+                "tenant_id": item.tenant_id,
+                "company_id": item.company_id,
+                "company_name": comp_name or None,
+                "company_status": comp_status or None,
+                "campus_id": item.campus_id,
+                "campus_name": (
+                    campuses_by_id.get(item.campus_id)
+                    if item.campus_id is not None
+                    else None
+                ),
+                "department_id": item.department_id,
+                "department_name": (
+                    depts_by_id.get(item.department_id)
+                    if item.department_id is not None
+                    else None
+                ),
+                "sponsored_project_id": item.sponsored_project_id,
+                "sponsored_project": (
+                    {
+                        "id": item.sponsored_project_id,
+                        "title": sp_info[0],
+                        "status": sp_info[1],
+                    }
+                    if item.sponsored_project_id is not None and sp_info is not None
+                    else None
+                ),
+                "mou_id": item.mou_id,
+                "mou_reference_number": mou_info[0] if mou_info else None,
+                "mou_title": mou_info[1] if mou_info else None,
+                "mou_status": mou_info[2] if mou_info else None,
+                "research_project_id": item.research_project_id,
+                "research_project": (
+                    {
+                        "id": rp.id,
+                        "project_code": rp.project_code,
+                        "title": rp.title,
+                        "project_type": rp.project_type,
+                        "status": rp.status,
+                        "campus_id": rp.campus_id,
+                        "department_id": rp.department_id,
+                    }
+                    if rp is not None
+                    else None
+                ),
+                "publication_id": item.publication_id,
+                "publication": (
+                    {
+                        "id": pub.id,
+                        "title": pub.title,
+                        "publication_type": pub.publication_type,
+                        "venue_name": pub.venue_name,
+                        "doi": pub.doi,
+                        "publication_year": pub.publication_year,
+                        "verification_status": pub.verification_status,
+                    }
+                    if pub is not None
+                    else None
+                ),
+                "patent_id": item.patent_id,
+                "patent": (
+                    {
+                        "id": pat.id,
+                        "title": pat.title,
+                        "application_number": pat.application_number,
+                        "patent_number": pat.patent_number,
+                        "jurisdiction": pat.jurisdiction,
+                        "status": pat.status,
+                        "verification_status": pat.verification_status,
+                    }
+                    if pat is not None
+                    else None
+                ),
+                "outcome_type": item.outcome_type,
+                "title": item.title,
+                "description": item.description,
+                "achieved_date": item.achieved_date,
+                "recorded_by_membership_id": item.recorded_by_membership_id,
+                "recorded_by_name": rec_name or None,
+                "created_at": item.created_at,
+                "updated_at": item.updated_at,
+            }
+        )
+    return result

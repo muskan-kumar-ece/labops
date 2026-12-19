@@ -2061,6 +2061,230 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedMouAgreementList'
           description: ''
+  /api/v1/industryops/outcomes/:
+    get:
+      operationId: api_v1_industryops_outcomes_list
+      description: List scoped collaboration outcomes or record a log-only outcome.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by enclosing campus UUID.
+      - in: query
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by partner company UUID.
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+        description: Filter achieved_date >= YYYY-MM-DD.
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+        description: Filter achieved_date <= YYYY-MM-DD.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by enclosing department UUID.
+      - in: query
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by linked MoU UUID.
+      - in: query
+        name: outcome_type
+        schema:
+          type: string
+          enum:
+          - CONSULTANCY
+          - JOINT_PATENT
+          - JOINT_PUBLICATION
+          - LAB_SETUP
+          - OTHER
+          - PLACEMENT_CONVERSION
+          - PROTOTYPE_DELIVERED
+        description: Filter by collaboration outcome type.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: patent_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by linked VERIFIED Patent UUID.
+      - in: query
+        name: publication_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by linked VERIFIED Publication UUID.
+      - in: query
+        name: research_project_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by linked ResearchProject UUID.
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search outcome title/description or linked company, MoU, project,
+          publication, or patent.
+      - in: query
+        name: sponsored_project_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by linked SponsoredProject UUID.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCollaborationOutcomeList'
+          description: ''
+        '400':
+          description: Invalid filter or unsupported query param
+        '403':
+          description: Requires .outcomes.manage or analytics+verify/audit; OWNED_ONLY
+            denied
+    post:
+      operationId: api_v1_industryops_outcomes_create
+      description: List scoped collaboration outcomes or record a log-only outcome.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CollaborationOutcomeCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CollaborationOutcomeCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CollaborationOutcomeCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CollaborationOutcome'
+          description: ''
+        '400':
+          description: Validation error or prohibited fields
+        '403':
+          description: Requires .outcomes.manage + non-OWNED_ONLY org scope
+        '404':
+          description: Scoped target resource not found
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/industryops/outcomes/{outcome_id}/:
+    get:
+      operationId: api_v1_industryops_outcomes_retrieve
+      description: Retrieve or update a scoped CollaborationOutcome (no DELETE ->
+        405).
+      parameters:
+      - in: path
+        name: outcome_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CollaborationOutcome'
+          description: ''
+        '400':
+          description: Unsupported query parameter
+        '403':
+          description: Requires .outcomes.manage or analytics+verify/audit; OWNED_ONLY
+            denied
+        '404':
+          description: Collaboration outcome not found
+    patch:
+      operationId: api_v1_industryops_outcomes_partial_update
+      description: Retrieve or update a scoped CollaborationOutcome (no DELETE ->
+        405).
+      parameters:
+      - in: path
+        name: outcome_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCollaborationOutcomeUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedCollaborationOutcomeUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedCollaborationOutcomeUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CollaborationOutcome'
+          description: ''
+        '400':
+          description: Missing expected_updated_at or validation error
+        '403':
+          description: Requires .outcomes.manage + non-OWNED_ONLY org scope
+        '404':
+          description: Collaboration outcome not found
+        '409':
+          description: Stale expected_updated_at conflict
   /api/v1/industryops/research-projects/options/:
     get:
       operationId: api_v1_industryops_research_projects_options_list
@@ -12040,6 +12264,222 @@ components:
           type: boolean
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    CollaborationOutcome:
+      type: object
+      description: Enriched non-financial read representation of a CollaborationOutcome.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        company_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/CompanyStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        campus_name:
+          type: string
+          readOnly: true
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        department_name:
+          type: string
+          readOnly: true
+          nullable: true
+        sponsored_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        sponsored_project:
+          allOf:
+          - $ref: '#/components/schemas/OutcomeSponsoredProjectSummary'
+          readOnly: true
+          nullable: true
+        mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        mou_reference_number:
+          type: string
+          readOnly: true
+          nullable: true
+        mou_title:
+          type: string
+          readOnly: true
+          nullable: true
+        mou_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/MouStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        research_project:
+          allOf:
+          - $ref: '#/components/schemas/SponsoredProjectLinkedResearchSummary'
+          readOnly: true
+          nullable: true
+        publication_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        publication:
+          allOf:
+          - $ref: '#/components/schemas/OutcomePublicationSummary'
+          readOnly: true
+          nullable: true
+        patent_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        patent:
+          allOf:
+          - $ref: '#/components/schemas/OutcomePatentSummary'
+          readOnly: true
+          nullable: true
+        outcome_type:
+          allOf:
+          - $ref: '#/components/schemas/OutcomeTypeEnum'
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+        achieved_date:
+          type: string
+          format: date
+          readOnly: true
+        recorded_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        recorded_by_name:
+          type: string
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - achieved_date
+      - campus_id
+      - campus_name
+      - company_id
+      - company_name
+      - company_status
+      - created_at
+      - department_id
+      - department_name
+      - description
+      - id
+      - mou_id
+      - mou_reference_number
+      - mou_status
+      - mou_title
+      - outcome_type
+      - patent
+      - patent_id
+      - publication
+      - publication_id
+      - recorded_by_membership_id
+      - recorded_by_name
+      - research_project
+      - research_project_id
+      - sponsored_project
+      - sponsored_project_id
+      - tenant_id
+      - title
+      - updated_at
+    CollaborationOutcomeCreateRequest:
+      type: object
+      description: Create a scoped, non-financial, log-only CollaborationOutcome.
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        sponsored_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        mou_id:
+          type: string
+          format: uuid
+          nullable: true
+        research_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        publication_id:
+          type: string
+          format: uuid
+          nullable: true
+        patent_id:
+          type: string
+          format: uuid
+          nullable: true
+        outcome_type:
+          $ref: '#/components/schemas/OutcomeTypeEnum'
+        title:
+          type: string
+          minLength: 1
+          maxLength: 220
+        description:
+          type: string
+          default: ''
+          maxLength: 10000
+        achieved_date:
+          type: string
+          format: date
+      required:
+      - achieved_date
+      - company_id
+      - outcome_type
+      - title
     Company:
       type: object
       description: Enriched read representation of a partner Company.
@@ -17004,6 +17444,115 @@ components:
       description: |-
         * `ACTIVE` - Active
         * `INACTIVE` - Inactive
+    OutcomePatentSummary:
+      type: object
+      description: Read-only projection of linked VERIFIED Patent on an outcome.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        application_number:
+          type: string
+          readOnly: true
+        patent_number:
+          type: string
+          readOnly: true
+        jurisdiction:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/PatentStatusEnum'
+          readOnly: true
+        verification_status:
+          allOf:
+          - $ref: '#/components/schemas/VerificationStatusEnum'
+          readOnly: true
+      required:
+      - application_number
+      - id
+      - jurisdiction
+      - patent_number
+      - status
+      - title
+      - verification_status
+    OutcomePublicationSummary:
+      type: object
+      description: Read-only projection of linked VERIFIED Publication on an outcome.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        publication_type:
+          allOf:
+          - $ref: '#/components/schemas/PublicationTypeEnum'
+          readOnly: true
+        venue_name:
+          type: string
+          readOnly: true
+        doi:
+          type: string
+          readOnly: true
+        publication_year:
+          type: integer
+          readOnly: true
+        verification_status:
+          allOf:
+          - $ref: '#/components/schemas/VerificationStatusEnum'
+          readOnly: true
+      required:
+      - doi
+      - id
+      - publication_type
+      - publication_year
+      - title
+      - venue_name
+      - verification_status
+    OutcomeSponsoredProjectSummary:
+      type: object
+      description: Strictly non-financial projection of linked SponsoredProject (M6-PO-10-A4).
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/SponsoredProjectStatusEnum'
+          readOnly: true
+      required:
+      - id
+      - status
+      - title
+    OutcomeTypeEnum:
+      enum:
+      - PROTOTYPE_DELIVERED
+      - JOINT_PATENT
+      - JOINT_PUBLICATION
+      - CONSULTANCY
+      - LAB_SETUP
+      - PLACEMENT_CONVERSION
+      - OTHER
+      type: string
+      description: |-
+        * `PROTOTYPE_DELIVERED` - Prototype Delivered
+        * `JOINT_PATENT` - Joint Patent
+        * `JOINT_PUBLICATION` - Joint Publication
+        * `CONSULTANCY` - Consultancy
+        * `LAB_SETUP` - Lab Setup
+        * `PLACEMENT_CONVERSION` - Placement Conversion
+        * `OTHER` - Other
     OverrideItemRequest:
       type: object
       description: Single GRANT or DENY membership override entry.
@@ -17205,6 +17754,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Campus'
+    PaginatedCollaborationOutcomeList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/CollaborationOutcome'
     PaginatedCompanyContactList:
       type: object
       required:
@@ -18708,6 +19280,57 @@ components:
           type: boolean
         status:
           $ref: '#/components/schemas/OrgUnitStatusEnum'
+    PatchedCollaborationOutcomeUpdateRequest:
+      type: object
+      description: Partial update on CollaborationOutcome requiring expected_updated_at.
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        sponsored_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        mou_id:
+          type: string
+          format: uuid
+          nullable: true
+        research_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        publication_id:
+          type: string
+          format: uuid
+          nullable: true
+        patent_id:
+          type: string
+          format: uuid
+          nullable: true
+        outcome_type:
+          $ref: '#/components/schemas/OutcomeTypeEnum'
+        title:
+          type: string
+          minLength: 1
+          maxLength: 220
+        description:
+          type: string
+          maxLength: 10000
+        achieved_date:
+          type: string
+          format: date
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedCompanyContactUpdateRequest:
       type: object
       description: Partial update / soft deactivation payload for CompanyContact.
