@@ -176,7 +176,7 @@ ALTER TABLE sponsored_projects
     ADD CONSTRAINT chk_sponsored_projects_dates CHECK (end_date IS NULL OR start_date IS NULL OR end_date >= start_date);
 
 -- M6.6 Stage 1 (`0005_sponsored_project_org_scope` — Merged PR #23, `M6-PO-10-B1` Option B1-D) &
--- M6.6 Stage 2B Prerequisite (`M6-PO-10-B2` / `B2-C1` Option B2-C — Pending):
+-- M6.6 Stage 2B (`0006_collaboration_outcome_org_scope` — Merged PR #26, `65581364`, CI `50516798826`, `M6-PO-10-B2` / `B2-C1` Option B2-C):
 --   * Stage 1 (`0005_sponsored_project_org_scope`) added nullable `campus_id UUID NULL` & `department_id UUID NULL`
 --     on `sponsored_projects` with deterministic backfill from linked ResearchProject then MouAgreement
 --     inside `_temporary_owner_policies`, preserving M6.1–M6.5 rows, FORCE RLS, and composite FKs:
@@ -185,7 +185,7 @@ ALTER TABLE sponsored_projects
 --           ADD CONSTRAINT fk_spon_proj_department FOREIGN KEY (tenant_id, department_id) REFERENCES departments (tenant_id, id) ON DELETE RESTRICT,
 --           ADD CONSTRAINT fk_spon_proj_campus_department FOREIGN KEY (tenant_id, campus_id, department_id) REFERENCES departments (tenant_id, campus_id, id) ON DELETE RESTRICT,
 --           ADD CONSTRAINT chk_spon_proj_dept_requires_campus CHECK (department_id IS NULL OR campus_id IS NOT NULL);
---   * Separately authorized Stage 2B migration adds nullable `campus_id UUID NULL` & `department_id UUID NULL`
+--   * Stage 2B (`0006_collaboration_outcome_org_scope`) added nullable `campus_id UUID NULL` & `department_id UUID NULL`
 --     on `collaboration_outcomes`, backfilling strictly when linked ResearchProject/Publication/Patent/
 --     SponsoredProject/MoU organizational scopes agree inside `_temporary_owner_policies` (conflicts and
 --     unresolvable historical rows remain `(NULL, NULL)` `TENANT`-only; zero inference from `Company`
@@ -241,7 +241,7 @@ Core composite B-tree indexes always begin with `tenant_id`:
 - `idx_stock_tx_history ON stock_transactions (tenant_id, consumable_id, location_id, created_at DESC)`
 - `idx_bookings_schedule ON bookings (tenant_id, status, starts_at, ends_at)`
 - `idx_projects_scope ON research_projects (tenant_id, campus_id, department_id, project_type, status)`
-- `idx_spon_proj_org_scope ON sponsored_projects (tenant_id, campus_id, department_id, status)` *(M6.6 Stage 1 `0005` merged `PR #23`, `M6-PO-10-B1`)* & `idx_outcomes_org_scope ON collaboration_outcomes (tenant_id, campus_id, department_id, achieved_date DESC)` *(M6.6 Stage 2B additive org scope pending `M6-PO-10-B2`)*
+- `idx_spon_proj_org_scope ON sponsored_projects (tenant_id, campus_id, department_id, status)` *(M6.6 Stage 1 `0005` merged `PR #23`, `M6-PO-10-B1`)* & `idx_outcomes_org_scope ON collaboration_outcomes (tenant_id, campus_id, department_id, achieved_date DESC)` *(M6.6 Stage 2B `0006_collaboration_outcome_org_scope` merged `PR #26`, `65581364`, CI `50516798826`, `M6-PO-10-B2`)*
 - `idx_companies_tenant_status ON companies (tenant_id, status, name)`
 - `idx_mous_expiry ON mou_agreements (tenant_id, status, end_date)` alongside partial `idx_mous_active_end_date ON mou_agreements (tenant_id, end_date) WHERE status IN ('ACTIVE', 'EXPIRING_SOON')` and `idx_mous_company ON mou_agreements (tenant_id, company_id)` *(plus M6.3 planned partial unique `uq_mou_predecessor` indexing `(tenant_id, predecessor_mou_id)` for O(1) renewal lineage lookups)*
 - `idx_audit_timeline ON audit_logs (tenant_id, created_at DESC)` and `(tenant_id, resource_type, resource_id, created_at DESC)`
