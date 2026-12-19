@@ -1025,9 +1025,30 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
         with platform_admin_db_context():
             Subscription.objects.filter(tenant_id=t.id).update(
                 status=SubscriptionStatus.GRACE_PERIOD,
+                starts_at=timezone.now() - timedelta(days=366),
                 expires_at=timezone.now() - timedelta(days=1),
                 grace_period_days=5,
             )
+        assert (
+            iro_client.get(
+                f"/api/v1/industryops/sponsored-projects/{sp_active.id}/"
+            ).status_code
+            == 200
+        )
+        assert (
+            iro_client.post(
+                "/api/v1/industryops/sponsored-projects/",
+                {
+                    "company_id": str(comp_active.id),
+                    "title": "Blocked In Grace",
+                    "sponsorship_amount_paise": 500_000,
+                    "research_project_id": str(rp_target.id),
+                },
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="grace-block-post",
+            ).status_code
+            == 403
+        )
         assert (
             iro_client.patch(
                 f"/api/v1/industryops/sponsored-projects/{sp_active.id}/",
