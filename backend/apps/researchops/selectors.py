@@ -11,9 +11,9 @@ from __future__ import annotations
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
-from django.db.models import Q, QuerySet
+from django.db.models import Q, QuerySet, Subquery
 
 from apps.core.exceptions import (
     PermissionDeniedDomainError,
@@ -22,11 +22,25 @@ from apps.core.exceptions import (
 )
 from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerce_uuid
 from apps.organizations.models import ScopeLevel
-from apps.researchops.enums import StudentProfileStatus
+from apps.researchops.enums import ResearchProjectStatus, StudentProfileStatus
+from apps.researchops.exceptions import InvalidStateTransitionError
 from apps.researchops.models import (
     ACTIVE_RESEARCH_PROJECT_STATUSES,
     ResearchProject,
     StudentProfile,
+)
+
+SPONSORABLE_ACTIVE_RESEARCH_PROJECT_STATUSES: Final[tuple[str, ...]] = (
+    ResearchProjectStatus.DRAFT,
+    ResearchProjectStatus.PROPOSED,
+    ResearchProjectStatus.UNDER_REVIEW,
+    ResearchProjectStatus.APPROVED,
+    ResearchProjectStatus.IN_PROGRESS,
+    ResearchProjectStatus.ON_HOLD,
+)
+SPONSORABLE_BACKFILL_RESEARCH_PROJECT_STATUSES: Final[tuple[str, ...]] = (
+    *SPONSORABLE_ACTIVE_RESEARCH_PROJECT_STATUSES,
+    ResearchProjectStatus.COMPLETED,
 )
 
 if TYPE_CHECKING:
@@ -276,21 +290,34 @@ def _to_industryops_student_summary(
     )
 
 
-def _assert_industryops_student_scope(
+def _assert_non_owned_industryops_scope(
     *,
     scope: ScopeResolver | None,
+    action_label: str,
     trusted_internal: bool,
 ) -> None:
     if trusted_internal:
         return
     if scope is None:
         raise PermissionDeniedDomainError(
-            "Institutional workspace scope is required for IndustryOps student access."
+            f"Institutional workspace scope is required for {action_label}."
         )
     if scope.scope_level == ScopeLevel.OWNED_ONLY:
         raise PermissionDeniedDomainError(
-            "OWNED_ONLY callers do not have IndustryOps internship student access."
+            f"OWNED_ONLY callers are denied for {action_label}."
         )
+
+
+def _assert_industryops_student_scope(
+    *,
+    scope: ScopeResolver | None,
+    trusted_internal: bool,
+) -> None:
+    _assert_non_owned_industryops_scope(
+        scope=scope,
+        action_label="IndustryOps student access",
+        trusted_internal=trusted_internal,
+    )
 
 
 def list_student_profiles_for_industryops_queryset(
@@ -414,3 +441,153 @@ def map_student_profiles_scope_info_for_industryops(
         .filter(id__in=ids)
         .values_list("id", "campus_id", "department_id")
     }
+
+
+def list_sponsorable_research_projects_queryset(
+    *,
+    tenant_id: uuid.UUID | str,
+    scope: ScopeResolver | None,
+    campus_id: uuid.UUID | str | None = None,
+    department_id: uuid.UUID | str | None = None,
+    allow_completed: bool = False,
+    search: str | None = None,
+    excluded_project_ids: Collection[uuid.UUID] | QuerySet[Any] | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[ResearchProject]:
+    """Return M6-PO-10-C2-B sponsorable ResearchProject queryset inside org scope."""
+    validated_tenant = _require_matching_tenant(tenant_id)
+    _assert_non_owned_industryops_scope(
+        scope=scope,
+        action_label="listing sponsorable research projects",
+        trusted_internal=trusted_internal,
+    )
+    allowed_statuses = (
+        SPONSORABLE_BACKFILL_RESEARCH_PROJECT_STATUSES
+        if allow_completed
+        else SPONSORABLE_ACTIVE_RESEARCH_PROJECT_STATUSES
+    )
+    qs: QuerySet[ResearchProject] = (
+        ResearchProject.objects.for_tenant(validated_tenant)
+        .filter(status__in=allowed_statuses)
+        .only(
+            "id",
+            "tenant_id",
+            "campus_id",
+            "department_id",
+            "project_code",
+            "title",
+            "project_type",
+            "status",
+            "start_date",
+            "expected_end_date",
+        )
+    )
+    if not trusted_internal and scope is not None:
+        if scope.scope_level == ScopeLevel.CAMPUS:
+            if not scope.campus_ids:
+                return qs.none()
+            qs = qs.filter(campus_id__in=scope.campus_ids)
+        elif scope.scope_level == ScopeLevel.DEPARTMENT:
+            if not scope.department_ids:
+                return qs.none()
+            qs = qs.filter(department_id__in=scope.department_ids)
+            if scope.campus_ids:
+                qs = qs.filter(campus_id__in=scope.campus_ids)
+
+    if campus_id is not None:
+        qs = qs.filter(campus_id=coerce_uuid(campus_id))
+    if department_id is not None:
+        qs = qs.filter(department_id=coerce_uuid(department_id))
+    if excluded_project_ids is not None:
+        if isinstance(excluded_project_ids, QuerySet):
+            qs = qs.exclude(id__in=Subquery(excluded_project_ids))
+        else:
+            ids = [coerce_uuid(pid) for pid in excluded_project_ids if pid is not None]
+            if ids:
+                qs = qs.exclude(id__in=ids)
+
+    clean_search = (search or "").strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(project_code__icontains=clean_search) | Q(title__icontains=clean_search)
+        )
+    return qs.order_by("project_code", "id")
+
+
+def require_sponsorable_research_project(
+    *,
+    tenant_id: uuid.UUID | str,
+    project_id: uuid.UUID | str,
+    scope: ScopeResolver | None,
+    allow_completed: bool = False,
+    lock_for_update: bool = False,
+    trusted_internal: bool = False,
+) -> ResearchProjectSummary:
+    """Resolve/lock one existing ResearchProject for M6.6 sponsorship linking."""
+    validated_tenant = _require_matching_tenant(tenant_id)
+    _assert_non_owned_industryops_scope(
+        scope=scope,
+        action_label="linking a sponsored project to a research project",
+        trusted_internal=trusted_internal,
+    )
+    validated_project = coerce_uuid(project_id)
+    qs = ResearchProject.objects.for_tenant(validated_tenant)
+    if lock_for_update:
+        qs = qs.select_for_update()
+    project = (
+        qs.filter(id=validated_project)
+        .only(
+            "id",
+            "tenant_id",
+            "campus_id",
+            "department_id",
+            "project_code",
+            "title",
+            "project_type",
+            "status",
+        )
+        .first()
+    )
+    if project is None:
+        raise ResourceNotFoundDomainError("Referenced research project was not found.")
+
+    if not trusted_internal:
+        assert scope is not None
+        if not scope.allows_location(
+            campus_id=project.campus_id,
+            department_id=project.department_id,
+        ):
+            raise PermissionDeniedDomainError(
+                "Referenced research project lies outside your institutional scope."
+            )
+
+    allowed_statuses = (
+        SPONSORABLE_BACKFILL_RESEARCH_PROJECT_STATUSES
+        if allow_completed
+        else SPONSORABLE_ACTIVE_RESEARCH_PROJECT_STATUSES
+    )
+    if project.status not in allowed_statuses:
+        raise InvalidStateTransitionError(
+            f"Research project '{project.project_code}' is in status "
+            f"'{project.status}' and cannot be linked to this sponsored project."
+        )
+    return _to_summary(project)
+
+
+def find_research_project_ids_matching_search(
+    *,
+    tenant_id: uuid.UUID | str,
+    search: str,
+) -> tuple[uuid.UUID, ...]:
+    """Return tenant ResearchProject IDs whose code or title matches search text."""
+    validated_tenant = _require_matching_tenant(tenant_id)
+    clean_search = (search or "").strip()
+    if not clean_search:
+        return ()
+    return tuple(
+        ResearchProject.objects.for_tenant(validated_tenant)
+        .filter(
+            Q(project_code__icontains=clean_search) | Q(title__icontains=clean_search)
+        )
+        .values_list("id", flat=True)
+    )

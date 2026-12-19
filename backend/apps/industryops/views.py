@@ -27,6 +27,7 @@ from apps.industryops.enums import (
     InternshipApplicationStatus,
     InternshipOpportunityStatus,
     MouStatus,
+    SponsoredProjectStatus,
     StudentInternshipStatus,
 )
 from apps.industryops.quota_guards import get_company_quota_status
@@ -41,6 +42,8 @@ from apps.industryops.selectors import (
     enrich_internship_opportunities,
     enrich_mou_status_history,
     enrich_mous,
+    enrich_sponsorable_research_project_options,
+    enrich_sponsored_projects,
     enrich_student_internships,
     enrich_visits,
     list_companies_queryset,
@@ -56,6 +59,8 @@ from apps.industryops.selectors import (
     list_internship_opportunities_queryset,
     list_mou_status_history_queryset,
     list_mous_queryset,
+    list_sponsorable_research_project_options_queryset,
+    list_sponsored_projects_queryset,
     list_student_internships_queryset,
     list_visits_queryset,
 )
@@ -99,10 +104,14 @@ from apps.industryops.serializers import (
     MouSignedDocumentUploadUrlRequestSerializer,
     MouStatusHistorySerializer,
     MouUpdateSerializer,
+    SponsorableResearchProjectOptionSerializer,
+    SponsoredProjectCreateSerializer,
+    SponsoredProjectSerializer,
     SponsoredProjectSowConfirmRequestSerializer,
     SponsoredProjectSowConfirmResponseSerializer,
     SponsoredProjectSowDownloadUrlResponseSerializer,
     SponsoredProjectSowUploadUrlRequestSerializer,
+    SponsoredProjectUpdateSerializer,
     StudentInternshipCreateSerializer,
     StudentInternshipSerializer,
     StudentInternshipUpdateSerializer,
@@ -125,6 +134,7 @@ from apps.industryops.services import (
     SPONSORED_PROJECT_MANAGE_PERMISSIONS,
     VISIT_VIEW_PERMISSIONS,
     VISIT_WRITE_PERMISSIONS,
+    InlineResearchProjectCreateInput,
     assert_has_any_permission,
     attach_company_document,
     confirm_sponsored_project_sow_upload,
@@ -140,6 +150,7 @@ from apps.industryops.services import (
     create_mou,
     create_mou_signed_document_download_url,
     create_mou_signed_document_upload_url,
+    create_sponsored_project,
     create_sponsored_project_sow_download_url,
     create_sponsored_project_sow_upload_url,
     create_student_internship,
@@ -149,6 +160,7 @@ from apps.industryops.services import (
     get_internship_application_for_scope,
     get_internship_opportunity_for_scope,
     get_mou_for_scope,
+    get_sponsored_project_for_scope,
     get_student_internship_for_scope,
     get_visit_for_scope,
     log_company_interaction,
@@ -159,6 +171,7 @@ from apps.industryops.services import (
     update_internship_application,
     update_internship_opportunity,
     update_mou,
+    update_sponsored_project,
     update_student_internship,
     update_visit,
 )
@@ -168,6 +181,8 @@ from apps.permissions.evaluator import (
     require_tenant_permissions,
 )
 from apps.permissions.org_views import TenantBoundAPIView, _ctx_ids, _rbac, _scope, _ua
+from apps.researchops.enums import IncubationStage
+from apps.researchops.services import InnovationProjectInput
 from apps.subscriptions.guards import SubscriptionActiveWriteRequired
 
 
@@ -269,16 +284,65 @@ def _query_param(
     )
 
 
-def _idempotency_header_param() -> OpenApiParameter:
+def _idempotency_header_param(*, required: bool = False) -> OpenApiParameter:
     return OpenApiParameter(
         name="Idempotency-Key",
         type=OpenApiTypes.STR,
         location=OpenApiParameter.HEADER,
-        required=False,
+        required=required,
         description=(
-            "Optional 1-160 char non-whitespace idempotency key (24h replay window)."
+            "Mandatory 1-160 char non-whitespace idempotency key (24h replay window)."
+            if required
+            else (
+                "Optional 1-160 char non-whitespace idempotency key "
+                "(24h replay window)."
+            )
         ),
     )
+
+
+def _run_mandatory_idempotent_post(
+    *,
+    request: Request,
+    tenant_id: uuid.UUID,
+    endpoint: str,
+    request_payload: dict[str, Any],
+    handler: Callable[[], tuple[int, dict[str, Any]]],
+) -> Response:
+    raw_key = request.headers.get("Idempotency-Key")
+    if (
+        raw_key is None
+        or not isinstance(raw_key, str)
+        or not raw_key
+        or len(raw_key) > 160
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw_key)
+    ):
+        raise ValidationDomainError(
+            "A valid Idempotency-Key header (1-160 non-whitespace characters) "
+            "is required.",
+            field_errors={
+                "Idempotency-Key": [
+                    {
+                        "code": "INVALID_IDEMPOTENCY_KEY",
+                        "message": (
+                            "Mandatory 1-160 character non-whitespace "
+                            "Idempotency-Key header is required."
+                        ),
+                    }
+                ]
+            },
+        )
+    status_code, body, replayed = execute_idempotent_operation(
+        tenant_id=tenant_id,
+        endpoint=endpoint,
+        idempotency_key=raw_key,
+        request_payload=request_payload,
+        handler=handler,
+    )
+    resp = Response(body, status=status_code)
+    if replayed:
+        resp["X-Idempotent-Replay"] = "true"
+    return resp
 
 
 def _run_optional_idempotent_post(
@@ -291,10 +355,19 @@ def _run_optional_idempotent_post(
 ) -> Response:
     raw_key = request.headers.get("Idempotency-Key")
     if raw_key is not None:
+        if (
+            not isinstance(raw_key, str)
+            or not raw_key
+            or len(raw_key) > 160
+            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw_key)
+        ):
+            raise ValidationDomainError(
+                "Idempotency-Key header must be 1-160 non-whitespace characters."
+            )
         status_code, body, replayed = execute_idempotent_operation(
             tenant_id=tenant_id,
             endpoint=endpoint,
-            idempotency_key=str(raw_key),
+            idempotency_key=raw_key,
             request_payload=request_payload,
             handler=handler,
         )
@@ -3108,6 +3181,479 @@ class ExpertSessionDetailView(TenantBoundAPIView):
         return Response(ExpertSessionSerializer(enriched[0]).data, status=200)
 
 
+class SponsorableResearchProjectOptionListView(TenantBoundAPIView):
+    """Paginated selector returning unsponsored in-scope ResearchProject options."""
+
+    serializer_class = SponsorableResearchProjectOptionSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=SPONSORED_PROJECT_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "campus_id",
+                OpenApiTypes.UUID,
+                "Filter candidate projects by campus UUID.",
+            ),
+            _query_param(
+                "department_id",
+                OpenApiTypes.UUID,
+                "Filter candidate projects by department UUID.",
+            ),
+            _query_param(
+                "target_status",
+                OpenApiTypes.STR,
+                "Target sponsorship status (COMPLETED includes COMPLETED projects).",
+                enum=[
+                    SponsoredProjectStatus.PROPOSED,
+                    SponsoredProjectStatus.ACTIVE,
+                    SponsoredProjectStatus.COMPLETED,
+                ],
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Search project_code or title.",
+            ),
+        ],
+        responses={
+            200: SponsorableResearchProjectOptionSerializer(many=True),
+            400: OpenApiResponse(
+                description="Invalid filter parameter or target_status"
+            ),
+            403: OpenApiResponse(
+                description="Requires .sponsored_projects.manage + non-OWNED_ONLY scope"
+            ),
+        },
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "campus_id",
+                "department_id",
+                "target_status",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_sponsorable_research_project_options_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            target_status=request.query_params.get("target_status") or None,
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = SponsorableResearchProjectOptionSerializer(
+            enrich_sponsorable_research_project_options(tenant_id=tenant_id, rows=rows),
+            many=True,
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+
+class SponsoredProjectListCreateView(TenantBoundAPIView):
+    """List scoped SponsoredProjects or create with mandatory Idempotency-Key."""
+
+    serializer_class = SponsoredProjectSerializer
+    pagination_class = LabOpsPagination
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=SPONSORED_PROJECT_MANAGE_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=SPONSORED_PROJECT_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "campus_id",
+                OpenApiTypes.UUID,
+                "Filter by campus UUID.",
+            ),
+            _query_param(
+                "department_id",
+                OpenApiTypes.UUID,
+                "Filter by department UUID.",
+            ),
+            _query_param(
+                "company_id",
+                OpenApiTypes.UUID,
+                "Filter by partner company UUID.",
+            ),
+            _query_param(
+                "mou_id",
+                OpenApiTypes.UUID,
+                "Filter by linked MoU agreement UUID.",
+            ),
+            _query_param(
+                "status",
+                OpenApiTypes.STR,
+                "Filter by sponsored project status.",
+                enum=list(SponsoredProjectStatus.values),
+            ),
+            _query_param(
+                "search",
+                OpenApiTypes.STR,
+                "Search title, partner company, MoU reference, or ResearchProject.",
+            ),
+        ],
+        responses={
+            200: SponsoredProjectSerializer(many=True),
+            400: OpenApiResponse(description="Invalid filter parameter"),
+            403: OpenApiResponse(
+                description="Requires .sponsored_projects.manage + non-OWNED_ONLY scope"
+            ),
+        },
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "campus_id",
+                "department_id",
+                "company_id",
+                "mou_id",
+                "status",
+                "search",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_sponsored_projects_queryset(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            company_id=_coerce_optional_uuid(
+                request.query_params.get("company_id"), param_name="company_id"
+            ),
+            mou_id=_coerce_optional_uuid(
+                request.query_params.get("mou_id"), param_name="mou_id"
+            ),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            status_filter=request.query_params.get("status") or None,
+            search=request.query_params.get("search"),
+        )
+        page = self.paginate_queryset(qs)
+        rows = list(page) if page is not None else list(qs)
+        serialized = SponsoredProjectSerializer(
+            enrich_sponsored_projects(tenant_id=tenant_id, rows=rows),
+            many=True,
+        ).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
+
+    @extend_schema(
+        parameters=[_idempotency_header_param(required=True)],
+        request=SponsoredProjectCreateSerializer,
+        responses={
+            201: SponsoredProjectSerializer,
+            400: OpenApiResponse(
+                description="Missing Idempotency-Key or validation/scope/XOR error"
+            ),
+            403: OpenApiResponse(
+                description="RBAC, OWNED_ONLY, GOV-004, quota, or subscription error"
+            ),
+            404: OpenApiResponse(description="Referenced ResearchProject not found"),
+            409: OpenApiResponse(
+                description="Duplicate research_project_id link or ineligible RP state"
+            ),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        raw_idem = request.headers.get("Idempotency-Key")
+        if (
+            raw_idem is None
+            or not isinstance(raw_idem, str)
+            or not raw_idem
+            or len(raw_idem) > 160
+            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw_idem)
+        ):
+            raise ValidationDomainError(
+                "A valid Idempotency-Key header (1-160 non-whitespace characters) "
+                "is required.",
+                field_errors={
+                    "Idempotency-Key": [
+                        {
+                            "code": "INVALID_IDEMPOTENCY_KEY",
+                            "message": (
+                                "Mandatory 1-160 character non-whitespace "
+                                "Idempotency-Key header is required."
+                            ),
+                        }
+                    ]
+                },
+            )
+
+        serializer = SponsoredProjectCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        raw_inline = data.get("create_research_project")
+        inline_input: InlineResearchProjectCreateInput | None = None
+        if isinstance(raw_inline, dict):
+            raw_inn = raw_inline.get("innovation")
+            inn_input = (
+                InnovationProjectInput(
+                    problem_statement=str(raw_inn.get("problem_statement", "")),
+                    trl_level=int(raw_inn.get("trl_level", 1)),
+                    incubation_stage=str(
+                        raw_inn.get("incubation_stage", IncubationStage.IDEATION)
+                    ),
+                    target_sector=str(raw_inn.get("target_sector", "")),
+                )
+                if isinstance(raw_inn, dict)
+                else None
+            )
+            inline_input = InlineResearchProjectCreateInput(
+                department_id=raw_inline["department_id"],
+                campus_id=raw_inline.get("campus_id"),
+                project_code=str(raw_inline["project_code"]),
+                title=str(raw_inline["title"]),
+                description=str(raw_inline.get("description") or ""),
+                project_type=str(raw_inline["project_type"]),
+                principal_investigator_id=raw_inline.get("principal_investigator_id"),
+                start_date=raw_inline.get("start_date"),
+                expected_end_date=raw_inline.get("expected_end_date"),
+                initial_status=str(raw_inline["initial_status"]),
+                innovation=inn_input,
+            )
+
+        campus_provided = isinstance(request.data, dict) and "campus_id" in request.data
+        department_provided = (
+            isinstance(request.data, dict) and "department_id" in request.data
+        )
+        start_dt = data.get("start_date")
+        end_dt = data.get("end_date")
+        payload = {
+            "company_id": str(data["company_id"]),
+            "mou_id": str(data["mou_id"]) if data.get("mou_id") else None,
+            "campus_id": str(data["campus_id"]) if data.get("campus_id") else None,
+            "campus_provided": campus_provided,
+            "department_id": (
+                str(data["department_id"]) if data.get("department_id") else None
+            ),
+            "department_provided": department_provided,
+            "title": str(data["title"]),
+            "sponsorship_amount_paise": int(data["sponsorship_amount_paise"]),
+            "start_date": start_dt.isoformat() if start_dt is not None else None,
+            "end_date": end_dt.isoformat() if end_dt is not None else None,
+            "status": str(data["status"]),
+            "research_project_id": (
+                str(data["research_project_id"])
+                if data.get("research_project_id")
+                else None
+            ),
+            "create_research_project": (
+                {
+                    "department_id": str(inline_input.department_id),
+                    "campus_id": (
+                        str(inline_input.campus_id) if inline_input.campus_id else None
+                    ),
+                    "project_code": inline_input.project_code,
+                    "title": inline_input.title,
+                    "description": inline_input.description,
+                    "project_type": inline_input.project_type,
+                    "principal_investigator_id": (
+                        str(inline_input.principal_investigator_id)
+                        if inline_input.principal_investigator_id
+                        else None
+                    ),
+                    "initial_status": inline_input.initial_status,
+                    "start_date": (
+                        inline_input.start_date.isoformat()
+                        if inline_input.start_date is not None
+                        else None
+                    ),
+                    "expected_end_date": (
+                        inline_input.expected_end_date.isoformat()
+                        if inline_input.expected_end_date is not None
+                        else None
+                    ),
+                    "innovation": (
+                        {
+                            "problem_statement": (
+                                inline_input.innovation.problem_statement
+                            ),
+                            "trl_level": inline_input.innovation.trl_level,
+                            "incubation_stage": (
+                                inline_input.innovation.incubation_stage
+                            ),
+                            "target_sector": inline_input.innovation.target_sector,
+                        }
+                        if inline_input.innovation is not None
+                        else None
+                    ),
+                }
+                if inline_input is not None
+                else None
+            ),
+        }
+
+        def _handler() -> tuple[int, dict[str, Any]]:
+            sp = create_sponsored_project(
+                tenant_id=tenant_id,
+                company_id=data["company_id"],
+                mou_id=data.get("mou_id"),
+                campus_id=data.get("campus_id"),
+                campus_provided=campus_provided,
+                department_id=data.get("department_id"),
+                department_provided=department_provided,
+                title=str(data["title"]),
+                sponsorship_amount_paise=int(data["sponsorship_amount_paise"]),
+                start_date=data.get("start_date"),
+                end_date=data.get("end_date"),
+                status=str(data["status"]),
+                research_project_id=data.get("research_project_id"),
+                create_research_project=inline_input,
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                actor_user_id=user_id,
+                actor_membership_id=actor_member_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            enriched = enrich_sponsored_projects(tenant_id=tenant_id, rows=[sp])
+            return 201, cast(
+                dict[str, Any], SponsoredProjectSerializer(enriched[0]).data
+            )
+
+        return _run_mandatory_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint="POST /api/v1/industryops/sponsored-projects/",
+            request_payload=payload,
+            handler=_handler,
+        )
+
+
+class SponsoredProjectDetailView(TenantBoundAPIView):
+    """Retrieve or update/amend a scoped SponsoredProject (no DELETE -> 405)."""
+
+    serializer_class = SponsoredProjectSerializer
+
+    def get_permissions(self) -> list[Any]:
+        if self.request.method == "GET":
+            return [
+                SubscriptionActiveWriteRequired(),
+                require_tenant_permissions(read=SPONSORED_PROJECT_MANAGE_PERMISSIONS)(),
+            ]
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(write=SPONSORED_PROJECT_MANAGE_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        responses={
+            200: SponsoredProjectSerializer,
+            400: OpenApiResponse(description="Unsupported query parameter"),
+            403: OpenApiResponse(
+                description="Requires .sponsored_projects.manage + non-OWNED_ONLY scope"
+            ),
+            404: OpenApiResponse(description="Sponsored project not found"),
+        }
+    )
+    def get(self, request: Request, sponsored_project_id: uuid.UUID) -> Response:
+        _assert_supported_query_params(request, allowed=set())
+        tenant_id, _, _ = _ctx_ids(request)
+        assert_has_any_permission(
+            _caller_permissions(request),
+            SPONSORED_PROJECT_MANAGE_PERMISSIONS,
+            detail=(
+                "Viewing sponsored projects requires "
+                "industryops.sponsored_projects.manage permission."
+            ),
+        )
+        sp = get_sponsored_project_for_scope(
+            tenant_id=tenant_id,
+            sponsored_project_id=sponsored_project_id,
+            scope=_scope_obj(request),
+            action_label="Viewing this sponsored project",
+        )
+        enriched = enrich_sponsored_projects(tenant_id=tenant_id, rows=[sp])
+        return Response(SponsoredProjectSerializer(enriched[0]).data, status=200)
+
+    @extend_schema(
+        request=SponsoredProjectUpdateSerializer,
+        responses={
+            200: SponsoredProjectSerializer,
+            400: OpenApiResponse(
+                description=(
+                    "Missing amendment_reason, expected_updated_at, or invalid field"
+                )
+            ),
+            403: OpenApiResponse(
+                description="Requires .sponsored_projects.manage + non-OWNED_ONLY scope"
+            ),
+            404: OpenApiResponse(description="Sponsored project not found"),
+            409: OpenApiResponse(
+                description="Stale expected_updated_at or invalid state transition"
+            ),
+        },
+    )
+    def patch(self, request: Request, sponsored_project_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        actor_member_id = _require_member_id(member_id)
+        serializer = SponsoredProjectUpdateSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = cast(dict[str, Any], serializer.validated_data)
+
+        sp = update_sponsored_project(
+            tenant_id=tenant_id,
+            sponsored_project_id=sponsored_project_id,
+            actor_user_id=user_id,
+            actor_membership_id=actor_member_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            title=data.get("title"),
+            mou_id=data.get("mou_id"),
+            mou_id_provided="mou_id" in request.data,
+            start_date=data.get("start_date"),
+            start_date_provided="start_date" in request.data,
+            end_date=data.get("end_date"),
+            end_date_provided="end_date" in request.data,
+            sponsorship_amount_paise=data.get("sponsorship_amount_paise"),
+            amendment_reason=data.get("amendment_reason"),
+            status=data.get("status"),
+            expected_updated_at=data.get("expected_updated_at"),
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        enriched = enrich_sponsored_projects(tenant_id=tenant_id, rows=[sp])
+        return Response(SponsoredProjectSerializer(enriched[0]).data, status=200)
+
+
 class SponsoredProjectSowUploadUrlView(TenantBoundAPIView):
     """Issue a scoped PDF-only presigned upload URL for a SponsoredProject SOW."""
 
@@ -3120,6 +3666,7 @@ class SponsoredProjectSowUploadUrlView(TenantBoundAPIView):
         ]
 
     @extend_schema(
+        parameters=[_idempotency_header_param()],
         request=SponsoredProjectSowUploadUrlRequestSerializer,
         responses={
             201: CompanyDocumentUploadUrlResponseSerializer,
@@ -3131,6 +3678,7 @@ class SponsoredProjectSowUploadUrlView(TenantBoundAPIView):
             404: OpenApiResponse(description="Sponsored project not found"),
             413: OpenApiResponse(description="File too large"),
             415: OpenApiResponse(description="Non-PDF extension or MIME rejected"),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
             429: OpenApiResponse(description="Rate limit exceeded"),
         },
     )
@@ -3147,28 +3695,44 @@ class SponsoredProjectSowUploadUrlView(TenantBoundAPIView):
         serializer.is_valid(raise_exception=True)
         data = cast(dict[str, Any], serializer.validated_data)
 
-        result = create_sponsored_project_sow_upload_url(
-            tenant_id=tenant_id,
-            sponsored_project_id=sponsored_project_id,
-            original_filename=str(data["original_filename"]),
-            mime_type=str(data["mime_type"]),
-            size_bytes=int(data["size_bytes"]),
-            scope=_scope_obj(request),
-            caller_permissions=_caller_permissions(request),
-            uploaded_by_membership_id=actor_member_id,
-            actor_user_id=user_id,
-            ip_address=extract_client_ip(request._request),
-            user_agent=_ua(request),
-        )
-        return Response(
-            {
+        payload = {
+            "sponsored_project_id": str(sponsored_project_id),
+            "original_filename": str(data["original_filename"]),
+            "mime_type": str(data["mime_type"]),
+            "size_bytes": int(data["size_bytes"]),
+        }
+
+        def _handler() -> tuple[int, dict[str, Any]]:
+            result = create_sponsored_project_sow_upload_url(
+                tenant_id=tenant_id,
+                sponsored_project_id=sponsored_project_id,
+                original_filename=str(data["original_filename"]),
+                mime_type=str(data["mime_type"]),
+                size_bytes=int(data["size_bytes"]),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                uploaded_by_membership_id=actor_member_id,
+                actor_user_id=user_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            return 201, {
                 "file_record_id": str(result.file_record.id),
                 "upload_url": result.upload_url,
                 "headers": result.headers,
                 "expires_in": result.expires_in,
                 "s3_key": result.file_record.s3_key,
-            },
-            status=201,
+            }
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=(
+                f"POST /api/v1/industryops/sponsored-projects/"
+                f"{sponsored_project_id}/sow/upload-url/"
+            ),
+            request_payload=payload,
+            handler=_handler,
         )
 
 
@@ -3184,6 +3748,7 @@ class SponsoredProjectSowConfirmView(TenantBoundAPIView):
         ]
 
     @extend_schema(
+        parameters=[_idempotency_header_param()],
         request=SponsoredProjectSowConfirmRequestSerializer,
         responses={
             200: SponsoredProjectSowConfirmResponseSerializer,
@@ -3204,6 +3769,7 @@ class SponsoredProjectSowConfirmView(TenantBoundAPIView):
             415: OpenApiResponse(
                 description="Non-PDF extension, MIME, or magic-byte mismatch"
             ),
+            422: OpenApiResponse(description="Idempotency-Key payload mismatch"),
         },
     )
     def post(self, request: Request, sponsored_project_id: uuid.UUID) -> Response:
@@ -3213,20 +3779,26 @@ class SponsoredProjectSowConfirmView(TenantBoundAPIView):
         serializer.is_valid(raise_exception=True)
         data = cast(dict[str, Any], serializer.validated_data)
 
-        res = confirm_sponsored_project_sow_upload(
-            tenant_id=tenant_id,
-            sponsored_project_id=sponsored_project_id,
-            file_record_id=data["file_record_id"],
-            title=data.get("title"),
-            scope=_scope_obj(request),
-            caller_permissions=_caller_permissions(request),
-            caller_membership_id=actor_member_id,
-            actor_user_id=user_id,
-            ip_address=extract_client_ip(request._request),
-            user_agent=_ua(request),
-        )
-        return Response(
-            {
+        payload = {
+            "sponsored_project_id": str(sponsored_project_id),
+            "file_record_id": str(data["file_record_id"]),
+            "title": data.get("title"),
+        }
+
+        def _handler() -> tuple[int, dict[str, Any]]:
+            res = confirm_sponsored_project_sow_upload(
+                tenant_id=tenant_id,
+                sponsored_project_id=sponsored_project_id,
+                file_record_id=data["file_record_id"],
+                title=data.get("title"),
+                scope=_scope_obj(request),
+                caller_permissions=_caller_permissions(request),
+                caller_membership_id=actor_member_id,
+                actor_user_id=user_id,
+                ip_address=extract_client_ip(request._request),
+                user_agent=_ua(request),
+            )
+            return 200, {
                 "document_id": str(res.document.id),
                 "sponsored_project_id": str(res.document.sponsored_project_id),
                 "file_record_id": str(res.file_record.id),
@@ -3237,8 +3809,17 @@ class SponsoredProjectSowConfirmView(TenantBoundAPIView):
                 "upload_status": res.file_record.upload_status,
                 "scan_status": res.file_record.scan_status,
                 "created_at": res.document.created_at,
-            },
-            status=200,
+            }
+
+        return _run_optional_idempotent_post(
+            request=request,
+            tenant_id=tenant_id,
+            endpoint=(
+                f"POST /api/v1/industryops/sponsored-projects/"
+                f"{sponsored_project_id}/sow/confirm/"
+            ),
+            request_payload=payload,
+            handler=_handler,
         )
 
 

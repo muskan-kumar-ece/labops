@@ -20,10 +20,13 @@ from apps.industryops.enums import (
     InternshipSourceChannel,
     MouRenewalStatus,
     MouStatus,
+    SponsoredProjectStatus,
     StudentInternshipStatus,
 )
 from apps.industryops.services import (
     ALLOWED_COMPANY_CREATE_STATUSES,
+    MAX_AMENDMENT_REASON_LENGTH,
+    MAX_BIGINT_PAISE,
     MAX_CITY_LENGTH,
     MAX_COMPANY_NAME_LENGTH,
     MAX_CONTACT_DEPARTMENT_LENGTH,
@@ -41,11 +44,23 @@ from apps.industryops.services import (
     MAX_SESSION_TOPIC_LENGTH,
     MAX_SPEAKER_DESIGNATION_LENGTH,
     MAX_SPEAKER_NAME_LENGTH,
+    MAX_SPONSORED_PROJECT_TITLE_LENGTH,
     MAX_VISIT_PURPOSE_LENGTH,
     MAX_WEBSITE_LENGTH,
     PROHIBITED_GOV024_INPUT_FIELDS,
 )
-from apps.researchops.enums import StudentProfileStatus
+from apps.researchops.enums import (
+    IncubationStage,
+    ResearchProjectStatus,
+    ResearchProjectType,
+    StudentProfileStatus,
+)
+from apps.researchops.services import (
+    INNOVATION_TRL_MAX,
+    INNOVATION_TRL_MIN,
+    MAX_INNOVATION_TARGET_SECTOR_LENGTH,
+    SPONSORSHIP_INLINE_PROJECT_ALLOWED_STATUSES,
+)
 
 
 def _strip_text(value: str, *, field_label: str, allow_blank: bool = True) -> str:
@@ -555,19 +570,27 @@ class MouSignedDocumentDownloadUrlResponseSerializer(serializers.Serializer[Any]
 # ---------------------------------------------------------------------------
 
 
+def _collect_prohibited_m64_fields(raw_data: Any, *, found: dict[str, str]) -> None:
+    if isinstance(raw_data, Mapping):
+        for k, v in raw_data.items():
+            if str(k).strip().lower() in PROHIBITED_GOV024_INPUT_FIELDS:
+                found[str(k)] = (
+                    "Prohibited student contact/age/eligibility field under GOV-024 "
+                    "and M6-PO-08-A."
+                )
+            elif isinstance(v, (Mapping, list, tuple)):
+                _collect_prohibited_m64_fields(v, found=found)
+    elif isinstance(raw_data, (list, tuple)):
+        for item in raw_data:
+            if isinstance(item, (Mapping, list, tuple)):
+                _collect_prohibited_m64_fields(item, found=found)
+
+
 def _reject_prohibited_m64_fields(raw_data: Any) -> None:
-    if not isinstance(raw_data, Mapping):
-        return
-    present = {
-        str(k): (
-            "Prohibited student contact/age/eligibility field under GOV-024 "
-            "and M6-PO-08-A."
-        )
-        for k in raw_data
-        if str(k).strip().lower() in PROHIBITED_GOV024_INPUT_FIELDS
-    }
-    if present:
-        raise serializers.ValidationError(present)
+    found: dict[str, str] = {}
+    _collect_prohibited_m64_fields(raw_data, found=found)
+    if found:
+        raise serializers.ValidationError(found)
 
 
 def _reject_non_int_raw(raw_val: Any, field_label: str) -> None:
@@ -1236,3 +1259,333 @@ class SponsoredProjectSowDownloadUrlResponseSerializer(serializers.Serializer[An
     expires_in = serializers.IntegerField(read_only=True)
     original_filename = serializers.CharField(read_only=True)
     mime_type = serializers.CharField(read_only=True)
+
+
+class _StrictIntegerField(serializers.IntegerField):
+    """IntegerField rejecting bool, float, and string representations."""
+
+    def to_internal_value(self, data: Any) -> int:
+        if isinstance(data, bool) or not isinstance(data, int):
+            self.fail("invalid")
+        return int(super().to_internal_value(data))
+
+
+class SponsoredProjectLinkedResearchSummarySerializer(serializers.Serializer[Any]):
+    """Read-only projection of linked ResearchProject on a SponsoredProject."""
+
+    id = serializers.UUIDField(read_only=True)
+    project_code = serializers.CharField(read_only=True)
+    title = serializers.CharField(read_only=True)
+    project_type = serializers.ChoiceField(
+        choices=ResearchProjectType.choices, read_only=True
+    )
+    status = serializers.ChoiceField(
+        choices=ResearchProjectStatus.choices, read_only=True
+    )
+    campus_id = serializers.UUIDField(read_only=True)
+    department_id = serializers.UUIDField(read_only=True)
+
+
+class SponsoredProjectSowSummarySerializer(serializers.Serializer[Any]):
+    """Latest attached SOW PDF metadata summary (private URL via /sow/download-url/)."""
+
+    document_id = serializers.UUIDField(read_only=True)
+    file_record_id = serializers.UUIDField(read_only=True)
+    title = serializers.CharField(read_only=True)
+    original_filename = serializers.CharField(read_only=True)
+    mime_type = serializers.CharField(read_only=True)
+    size_bytes = serializers.IntegerField(read_only=True)
+    upload_status = serializers.CharField(read_only=True)
+    scan_status = serializers.CharField(read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+
+
+class SponsoredProjectSerializer(serializers.Serializer[Any]):
+    """Enriched read representation of a scoped M6.6 SponsoredProject."""
+
+    id = serializers.UUIDField(read_only=True)
+    tenant_id = serializers.UUIDField(read_only=True)
+    company_id = serializers.UUIDField(read_only=True)
+    company_name = serializers.CharField(allow_null=True, read_only=True)
+    company_status = serializers.ChoiceField(
+        choices=CompanyStatus.choices, allow_null=True, read_only=True
+    )
+    mou_id = serializers.UUIDField(allow_null=True, read_only=True)
+    mou_reference_number = serializers.CharField(allow_null=True, read_only=True)
+    mou_title = serializers.CharField(allow_null=True, read_only=True)
+    mou_status = serializers.ChoiceField(
+        choices=MouStatus.choices, allow_null=True, read_only=True
+    )
+    research_project_id = serializers.UUIDField(allow_null=True, read_only=True)
+    research_project = SponsoredProjectLinkedResearchSummarySerializer(
+        allow_null=True, read_only=True
+    )
+    campus_id = serializers.UUIDField(allow_null=True, read_only=True)
+    campus_name = serializers.CharField(allow_null=True, read_only=True)
+    department_id = serializers.UUIDField(allow_null=True, read_only=True)
+    department_name = serializers.CharField(allow_null=True, read_only=True)
+    title = serializers.CharField(read_only=True)
+    sponsorship_amount_paise = serializers.IntegerField(read_only=True)
+    start_date = serializers.DateField(allow_null=True, read_only=True)
+    end_date = serializers.DateField(allow_null=True, read_only=True)
+    status = serializers.ChoiceField(
+        choices=SponsoredProjectStatus.choices, read_only=True
+    )
+    managed_by_membership_id = serializers.UUIDField(read_only=True)
+    managed_by_name = serializers.CharField(allow_null=True, read_only=True)
+    sow_document = SponsoredProjectSowSummarySerializer(allow_null=True, read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
+    updated_at = serializers.DateTimeField(read_only=True)
+
+
+class InlineResearchProjectInnovationCreateSerializer(
+    serializers.Serializer[dict[str, Any]]
+):
+    """Required innovation metadata when creating an inline INNOVATION project."""
+
+    problem_statement = serializers.CharField(
+        max_length=5000, required=False, allow_blank=True, default=""
+    )
+    trl_level = _StrictIntegerField(
+        min_value=INNOVATION_TRL_MIN,
+        max_value=INNOVATION_TRL_MAX,
+        required=False,
+        default=1,
+    )
+    incubation_stage = serializers.ChoiceField(
+        choices=IncubationStage.choices,
+        required=False,
+        default=IncubationStage.IDEATION,
+    )
+    target_sector = serializers.CharField(
+        max_length=MAX_INNOVATION_TARGET_SECTOR_LENGTH,
+        required=False,
+        allow_blank=True,
+        default="",
+    )
+
+    def validate_problem_statement(self, value: str) -> str:
+        return value.strip()
+
+    def validate_target_sector(self, value: str) -> str:
+        return value.strip()
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(getattr(self, "initial_data", None))
+        return attrs
+
+
+class InlineResearchProjectCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Bounded inline ResearchProject creation payload on POST /sponsored-projects/."""
+
+    department_id = serializers.UUIDField()
+    campus_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    project_code = serializers.CharField(max_length=48)
+    title = serializers.CharField(max_length=255)
+    description = serializers.CharField(
+        max_length=10000, required=False, allow_blank=True, default=""
+    )
+    project_type = serializers.ChoiceField(choices=ResearchProjectType.choices)
+    principal_investigator_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    initial_status = serializers.ChoiceField(
+        choices=ResearchProjectStatus.choices,
+        required=False,
+        default=ResearchProjectStatus.DRAFT,
+    )
+    start_date = serializers.DateField(required=False, allow_null=True, default=None)
+    expected_end_date = serializers.DateField(
+        required=False, allow_null=True, default=None
+    )
+    innovation = InlineResearchProjectInnovationCreateSerializer(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_project_code(self, value: str) -> str:
+        return _strip_text(value, field_label="Project code", allow_blank=False)
+
+    def validate_title(self, value: str) -> str:
+        return _strip_text(
+            value, field_label="Research project title", allow_blank=False
+        )
+
+    def validate_description(self, value: str) -> str:
+        return value.strip()
+
+    def validate_initial_status(self, value: str) -> str:
+        if value not in SPONSORSHIP_INLINE_PROJECT_ALLOWED_STATUSES:
+            raise serializers.ValidationError(
+                "Inline research project initial_status must be DRAFT or PROPOSED."
+            )
+        return value
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(getattr(self, "initial_data", None))
+        if (
+            attrs.get("project_type") == ResearchProjectType.FACULTY_RESEARCH
+            and attrs.get("principal_investigator_id") is None
+        ):
+            raise serializers.ValidationError(
+                {
+                    "principal_investigator_id": (
+                        "principal_investigator_id is required for "
+                        "FACULTY_RESEARCH projects."
+                    )
+                }
+            )
+        if attrs.get("project_type") == ResearchProjectType.INNOVATION:
+            if attrs.get("innovation") is None:
+                raise serializers.ValidationError(
+                    {
+                        "innovation": (
+                            "Innovation payload (trl_level/incubation_stage/"
+                            "problem_statement/target_sector) is required for "
+                            "INNOVATION projects."
+                        )
+                    }
+                )
+        elif attrs.get("innovation") is not None:
+            raise serializers.ValidationError(
+                {
+                    "innovation": (
+                        "Innovation details are permitted only for INNOVATION projects."
+                    )
+                }
+            )
+        start_d = attrs.get("start_date")
+        end_d = attrs.get("expected_end_date")
+        if start_d is not None and end_d is not None and end_d < start_d:
+            raise serializers.ValidationError(
+                {
+                    "expected_end_date": (
+                        "expected_end_date cannot be earlier than start_date."
+                    )
+                }
+            )
+        return attrs
+
+
+class SponsoredProjectCreateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Create a SponsoredProject linked 1:1 with existing or new ResearchProject."""
+
+    company_id = serializers.UUIDField()
+    mou_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    campus_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    department_id = serializers.UUIDField(required=False, allow_null=True, default=None)
+    title = serializers.CharField(max_length=MAX_SPONSORED_PROJECT_TITLE_LENGTH)
+    sponsorship_amount_paise = _StrictIntegerField(
+        min_value=1, max_value=MAX_BIGINT_PAISE
+    )
+    start_date = serializers.DateField(required=False, allow_null=True, default=None)
+    end_date = serializers.DateField(required=False, allow_null=True, default=None)
+    status = serializers.ChoiceField(
+        choices=SponsoredProjectStatus.choices,
+        required=False,
+        default=SponsoredProjectStatus.PROPOSED,
+    )
+    research_project_id = serializers.UUIDField(
+        required=False, allow_null=True, default=None
+    )
+    create_research_project = InlineResearchProjectCreateSerializer(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_title(self, value: str) -> str:
+        return _strip_text(
+            value, field_label="Sponsored project title", allow_blank=False
+        )
+
+    def validate_status(self, value: str) -> str:
+        if value not in {
+            SponsoredProjectStatus.PROPOSED,
+            SponsoredProjectStatus.ACTIVE,
+            SponsoredProjectStatus.COMPLETED,
+        }:
+            raise serializers.ValidationError(
+                "Initial sponsored project status must be PROPOSED, ACTIVE, or "
+                "COMPLETED (historical backfill)."
+            )
+        return value
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        has_existing = attrs.get("research_project_id") is not None
+        has_inline = attrs.get("create_research_project") is not None
+        if has_existing == has_inline:
+            raise serializers.ValidationError(
+                {
+                    "research_project_id": (
+                        "Provide exclusively one of research_project_id or "
+                        "create_research_project."
+                    )
+                }
+            )
+        start_d = attrs.get("start_date")
+        end_d = attrs.get("end_date")
+        if start_d is not None and end_d is not None and end_d < start_d:
+            raise serializers.ValidationError(
+                {"end_date": "end_date cannot be earlier than start_date."}
+            )
+        if attrs.get("status") == SponsoredProjectStatus.COMPLETED and end_d is None:
+            raise serializers.ValidationError(
+                {
+                    "end_date": (
+                        "end_date is required when creating a historical COMPLETED "
+                        "sponsored project."
+                    )
+                }
+            )
+        return attrs
+
+
+class SponsoredProjectUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Partial update / lifecycle transition / audited amendment on SponsoredProject."""
+
+    title = serializers.CharField(
+        required=False, max_length=MAX_SPONSORED_PROJECT_TITLE_LENGTH
+    )
+    mou_id = serializers.UUIDField(required=False, allow_null=True)
+    start_date = serializers.DateField(required=False, allow_null=True)
+    end_date = serializers.DateField(required=False, allow_null=True)
+    sponsorship_amount_paise = _StrictIntegerField(
+        required=False, min_value=1, max_value=MAX_BIGINT_PAISE
+    )
+    amendment_reason = serializers.CharField(
+        required=False, allow_blank=True, max_length=MAX_AMENDMENT_REASON_LENGTH
+    )
+    status = serializers.ChoiceField(
+        required=False, choices=SponsoredProjectStatus.choices
+    )
+    expected_updated_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
+
+    def validate_title(self, value: str) -> str:
+        return _strip_text(
+            value, field_label="Sponsored project title", allow_blank=False
+        )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        _reject_prohibited_m64_fields(self.initial_data)
+        return attrs
+
+
+class SponsorableResearchProjectOptionSerializer(serializers.Serializer[Any]):
+    """Minimal paginated ResearchProject candidate option for M6.6 sponsorship."""
+
+    id = serializers.UUIDField(read_only=True)
+    project_code = serializers.CharField(read_only=True)
+    title = serializers.CharField(read_only=True)
+    project_type = serializers.ChoiceField(
+        choices=ResearchProjectType.choices, read_only=True
+    )
+    status = serializers.ChoiceField(
+        choices=ResearchProjectStatus.choices, read_only=True
+    )
+    campus_id = serializers.UUIDField(read_only=True)
+    campus_name = serializers.CharField(allow_null=True, read_only=True)
+    department_id = serializers.UUIDField(read_only=True)
+    department_name = serializers.CharField(allow_null=True, read_only=True)
+    start_date = serializers.DateField(allow_null=True, read_only=True)
+    expected_end_date = serializers.DateField(allow_null=True, read_only=True)

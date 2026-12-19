@@ -22,6 +22,7 @@ from apps.industryops.enums import (
     InternshipApplicationStatus,
     InternshipOpportunityStatus,
     MouStatus,
+    SponsoredProjectStatus,
     StudentInternshipStatus,
 )
 from apps.industryops.models import (
@@ -35,6 +36,7 @@ from apps.industryops.models import (
     InternshipOpportunity,
     MouAgreement,
     MouStatusHistory,
+    SponsoredProject,
     StudentInternship,
 )
 from apps.industryops.services.access import (
@@ -45,15 +47,18 @@ from apps.industryops.services.access import (
     INTERNSHIP_MANAGE_PERMISSIONS,
     MEMBER_SELECTOR_VIEW_PERMISSIONS,
     MOU_VIEW_PERMISSIONS,
+    SPONSORED_PROJECT_MANAGE_PERMISSIONS,
     VISIT_VIEW_PERMISSIONS,
     assert_has_any_permission,
     assert_no_owned_only_internship_scope,
+    assert_no_owned_only_sponsored_project_scope,
     build_member_scope_filter,
     filter_companies_by_scope,
     filter_expert_sessions_by_scope,
     filter_internship_applications_by_scope,
     filter_internship_opportunities_by_scope,
     filter_mous_by_scope,
+    filter_sponsored_projects_by_scope,
     filter_student_internships_by_scope,
     filter_visits_by_scope,
     get_company_for_scope,
@@ -68,6 +73,9 @@ from apps.industryops.services.mous import (
 from apps.organizations.models import Campus, Department, Membership, MembershipStatus
 from apps.permissions.evaluator import ScopeResolver
 from apps.researchops.selectors import (
+    find_research_project_ids_matching_search,
+    get_research_project_summaries_by_ids,
+    list_sponsorable_research_projects_queryset,
     list_student_profiles_for_industryops_queryset,
     map_student_profiles_scope_info_for_industryops,
 )
@@ -83,6 +91,8 @@ __all__ = [
     "enrich_internship_opportunities",
     "enrich_mou_status_history",
     "enrich_mous",
+    "enrich_sponsorable_research_project_options",
+    "enrich_sponsored_projects",
     "enrich_student_internships",
     "enrich_visits",
     "list_companies_queryset",
@@ -98,6 +108,8 @@ __all__ = [
     "list_internship_opportunities_queryset",
     "list_mou_status_history_queryset",
     "list_mous_queryset",
+    "list_sponsorable_research_project_options_queryset",
+    "list_sponsored_projects_queryset",
     "list_student_internships_queryset",
     "list_visits_queryset",
 ]
@@ -1757,3 +1769,371 @@ def enrich_expert_sessions(
             }
         )
     return result
+
+
+# ---------------------------------------------------------------------------
+# M6.6 Stage 2A: Sponsored Projects & Sponsorable ResearchProject Selector
+# ---------------------------------------------------------------------------
+
+
+def list_sponsored_projects_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    company_id: uuid.UUID | None = None,
+    mou_id: uuid.UUID | None = None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    status_filter: str | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[SponsoredProject]:
+    """Return strict M6-PO-10-A2/B1 scoped SponsoredProject queryset."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        SPONSORED_PROJECT_MANAGE_PERMISSIONS,
+        detail=(
+            "Viewing sponsored projects requires "
+            "industryops.sponsored_projects.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    assert_no_owned_only_sponsored_project_scope(
+        scope=scope,
+        action_label="Viewing sponsored projects",
+        trusted_internal=trusted_internal,
+    )
+
+    qs: QuerySet[SponsoredProject] = SponsoredProject.objects.for_tenant(
+        validated_tenant
+    )
+    qs = filter_sponsored_projects_by_scope(
+        tenant_id=validated_tenant,
+        queryset=qs,
+        scope=scope,
+        trusted_internal=trusted_internal,
+    )
+    if company_id is not None:
+        qs = qs.filter(company_id=coerce_uuid(company_id))
+    if mou_id is not None:
+        qs = qs.filter(mou_id=coerce_uuid(mou_id))
+    if campus_id is not None:
+        qs = qs.filter(campus_id=coerce_uuid(campus_id))
+    if department_id is not None:
+        qs = qs.filter(department_id=coerce_uuid(department_id))
+    if status_filter:
+        clean_status = status_filter.strip().upper()
+        if clean_status not in SponsoredProjectStatus.values:
+            raise ValidationDomainError(
+                f"Unsupported sponsored project status '{status_filter}'."
+            )
+        qs = qs.filter(status=clean_status)
+
+    clean_search = (search or "").strip()
+    if clean_search:
+        matching_company_ids = (
+            Company.objects.for_tenant(validated_tenant)
+            .filter(name__icontains=clean_search)
+            .values("id")
+        )
+        matching_mou_ids = (
+            MouAgreement.objects.for_tenant(validated_tenant)
+            .filter(
+                Q(reference_number__icontains=clean_search)
+                | Q(title__icontains=clean_search)
+            )
+            .values("id")
+        )
+        matching_rp_ids = find_research_project_ids_matching_search(
+            tenant_id=validated_tenant,
+            search=clean_search,
+        )
+        search_q = (
+            Q(title__icontains=clean_search)
+            | Q(company_id__in=Subquery(matching_company_ids))
+            | Q(mou_id__in=Subquery(matching_mou_ids))
+        )
+        if matching_rp_ids:
+            search_q |= Q(research_project_id__in=matching_rp_ids)
+        qs = qs.filter(search_q)
+    return qs.order_by("-created_at", "id")
+
+
+def enrich_sponsored_projects(
+    *,
+    tenant_id: uuid.UUID,
+    rows: Iterable[SponsoredProject],
+) -> list[dict[str, Any]]:
+    """Enrich SponsoredProject rows with O(1) batched lookups (zero student PII)."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    items = list(rows)
+    if not items:
+        return []
+
+    sp_ids = [sp.id for sp in items]
+    company_ids = {sp.company_id for sp in items}
+    mou_ids = {sp.mou_id for sp in items if sp.mou_id is not None}
+    campus_ids = {sp.campus_id for sp in items if sp.campus_id is not None}
+    department_ids = {sp.department_id for sp in items if sp.department_id is not None}
+    rp_ids = {
+        sp.research_project_id for sp in items if sp.research_project_id is not None
+    }
+    manager_ids = {sp.managed_by_membership_id for sp in items}
+
+    companies_by_id: dict[uuid.UUID, tuple[str, str]] = {
+        cid: (str(name), str(st))
+        for cid, name, st in Company.objects.for_tenant(validated_tenant)
+        .filter(id__in=company_ids)
+        .values_list("id", "name", "status")
+    }
+    mous_by_id: dict[uuid.UUID, tuple[str, str, str]] = (
+        {
+            mid: (str(ref), str(ttl), str(st))
+            for mid, ref, ttl, st in MouAgreement.objects.for_tenant(validated_tenant)
+            .filter(id__in=mou_ids)
+            .values_list("id", "reference_number", "title", "status")
+        }
+        if mou_ids
+        else {}
+    )
+    campuses_by_id: dict[uuid.UUID, str] = (
+        {
+            cid: str(name)
+            for cid, name in Campus.objects.for_tenant(validated_tenant)
+            .filter(id__in=campus_ids)
+            .values_list("id", "name")
+        }
+        if campus_ids
+        else {}
+    )
+    depts_by_id: dict[uuid.UUID, str] = (
+        {
+            did: str(name)
+            for did, name in Department.objects.for_tenant(validated_tenant)
+            .filter(id__in=department_ids)
+            .values_list("id", "name")
+        }
+        if department_ids
+        else {}
+    )
+    rp_map = get_research_project_summaries_by_ids(
+        tenant_id=validated_tenant,
+        project_ids=rp_ids,
+    )
+    members_map = _member_name_map(
+        tenant_id=validated_tenant, membership_ids=manager_ids
+    )
+
+    sow_docs = list(
+        IndustryDocument.objects.for_tenant(validated_tenant)
+        .filter(sponsored_project_id__in=sp_ids)
+        .order_by("sponsored_project_id", "-created_at", "-id")
+    )
+    latest_sow_by_sp: dict[uuid.UUID, IndustryDocument] = {}
+    file_ids: set[uuid.UUID] = set()
+    for doc in sow_docs:
+        if (
+            doc.sponsored_project_id is not None
+            and doc.sponsored_project_id not in latest_sow_by_sp
+        ):
+            latest_sow_by_sp[doc.sponsored_project_id] = doc
+            file_ids.add(doc.file_record_id)
+
+    files_by_id: dict[uuid.UUID, FileRecord] = (
+        {
+            f.id: f
+            for f in FileRecord.objects.filter(
+                tenant_id=validated_tenant, id__in=file_ids
+            )
+        }
+        if file_ids
+        else {}
+    )
+
+    result: list[dict[str, Any]] = []
+    for sp in items:
+        comp_name, comp_status = companies_by_id.get(sp.company_id, ("", ""))
+        mou_info = mous_by_id.get(sp.mou_id) if sp.mou_id is not None else None
+        rp = rp_map.get(sp.research_project_id) if sp.research_project_id else None
+        mgr_name, _ = members_map.get(sp.managed_by_membership_id, ("", ""))
+        sow_doc = latest_sow_by_sp.get(sp.id)
+        sow_file = files_by_id.get(sow_doc.file_record_id) if sow_doc else None
+
+        result.append(
+            {
+                "id": sp.id,
+                "tenant_id": sp.tenant_id,
+                "company_id": sp.company_id,
+                "company_name": comp_name or None,
+                "company_status": comp_status or None,
+                "mou_id": sp.mou_id,
+                "mou_reference_number": mou_info[0] if mou_info else None,
+                "mou_title": mou_info[1] if mou_info else None,
+                "mou_status": mou_info[2] if mou_info else None,
+                "research_project_id": sp.research_project_id,
+                "research_project": (
+                    {
+                        "id": rp.id,
+                        "project_code": rp.project_code,
+                        "title": rp.title,
+                        "project_type": rp.project_type,
+                        "status": rp.status,
+                        "campus_id": rp.campus_id,
+                        "department_id": rp.department_id,
+                    }
+                    if rp is not None
+                    else None
+                ),
+                "campus_id": sp.campus_id,
+                "campus_name": (
+                    campuses_by_id.get(sp.campus_id)
+                    if sp.campus_id is not None
+                    else None
+                ),
+                "department_id": sp.department_id,
+                "department_name": (
+                    depts_by_id.get(sp.department_id)
+                    if sp.department_id is not None
+                    else None
+                ),
+                "title": sp.title,
+                "sponsorship_amount_paise": sp.sponsorship_amount_paise,
+                "start_date": sp.start_date,
+                "end_date": sp.end_date,
+                "status": sp.status,
+                "managed_by_membership_id": sp.managed_by_membership_id,
+                "managed_by_name": mgr_name or None,
+                "sow_document": (
+                    {
+                        "document_id": sow_doc.id,
+                        "file_record_id": sow_file.id,
+                        "title": sow_doc.title,
+                        "original_filename": sow_file.original_filename,
+                        "mime_type": sow_file.mime_type,
+                        "size_bytes": sow_file.size_bytes,
+                        "upload_status": sow_file.upload_status,
+                        "scan_status": sow_file.scan_status,
+                        "created_at": sow_doc.created_at,
+                    }
+                    if sow_doc is not None and sow_file is not None
+                    else None
+                ),
+                "created_at": sp.created_at,
+                "updated_at": sp.updated_at,
+            }
+        )
+    return result
+
+
+def list_sponsorable_research_project_options_queryset(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    campus_id: uuid.UUID | None = None,
+    department_id: uuid.UUID | None = None,
+    target_status: str | None = None,
+    search: str | None = None,
+    trusted_internal: bool = False,
+) -> QuerySet[Any]:
+    """Return paginated unsponsored ResearchProjects eligible for sponsorship link."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        SPONSORED_PROJECT_MANAGE_PERMISSIONS,
+        detail=(
+            "Viewing sponsorable research project options requires "
+            "industryops.sponsored_projects.manage permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    assert_no_owned_only_sponsored_project_scope(
+        scope=scope,
+        action_label="Viewing sponsorable research project options",
+        trusted_internal=trusted_internal,
+    )
+
+    allow_completed = False
+    if target_status is not None and target_status.strip() != "":
+        clean_target = target_status.strip().upper()
+        if clean_target not in {
+            SponsoredProjectStatus.PROPOSED,
+            SponsoredProjectStatus.ACTIVE,
+            SponsoredProjectStatus.COMPLETED,
+        }:
+            raise ValidationDomainError(
+                "target_status must be PROPOSED, ACTIVE, or COMPLETED."
+            )
+        allow_completed = clean_target == SponsoredProjectStatus.COMPLETED
+
+    already_sponsored_ids = (
+        SponsoredProject.objects.for_tenant(validated_tenant)
+        .filter(research_project_id__isnull=False)
+        .values("research_project_id")
+    )
+
+    return list_sponsorable_research_projects_queryset(
+        tenant_id=validated_tenant,
+        scope=scope,
+        campus_id=campus_id,
+        department_id=department_id,
+        allow_completed=allow_completed,
+        search=search,
+        excluded_project_ids=already_sponsored_ids,
+        trusted_internal=trusted_internal,
+    )
+
+
+def enrich_sponsorable_research_project_options(
+    *,
+    tenant_id: uuid.UUID,
+    rows: Iterable[Any],
+) -> list[dict[str, Any]]:
+    """Format strictly non-PII minimal ResearchProject selector options."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    projects = list(rows)
+    if not projects:
+        return []
+
+    campus_ids = {p.campus_id for p in projects if getattr(p, "campus_id", None)}
+    dept_ids = {p.department_id for p in projects if getattr(p, "department_id", None)}
+
+    campuses_by_id: dict[uuid.UUID, str] = (
+        {
+            cid: str(name)
+            for cid, name in Campus.objects.for_tenant(validated_tenant)
+            .filter(id__in=campus_ids)
+            .values_list("id", "name")
+        }
+        if campus_ids
+        else {}
+    )
+    depts_by_id: dict[uuid.UUID, str] = (
+        {
+            did: str(name)
+            for did, name in Department.objects.for_tenant(validated_tenant)
+            .filter(id__in=dept_ids)
+            .values_list("id", "name")
+        }
+        if dept_ids
+        else {}
+    )
+
+    return [
+        {
+            "id": p.id,
+            "project_code": p.project_code,
+            "title": p.title,
+            "project_type": p.project_type,
+            "status": p.status,
+            "campus_id": p.campus_id,
+            "campus_name": campuses_by_id.get(p.campus_id),
+            "department_id": p.department_id,
+            "department_name": depts_by_id.get(p.department_id),
+            "start_date": p.start_date,
+            "expected_end_date": p.expected_end_date,
+        }
+        for p in projects
+    ]

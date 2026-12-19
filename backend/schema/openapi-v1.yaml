@@ -2061,12 +2061,262 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedMouAgreementList'
           description: ''
+  /api/v1/industryops/research-projects/options/:
+    get:
+      operationId: api_v1_industryops_research_projects_options_list
+      description: Paginated selector returning unsponsored in-scope ResearchProject
+        options.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter candidate projects by campus UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter candidate projects by department UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search project_code or title.
+      - in: query
+        name: target_status
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - COMPLETED
+          - PROPOSED
+        description: Target sponsorship status (COMPLETED includes COMPLETED projects).
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSponsorableResearchProjectOptionList'
+          description: ''
+        '400':
+          description: Invalid filter parameter or target_status
+        '403':
+          description: Requires .sponsored_projects.manage + non-OWNED_ONLY scope
+  /api/v1/industryops/sponsored-projects/:
+    get:
+      operationId: api_v1_industryops_sponsored_projects_list
+      description: List scoped SponsoredProjects or create with mandatory Idempotency-Key.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by campus UUID.
+      - in: query
+        name: company_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by partner company UUID.
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by department UUID.
+      - in: query
+        name: mou_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter by linked MoU agreement UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search title, partner company, MoU reference, or ResearchProject.
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - ACTIVE
+          - CANCELLED
+          - COMPLETED
+          - PROPOSED
+        description: Filter by sponsored project status.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedSponsoredProjectList'
+          description: ''
+        '400':
+          description: Invalid filter parameter
+        '403':
+          description: Requires .sponsored_projects.manage + non-OWNED_ONLY scope
+    post:
+      operationId: api_v1_industryops_sponsored_projects_create
+      description: List scoped SponsoredProjects or create with mandatory Idempotency-Key.
+      parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Mandatory 1-160 char non-whitespace idempotency key (24h replay
+          window).
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SponsoredProjectCreateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SponsoredProjectCreateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SponsoredProjectCreateRequest'
+        required: true
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SponsoredProject'
+          description: ''
+        '400':
+          description: Missing Idempotency-Key or validation/scope/XOR error
+        '403':
+          description: RBAC, OWNED_ONLY, GOV-004, quota, or subscription error
+        '404':
+          description: Referenced ResearchProject not found
+        '409':
+          description: Duplicate research_project_id link or ineligible RP state
+        '422':
+          description: Idempotency-Key payload mismatch
+  /api/v1/industryops/sponsored-projects/{sponsored_project_id}/:
+    get:
+      operationId: api_v1_industryops_sponsored_projects_retrieve
+      description: Retrieve or update/amend a scoped SponsoredProject (no DELETE ->
+        405).
+      parameters:
+      - in: path
+        name: sponsored_project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SponsoredProject'
+          description: ''
+        '400':
+          description: Unsupported query parameter
+        '403':
+          description: Requires .sponsored_projects.manage + non-OWNED_ONLY scope
+        '404':
+          description: Sponsored project not found
+    patch:
+      operationId: api_v1_industryops_sponsored_projects_partial_update
+      description: Retrieve or update/amend a scoped SponsoredProject (no DELETE ->
+        405).
+      parameters:
+      - in: path
+        name: sponsored_project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedSponsoredProjectUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedSponsoredProjectUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedSponsoredProjectUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SponsoredProject'
+          description: ''
+        '400':
+          description: Missing amendment_reason, expected_updated_at, or invalid field
+        '403':
+          description: Requires .sponsored_projects.manage + non-OWNED_ONLY scope
+        '404':
+          description: Sponsored project not found
+        '409':
+          description: Stale expected_updated_at or invalid state transition
   /api/v1/industryops/sponsored-projects/{sponsored_project_id}/sow/confirm/:
     post:
       operationId: api_v1_industryops_sponsored_projects_sow_confirm_create
       description: Verify complete PDF structure/AV & associate an SOW upload with
         a project.
       parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
       - in: path
         name: sponsored_project_id
         schema:
@@ -2106,6 +2356,8 @@ paths:
           description: SOW conflict / already attached elsewhere
         '415':
           description: Non-PDF extension, MIME, or magic-byte mismatch
+        '422':
+          description: Idempotency-Key payload mismatch
   /api/v1/industryops/sponsored-projects/{sponsored_project_id}/sow/download-url/:
     get:
       operationId: api_v1_industryops_sponsored_projects_sow_download_url_retrieve
@@ -2144,6 +2396,12 @@ paths:
       description: Issue a scoped PDF-only presigned upload URL for a SponsoredProject
         SOW.
       parameters:
+      - in: header
+        name: Idempotency-Key
+        schema:
+          type: string
+        description: Optional 1-160 char non-whitespace idempotency key (24h replay
+          window).
       - in: path
         name: sponsored_project_id
         schema:
@@ -2181,6 +2439,8 @@ paths:
           description: File too large
         '415':
           description: Non-PDF extension or MIME rejected
+        '422':
+          description: Idempotency-Key payload mismatch
         '429':
           description: Rate limit exceeded
   /api/v1/industryops/student-internships/:
@@ -14039,6 +14299,78 @@ components:
         * `PLANNED` - Planned
         * `COMPLETED` - Completed
         * `CANCELLED` - Cancelled
+    InlineResearchProjectCreateRequest:
+      type: object
+      description: Bounded inline ResearchProject creation payload on POST /sponsored-projects/.
+      properties:
+        department_id:
+          type: string
+          format: uuid
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        project_code:
+          type: string
+          minLength: 1
+          maxLength: 48
+        title:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description:
+          type: string
+          default: ''
+          maxLength: 10000
+        project_type:
+          $ref: '#/components/schemas/ResearchProjectTypeEnum'
+        principal_investigator_id:
+          type: string
+          format: uuid
+          nullable: true
+        initial_status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectStatusEnum'
+          default: DRAFT
+        start_date:
+          type: string
+          format: date
+          nullable: true
+        expected_end_date:
+          type: string
+          format: date
+          nullable: true
+        innovation:
+          allOf:
+          - $ref: '#/components/schemas/InlineResearchProjectInnovationCreateRequest'
+          nullable: true
+      required:
+      - department_id
+      - project_code
+      - project_type
+      - title
+    InlineResearchProjectInnovationCreateRequest:
+      type: object
+      description: Required innovation metadata when creating an inline INNOVATION
+        project.
+      properties:
+        problem_statement:
+          type: string
+          default: ''
+          maxLength: 5000
+        trl_level:
+          type: integer
+          maximum: 9
+          minimum: 1
+          default: 1
+        incubation_stage:
+          allOf:
+          - $ref: '#/components/schemas/IncubationStageEnum'
+          default: IDEATION
+        target_sector:
+          type: string
+          default: ''
+          maxLength: 100
     InnovationProject:
       type: object
       description: Read representation of 1:1 InnovationProject TRL & incubation extension.
@@ -17978,6 +18310,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/RoleDetail'
+    PaginatedSponsorableResearchProjectOptionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SponsorableResearchProjectOption'
+    PaginatedSponsoredProjectList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/SponsoredProject'
     PaginatedStockAdjustmentList:
       type: object
       required:
@@ -19084,6 +19462,40 @@ components:
           items:
             type: string
             minLength: 1
+    PatchedSponsoredProjectUpdateRequest:
+      type: object
+      description: Partial update / lifecycle transition / audited amendment on SponsoredProject.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 220
+        mou_id:
+          type: string
+          format: uuid
+          nullable: true
+        start_date:
+          type: string
+          format: date
+          nullable: true
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        sponsorship_amount_paise:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        amendment_reason:
+          type: string
+          maxLength: 500
+        status:
+          $ref: '#/components/schemas/SponsoredProjectStatusEnum'
+        expected_updated_at:
+          type: string
+          format: date-time
+          nullable: true
     PatchedStudentInternshipUpdateRequest:
       type: object
       description: Lifecycle, PPO conversion & PDF certificate linking payload.
@@ -21988,6 +22400,296 @@ components:
         * `CAMPUS` - Campus-Scoped
         * `DEPARTMENT` - Department-Scoped
         * `OWNED_ONLY` - Owned Records Only
+    SponsorableResearchProjectOption:
+      type: object
+      description: Minimal paginated ResearchProject candidate option for M6.6 sponsorship.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        project_code:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        project_type:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectTypeEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectStatusEnum'
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        campus_name:
+          type: string
+          readOnly: true
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_name:
+          type: string
+          readOnly: true
+          nullable: true
+        start_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        expected_end_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+      required:
+      - campus_id
+      - campus_name
+      - department_id
+      - department_name
+      - expected_end_date
+      - id
+      - project_code
+      - project_type
+      - start_date
+      - status
+      - title
+    SponsoredProject:
+      type: object
+      description: Enriched read representation of a scoped M6.6 SponsoredProject.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        company_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/CompanyStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        mou_reference_number:
+          type: string
+          readOnly: true
+          nullable: true
+        mou_title:
+          type: string
+          readOnly: true
+          nullable: true
+        mou_status:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/MouStatusEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        research_project:
+          allOf:
+          - $ref: '#/components/schemas/SponsoredProjectLinkedResearchSummary'
+          readOnly: true
+          nullable: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        campus_name:
+          type: string
+          readOnly: true
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        department_name:
+          type: string
+          readOnly: true
+          nullable: true
+        title:
+          type: string
+          readOnly: true
+        sponsorship_amount_paise:
+          type: integer
+          readOnly: true
+        start_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        end_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/SponsoredProjectStatusEnum'
+          readOnly: true
+        managed_by_membership_id:
+          type: string
+          format: uuid
+          readOnly: true
+        managed_by_name:
+          type: string
+          readOnly: true
+          nullable: true
+        sow_document:
+          allOf:
+          - $ref: '#/components/schemas/SponsoredProjectSowSummary'
+          readOnly: true
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - campus_id
+      - campus_name
+      - company_id
+      - company_name
+      - company_status
+      - created_at
+      - department_id
+      - department_name
+      - end_date
+      - id
+      - managed_by_membership_id
+      - managed_by_name
+      - mou_id
+      - mou_reference_number
+      - mou_status
+      - mou_title
+      - research_project
+      - research_project_id
+      - sow_document
+      - sponsorship_amount_paise
+      - start_date
+      - status
+      - tenant_id
+      - title
+      - updated_at
+    SponsoredProjectCreateRequest:
+      type: object
+      description: Create a SponsoredProject linked 1:1 with existing or new ResearchProject.
+      properties:
+        company_id:
+          type: string
+          format: uuid
+        mou_id:
+          type: string
+          format: uuid
+          nullable: true
+        campus_id:
+          type: string
+          format: uuid
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+          minLength: 1
+          maxLength: 220
+        sponsorship_amount_paise:
+          type: integer
+          maximum: 9223372036854775807
+          minimum: 1
+          format: int64
+        start_date:
+          type: string
+          format: date
+          nullable: true
+        end_date:
+          type: string
+          format: date
+          nullable: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/SponsoredProjectStatusEnum'
+          default: PROPOSED
+        research_project_id:
+          type: string
+          format: uuid
+          nullable: true
+        create_research_project:
+          allOf:
+          - $ref: '#/components/schemas/InlineResearchProjectCreateRequest'
+          nullable: true
+      required:
+      - company_id
+      - sponsorship_amount_paise
+      - title
+    SponsoredProjectLinkedResearchSummary:
+      type: object
+      description: Read-only projection of linked ResearchProject on a SponsoredProject.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        project_code:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        project_type:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectTypeEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/ResearchProjectStatusEnum'
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+      required:
+      - campus_id
+      - department_id
+      - id
+      - project_code
+      - project_type
+      - status
+      - title
     SponsoredProjectSowConfirmRequestRequest:
       type: object
       description: Confirm and associate a completed SOW PDF upload with a SponsoredProject.
@@ -22088,6 +22790,50 @@ components:
       - mime_type
       - original_filename
       - sponsored_project_id
+    SponsoredProjectSowSummary:
+      type: object
+      description: Latest attached SOW PDF metadata summary (private URL via /sow/download-url/).
+      properties:
+        document_id:
+          type: string
+          format: uuid
+          readOnly: true
+        file_record_id:
+          type: string
+          format: uuid
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        original_filename:
+          type: string
+          readOnly: true
+        mime_type:
+          type: string
+          readOnly: true
+        size_bytes:
+          type: integer
+          readOnly: true
+        upload_status:
+          type: string
+          readOnly: true
+        scan_status:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - document_id
+      - file_record_id
+      - mime_type
+      - original_filename
+      - scan_status
+      - size_bytes
+      - title
+      - upload_status
     SponsoredProjectSowUploadUrlRequestRequest:
       type: object
       description: Presign PDF-only upload request for a sponsored project SOW.
@@ -22107,6 +22853,18 @@ components:
       - mime_type
       - original_filename
       - size_bytes
+    SponsoredProjectStatusEnum:
+      enum:
+      - PROPOSED
+      - ACTIVE
+      - COMPLETED
+      - CANCELLED
+      type: string
+      description: |-
+        * `PROPOSED` - Proposed
+        * `ACTIVE` - Active
+        * `COMPLETED` - Completed
+        * `CANCELLED` - Cancelled
     StockAdjustment:
       type: object
       description: Approval-gated stock variance adjustment request projection.

@@ -50,6 +50,7 @@ from apps.researchops.quota_guards import (
     consumes_project_quota,
     resolve_project_entitlement_key,
 )
+from apps.researchops.selectors import ResearchProjectSummary
 from apps.researchops.services.access import (
     assert_campus_department_scope,
     assert_expected_updated_at,
@@ -66,6 +67,15 @@ from apps.researchops.services.access import (
 
 PROJECT_VIEW_PERMISSIONS: Final[tuple[str, ...]] = ("researchops.projects.view",)
 PROJECT_CREATE_PERMISSIONS: Final[tuple[str, ...]] = ("researchops.projects.create",)
+SPONSORSHIP_INLINE_PROJECT_PERMISSIONS: Final[tuple[str, ...]] = (
+    "industryops.sponsored_projects.manage",
+)
+SPONSORSHIP_INLINE_PROJECT_ALLOWED_STATUSES: Final[frozenset[str]] = frozenset(
+    {
+        ResearchProjectStatus.DRAFT,
+        ResearchProjectStatus.PROPOSED,
+    }
+)
 PROJECT_WRITE_PERMISSIONS: Final[tuple[str, ...]] = (
     "researchops.projects.update",
     "researchops.projects.approve",
@@ -94,6 +104,8 @@ __all__ = [
     "PROJECT_UNSET",
     "PROJECT_VIEW_PERMISSIONS",
     "PROJECT_WRITE_PERMISSIONS",
+    "SPONSORSHIP_INLINE_PROJECT_ALLOWED_STATUSES",
+    "SPONSORSHIP_INLINE_PROJECT_PERMISSIONS",
     "InnovationProjectInput",
     "ProjectStatusHistoryEntry",
     "ProjectStatusTransitionResult",
@@ -101,6 +113,7 @@ __all__ = [
     "ResearchProjectDetail",
     "ResearchProjectEnriched",
     "append_initial_project_history",
+    "create_project_for_sponsorship",
     "create_research_project",
     "enrich_research_projects",
     "get_research_project",
@@ -561,90 +574,28 @@ def preflight_research_project_create(
     )
 
 
-def create_research_project(
+def _create_research_project_core(
     *,
-    tenant_id: uuid.UUID,
-    department_id: uuid.UUID,
-    project_code: str,
-    title: str,
+    validated_tenant: uuid.UUID,
+    actor: Membership,
+    pi_uuid: uuid.UUID | None,
+    dept: Department,
+    clean_code: str,
+    clean_title: str,
+    clean_description: str,
     project_type: str,
-    campus_id: uuid.UUID | None = None,
-    description: str = "",
-    principal_investigator_id: uuid.UUID | None = None,
-    start_date: date | None = None,
-    expected_end_date: date | None = None,
-    status: str = ResearchProjectStatus.DRAFT,
-    innovation: InnovationProjectInput | None = None,
-    remarks: str = "",
-    scope: ScopeResolver | None,
-    caller_permissions: AbstractSet[str] | None,
+    status: str,
+    start_date: date | None,
+    expected_end_date: date | None,
+    validated_innovation: InnovationProjectInput | None,
+    clean_remarks: str,
     actor_user_id: uuid.UUID,
-    actor_membership_id: uuid.UUID,
-    ip_address: str | None = None,
-    user_agent: str = "",
-    request_id: str | None = None,
-    trusted_internal: bool = False,
+    ip_address: str | None,
+    user_agent: str,
+    request_id: str | None,
+    emit_notification_recipients: bool,
 ) -> ResearchProjectCreationResult:
-    """Create a unified ResearchProject with GOV-004 quotas, history, audit & outbox."""
-    validated_tenant = require_matching_tenant(tenant_id)
-    assert_has_any_permission(
-        caller_permissions,
-        PROJECT_CREATE_PERMISSIONS,
-        detail=(
-            "Creating research projects requires "
-            "researchops.projects.create permission."
-        ),
-        trusted_internal=trusted_internal,
-    )
-    require_writable_subscription(tenant_id=validated_tenant)
-
-    if project_type not in ResearchProjectType.values:
-        raise ValidationDomainError(
-            f"Unsupported research project_type '{project_type}'."
-        )
-    if status not in PROJECT_INITIAL_ALLOWED_STATUSES:
-        raise ValidationDomainError(
-            "Initial project status on creation must be "
-            "DRAFT, PROPOSED, or IN_PROGRESS."
-        )
-
-    clean_code = _validate_project_code(project_code)
-    clean_title = _validate_project_title(title)
-    if not isinstance(description, str):
-        raise ValidationDomainError("description must be a string.")
-    clean_description = description.strip()
-    _validate_project_dates(start_date=start_date, expected_end_date=expected_end_date)
-
-    if (
-        project_type == ResearchProjectType.FACULTY_RESEARCH
-        and principal_investigator_id is None
-    ):
-        raise ValidationDomainError(
-            "principal_investigator_id is required for FACULTY_RESEARCH projects."
-        )
-
-    validated_innovation: InnovationProjectInput | None = None
-    if innovation is not None and project_type != ResearchProjectType.INNOVATION:
-        raise ValidationDomainError(
-            "Innovation details are permitted only for INNOVATION projects."
-        )
-    if project_type == ResearchProjectType.INNOVATION:
-        validated_innovation = _validate_innovation_input(innovation)
-
-    actor, pi_uuid, dept = _validate_research_project_create_access(
-        validated_tenant=validated_tenant,
-        department_id=department_id,
-        campus_id=campus_id,
-        project_type=project_type,
-        principal_investigator_id=principal_investigator_id,
-        status=status,
-        scope=scope,
-        caller_permissions=caller_permissions,
-        actor_membership_id=actor_membership_id,
-        trusted_internal=trusted_internal,
-    )
-    clean_remarks = (remarks or "").strip() or "Initial project record"
-
+    """Persist ResearchProject + optional Innovation + history/audit/outbox."""
     with transaction.atomic():
         # Check/lock any existing row with the same code BEFORE acquiring the
         # quota advisory lock to match ResearchProject -> Quota lock order.
@@ -747,7 +698,10 @@ def create_research_project(
                 include_active_guides=False,
                 extra_membership_ids=(actor.id,),
             )
-            if project.status != ResearchProjectStatus.DRAFT
+            if (
+                emit_notification_recipients
+                and project.status != ResearchProjectStatus.DRAFT
+            )
             else []
         )
         OutboxService.publish(
@@ -774,6 +728,277 @@ def create_research_project(
             innovation_profile=innovation_profile,
             history_entry=history_entry,
         )
+
+
+def create_research_project(
+    *,
+    tenant_id: uuid.UUID,
+    department_id: uuid.UUID,
+    project_code: str,
+    title: str,
+    project_type: str,
+    campus_id: uuid.UUID | None = None,
+    description: str = "",
+    principal_investigator_id: uuid.UUID | None = None,
+    start_date: date | None = None,
+    expected_end_date: date | None = None,
+    status: str = ResearchProjectStatus.DRAFT,
+    innovation: InnovationProjectInput | None = None,
+    remarks: str = "",
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    actor_user_id: uuid.UUID,
+    actor_membership_id: uuid.UUID,
+    ip_address: str | None = None,
+    user_agent: str = "",
+    request_id: str | None = None,
+    trusted_internal: bool = False,
+) -> ResearchProjectCreationResult:
+    """Create a unified ResearchProject with GOV-004 quotas, history, audit & outbox."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        PROJECT_CREATE_PERMISSIONS,
+        detail=(
+            "Creating research projects requires "
+            "researchops.projects.create permission."
+        ),
+        trusted_internal=trusted_internal,
+    )
+    require_writable_subscription(tenant_id=validated_tenant)
+
+    if project_type not in ResearchProjectType.values:
+        raise ValidationDomainError(
+            f"Unsupported research project_type '{project_type}'."
+        )
+    if status not in PROJECT_INITIAL_ALLOWED_STATUSES:
+        raise ValidationDomainError(
+            "Initial project status on creation must be "
+            "DRAFT, PROPOSED, or IN_PROGRESS."
+        )
+
+    clean_code = _validate_project_code(project_code)
+    clean_title = _validate_project_title(title)
+    if not isinstance(description, str):
+        raise ValidationDomainError("description must be a string.")
+    clean_description = description.strip()
+    _validate_project_dates(start_date=start_date, expected_end_date=expected_end_date)
+
+    if (
+        project_type == ResearchProjectType.FACULTY_RESEARCH
+        and principal_investigator_id is None
+    ):
+        raise ValidationDomainError(
+            "principal_investigator_id is required for FACULTY_RESEARCH projects."
+        )
+
+    validated_innovation: InnovationProjectInput | None = None
+    if innovation is not None and project_type != ResearchProjectType.INNOVATION:
+        raise ValidationDomainError(
+            "Innovation details are permitted only for INNOVATION projects."
+        )
+    if project_type == ResearchProjectType.INNOVATION:
+        validated_innovation = _validate_innovation_input(innovation)
+
+    actor, pi_uuid, dept = _validate_research_project_create_access(
+        validated_tenant=validated_tenant,
+        department_id=department_id,
+        campus_id=campus_id,
+        project_type=project_type,
+        principal_investigator_id=principal_investigator_id,
+        status=status,
+        scope=scope,
+        caller_permissions=caller_permissions,
+        actor_membership_id=actor_membership_id,
+        trusted_internal=trusted_internal,
+    )
+    clean_remarks = (remarks or "").strip() or "Initial project record"
+
+    return _create_research_project_core(
+        validated_tenant=validated_tenant,
+        actor=actor,
+        pi_uuid=pi_uuid,
+        dept=dept,
+        clean_code=clean_code,
+        clean_title=clean_title,
+        clean_description=clean_description,
+        project_type=project_type,
+        status=status,
+        start_date=start_date,
+        expected_end_date=expected_end_date,
+        validated_innovation=validated_innovation,
+        clean_remarks=clean_remarks,
+        actor_user_id=actor_user_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+        request_id=request_id,
+        emit_notification_recipients=True,
+    )
+
+
+def create_project_for_sponsorship(
+    *,
+    tenant_id: uuid.UUID,
+    department_id: uuid.UUID,
+    project_code: str,
+    title: str,
+    project_type: str,
+    campus_id: uuid.UUID | None = None,
+    description: str = "",
+    principal_investigator_id: uuid.UUID | None = None,
+    start_date: date | None = None,
+    expected_end_date: date | None = None,
+    initial_status: str = ResearchProjectStatus.DRAFT,
+    innovation: InnovationProjectInput | None = None,
+    remarks: str = "",
+    scope: ScopeResolver | None,
+    caller_permissions: AbstractSet[str] | None,
+    actor_user_id: uuid.UUID,
+    actor_membership_id: uuid.UUID,
+    ip_address: str | None = None,
+    user_agent: str = "",
+    request_id: str | None = None,
+) -> ResearchProjectSummary:
+    """Bounded ResearchOps creation adapter for M6-PO-10-A1 sponsorship workflows.
+
+    Enforces `industryops.sponsored_projects.manage` (without granting general
+    `researchops.projects.create`), denies `OWNED_ONLY`, restricts initial status to
+    `DRAFT` or `PROPOSED`, enforces `(campus_id, department_id)` scope and `GOV-004`
+    quotas (blocking non-DRAFT `INNOVATION`), with zero `trusted_internal` bypasses.
+    """
+    validated_tenant = require_matching_tenant(tenant_id)
+    assert_has_any_permission(
+        caller_permissions,
+        SPONSORSHIP_INLINE_PROJECT_PERMISSIONS,
+        detail=(
+            "Creating a linked research project for sponsorship requires "
+            "industryops.sponsored_projects.manage permission."
+        ),
+        trusted_internal=False,
+    )
+    if scope is None:
+        raise PermissionDeniedDomainError(
+            "Institutional workspace scope is required for creating a sponsored "
+            "research project."
+        )
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        raise PermissionDeniedDomainError(
+            "OWNED_ONLY callers cannot create linked research projects via sponsorship."
+        )
+    require_writable_subscription(tenant_id=validated_tenant)
+
+    if project_type not in ResearchProjectType.values:
+        raise ValidationDomainError(
+            f"Unsupported research project_type '{project_type}'."
+        )
+    if initial_status not in SPONSORSHIP_INLINE_PROJECT_ALLOWED_STATUSES:
+        raise ValidationDomainError(
+            "Linked research projects created via sponsorship must start in "
+            "DRAFT or PROPOSED status."
+        )
+    if project_type == ResearchProjectType.INNOVATION and consumes_project_quota(
+        initial_status
+    ):
+        # Enforce GOV-004 fail-closed before mutating anything (INNOVATION DRAFT only).
+        resolve_project_entitlement_key(ResearchProjectType.INNOVATION)
+
+    clean_code = _validate_project_code(project_code)
+    clean_title = _validate_project_title(title)
+    if not isinstance(description, str):
+        raise ValidationDomainError("description must be a string.")
+    clean_description = description.strip()
+    _validate_project_dates(start_date=start_date, expected_end_date=expected_end_date)
+
+    if (
+        project_type == ResearchProjectType.FACULTY_RESEARCH
+        and principal_investigator_id is None
+    ):
+        raise ValidationDomainError(
+            "principal_investigator_id is required for FACULTY_RESEARCH projects."
+        )
+
+    validated_innovation: InnovationProjectInput | None = None
+    if innovation is not None and project_type != ResearchProjectType.INNOVATION:
+        raise ValidationDomainError(
+            "Innovation details are permitted only for INNOVATION projects."
+        )
+    if project_type == ResearchProjectType.INNOVATION:
+        validated_innovation = _validate_innovation_input(innovation)
+
+    actor = require_active_membership(
+        tenant_id=validated_tenant,
+        membership_id=actor_membership_id,
+        field_label="Actor membership",
+    )
+    pi_uuid = (
+        coerce_uuid(principal_investigator_id)
+        if principal_investigator_id is not None
+        else None
+    )
+    if pi_uuid is not None:
+        require_active_membership(
+            tenant_id=validated_tenant,
+            membership_id=pi_uuid,
+            field_label="Principal investigator",
+        )
+
+    dept = require_active_department(
+        tenant_id=validated_tenant,
+        department_id=department_id,
+        campus_id=campus_id,
+    )
+    assert_campus_department_scope(
+        scope=scope,
+        campus_id=dept.campus_id,
+        department_id=dept.id,
+        owner_membership_id=actor.id,
+        action_label="Creating a research project for sponsorship",
+        trusted_internal=False,
+    )
+    if (
+        scope.scope_level == ScopeLevel.DEPARTMENT
+        and scope.campus_ids
+        and str(dept.campus_id) not in scope.campus_ids
+    ):
+        raise PermissionDeniedDomainError(
+            "Creating a research project for sponsorship lies outside your "
+            "assigned campus scope."
+        )
+
+    clean_remarks = (remarks or "").strip() or (
+        "Initial project record created via IndustryOps sponsorship"
+    )
+    creation = _create_research_project_core(
+        validated_tenant=validated_tenant,
+        actor=actor,
+        pi_uuid=pi_uuid,
+        dept=dept,
+        clean_code=clean_code,
+        clean_title=clean_title,
+        clean_description=clean_description,
+        project_type=project_type,
+        status=initial_status,
+        start_date=start_date,
+        expected_end_date=expected_end_date,
+        validated_innovation=validated_innovation,
+        clean_remarks=clean_remarks,
+        actor_user_id=actor_user_id,
+        ip_address=ip_address,
+        user_agent=user_agent,
+        request_id=request_id,
+        emit_notification_recipients=False,
+    )
+    created_project = creation.project
+    return ResearchProjectSummary(
+        id=created_project.id,
+        tenant_id=created_project.tenant_id,
+        campus_id=created_project.campus_id,
+        department_id=created_project.department_id,
+        project_code=created_project.project_code,
+        title=created_project.title,
+        project_type=created_project.project_type,
+        status=created_project.status,
+    )
 
 
 def _apply_project_metadata_changes(
