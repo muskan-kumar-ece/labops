@@ -78,6 +78,17 @@ OUTCOME_COMPOSITE_READ_SECONDARY_PERMISSIONS: Final[tuple[str, ...]] = (
     "researchops.patents.verify",
     "organization.audit.view",
 )
+INDUSTRYOPS_DASHBOARD_ANCHOR_PERMISSION: Final[str] = "analytics.dashboard.view"
+INDUSTRYOPS_DASHBOARD_ANY_PERMISSIONS: Final[tuple[str, ...]] = (
+    "industryops.companies.view",
+    "industryops.companies.manage",
+    "industryops.mous.manage",
+    "industryops.internships.manage",
+    "industryops.sponsored_projects.manage",
+    "industryops.visits.manage",
+    "industryops.outcomes.manage",
+)
+MAX_DASHBOARD_SECTOR_LENGTH: Final[int] = 100
 MOU_VIEW_PERMISSIONS: Final[tuple[str, ...]] = (
     "industryops.mous.manage",
     "industryops.companies.view",
@@ -2517,6 +2528,35 @@ def assert_can_read_outcomes(
     if trusted_internal:
         return
     if not has_outcome_read_permission(caller_permissions):
+        raise PermissionDeniedDomainError(detail)
+
+
+def has_industryops_dashboard_permission(
+    caller_permissions: AbstractSet[str] | None,
+) -> bool:
+    """Return True iff caller holds M6.7 composite RBAC (GOV-015 disabled)."""
+    if caller_permissions is None:
+        return False
+    if INDUSTRYOPS_DASHBOARD_ANCHOR_PERMISSION not in caller_permissions:
+        return False
+    return any(
+        code in caller_permissions for code in INDUSTRYOPS_DASHBOARD_ANY_PERMISSIONS
+    )
+
+
+def assert_can_view_industryops_dashboard(
+    caller_permissions: AbstractSet[str] | None,
+    *,
+    detail: str = (
+        "Viewing the IndustryOps dashboard requires analytics.dashboard.view "
+        "and at least one industryops permission."
+    ),
+    trusted_internal: bool = False,
+) -> None:
+    """Fail-closed guard enforcing M6.7 composite dashboard RBAC."""
+    if trusted_internal:
+        return
+    if not has_industryops_dashboard_permission(caller_permissions):
         raise PermissionDeniedDomainError(detail)
 
 

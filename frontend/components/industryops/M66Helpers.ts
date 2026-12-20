@@ -54,8 +54,30 @@ export const INCUBATION_STAGE_LABELS: Record<IncubationStage, string> = {
   COMMERCIALIZED: "Commercialized",
 };
 
+export const INDUSTRYOPS_DASHBOARD_ANCHOR_PERMISSION = "analytics.dashboard.view";
+export const INDUSTRYOPS_DASHBOARD_ANY_PERMISSIONS = [
+  "industryops.companies.view",
+  "industryops.companies.manage",
+  "industryops.mous.manage",
+  "industryops.internships.manage",
+  "industryops.sponsored_projects.manage",
+  "industryops.visits.manage",
+  "industryops.outcomes.manage",
+] as const;
+
 type CanFn = (perm: string) => boolean;
 type CanAnyFn = (...perms: string[]) => boolean;
+
+export function canAccessIndustryOpsDashboard(can: CanFn, canAny: CanAnyFn): boolean {
+  return (
+    can(INDUSTRYOPS_DASHBOARD_ANCHOR_PERMISSION) &&
+    canAny(...INDUSTRYOPS_DASHBOARD_ANY_PERMISSIONS)
+  );
+}
+
+export function canViewIndustryOpsSponsorshipAmounts(can: CanFn): boolean {
+  return can("industryops.sponsored_projects.manage");
+}
 
 export function isOwnedOnlyScope(
   scopeOrAuth?: ScopeLevel | AuthContextPayload | null

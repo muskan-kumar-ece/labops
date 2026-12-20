@@ -41,6 +41,7 @@ import { usePathname } from "next/navigation";
 import { ReactNode, useState } from "react";
 
 import {
+  canAccessIndustryOpsDashboard,
   canAccessSponsoredProjects,
   canReadCollaborationOutcomes,
 } from "@/components/industryops/M66Helpers";
@@ -121,6 +122,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         "researchops.patents.manage",
         "researchops.patents.verify"
       ),
+    },
+    {
+      href: "/industryops",
+      label: "IndustryOps Dashboard",
+      icon: Activity,
+      visible: canAccessIndustryOpsDashboard(can, canAny),
     },
     {
       href: "/industryops/companies",
@@ -317,6 +324,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               !pathname.startsWith("/labops/assets/import")
             : item.href !== "/dashboard" &&
               item.href !== "/researchops" &&
+              item.href !== "/industryops" &&
               pathname.startsWith(`${item.href}/`));
         const Icon = item.icon;
         return (

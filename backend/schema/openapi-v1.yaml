@@ -1186,6 +1186,52 @@ paths:
               schema:
                 $ref: '#/components/schemas/CompanyQuota'
           description: ''
+  /api/v1/industryops/dashboard/:
+    get:
+      operationId: api_v1_industryops_dashboard_retrieve
+      description: Scoped 9-metric IndustryOps operational dashboard requiring composite
+        RBAC.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Optional campus UUID
+      - in: query
+        name: date_from
+        schema:
+          type: string
+          format: date
+        description: Optional period start (YYYY-MM-DD)
+      - in: query
+        name: date_to
+        schema:
+          type: string
+          format: date
+        description: Optional period end (YYYY-MM-DD)
+      - in: query
+        name: department_id
+        schema:
+          type: string
+          format: uuid
+        description: Optional department UUID
+      - in: query
+        name: industry_sector
+        schema:
+          type: string
+        description: Optional partner company sector filter
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndustryOpsDashboardResponse'
+          description: ''
   /api/v1/industryops/expert-sessions/:
     get:
       operationId: api_v1_industryops_expert_sessions_list
@@ -14514,6 +14560,360 @@ components:
         * `PROTOTYPING` - Prototyping
         * `INCUBATED` - Incubated
         * `COMMERCIALIZED` - Commercialized
+    IndustryOpsDashboardCollaborationOutcomes:
+      type: object
+      description: Scoped non-financial collaboration outcome metrics.
+      properties:
+        total_count:
+          type: integer
+          readOnly: true
+        by_type:
+          allOf:
+          - $ref: '#/components/schemas/IndustryOpsDashboardCollaborationOutcomesByType'
+          readOnly: true
+      required:
+      - by_type
+      - total_count
+    IndustryOpsDashboardCollaborationOutcomesByType:
+      type: object
+      description: Collaboration outcomes grouped across the 7 canonical outcome types.
+      properties:
+        PROTOTYPE_DELIVERED:
+          type: integer
+          readOnly: true
+        JOINT_PATENT:
+          type: integer
+          readOnly: true
+        JOINT_PUBLICATION:
+          type: integer
+          readOnly: true
+        CONSULTANCY:
+          type: integer
+          readOnly: true
+        LAB_SETUP:
+          type: integer
+          readOnly: true
+        PLACEMENT_CONVERSION:
+          type: integer
+          readOnly: true
+        OTHER:
+          type: integer
+          readOnly: true
+      required:
+      - CONSULTANCY
+      - JOINT_PATENT
+      - JOINT_PUBLICATION
+      - LAB_SETUP
+      - OTHER
+      - PLACEMENT_CONVERSION
+      - PROTOTYPE_DELIVERED
+    IndustryOpsDashboardCompanies:
+      type: object
+      description: Partner company portfolio counts backing Total & Active Partner
+        cards.
+      properties:
+        total:
+          type: integer
+          readOnly: true
+        active_partners:
+          type: integer
+          readOnly: true
+        prospect:
+          type: integer
+          readOnly: true
+        inactive:
+          type: integer
+          readOnly: true
+      required:
+      - active_partners
+      - inactive
+      - prospect
+      - total
+    IndustryOpsDashboardExpertSessions:
+      type: object
+      description: Scoped expert sessions & attendee totals.
+      properties:
+        total_count:
+          type: integer
+          readOnly: true
+        scheduled_count:
+          type: integer
+          readOnly: true
+        completed_count:
+          type: integer
+          readOnly: true
+        cancelled_count:
+          type: integer
+          readOnly: true
+        total_attendees:
+          type: integer
+          readOnly: true
+      required:
+      - cancelled_count
+      - completed_count
+      - scheduled_count
+      - total_attendees
+      - total_count
+    IndustryOpsDashboardFilters:
+      type: object
+      description: Resolved M6.7 filter envelope echoed by /industryops/dashboard/.
+      properties:
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        date_from:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        date_to:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        industry_sector:
+          type: string
+          readOnly: true
+          nullable: true
+        scope_level:
+          allOf:
+          - $ref: '#/components/schemas/ScopeLevelEnum'
+          readOnly: true
+      required:
+      - campus_id
+      - date_from
+      - date_to
+      - department_id
+      - industry_sector
+      - scope_level
+    IndustryOpsDashboardInternshipApplications:
+      type: object
+      description: Scoped internship application counts and safe selection rate (%).
+      properties:
+        total:
+          type: integer
+          readOnly: true
+        applied:
+          type: integer
+          readOnly: true
+        shortlisted:
+          type: integer
+          readOnly: true
+        selected:
+          type: integer
+          readOnly: true
+        rejected:
+          type: integer
+          readOnly: true
+        withdrawn:
+          type: integer
+          readOnly: true
+        selection_rate_percent:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,8}(?:\.\d{0,2})?$
+          readOnly: true
+      required:
+      - applied
+      - rejected
+      - selected
+      - selection_rate_percent
+      - shortlisted
+      - total
+      - withdrawn
+    IndustryOpsDashboardInternshipOpportunities:
+      type: object
+      description: Open internship opportunities & aggregate opening slots.
+      properties:
+        open_count:
+          type: integer
+          readOnly: true
+        total_openings:
+          type: integer
+          readOnly: true
+      required:
+      - open_count
+      - total_openings
+    IndustryOpsDashboardMetrics:
+      type: object
+      description: Canonical 9 IndustryOps KPI metrics backing the 11 presentation
+        cards.
+      properties:
+        companies:
+          allOf:
+          - $ref: '#/components/schemas/IndustryOpsDashboardCompanies'
+          readOnly: true
+        mous:
+          allOf:
+          - $ref: '#/components/schemas/IndustryOpsDashboardMous'
+          readOnly: true
+        internship_opportunities:
+          allOf:
+          - $ref: '#/components/schemas/IndustryOpsDashboardInternshipOpportunities'
+          readOnly: true
+        internship_applications:
+          allOf:
+          - $ref: '#/components/schemas/IndustryOpsDashboardInternshipApplications'
+          readOnly: true
+        student_internships:
+          allOf:
+          - $ref: '#/components/schemas/IndustryOpsDashboardStudentInternships'
+          readOnly: true
+        visits:
+          allOf:
+          - $ref: '#/components/schemas/IndustryOpsDashboardVisits'
+          readOnly: true
+        sponsored_projects:
+          allOf:
+          - $ref: '#/components/schemas/IndustryOpsDashboardSponsoredProjects'
+          readOnly: true
+        expert_sessions:
+          allOf:
+          - $ref: '#/components/schemas/IndustryOpsDashboardExpertSessions'
+          readOnly: true
+        collaboration_outcomes:
+          allOf:
+          - $ref: '#/components/schemas/IndustryOpsDashboardCollaborationOutcomes'
+          readOnly: true
+      required:
+      - collaboration_outcomes
+      - companies
+      - expert_sessions
+      - internship_applications
+      - internship_opportunities
+      - mous
+      - sponsored_projects
+      - student_internships
+      - visits
+    IndustryOpsDashboardMous:
+      type: object
+      description: MoU portfolio & 60-day expiry window counts.
+      properties:
+        active_count:
+          type: integer
+          readOnly: true
+        expiring_soon_status_count:
+          type: integer
+          readOnly: true
+        expiring_next_60d_count:
+          type: integer
+          readOnly: true
+      required:
+      - active_count
+      - expiring_next_60d_count
+      - expiring_soon_status_count
+    IndustryOpsDashboardResponse:
+      type: object
+      description: M6.7 IndustryOps operational KPI dashboard response envelope.
+      properties:
+        as_of_date:
+          type: string
+          format: date
+          readOnly: true
+        tenant_timezone:
+          type: string
+          readOnly: true
+        filters:
+          allOf:
+          - $ref: '#/components/schemas/IndustryOpsDashboardFilters'
+          readOnly: true
+        metrics:
+          allOf:
+          - $ref: '#/components/schemas/IndustryOpsDashboardMetrics'
+          readOnly: true
+      required:
+      - as_of_date
+      - filters
+      - metrics
+      - tenant_timezone
+    IndustryOpsDashboardSponsoredProjects:
+      type: object
+      description: Scoped sponsored projects with M6-PO-10-A4 confidential amount
+        masking.
+      properties:
+        total_count:
+          type: integer
+          readOnly: true
+        proposed_count:
+          type: integer
+          readOnly: true
+        active_count:
+          type: integer
+          readOnly: true
+        completed_count:
+          type: integer
+          readOnly: true
+        sponsorship_amounts_visible:
+          type: boolean
+          readOnly: true
+        total_amount_paise:
+          type: integer
+          readOnly: true
+          nullable: true
+      required:
+      - active_count
+      - completed_count
+      - proposed_count
+      - sponsorship_amounts_visible
+      - total_amount_paise
+      - total_count
+    IndustryOpsDashboardStudentInternships:
+      type: object
+      description: Scoped student internships & PPO full-time conversions.
+      properties:
+        offered_count:
+          type: integer
+          readOnly: true
+        active_count:
+          type: integer
+          readOnly: true
+        completed_count:
+          type: integer
+          readOnly: true
+        dropped_count:
+          type: integer
+          readOnly: true
+        ppo_count:
+          type: integer
+          readOnly: true
+      required:
+      - active_count
+      - completed_count
+      - dropped_count
+      - offered_count
+      - ppo_count
+    IndustryOpsDashboardVisits:
+      type: object
+      description: Scoped faculty-industry visits & participant headcounts.
+      properties:
+        total_count:
+          type: integer
+          readOnly: true
+        planned_count:
+          type: integer
+          readOnly: true
+        completed_count:
+          type: integer
+          readOnly: true
+        cancelled_count:
+          type: integer
+          readOnly: true
+        total_participants:
+          type: integer
+          readOnly: true
+      required:
+      - cancelled_count
+      - completed_count
+      - planned_count
+      - total_count
+      - total_participants
     IndustryOpsMemberCandidate:
       type: object
       description: Minimal scoped institutional staff summary for partner owner selection.
