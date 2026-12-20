@@ -10,7 +10,9 @@ export type E2EAdminScope = "phase2" | "phase3" | "m43" | "m45" | "m46" | "m47";
 export type E2ERoleSlug =
   | "institution_owner"
   | "institution_admin"
+  | "campus_admin"
   | "department_head"
+  | "research_director"
   | "research_coordinator"
   | "faculty_member"
   | "inventory_manager"
@@ -18,7 +20,8 @@ export type E2ERoleSlug =
   | "read_only_user"
   | "student_portal_user"
   | "industry_relations_officer"
-  | "placement_officer";
+  | "placement_officer"
+  | "auditor";
 
 export interface E2ETestAttemptContext {
   project: { name: string };
