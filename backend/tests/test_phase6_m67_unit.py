@@ -641,3 +641,250 @@ def test_m67_view_http_dispatch_validation_rbac_and_read_only_methods() -> None:
         IndustryOpsDashboardResponseSerializer(stub_summary).data["as_of_date"]
         == "2026-06-15"
     )
+
+
+def test_m67_student_profile_scope_and_owned_only_offline() -> None:
+    """Verify student_profile scoping & OWNED_ONLY rules offline."""
+    tenant_id = uuid.uuid4()
+    c1, c2 = uuid.uuid4(), uuid.uuid4()
+    d1, d2 = uuid.uuid4(), uuid.uuid4()
+    m_own_id = uuid.uuid4()
+    m_other_id = uuid.uuid4()
+    stu_in_1 = uuid.uuid4()
+    stu_in_2 = uuid.uuid4()
+    stu_out_c2 = uuid.uuid4()
+
+    mock_conn = MagicMock()
+    mock_conn.cursor.return_value.__enter__.return_value = MagicMock()
+
+    # 1. DEPARTMENT scope: in-scope students accepted regardless of opp dept,
+    #    out-of-scope students excluded; opp filter never applied to apps/interns
+    dept_scope = _make_scope(
+        tenant_id=tenant_id, scope_level=ScopeLevel.DEPARTMENT, campus_id=c1, dept_id=d1
+    )
+    app_rows = [
+        ("SELECTED", stu_in_1, m_other_id),
+        ("APPLIED", stu_in_2, m_other_id),
+        ("SHORTLISTED", stu_out_c2, m_other_id),
+    ]
+    intern_rows = [
+        ("IN_PROGRESS", False, stu_in_1),
+        ("COMPLETED", True, stu_in_1),
+        ("OFFERED", False, stu_out_c2),
+    ]
+    app_qs_dept = _mock_aggregate_qs()
+    app_qs_dept.values_list.return_value = app_rows
+    intern_qs_dept = _mock_aggregate_qs()
+    intern_qs_dept.values_list.return_value = intern_rows
+
+    student_map = {
+        stu_in_1: (c1, d1),
+        stu_in_2: (c1, d1),
+        stu_out_c2: (c2, d2),
+    }
+
+    with (
+        patch("apps.core.tenancy.connection", mock_conn),
+        patch("apps.core.tenancy.transaction.atomic"),
+        tenant_context(tenant_id),
+        patch(
+            "apps.industryops.services.dashboard.resolve_tenant_timezone",
+            return_value=ZoneInfo("UTC"),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.Company.objects.for_tenant",
+            return_value=_mock_aggregate_qs(
+                total=0, active_partners=0, prospect=0, inactive=0
+            ),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.MouAgreement.objects.for_tenant",
+            return_value=_mock_aggregate_qs(
+                active_count=0, expiring_soon_status_count=0, expiring_next_60d_count=0
+            ),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.InternshipOpportunity.objects.for_tenant",
+            return_value=_mock_aggregate_qs(open_count=0, total_openings=0),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.InternshipApplication.objects.for_tenant",
+            return_value=app_qs_dept,
+        ),
+        patch(
+            "apps.industryops.services.dashboard.StudentInternship.objects.for_tenant",
+            return_value=intern_qs_dept,
+        ),
+        patch(
+            "apps.industryops.services.dashboard.SponsoredProject.objects.for_tenant",
+            return_value=_mock_aggregate_qs(
+                proposed_count=0, active_count=0, completed_count=0
+            ),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.FacultyIndustryVisit.objects.for_tenant",
+            return_value=_mock_aggregate_qs(
+                planned_count=0,
+                completed_count=0,
+                cancelled_count=0,
+                total_participants=0,
+            ),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.ExpertSession.objects.for_tenant",
+            return_value=_mock_aggregate_qs(
+                scheduled_count=0,
+                completed_count=0,
+                cancelled_count=0,
+                total_attendees=0,
+            ),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.CollaborationOutcome.objects.for_tenant",
+            return_value=_mock_aggregate_qs(
+                **{str(t): 0 for t in CollaborationOutcomeType.values}
+            ),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.map_student_profiles_scope_info_for_industryops",
+            return_value=student_map,
+        ),
+    ):
+        dept_summary = get_industryops_dashboard_summary(
+            tenant_id=tenant_id,
+            scope=dept_scope,
+            caller_permissions=frozenset(
+                {"analytics.dashboard.view", "industryops.internships.manage"}
+            ),
+            caller_roles=("department_head",),
+        )
+    assert dept_summary.metrics.internship_applications.total == 2
+    assert dept_summary.metrics.internship_applications.selected == 1
+    assert dept_summary.metrics.internship_applications.applied == 1
+    assert (
+        dept_summary.metrics.internship_applications.selection_rate_percent
+        == Decimal("50.00")
+    )
+    assert dept_summary.metrics.student_internships.active_count == 1
+    assert dept_summary.metrics.student_internships.completed_count == 1
+    assert dept_summary.metrics.student_internships.offered_count == 0
+    assert dept_summary.metrics.student_internships.ppo_count == 1
+
+    # 2. OWNED_ONLY: StudentInternship stays fail-closed without querying ORM,
+    #    while actor-owned entities filter by actor FK & student/org bounds
+    owned_scope = _make_scope(
+        tenant_id=tenant_id,
+        membership_id=m_own_id,
+        scope_level=ScopeLevel.OWNED_ONLY,
+        campus_id=c1,
+        dept_id=d1,
+    )
+    opp_mgr_own = _mock_aggregate_qs(open_count=1, total_openings=3)
+    app_mgr_own = _mock_aggregate_qs()
+    app_mgr_own.values_list.return_value = [
+        ("SELECTED", stu_in_1, m_own_id),
+        ("APPLIED", stu_in_2, m_other_id),
+        ("REJECTED", stu_out_c2, m_own_id),
+    ]
+    intern_mgr_own = _mock_aggregate_qs()
+    sp_mgr_own = _mock_aggregate_qs(
+        proposed_count=1, active_count=1, completed_count=0, total_amount_paise=250_000
+    )
+    out_mgr_own = _mock_aggregate_qs(
+        **{
+            str(t): (2 if t == CollaborationOutcomeType.CONSULTANCY else 0)
+            for t in CollaborationOutcomeType.values
+        }
+    )
+
+    with (
+        patch("apps.core.tenancy.connection", mock_conn),
+        patch("apps.core.tenancy.transaction.atomic"),
+        tenant_context(tenant_id),
+        patch(
+            "apps.industryops.services.dashboard.resolve_tenant_timezone",
+            return_value=ZoneInfo("UTC"),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.Company.objects.for_tenant",
+            return_value=_mock_aggregate_qs(
+                total=0, active_partners=0, prospect=0, inactive=0
+            ),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.MouAgreement.objects.for_tenant",
+            return_value=_mock_aggregate_qs(
+                active_count=0, expiring_soon_status_count=0, expiring_next_60d_count=0
+            ),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.InternshipOpportunity.objects.for_tenant",
+            return_value=opp_mgr_own,
+        ),
+        patch(
+            "apps.industryops.services.dashboard.InternshipApplication.objects.for_tenant",
+            return_value=app_mgr_own,
+        ),
+        patch(
+            "apps.industryops.services.dashboard.StudentInternship.objects.for_tenant",
+            return_value=intern_mgr_own,
+        ),
+        patch(
+            "apps.industryops.services.dashboard.SponsoredProject.objects.for_tenant",
+            return_value=sp_mgr_own,
+        ),
+        patch(
+            "apps.industryops.services.dashboard.FacultyIndustryVisit.objects.for_tenant",
+            return_value=_mock_aggregate_qs(
+                planned_count=0,
+                completed_count=0,
+                cancelled_count=0,
+                total_participants=0,
+            ),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.ExpertSession.objects.for_tenant",
+            return_value=_mock_aggregate_qs(
+                scheduled_count=0,
+                completed_count=0,
+                cancelled_count=0,
+                total_attendees=0,
+            ),
+        ),
+        patch(
+            "apps.industryops.services.dashboard.CollaborationOutcome.objects.for_tenant",
+            return_value=out_mgr_own,
+        ),
+        patch(
+            "apps.industryops.services.dashboard.map_student_profiles_scope_info_for_industryops",
+            return_value=student_map,
+        ),
+    ):
+        own_summary = get_industryops_dashboard_summary(
+            tenant_id=tenant_id,
+            scope=owned_scope,
+            caller_permissions=frozenset(
+                {"analytics.dashboard.view", "industryops.sponsored_projects.manage"}
+            ),
+        )
+
+    intern_mgr_own.aggregate.assert_not_called()
+    intern_mgr_own.values_list.assert_not_called()
+    opp_mgr_own.filter.assert_any_call(
+        created_by_membership_id=m_own_id, department_id__isnull=False
+    )
+    app_mgr_own.filter.assert_any_call(recorded_by_membership_id=m_own_id)
+    sp_mgr_own.filter.assert_any_call(
+        campus_id__isnull=False, managed_by_membership_id=m_own_id
+    )
+    out_mgr_own.filter.assert_any_call(
+        campus_id__isnull=False, recorded_by_membership_id=m_own_id
+    )
+    assert own_summary.metrics.internship_opportunities.open_count == 1
+    assert own_summary.metrics.internship_applications.total == 1
+    assert own_summary.metrics.internship_applications.selected == 1
+    assert own_summary.metrics.student_internships.active_count == 0
+    assert own_summary.metrics.student_internships.completed_count == 0
+    assert own_summary.metrics.sponsored_projects.total_count == 2
+    assert own_summary.metrics.sponsored_projects.total_amount_paise == 250_000
+    assert own_summary.metrics.collaboration_outcomes.total_count == 2

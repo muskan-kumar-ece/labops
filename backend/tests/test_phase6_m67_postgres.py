@@ -556,7 +556,7 @@ class TestPhase6M67DashboardPostgresIntegration(TransactionTestCase):
             # Seed Internship Applications:
             # stu_d1 on opp_d1 (SELECTED), stu_d1_2 on opp_d1 (SHORTLISTED),
             # stu_d2 on opp_d2 (WITHDRAWN -> excluded from selection denominator!),
-            # stu_d1 on opp_null (APPLIED -> visible to TENANT, excluded for CAMPUS)
+            # stu_d1 on opp_null (APPLIED -> visible to TENANT, c1 CAMPUS & d1_1 DEPT)
             app_sel = InternshipApplication.objects.create(
                 tenant_id=tenant_a.id,
                 opportunity_id=opp_d1.id,
@@ -977,7 +977,15 @@ class TestPhase6M67DashboardPostgresIntegration(TransactionTestCase):
         }  # comp_semi_act + comp_own_inact (excl NULL & TENANT owner)
         assert cm["mous"]["active_count"] == 2  # c1/d1_1 & c1/None (excl TENANT & c2)
         assert cm["internship_opportunities"] == {"open_count": 1, "total_openings": 3}
-        assert cm["internship_applications"]["total"] == 2  # excl c2 & opp_null
+        assert cm["internship_applications"] == {
+            "total": 3,
+            "applied": 1,
+            "shortlisted": 1,
+            "selected": 1,
+            "rejected": 0,
+            "withdrawn": 0,
+            "selection_rate_percent": "33.33",
+        }  # c1 students incl stu_d1 on opp_null (excl c2 stu_d2)
         assert cm["student_internships"]["completed_count"] == 1
         assert cm["student_internships"]["active_count"] == 1
         assert cm["sponsored_projects"] == {
@@ -994,6 +1002,22 @@ class TestPhase6M67DashboardPostgresIntegration(TransactionTestCase):
         resp_hod = cl_hod.get("/api/v1/industryops/dashboard/")
         assert resp_hod.status_code == 200
         assert resp_hod.data["metrics"]["mous"]["active_count"] == 1  # MOU-D1 only
+        assert resp_hod.data["metrics"]["internship_applications"] == {
+            "total": 2,
+            "applied": 1,
+            "shortlisted": 0,
+            "selected": 1,
+            "rejected": 0,
+            "withdrawn": 0,
+            "selection_rate_percent": "50.00",
+        }  # d1_1 student stu_d1 on opp_d1 + opp_null (excl d1_2 & c2 students)
+        assert resp_hod.data["metrics"]["student_internships"] == {
+            "offered_count": 0,
+            "active_count": 0,
+            "completed_count": 1,
+            "dropped_count": 0,
+            "ppo_count": 1,
+        }  # d1_1 student stu_d1 only (excl d1_2 & c2 students)
         assert resp_hod.data["metrics"]["visits"] == {
             "total_count": 2,
             "planned_count": 1,
@@ -1125,3 +1149,678 @@ class TestPhase6M67DashboardPostgresIntegration(TransactionTestCase):
                 status=SubscriptionStatus.EXPIRED_RESTRICTED
             )
         assert cl_iro.get("/api/v1/industryops/dashboard/").status_code == 200
+
+    def test_m67_pg16_student_profile_scope_and_owned_only_metrics(self) -> None:
+        """Verify student_profile scoping & OWNED_ONLY actor/fail-closed rules."""
+        suffix = uuid.uuid4().hex[:8]
+        with platform_admin_db_context():
+            tenant_a = Tenant.objects.create(
+                name=f"M67 Scope A {suffix}",
+                slug=f"m67s-a-{suffix}",
+                institution_type=InstitutionType.MULTI_CAMPUS_UNIVERSITY,
+                legal_name=f"M67 Scope Trust A {suffix}",
+                billing_email=f"billing-m67sa-{suffix}@labops.internal",
+                timezone="Asia/Kolkata",
+                status=TenantStatus.ACTIVE,
+            )
+            tags = ("iro", "campus", "hod", "other", "own", "own_fin")
+            users: dict[str, User] = {}
+            for tag in tags:
+                u = User.objects.create_user(
+                    email=f"{tag}-scope-{suffix}@labops.internal",
+                    password="StrongPassword!123",
+                    full_name=f"{tag.upper()} Scope {suffix}",
+                    status=UserStatus.ACTIVE,
+                )
+                users[tag] = u
+                self._cleanup_users.append(u.id)
+        self._cleanup_tenants.append(tenant_a.id)
+
+        provision_subscription_for_tenant(
+            tenant_id=tenant_a.id,
+            initial_status=SubscriptionStatus.ACTIVE,
+            limits_override={
+                EntitlementKey.MAX_COMPANIES: 30,
+                EntitlementKey.MAX_RESEARCH_PROJECTS: 20,
+                EntitlementKey.MAX_STUDENT_PROJECTS: 20,
+            },
+        )
+
+        with tenant_context(tenant_a.id):
+            roles_a = seed_tenant_default_roles(tenant_id=tenant_a.id).roles_by_slug
+            c1 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="Campus 1", code=f"C1{suffix[:3].upper()}"
+            )
+            c2 = Campus.objects.create(
+                tenant_id=tenant_a.id, name="Campus 2", code=f"C2{suffix[:3].upper()}"
+            )
+            d1_1 = Department.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=c1.id,
+                name="Dept 1-1",
+                code=f"D11{suffix[:2].upper()}",
+            )
+            d1_2 = Department.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=c1.id,
+                name="Dept 1-2",
+                code=f"D12{suffix[:2].upper()}",
+            )
+            d2_1 = Department.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=c2.id,
+                name="Dept 2-1",
+                code=f"D21{suffix[:2].upper()}",
+            )
+
+            own_nonfin_role = Role.objects.create(
+                tenant_id=tenant_a.id,
+                name=f"M67 Own NonFin {suffix[:4]}",
+                slug=f"m67_own_nf_{suffix[:4]}",
+                default_scope=ScopeLevel.OWNED_ONLY,
+            )
+            for code in (
+                "analytics.dashboard.view",
+                "industryops.companies.view",
+                "industryops.internships.manage",
+            ):
+                RolePermission.objects.create(
+                    tenant_id=tenant_a.id,
+                    role_id=own_nonfin_role.id,
+                    permission=Permission.objects.get(code=code),
+                )
+
+            own_fin_role = Role.objects.create(
+                tenant_id=tenant_a.id,
+                name=f"M67 Own Fin {suffix[:4]}",
+                slug=f"m67_own_f_{suffix[:4]}",
+                default_scope=ScopeLevel.OWNED_ONLY,
+            )
+            for code in (
+                "analytics.dashboard.view",
+                "industryops.sponsored_projects.manage",
+            ):
+                RolePermission.objects.create(
+                    tenant_id=tenant_a.id,
+                    role_id=own_fin_role.id,
+                    permission=Permission.objects.get(code=code),
+                )
+
+            def _mk(
+                tag: str,
+                *,
+                scope_level: str,
+                role_obj: Role,
+                cid: uuid.UUID | None = None,
+                did: uuid.UUID | None = None,
+            ) -> Membership:
+                m = Membership.objects.create(
+                    tenant_id=tenant_a.id,
+                    user=users[tag],
+                    employee_code=f"SC-{tag[:5].upper()}-{suffix[:4]}",
+                    primary_campus_id=cid,
+                    primary_department_id=did,
+                    scope_level=scope_level,
+                    scoped_campus_ids=[str(cid)] if cid else [],
+                    scoped_department_ids=[str(did)] if did else [],
+                )
+                MembershipRole.objects.create(
+                    tenant_id=tenant_a.id, membership_id=m.id, role_id=role_obj.id
+                )
+                return cast(Membership, m)
+
+            m_iro = _mk(
+                "iro",
+                scope_level=ScopeLevel.TENANT,
+                role_obj=roles_a["industry_relations_officer"],
+            )
+            m_campus = _mk(
+                "campus",
+                scope_level=ScopeLevel.CAMPUS,
+                role_obj=roles_a["campus_admin"],
+                cid=c1.id,
+            )
+            m_hod = _mk(
+                "hod",
+                scope_level=ScopeLevel.DEPARTMENT,
+                role_obj=roles_a["department_head"],
+                cid=c1.id,
+                did=d1_1.id,
+            )
+            m_other = _mk(
+                "other",
+                scope_level=ScopeLevel.DEPARTMENT,
+                role_obj=roles_a["placement_officer"],
+                cid=c1.id,
+                did=d1_1.id,
+            )
+            m_own = _mk(
+                "own",
+                scope_level=ScopeLevel.OWNED_ONLY,
+                role_obj=own_nonfin_role,
+                cid=c1.id,
+                did=d1_1.id,
+            )
+            m_own_fin = _mk(
+                "own_fin",
+                scope_level=ScopeLevel.OWNED_ONLY,
+                role_obj=own_fin_role,
+                cid=c1.id,
+                did=d1_1.id,
+            )
+
+            comp_act = Company.objects.create(
+                tenant_id=tenant_a.id,
+                name=f"CorePartner {suffix}",
+                industry_sector="Embedded",
+                status=CompanyStatus.ACTIVE,
+                owner_membership_id=m_own.id,
+            )
+            Company.objects.create(
+                tenant_id=tenant_a.id,
+                name=f"PeerPartner {suffix}",
+                industry_sector="Embedded",
+                status=CompanyStatus.PROSPECT,
+                owner_membership_id=m_other.id,
+            )
+
+            # Preserved OWNED_ONLY datasets: MoUs, Visits & Expert Sessions
+            MouAgreement.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                campus_id=c1.id,
+                department_id=d1_1.id,
+                reference_number=f"MOU-OWN-{suffix}",
+                title="Own D1 MoU",
+                start_date=date(2026, 1, 1),
+                end_date=date(2026, 12, 31),
+                status=MouStatus.ACTIVE,
+                created_by_membership_id=m_own.id,
+            )
+            MouAgreement.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                campus_id=c1.id,
+                department_id=d1_1.id,
+                reference_number=f"MOU-OTH-{suffix}",
+                title="Other D1 MoU",
+                start_date=date(2026, 1, 1),
+                end_date=date(2026, 12, 31),
+                status=MouStatus.ACTIVE,
+                created_by_membership_id=m_other.id,
+            )
+            FacultyIndustryVisit.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                department_id=d1_1.id,
+                lead_faculty_membership_id=m_own.id,
+                visit_date=date(2026, 4, 3),
+                purpose="Own Visit",
+                participant_count=7,
+                status=IndustryVisitStatus.PLANNED,
+            )
+            FacultyIndustryVisit.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                department_id=d1_1.id,
+                lead_faculty_membership_id=m_other.id,
+                visit_date=date(2026, 4, 4),
+                purpose="Other Visit",
+                participant_count=15,
+                status=IndustryVisitStatus.PLANNED,
+            )
+            ExpertSession.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                department_id=d1_1.id,
+                coordinator_membership_id=m_own.id,
+                speaker_name="Dr. Own",
+                topic="Own Session",
+                session_date=datetime(2026, 4, 10, 10, 0, tzinfo=UTC),
+                attendee_count=22,
+                status=ExpertSessionStatus.COMPLETED,
+            )
+            ExpertSession.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                department_id=d1_1.id,
+                coordinator_membership_id=m_other.id,
+                speaker_name="Dr. Peer",
+                topic="Peer Session",
+                session_date=datetime(2026, 4, 11, 10, 0, tzinfo=UTC),
+                attendee_count=40,
+                status=ExpertSessionStatus.COMPLETED,
+            )
+
+            # Students across c1/d1_1, c1/d1_2, c2/d2_1
+            stu_d1 = StudentProfile.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=c1.id,
+                department_id=d1_1.id,
+                roll_number=f"22D1{suffix[:3]}01",
+                full_name="Student One Secret",
+                program="BTech CSE",
+                current_semester=6,
+                graduation_year=2027,
+                status=StudentProfileStatus.ACTIVE,
+            )
+            stu_d1_2 = StudentProfile.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=c1.id,
+                department_id=d1_2.id,
+                roll_number=f"22D1{suffix[:3]}02",
+                full_name="Student Two Secret",
+                program="BTech ME",
+                current_semester=6,
+                graduation_year=2027,
+                status=StudentProfileStatus.ACTIVE,
+            )
+            stu_d2 = StudentProfile.objects.create(
+                tenant_id=tenant_a.id,
+                campus_id=c2.id,
+                department_id=d2_1.id,
+                roll_number=f"22D2{suffix[:3]}03",
+                full_name="Student Three Secret",
+                program="BTech BT",
+                current_semester=6,
+                graduation_year=2027,
+                status=StudentProfileStatus.ACTIVE,
+            )
+
+            # Opportunities testing created_by_membership_id + org bounds + NULL dept
+            opp_d1_own = InternshipOpportunity.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                department_id=d1_1.id,
+                title="Own D1 Open",
+                openings_count=2,
+                status=InternshipOpportunityStatus.OPEN,
+                created_by_membership_id=m_own.id,
+            )
+            opp_d1_other = InternshipOpportunity.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                department_id=d1_1.id,
+                title="Other D1 Open",
+                openings_count=3,
+                status=InternshipOpportunityStatus.OPEN,
+                created_by_membership_id=m_other.id,
+            )
+            opp_null_own = InternshipOpportunity.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                department_id=None,
+                title="Own Institution-Wide Open",
+                openings_count=4,
+                status=InternshipOpportunityStatus.OPEN,
+                created_by_membership_id=m_own.id,
+            )
+            opp_d2_own = InternshipOpportunity.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                department_id=d2_1.id,
+                title="Own Wrong-Dept Open",
+                openings_count=5,
+                status=InternshipOpportunityStatus.OPEN,
+                created_by_membership_id=m_own.id,
+            )
+            InternshipOpportunity.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                department_id=d1_1.id,
+                title="Own D1 Filled",
+                openings_count=6,
+                status=InternshipOpportunityStatus.FILLED,
+                created_by_membership_id=m_own.id,
+            )
+
+            # Applications testing student_profile scope (opp_null / out-of-dept opps)
+            # AND recorded_by_membership_id + student-profile bounds under OWNED_ONLY
+            app_stu_d1_null = InternshipApplication.objects.create(
+                tenant_id=tenant_a.id,
+                opportunity_id=opp_null_own.id,
+                student_profile_id=stu_d1.id,
+                status=InternshipApplicationStatus.SELECTED,
+                applied_at=datetime(2026, 4, 5, 9, 0, tzinfo=UTC),
+                recorded_by_membership_id=m_own.id,
+            )
+            InternshipApplication.objects.create(
+                tenant_id=tenant_a.id,
+                opportunity_id=opp_d2_own.id,
+                student_profile_id=stu_d1.id,
+                status=InternshipApplicationStatus.SHORTLISTED,
+                applied_at=datetime(2026, 4, 6, 9, 0, tzinfo=UTC),
+                recorded_by_membership_id=m_other.id,
+            )
+            InternshipApplication.objects.create(
+                tenant_id=tenant_a.id,
+                opportunity_id=opp_d1_other.id,
+                student_profile_id=stu_d1_2.id,
+                status=InternshipApplicationStatus.APPLIED,
+                applied_at=datetime(2026, 4, 7, 9, 0, tzinfo=UTC),
+                recorded_by_membership_id=m_own.id,  # out of d1_1 student bounds!
+            )
+            InternshipApplication.objects.create(
+                tenant_id=tenant_a.id,
+                opportunity_id=opp_d1_other.id,
+                student_profile_id=stu_d2.id,
+                status=InternshipApplicationStatus.REJECTED,
+                applied_at=datetime(2026, 4, 8, 9, 0, tzinfo=UTC),
+                recorded_by_membership_id=m_own.id,  # out-of-scope student stu_d2!
+            )
+
+            # StudentInternships: in-scope stu_d1 on out-of-dept opp_d2 & opp_null,
+            # with faculty_mentor_membership_id set (must remain 0 for OWNED_ONLY!)
+            StudentInternship.objects.create(
+                tenant_id=tenant_a.id,
+                student_profile_id=stu_d1.id,
+                company_id=comp_act.id,
+                opportunity_id=opp_d2_own.id,
+                faculty_mentor_membership_id=m_own.id,
+                role_title="Cross-Dept Intern",
+                start_date=date(2026, 4, 1),
+                status=StudentInternshipStatus.IN_PROGRESS,
+                converted_to_full_time=False,
+            )
+            StudentInternship.objects.create(
+                tenant_id=tenant_a.id,
+                student_profile_id=stu_d1.id,
+                company_id=comp_act.id,
+                opportunity_id=opp_null_own.id,
+                application_id=app_stu_d1_null.id,
+                faculty_mentor_membership_id=m_own_fin.id,
+                role_title="Global Opp Intern",
+                start_date=date(2026, 3, 1),
+                end_date=date(2026, 4, 15),
+                status=StudentInternshipStatus.COMPLETED,
+                converted_to_full_time=True,
+            )
+            StudentInternship.objects.create(
+                tenant_id=tenant_a.id,
+                student_profile_id=stu_d2.id,
+                company_id=comp_act.id,
+                opportunity_id=opp_d1_own.id,  # in d1_1 opp, but out-of-scope stu_d2
+                role_title="Out-of-Scope Student Intern",
+                start_date=date(2026, 4, 2),
+                status=StudentInternshipStatus.OFFERED,
+                converted_to_full_time=False,
+            )
+
+            # SponsoredProjects testing managed_by_membership_id + org bounds + A4
+            SponsoredProject.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                campus_id=c1.id,
+                department_id=d1_1.id,
+                title="Own NonFin Project",
+                sponsorship_amount_paise=300_000,
+                start_date=date(2026, 4, 1),
+                status=SponsoredProjectStatus.ACTIVE,
+                managed_by_membership_id=m_own.id,
+            )
+            SponsoredProject.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                campus_id=c1.id,
+                department_id=d1_1.id,
+                title="Own Fin Project",
+                sponsorship_amount_paise=450_000,
+                start_date=date(2026, 4, 1),
+                status=SponsoredProjectStatus.PROPOSED,
+                managed_by_membership_id=m_own_fin.id,
+            )
+            SponsoredProject.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                campus_id=c1.id,
+                department_id=d1_1.id,
+                title="Other Manager Project",
+                sponsorship_amount_paise=500_000,
+                start_date=date(2026, 4, 1),
+                status=SponsoredProjectStatus.ACTIVE,
+                managed_by_membership_id=m_other.id,
+            )
+            SponsoredProject.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                campus_id=None,
+                department_id=None,
+                title="Own Null-Scope Project",
+                sponsorship_amount_paise=700_000,
+                start_date=date(2026, 4, 1),
+                status=SponsoredProjectStatus.PROPOSED,
+                managed_by_membership_id=m_own.id,
+            )
+            SponsoredProject.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                campus_id=c2.id,
+                department_id=d2_1.id,
+                title="Own Wrong-Campus Project",
+                sponsorship_amount_paise=900_000,
+                start_date=date(2026, 4, 1),
+                status=SponsoredProjectStatus.COMPLETED,
+                managed_by_membership_id=m_own.id,
+            )
+
+            # CollaborationOutcomes testing recorded_by_membership_id + org bounds
+            CollaborationOutcome.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                campus_id=c1.id,
+                department_id=d1_1.id,
+                outcome_type=CollaborationOutcomeType.CONSULTANCY,
+                title="Own D1 Consultancy",
+                achieved_date=date(2026, 4, 10),
+                recorded_by_membership_id=m_own.id,
+            )
+            CollaborationOutcome.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                campus_id=c1.id,
+                department_id=d1_1.id,
+                outcome_type=CollaborationOutcomeType.LAB_SETUP,
+                title="Other D1 Lab",
+                achieved_date=date(2026, 4, 11),
+                recorded_by_membership_id=m_other.id,
+            )
+            CollaborationOutcome.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                campus_id=None,
+                department_id=None,
+                outcome_type=CollaborationOutcomeType.OTHER,
+                title="Own Null Outcome",
+                achieved_date=date(2026, 4, 12),
+                recorded_by_membership_id=m_own.id,
+            )
+            CollaborationOutcome.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                campus_id=c2.id,
+                department_id=d2_1.id,
+                outcome_type=CollaborationOutcomeType.JOINT_PATENT,
+                title="Own Wrong-Campus Outcome",
+                achieved_date=date(2026, 4, 13),
+                recorded_by_membership_id=m_own.id,
+            )
+
+        cl_iro = _auth_client_for_member(
+            user=users["iro"], tenant_id=tenant_a.id, membership=m_iro
+        )
+        cl_campus = _auth_client_for_member(
+            user=users["campus"], tenant_id=tenant_a.id, membership=m_campus
+        )
+        cl_hod = _auth_client_for_member(
+            user=users["hod"], tenant_id=tenant_a.id, membership=m_hod
+        )
+        cl_own = _auth_client_for_member(
+            user=users["own"], tenant_id=tenant_a.id, membership=m_own
+        )
+        cl_own_fin = _auth_client_for_member(
+            user=users["own_fin"], tenant_id=tenant_a.id, membership=m_own_fin
+        )
+
+        # Finding 1: CAMPUS user sees all c1 students (incl opp_null & opp_d2),
+        # excludes out-of-campus stu_d2 even on in-campus opp_d1_other
+        r_campus = cl_campus.get("/api/v1/industryops/dashboard/")
+        assert r_campus.status_code == 200
+        assert r_campus.data["metrics"]["internship_applications"] == {
+            "total": 3,  # stu_d1 (SELECTED, SHORTLISTED) + stu_d1_2 (APPLIED)
+            "applied": 1,
+            "shortlisted": 1,
+            "selected": 1,
+            "rejected": 0,
+            "withdrawn": 0,
+            "selection_rate_percent": "33.33",
+        }
+        assert r_campus.data["metrics"]["student_internships"] == {
+            "offered_count": 0,  # stu_d2 OFFERED on opp_d1_own excluded
+            "active_count": 1,  # stu_d1 on opp_d2_own included
+            "completed_count": 1,  # stu_d1 on opp_null_own included
+            "dropped_count": 0,
+            "ppo_count": 1,
+        }
+
+        # Finding 1: DEPARTMENT d1_1 user sees d1_1 student on opp_null & opp_d2,
+        # excludes d1_2 student stu_d1_2 & c2 student stu_d2 despite opp_d1_other
+        r_hod = cl_hod.get("/api/v1/industryops/dashboard/")
+        assert r_hod.status_code == 200
+        assert r_hod.data["metrics"]["internship_applications"] == {
+            "total": 2,  # stu_d1 on opp_null (SELECTED) + opp_d2 (SHORTLISTED)
+            "applied": 0,
+            "shortlisted": 1,
+            "selected": 1,
+            "rejected": 0,
+            "withdrawn": 0,
+            "selection_rate_percent": "50.00",
+        }
+        assert r_hod.data["metrics"]["student_internships"] == {
+            "offered_count": 0,
+            "active_count": 1,  # stu_d1 on out-of-dept opp_d2_own
+            "completed_count": 1,  # stu_d1 on NULL-dept opp_null_own
+            "dropped_count": 0,
+            "ppo_count": 1,
+        }
+
+        # Finding 1: Explicit campus_id / department_id filters apply to student_profile
+        r_t_dept = cl_iro.get(f"/api/v1/industryops/dashboard/?department_id={d1_1.id}")
+        assert r_t_dept.status_code == 200
+        assert r_t_dept.data["metrics"]["internship_applications"]["total"] == 2
+        assert r_t_dept.data["metrics"]["student_internships"]["active_count"] == 1
+        assert r_t_dept.data["metrics"]["student_internships"]["completed_count"] == 1
+
+        r_t_camp = cl_iro.get(f"/api/v1/industryops/dashboard/?campus_id={c1.id}")
+        assert r_t_camp.status_code == 200
+        assert r_t_camp.data["metrics"]["internship_applications"]["total"] == 3
+        assert r_t_camp.data["metrics"]["student_internships"]["offered_count"] == 0
+
+        # Finding 2: OWNED_ONLY counts actor/owner metrics in org bounds + masks A4
+        r_own = cl_own.get("/api/v1/industryops/dashboard/")
+        assert r_own.status_code == 200
+        om = r_own.data["metrics"]
+        assert om["companies"] == {
+            "total": 1,  # CorePartner owned by m_own (excl PeerPartner)
+            "active_partners": 1,
+            "prospect": 0,
+            "inactive": 0,
+        }
+        assert om["mous"]["active_count"] == 1  # MOU-OWN ONLY
+        assert om["visits"] == {
+            "total_count": 1,  # Own Visit ONLY (excl Other Visit)
+            "planned_count": 1,
+            "completed_count": 0,
+            "cancelled_count": 0,
+            "total_participants": 7,
+        }
+        assert om["expert_sessions"] == {
+            "total_count": 1,  # Own Session ONLY (excl Peer Session)
+            "scheduled_count": 0,
+            "completed_count": 1,
+            "cancelled_count": 0,
+            "total_attendees": 22,
+        }
+        assert om["internship_opportunities"] == {
+            "open_count": 1,  # opp_d1_own ONLY (excl other, NULL dept, d2_1, FILLED)
+            "total_openings": 2,
+        }
+        assert om["internship_applications"] == {
+            "total": 1,  # stu_d1 recorded by m_own ONLY (excl other, stu_d1_2, stu_d2)
+            "applied": 0,
+            "shortlisted": 0,
+            "selected": 1,
+            "rejected": 0,
+            "withdrawn": 0,
+            "selection_rate_percent": "100.00",
+        }
+        assert om["student_internships"] == {
+            "offered_count": 0,
+            "active_count": 0,  # faculty_mentor_membership_id=m_own fails closed
+            "completed_count": 0,
+            "dropped_count": 0,
+            "ppo_count": 0,
+        }
+        assert om["sponsored_projects"] == {
+            "total_count": 1,  # sp_own_d1 ONLY (excl other, NULL, c2)
+            "proposed_count": 0,
+            "active_count": 1,
+            "completed_count": 0,
+            "sponsorship_amounts_visible": False,
+            "total_amount_paise": None,
+        }
+        assert "300000" not in json.dumps(r_own.data)
+        assert om["collaboration_outcomes"]["total_count"] == 1
+        assert om["collaboration_outcomes"]["by_type"]["CONSULTANCY"] == 1
+        assert om["collaboration_outcomes"]["by_type"]["LAB_SETUP"] == 0
+
+        # OWNED_ONLY holding .sponsored_projects.manage sees ONLY own paise total
+        r_own_fin = cl_own_fin.get("/api/v1/industryops/dashboard/")
+        assert r_own_fin.status_code == 200
+        assert r_own_fin.data["metrics"]["sponsored_projects"] == {
+            "total_count": 1,
+            "proposed_count": 1,
+            "active_count": 0,
+            "completed_count": 0,
+            "sponsorship_amounts_visible": True,
+            "total_amount_paise": 450_000,
+        }
+        assert r_own_fin.data["metrics"]["student_internships"]["completed_count"] == 0
+        assert r_own_fin.data["metrics"]["internship_opportunities"]["open_count"] == 0
+        assert r_own_fin.data["metrics"]["internship_applications"]["total"] == 0
+
+        # Explicit out-of-bounds filter under OWNED_ONLY returns zeroed 200
+        r_own_d2 = cl_own.get(f"/api/v1/industryops/dashboard/?department_id={d2_1.id}")
+        assert r_own_d2.status_code == 200
+        assert r_own_d2.data["metrics"]["internship_opportunities"]["open_count"] == 0
+        assert r_own_d2.data["metrics"]["internship_applications"]["total"] == 0
+        assert r_own_d2.data["metrics"]["sponsored_projects"]["total_count"] == 0
+        assert r_own_d2.data["metrics"]["collaboration_outcomes"]["total_count"] == 0
+
+        # Verify query budget <= 15 for OWNED_ONLY & DEPARTMENT
+        with tenant_context(tenant_a.id):
+            with CaptureQueriesContext(connection) as q_own:
+                get_industryops_dashboard_summary(
+                    tenant_id=tenant_a.id,
+                    scope=ScopeResolver(m_own),
+                    caller_permissions=frozenset(
+                        {"analytics.dashboard.view", "industryops.companies.view"}
+                    ),
+                )
+            assert len(q_own) <= 15, f"OWNED_ONLY exceeded 15 queries: {len(q_own)}"
+            with CaptureQueriesContext(connection) as q_hod:
+                get_industryops_dashboard_summary(
+                    tenant_id=tenant_a.id,
+                    scope=ScopeResolver(m_hod),
+                    caller_permissions=frozenset(
+                        {"analytics.dashboard.view", "industryops.companies.view"}
+                    ),
+                )
+            assert len(q_hod) <= 15, f"DEPARTMENT exceeded 15 queries: {len(q_hod)}"
+
+        # Zero student PII leaked in any response
+        combined_json = json.dumps(
+            [r_campus.data, r_hod.data, r_own.data, r_own_fin.data]
+        )
+        assert "Secret" not in combined_json
+        assert "22D1" not in combined_json
+        assert "22D2" not in combined_json

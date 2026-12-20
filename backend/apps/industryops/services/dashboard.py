@@ -290,6 +290,24 @@ def _resolve_roles_once(
     )
 
 
+def _filter_owned_hybrid_org_qs(
+    *,
+    queryset: QuerySet[Any],
+    scope: ScopeResolver,
+    owner_field: str,
+) -> QuerySet[Any]:
+    """Enforce D-07 fail-closed OWNED_ONLY actor & org bounds for dashboard metrics."""
+    qs = queryset.filter(
+        campus_id__isnull=False,
+        **{owner_field: scope.membership.id},
+    )
+    if scope.campus_ids:
+        qs = qs.filter(campus_id__in=scope.campus_ids)
+    if scope.department_ids:
+        qs = qs.filter(department_id__in=scope.department_ids)
+    return qs
+
+
 def _scoped_internship_opportunities_qs(
     *,
     tenant_id: uuid.UUID,
@@ -304,8 +322,20 @@ def _scoped_internship_opportunities_qs(
     if not trusted_internal:
         assert scope is not None
         if scope.scope_level == ScopeLevel.OWNED_ONLY:
-            return qs.none()
-        if scope.scope_level == ScopeLevel.CAMPUS:
+            qs = qs.filter(
+                created_by_membership_id=scope.membership.id,
+                department_id__isnull=False,
+            )
+            if scope.campus_ids:
+                campus_dept_subq = (
+                    Department.objects.for_tenant(tenant_id)
+                    .filter(campus_id__in=scope.campus_ids)
+                    .values("id")
+                )
+                qs = qs.filter(department_id__in=Subquery(campus_dept_subq))
+            if scope.department_ids:
+                qs = qs.filter(department_id__in=scope.department_ids)
+        elif scope.scope_level == ScopeLevel.CAMPUS:
             if not scope.campus_ids:
                 return qs.none()
             dept_subq = (
@@ -490,79 +520,38 @@ def get_industryops_dashboard_summary(
     )
 
     # 3. Open Internship Opportunities (snapshot; nullable department_id).
-    if is_owned_only:
-        opp_metrics = IndustryOpsDashboardInternshipOpportunities(
-            open_count=0, total_openings=0
-        )
-    else:
-        opp_qs = _scoped_internship_opportunities_qs(
-            tenant_id=validated_tenant,
-            scope=scope,
-            clean_campus_id=clean_campus_id,
-            clean_dept_id=clean_dept_id,
-            trusted_internal=trusted_internal,
-        )
-        opp_agg = opp_qs.filter(status=InternshipOpportunityStatus.OPEN).aggregate(
-            open_count=Count("id"),
-            total_openings=Coalesce(Sum("openings_count"), 0),
-        )
-        opp_metrics = IndustryOpsDashboardInternshipOpportunities(
-            open_count=int(opp_agg["open_count"] or 0),
-            total_openings=int(opp_agg["total_openings"] or 0),
-        )
+    opp_qs = _scoped_internship_opportunities_qs(
+        tenant_id=validated_tenant,
+        scope=scope,
+        clean_campus_id=clean_campus_id,
+        clean_dept_id=clean_dept_id,
+        trusted_internal=trusted_internal,
+    )
+    opp_agg = opp_qs.filter(status=InternshipOpportunityStatus.OPEN).aggregate(
+        open_count=Count("id"),
+        total_openings=Coalesce(Sum("openings_count"), 0),
+    )
+    opp_metrics = IndustryOpsDashboardInternshipOpportunities(
+        open_count=int(opp_agg["open_count"] or 0),
+        total_openings=int(opp_agg["total_openings"] or 0),
+    )
 
     # 4 & 5. Internship Applications & Student Internships (batched student scope).
+    app_qs = InternshipApplication.objects.for_tenant(validated_tenant)
     if is_owned_only:
-        app_metrics = IndustryOpsDashboardInternshipApplications(
-            total=0,
-            applied=0,
-            shortlisted=0,
-            selected=0,
-            rejected=0,
-            withdrawn=0,
-            selection_rate_percent=Decimal("0.00"),
-        )
-        intern_metrics = IndustryOpsDashboardStudentInternships(
-            offered_count=0,
-            active_count=0,
-            completed_count=0,
-            dropped_count=0,
-            ppo_count=0,
-        )
-    else:
-        # Scope SQL subquery on opportunity_id for non-TENANT scopes (without filter
-        # narrowing by student department unless needed via student profile below).
-        opp_scope_only_qs = _scoped_internship_opportunities_qs(
-            tenant_id=validated_tenant,
-            scope=scope,
-            clean_campus_id=None,
-            clean_dept_id=None,
-            trusted_internal=trusted_internal,
-        )
-        app_qs = InternshipApplication.objects.for_tenant(validated_tenant)
-        if (
-            not trusted_internal
-            and scope is not None
-            and scope.scope_level != ScopeLevel.TENANT
-        ):
-            app_qs = app_qs.filter(
-                opportunity_id__in=Subquery(opp_scope_only_qs.values("id"))
-            )
-        if tz_start_dt is not None:
-            app_qs = app_qs.filter(applied_at__gte=tz_start_dt)
-        if tz_end_exclusive is not None:
-            app_qs = app_qs.filter(applied_at__lt=tz_end_exclusive)
+        assert scope is not None
+        app_qs = app_qs.filter(recorded_by_membership_id=scope.membership.id)
+    if tz_start_dt is not None:
+        app_qs = app_qs.filter(applied_at__gte=tz_start_dt)
+    if tz_end_exclusive is not None:
+        app_qs = app_qs.filter(applied_at__lt=tz_end_exclusive)
 
-        intern_qs = StudentInternship.objects.for_tenant(validated_tenant)
-        if (
-            not trusted_internal
-            and scope is not None
-            and scope.scope_level != ScopeLevel.TENANT
-        ):
-            intern_qs = intern_qs.filter(
-                Q(opportunity_id__isnull=True)
-                | Q(opportunity_id__in=Subquery(opp_scope_only_qs.values("id")))
-            )
+    intern_qs = (
+        StudentInternship.objects.for_tenant(validated_tenant)
+        if not is_owned_only
+        else None
+    )
+    if intern_qs is not None:
         if resolved_from is not None:
             intern_qs = intern_qs.annotate(
                 _eff_end=Coalesce("end_date", "start_date", output_field=DateField())
@@ -570,132 +559,156 @@ def get_industryops_dashboard_summary(
         if resolved_to is not None:
             intern_qs = intern_qs.filter(start_date__lte=resolved_to)
 
-        needs_student_scope = (
-            (
-                not trusted_internal
-                and scope is not None
-                and scope.scope_level != ScopeLevel.TENANT
-            )
-            or clean_campus_id is not None
-            or clean_dept_id is not None
+    needs_student_scope = (
+        (
+            not trusted_internal
+            and scope is not None
+            and scope.scope_level != ScopeLevel.TENANT
         )
-        if not needs_student_scope:
-            app_agg = app_qs.aggregate(
-                applied=Count(
-                    "id", filter=Q(status=InternshipApplicationStatus.APPLIED)
-                ),
-                shortlisted=Count(
-                    "id", filter=Q(status=InternshipApplicationStatus.SHORTLISTED)
-                ),
-                selected=Count(
-                    "id", filter=Q(status=InternshipApplicationStatus.SELECTED)
-                ),
-                rejected=Count(
-                    "id", filter=Q(status=InternshipApplicationStatus.REJECTED)
-                ),
-                withdrawn=Count(
-                    "id", filter=Q(status=InternshipApplicationStatus.WITHDRAWN)
-                ),
-            )
-            applied_c = int(app_agg["applied"] or 0)
-            shortlisted_c = int(app_agg["shortlisted"] or 0)
-            selected_c = int(app_agg["selected"] or 0)
-            rejected_c = int(app_agg["rejected"] or 0)
-            withdrawn_c = int(app_agg["withdrawn"] or 0)
-            total_apps = (
-                applied_c + shortlisted_c + selected_c + rejected_c + withdrawn_c
-            )
-            non_withdrawn = total_apps - withdrawn_c
-            app_metrics = IndustryOpsDashboardInternshipApplications(
-                total=total_apps,
-                applied=applied_c,
-                shortlisted=shortlisted_c,
-                selected=selected_c,
-                rejected=rejected_c,
-                withdrawn=withdrawn_c,
-                selection_rate_percent=_percent_2dp(selected_c, non_withdrawn),
-            )
+        or clean_campus_id is not None
+        or clean_dept_id is not None
+    )
+    if not needs_student_scope:
+        assert intern_qs is not None
+        app_agg = app_qs.aggregate(
+            applied=Count("id", filter=Q(status=InternshipApplicationStatus.APPLIED)),
+            shortlisted=Count(
+                "id", filter=Q(status=InternshipApplicationStatus.SHORTLISTED)
+            ),
+            selected=Count("id", filter=Q(status=InternshipApplicationStatus.SELECTED)),
+            rejected=Count("id", filter=Q(status=InternshipApplicationStatus.REJECTED)),
+            withdrawn=Count(
+                "id", filter=Q(status=InternshipApplicationStatus.WITHDRAWN)
+            ),
+        )
+        applied_c = int(app_agg["applied"] or 0)
+        shortlisted_c = int(app_agg["shortlisted"] or 0)
+        selected_c = int(app_agg["selected"] or 0)
+        rejected_c = int(app_agg["rejected"] or 0)
+        withdrawn_c = int(app_agg["withdrawn"] or 0)
+        total_apps = applied_c + shortlisted_c + selected_c + rejected_c + withdrawn_c
+        non_withdrawn = total_apps - withdrawn_c
+        app_metrics = IndustryOpsDashboardInternshipApplications(
+            total=total_apps,
+            applied=applied_c,
+            shortlisted=shortlisted_c,
+            selected=selected_c,
+            rejected=rejected_c,
+            withdrawn=withdrawn_c,
+            selection_rate_percent=_percent_2dp(selected_c, non_withdrawn),
+        )
 
-            intern_agg = intern_qs.aggregate(
-                offered_count=Count(
-                    "id", filter=Q(status=StudentInternshipStatus.OFFERED)
-                ),
-                active_count=Count(
-                    "id", filter=Q(status=StudentInternshipStatus.IN_PROGRESS)
-                ),
-                completed_count=Count(
-                    "id", filter=Q(status=StudentInternshipStatus.COMPLETED)
-                ),
-                dropped_count=Count(
-                    "id", filter=Q(status=StudentInternshipStatus.DROPPED)
-                ),
-                ppo_count=Count("id", filter=Q(converted_to_full_time=True)),
+        intern_agg = intern_qs.aggregate(
+            offered_count=Count("id", filter=Q(status=StudentInternshipStatus.OFFERED)),
+            active_count=Count(
+                "id", filter=Q(status=StudentInternshipStatus.IN_PROGRESS)
+            ),
+            completed_count=Count(
+                "id", filter=Q(status=StudentInternshipStatus.COMPLETED)
+            ),
+            dropped_count=Count("id", filter=Q(status=StudentInternshipStatus.DROPPED)),
+            ppo_count=Count("id", filter=Q(converted_to_full_time=True)),
+        )
+        intern_metrics = IndustryOpsDashboardStudentInternships(
+            offered_count=int(intern_agg["offered_count"] or 0),
+            active_count=int(intern_agg["active_count"] or 0),
+            completed_count=int(intern_agg["completed_count"] or 0),
+            dropped_count=int(intern_agg["dropped_count"] or 0),
+            ppo_count=int(intern_agg["ppo_count"] or 0),
+        )
+    else:
+        app_rows = list(
+            app_qs.values_list(
+                "status", "student_profile_id", "recorded_by_membership_id"
             )
-            intern_metrics = IndustryOpsDashboardStudentInternships(
-                offered_count=int(intern_agg["offered_count"] or 0),
-                active_count=int(intern_agg["active_count"] or 0),
-                completed_count=int(intern_agg["completed_count"] or 0),
-                dropped_count=int(intern_agg["dropped_count"] or 0),
-                ppo_count=int(intern_agg["ppo_count"] or 0),
-            )
-        else:
-            app_rows = list(app_qs.values_list("status", "student_profile_id"))
-            intern_rows = list(
+        )
+        intern_rows = (
+            list(
                 intern_qs.values_list(
                     "status", "converted_to_full_time", "student_profile_id"
                 )
             )
-            all_student_ids = {sid for _, sid in app_rows} | {
-                sid for _, _, sid in intern_rows
-            }
-            student_loc_map = (
-                map_student_profiles_scope_info_for_industryops(
-                    tenant_id=validated_tenant, student_profile_ids=all_student_ids
-                )
-                if all_student_ids
-                else {}
+            if intern_qs is not None
+            else []
+        )
+        all_student_ids = {sid for _, sid, _ in app_rows} | {
+            sid for _, _, sid in intern_rows
+        }
+        student_loc_map = (
+            map_student_profiles_scope_info_for_industryops(
+                tenant_id=validated_tenant, student_profile_ids=all_student_ids
             )
+            if all_student_ids
+            else {}
+        )
 
-            def _student_in_scope(sid: uuid.UUID) -> bool:
-                loc = student_loc_map.get(sid)
-                if loc is None:
-                    return False
-                stu_campus_id, stu_dept_id = loc
-                if (
-                    not trusted_internal
-                    and scope is not None
-                    and not scope.allows_location(
-                        campus_id=stu_campus_id, department_id=stu_dept_id
-                    )
+        def _student_in_scope(
+            sid: uuid.UUID, *, owner_id: uuid.UUID | None = None
+        ) -> bool:
+            loc = student_loc_map.get(sid)
+            if loc is None:
+                return False
+            stu_campus_id, stu_dept_id = loc
+            if is_owned_only:
+                assert scope is not None
+                if not scope.allows_location(
+                    campus_id=stu_campus_id,
+                    department_id=stu_dept_id,
+                    owner_membership_id=owner_id,
                 ):
                     return False
-                if clean_campus_id is not None and stu_campus_id != clean_campus_id:
+                if scope.campus_ids and (
+                    stu_campus_id is None or str(stu_campus_id) not in scope.campus_ids
+                ):
                     return False
-                return not (clean_dept_id is not None and stu_dept_id != clean_dept_id)
+                if scope.department_ids and (
+                    stu_dept_id is None or str(stu_dept_id) not in scope.department_ids
+                ):
+                    return False
+            elif (
+                not trusted_internal
+                and scope is not None
+                and not scope.allows_location(
+                    campus_id=stu_campus_id, department_id=stu_dept_id
+                )
+            ):
+                return False
+            if clean_campus_id is not None and stu_campus_id != clean_campus_id:
+                return False
+            return not (clean_dept_id is not None and stu_dept_id != clean_dept_id)
 
-            app_counts = {st: 0 for st in InternshipApplicationStatus.values}
-            for st, sid in app_rows:
-                if _student_in_scope(sid) and st in app_counts:
-                    app_counts[st] += 1
-            applied_c = app_counts[InternshipApplicationStatus.APPLIED]
-            shortlisted_c = app_counts[InternshipApplicationStatus.SHORTLISTED]
-            selected_c = app_counts[InternshipApplicationStatus.SELECTED]
-            rejected_c = app_counts[InternshipApplicationStatus.REJECTED]
-            withdrawn_c = app_counts[InternshipApplicationStatus.WITHDRAWN]
-            total_apps = (
-                applied_c + shortlisted_c + selected_c + rejected_c + withdrawn_c
-            )
-            non_withdrawn = total_apps - withdrawn_c
-            app_metrics = IndustryOpsDashboardInternshipApplications(
-                total=total_apps,
-                applied=applied_c,
-                shortlisted=shortlisted_c,
-                selected=selected_c,
-                rejected=rejected_c,
-                withdrawn=withdrawn_c,
-                selection_rate_percent=_percent_2dp(selected_c, non_withdrawn),
-            )
+        app_counts = {st: 0 for st in InternshipApplicationStatus.values}
+        for row in app_rows:
+            st, sid, rec_id = row[0], row[1], row[2]
+            if _student_in_scope(sid, owner_id=rec_id) and st in app_counts:
+                app_counts[st] += 1
+        applied_c = app_counts[InternshipApplicationStatus.APPLIED]
+        shortlisted_c = app_counts[InternshipApplicationStatus.SHORTLISTED]
+        selected_c = app_counts[InternshipApplicationStatus.SELECTED]
+        rejected_c = app_counts[InternshipApplicationStatus.REJECTED]
+        withdrawn_c = app_counts[InternshipApplicationStatus.WITHDRAWN]
+        total_apps = applied_c + shortlisted_c + selected_c + rejected_c + withdrawn_c
+        non_withdrawn = total_apps - withdrawn_c
+        app_metrics = IndustryOpsDashboardInternshipApplications(
+            total=total_apps,
+            applied=applied_c,
+            shortlisted=shortlisted_c,
+            selected=selected_c,
+            rejected=rejected_c,
+            withdrawn=withdrawn_c,
+            selection_rate_percent=_percent_2dp(selected_c, non_withdrawn),
+        )
 
+        # StudentInternship has no authorized OWNED_ONLY relationship (M6-PO-08-B).
+        if is_owned_only:
+            intern_metrics = IndustryOpsDashboardStudentInternships(
+                offered_count=0,
+                active_count=0,
+                completed_count=0,
+                dropped_count=0,
+                ppo_count=0,
+            )
+        else:
             intern_counts = {st: 0 for st in StudentInternshipStatus.values}
             ppo_total = 0
             for st, converted, sid in intern_rows:
@@ -714,13 +727,11 @@ def get_industryops_dashboard_summary(
 
     # 6. Sponsored Projects & Funding (M6-PO-10-B1 scope + M6-PO-10-A4 masking).
     if is_owned_only:
-        sponsored_metrics = IndustryOpsDashboardSponsoredProjects(
-            total_count=0,
-            proposed_count=0,
-            active_count=0,
-            completed_count=0,
-            sponsorship_amounts_visible=can_view_sponsorship_amounts,
-            total_amount_paise=0 if can_view_sponsorship_amounts else None,
+        assert scope is not None
+        sp_qs = _filter_owned_hybrid_org_qs(
+            queryset=SponsoredProject.objects.for_tenant(validated_tenant),
+            scope=scope,
+            owner_field="managed_by_membership_id",
         )
     else:
         sp_qs = filter_sponsored_projects_by_scope(
@@ -729,62 +740,60 @@ def get_industryops_dashboard_summary(
             scope=scope,
             trusted_internal=trusted_internal,
         )
-        if clean_campus_id is not None:
-            sp_qs = sp_qs.filter(campus_id=clean_campus_id)
-        if clean_dept_id is not None:
-            sp_qs = sp_qs.filter(department_id=clean_dept_id)
-        if resolved_from is not None or resolved_to is not None:
-            sp_qs = sp_qs.annotate(
-                _sp_eff_start=Coalesce(
-                    "start_date",
-                    TruncDate("created_at", tzinfo=tenant_tz),
-                    output_field=DateField(),
-                ),
-                _sp_eff_end=Coalesce(
-                    "end_date",
-                    "start_date",
-                    TruncDate("created_at", tzinfo=tenant_tz),
-                    output_field=DateField(),
-                ),
-            )
-            if resolved_from is not None:
-                sp_qs = sp_qs.filter(_sp_eff_end__gte=resolved_from)
-            if resolved_to is not None:
-                sp_qs = sp_qs.filter(_sp_eff_start__lte=resolved_to)
-
-        sp_agg_kwargs: dict[str, Any] = {
-            "proposed_count": Count(
-                "id", filter=Q(status=SponsoredProjectStatus.PROPOSED)
+    if clean_campus_id is not None:
+        sp_qs = sp_qs.filter(campus_id=clean_campus_id)
+    if clean_dept_id is not None:
+        sp_qs = sp_qs.filter(department_id=clean_dept_id)
+    if resolved_from is not None or resolved_to is not None:
+        sp_qs = sp_qs.annotate(
+            _sp_eff_start=Coalesce(
+                "start_date",
+                TruncDate("created_at", tzinfo=tenant_tz),
+                output_field=DateField(),
             ),
-            "active_count": Count("id", filter=Q(status=SponsoredProjectStatus.ACTIVE)),
-            "completed_count": Count(
-                "id", filter=Q(status=SponsoredProjectStatus.COMPLETED)
-            ),
-        }
-        if can_view_sponsorship_amounts:
-            sp_agg_kwargs["total_amount_paise"] = Coalesce(
-                Sum(
-                    "sponsorship_amount_paise",
-                    filter=Q(status__in=_SPONSORED_ACTIVE_PORTFOLIO_STATUSES),
-                ),
-                0,
-            )
-        sp_agg = sp_qs.aggregate(**sp_agg_kwargs)
-        prop_c = int(sp_agg["proposed_count"] or 0)
-        act_sp_c = int(sp_agg["active_count"] or 0)
-        comp_sp_c = int(sp_agg["completed_count"] or 0)
-        sponsored_metrics = IndustryOpsDashboardSponsoredProjects(
-            total_count=prop_c + act_sp_c + comp_sp_c,
-            proposed_count=prop_c,
-            active_count=act_sp_c,
-            completed_count=comp_sp_c,
-            sponsorship_amounts_visible=can_view_sponsorship_amounts,
-            total_amount_paise=(
-                int(sp_agg["total_amount_paise"] or 0)
-                if can_view_sponsorship_amounts
-                else None
+            _sp_eff_end=Coalesce(
+                "end_date",
+                "start_date",
+                TruncDate("created_at", tzinfo=tenant_tz),
+                output_field=DateField(),
             ),
         )
+        if resolved_from is not None:
+            sp_qs = sp_qs.filter(_sp_eff_end__gte=resolved_from)
+        if resolved_to is not None:
+            sp_qs = sp_qs.filter(_sp_eff_start__lte=resolved_to)
+
+    sp_agg_kwargs: dict[str, Any] = {
+        "proposed_count": Count("id", filter=Q(status=SponsoredProjectStatus.PROPOSED)),
+        "active_count": Count("id", filter=Q(status=SponsoredProjectStatus.ACTIVE)),
+        "completed_count": Count(
+            "id", filter=Q(status=SponsoredProjectStatus.COMPLETED)
+        ),
+    }
+    if can_view_sponsorship_amounts:
+        sp_agg_kwargs["total_amount_paise"] = Coalesce(
+            Sum(
+                "sponsorship_amount_paise",
+                filter=Q(status__in=_SPONSORED_ACTIVE_PORTFOLIO_STATUSES),
+            ),
+            0,
+        )
+    sp_agg = sp_qs.aggregate(**sp_agg_kwargs)
+    prop_c = int(sp_agg["proposed_count"] or 0)
+    act_sp_c = int(sp_agg["active_count"] or 0)
+    comp_sp_c = int(sp_agg["completed_count"] or 0)
+    sponsored_metrics = IndustryOpsDashboardSponsoredProjects(
+        total_count=prop_c + act_sp_c + comp_sp_c,
+        proposed_count=prop_c,
+        active_count=act_sp_c,
+        completed_count=comp_sp_c,
+        sponsorship_amounts_visible=can_view_sponsorship_amounts,
+        total_amount_paise=(
+            int(sp_agg["total_amount_paise"] or 0)
+            if can_view_sponsorship_amounts
+            else None
+        ),
+    )
 
     # 7. Industry Visits (indirect department -> campus_id + faculty self-scope).
     visit_qs = filter_visits_by_scope(
@@ -890,9 +899,11 @@ def get_industryops_dashboard_summary(
 
     # 9. Collaboration Outcomes (M6-PO-10-B2 scope + period achieved_date).
     if is_owned_only:
-        by_type_zero = {str(t): 0 for t in CollaborationOutcomeType.values}
-        outcome_metrics = IndustryOpsDashboardCollaborationOutcomes(
-            total_count=0, by_type=by_type_zero
+        assert scope is not None
+        out_qs = _filter_owned_hybrid_org_qs(
+            queryset=CollaborationOutcome.objects.for_tenant(validated_tenant),
+            scope=scope,
+            owner_field="recorded_by_membership_id",
         )
     else:
         out_qs = filter_outcomes_by_scope(
@@ -901,29 +912,28 @@ def get_industryops_dashboard_summary(
             scope=scope,
             trusted_internal=trusted_internal,
         )
-        if clean_campus_id is not None:
-            out_qs = out_qs.filter(campus_id=clean_campus_id)
-        if clean_dept_id is not None:
-            out_qs = out_qs.filter(department_id=clean_dept_id)
-        if resolved_from is not None:
-            out_qs = out_qs.filter(achieved_date__gte=resolved_from)
-        if resolved_to is not None:
-            out_qs = out_qs.filter(achieved_date__lte=resolved_to)
+    if clean_campus_id is not None:
+        out_qs = out_qs.filter(campus_id=clean_campus_id)
+    if clean_dept_id is not None:
+        out_qs = out_qs.filter(department_id=clean_dept_id)
+    if resolved_from is not None:
+        out_qs = out_qs.filter(achieved_date__gte=resolved_from)
+    if resolved_to is not None:
+        out_qs = out_qs.filter(achieved_date__lte=resolved_to)
 
-        out_agg = out_qs.aggregate(
-            **{
-                str(t): Count("id", filter=Q(outcome_type=t))
-                for t in CollaborationOutcomeType.values
-            }
-        )
-        by_type_counts = {
-            str(t): int(out_agg.get(str(t)) or 0)
+    out_agg = out_qs.aggregate(
+        **{
+            str(t): Count("id", filter=Q(outcome_type=t))
             for t in CollaborationOutcomeType.values
         }
-        outcome_metrics = IndustryOpsDashboardCollaborationOutcomes(
-            total_count=sum(by_type_counts.values()),
-            by_type=by_type_counts,
-        )
+    )
+    by_type_counts = {
+        str(t): int(out_agg.get(str(t)) or 0) for t in CollaborationOutcomeType.values
+    }
+    outcome_metrics = IndustryOpsDashboardCollaborationOutcomes(
+        total_count=sum(by_type_counts.values()),
+        by_type=by_type_counts,
+    )
 
     resolved_scope_level = scope.scope_level if scope is not None else ScopeLevel.TENANT
     return IndustryOpsDashboardSummary(
