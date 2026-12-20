@@ -96,11 +96,7 @@ test.describe("M6.7 IndustryOps Operational Dashboard E2E & Accessibility (AC-IN
     const ltCtx = await browser.newContext();
     try {
       const ltPage = await ltCtx.newPage();
-      await completePasswordAndMfaSignIn(ltPage, labTechCreds, {
-        startPath: "/dashboard",
-        expectedMfaUrl: /\/mfa\?next=%2Fdashboard/,
-        expectedUrl: /\/dashboard$/,
-      });
+      await completePasswordAndMfaSignIn(ltPage, labTechCreds);
       await assertAppShellLinkHidden(ltPage, /^IndustryOps Dashboard$/i);
 
       await ltPage.goto("/industryops");
@@ -117,11 +113,7 @@ test.describe("M6.7 IndustryOps Operational Dashboard E2E & Accessibility (AC-IN
 
     // 2. IRO seeds Company, Visit, Outcome & SponsoredProject then navigates via AppShell -> /industryops
     const failures = trackUnexpectedApiErrors(page);
-    await completePasswordAndMfaSignIn(page, iroCreds, {
-      startPath: "/dashboard",
-      expectedMfaUrl: /\/mfa\?next=%2Fdashboard/,
-      expectedUrl: /\/dashboard$/,
-    });
+    await completePasswordAndMfaSignIn(page, iroCreds);
     const iroCsrf = await readCsrfCookie(page);
 
     const deptsRes = await page.request.get("/api/v1/organization/departments/");
