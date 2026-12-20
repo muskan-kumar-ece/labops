@@ -152,7 +152,7 @@ class TestPhase6M67DashboardPostgresIntegration(TransactionTestCase):
             tenant_b = Tenant.objects.create(
                 name=f"M67 Inst B {suffix}",
                 slug=f"m67b-{suffix}",
-                institution_type=InstitutionType.COLLEGE,
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
                 legal_name=f"M67 Trust B {suffix}",
                 billing_email=f"billing-m67b-{suffix}@labops.internal",
                 timezone="UTC",
@@ -969,9 +969,12 @@ class TestPhase6M67DashboardPostgresIntegration(TransactionTestCase):
         resp_campus = cl_campus.get("/api/v1/industryops/dashboard/")
         assert resp_campus.status_code == 200
         cm = resp_campus.data["metrics"]
-        assert (
-            cm["companies"]["total"] == 1
-        )  # comp_semi_act only (excl NULL & TENANT owner)
+        assert cm["companies"] == {
+            "total": 2,
+            "active_partners": 1,
+            "prospect": 0,
+            "inactive": 1,
+        }  # comp_semi_act + comp_own_inact (excl NULL & TENANT owner)
         assert cm["mous"]["active_count"] == 2  # c1/d1_1 & c1/None (excl TENANT & c2)
         assert cm["internship_opportunities"] == {"open_count": 1, "total_openings": 3}
         assert cm["internship_applications"]["total"] == 2  # excl c2 & opp_null
