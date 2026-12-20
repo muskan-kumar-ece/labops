@@ -573,6 +573,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/industryops/dashboard/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Scoped 9-metric IndustryOps operational dashboard requiring composite RBAC. */
+        get: operations["api_v1_industryops_dashboard_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/industryops/expert-sessions/": {
         parameters: {
             query?: never;
@@ -5245,6 +5262,116 @@ export interface components {
          * @enum {string}
          */
         IncubationStageEnum: "IDEATION" | "PROTOTYPING" | "INCUBATED" | "COMMERCIALIZED";
+        /** @description Scoped non-financial collaboration outcome metrics. */
+        IndustryOpsDashboardCollaborationOutcomes: {
+            readonly total_count: number;
+            readonly by_type: components["schemas"]["IndustryOpsDashboardCollaborationOutcomesByType"];
+        };
+        /** @description Collaboration outcomes grouped across the 7 canonical outcome types. */
+        IndustryOpsDashboardCollaborationOutcomesByType: {
+            readonly PROTOTYPE_DELIVERED: number;
+            readonly JOINT_PATENT: number;
+            readonly JOINT_PUBLICATION: number;
+            readonly CONSULTANCY: number;
+            readonly LAB_SETUP: number;
+            readonly PLACEMENT_CONVERSION: number;
+            readonly OTHER: number;
+        };
+        /** @description Partner company portfolio counts backing Total & Active Partner cards. */
+        IndustryOpsDashboardCompanies: {
+            readonly total: number;
+            readonly active_partners: number;
+            readonly prospect: number;
+            readonly inactive: number;
+        };
+        /** @description Scoped expert sessions & attendee totals. */
+        IndustryOpsDashboardExpertSessions: {
+            readonly total_count: number;
+            readonly scheduled_count: number;
+            readonly completed_count: number;
+            readonly cancelled_count: number;
+            readonly total_attendees: number;
+        };
+        /** @description Resolved M6.7 filter envelope echoed by /industryops/dashboard/. */
+        IndustryOpsDashboardFilters: {
+            /** Format: uuid */
+            readonly campus_id: string | null;
+            /** Format: uuid */
+            readonly department_id: string | null;
+            /** Format: date */
+            readonly date_from: string | null;
+            /** Format: date */
+            readonly date_to: string | null;
+            readonly industry_sector: string | null;
+            readonly scope_level: components["schemas"]["ScopeLevelEnum"];
+        };
+        /** @description Scoped internship application counts and safe selection rate (%). */
+        IndustryOpsDashboardInternshipApplications: {
+            readonly total: number;
+            readonly applied: number;
+            readonly shortlisted: number;
+            readonly selected: number;
+            readonly rejected: number;
+            readonly withdrawn: number;
+            /** Format: decimal */
+            readonly selection_rate_percent: string;
+        };
+        /** @description Open internship opportunities & aggregate opening slots. */
+        IndustryOpsDashboardInternshipOpportunities: {
+            readonly open_count: number;
+            readonly total_openings: number;
+        };
+        /** @description Canonical 9 IndustryOps KPI metrics backing the 11 presentation cards. */
+        IndustryOpsDashboardMetrics: {
+            readonly companies: components["schemas"]["IndustryOpsDashboardCompanies"];
+            readonly mous: components["schemas"]["IndustryOpsDashboardMous"];
+            readonly internship_opportunities: components["schemas"]["IndustryOpsDashboardInternshipOpportunities"];
+            readonly internship_applications: components["schemas"]["IndustryOpsDashboardInternshipApplications"];
+            readonly student_internships: components["schemas"]["IndustryOpsDashboardStudentInternships"];
+            readonly visits: components["schemas"]["IndustryOpsDashboardVisits"];
+            readonly sponsored_projects: components["schemas"]["IndustryOpsDashboardSponsoredProjects"];
+            readonly expert_sessions: components["schemas"]["IndustryOpsDashboardExpertSessions"];
+            readonly collaboration_outcomes: components["schemas"]["IndustryOpsDashboardCollaborationOutcomes"];
+        };
+        /** @description MoU portfolio & 60-day expiry window counts. */
+        IndustryOpsDashboardMous: {
+            readonly active_count: number;
+            readonly expiring_soon_status_count: number;
+            readonly expiring_next_60d_count: number;
+        };
+        /** @description M6.7 IndustryOps operational KPI dashboard response envelope. */
+        IndustryOpsDashboardResponse: {
+            /** Format: date */
+            readonly as_of_date: string;
+            readonly tenant_timezone: string;
+            readonly filters: components["schemas"]["IndustryOpsDashboardFilters"];
+            readonly metrics: components["schemas"]["IndustryOpsDashboardMetrics"];
+        };
+        /** @description Scoped sponsored projects with M6-PO-10-A4 confidential amount masking. */
+        IndustryOpsDashboardSponsoredProjects: {
+            readonly total_count: number;
+            readonly proposed_count: number;
+            readonly active_count: number;
+            readonly completed_count: number;
+            readonly sponsorship_amounts_visible: boolean;
+            readonly total_amount_paise: number | null;
+        };
+        /** @description Scoped student internships & PPO full-time conversions. */
+        IndustryOpsDashboardStudentInternships: {
+            readonly offered_count: number;
+            readonly active_count: number;
+            readonly completed_count: number;
+            readonly dropped_count: number;
+            readonly ppo_count: number;
+        };
+        /** @description Scoped faculty-industry visits & participant headcounts. */
+        IndustryOpsDashboardVisits: {
+            readonly total_count: number;
+            readonly planned_count: number;
+            readonly completed_count: number;
+            readonly cancelled_count: number;
+            readonly total_participants: number;
+        };
         /** @description Minimal scoped institutional staff summary for partner owner selection. */
         IndustryOpsMemberCandidate: {
             /** Format: uuid */
@@ -10986,6 +11113,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompanyQuota"];
+                };
+            };
+        };
+    };
+    api_v1_industryops_dashboard_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Optional campus UUID */
+                campus_id?: string;
+                /** @description Optional period start (YYYY-MM-DD) */
+                date_from?: string;
+                /** @description Optional period end (YYYY-MM-DD) */
+                date_to?: string;
+                /** @description Optional department UUID */
+                department_id?: string;
+                /** @description Optional partner company sector filter */
+                industry_sector?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IndustryOpsDashboardResponse"];
                 };
             };
         };

@@ -51,6 +51,7 @@ from apps.industryops.services import (
     MAX_WEBSITE_LENGTH,
     PROHIBITED_GOV024_INPUT_FIELDS,
 )
+from apps.organizations.models import ScopeLevel
 from apps.researchops.enums import (
     IncubationStage,
     PatentStatus,
@@ -1786,3 +1787,147 @@ class CollaborationOutcomeUpdateSerializer(serializers.Serializer[dict[str, Any]
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         _reject_prohibited_outcome_fields(getattr(self, "initial_data", None))
         return attrs
+
+
+class IndustryOpsDashboardFiltersSerializer(serializers.Serializer[Any]):
+    """Resolved M6.7 filter envelope echoed by /industryops/dashboard/."""
+
+    campus_id = serializers.UUIDField(allow_null=True, read_only=True)
+    department_id = serializers.UUIDField(allow_null=True, read_only=True)
+    date_from = serializers.DateField(allow_null=True, read_only=True)
+    date_to = serializers.DateField(allow_null=True, read_only=True)
+    industry_sector = serializers.CharField(allow_null=True, read_only=True)
+    scope_level = serializers.ChoiceField(choices=ScopeLevel.choices, read_only=True)
+
+
+class IndustryOpsDashboardCompaniesSerializer(serializers.Serializer[Any]):
+    """Partner company portfolio counts backing Total & Active Partner cards."""
+
+    total = serializers.IntegerField(read_only=True)
+    active_partners = serializers.IntegerField(read_only=True)
+    prospect = serializers.IntegerField(read_only=True)
+    inactive = serializers.IntegerField(read_only=True)
+
+
+class IndustryOpsDashboardMousSerializer(serializers.Serializer[Any]):
+    """MoU portfolio & 60-day expiry window counts."""
+
+    active_count = serializers.IntegerField(read_only=True)
+    expiring_soon_status_count = serializers.IntegerField(read_only=True)
+    expiring_next_60d_count = serializers.IntegerField(read_only=True)
+
+
+class IndustryOpsDashboardInternshipOpportunitiesSerializer(
+    serializers.Serializer[Any]
+):
+    """Open internship opportunities & aggregate opening slots."""
+
+    open_count = serializers.IntegerField(read_only=True)
+    total_openings = serializers.IntegerField(read_only=True)
+
+
+class IndustryOpsDashboardInternshipApplicationsSerializer(serializers.Serializer[Any]):
+    """Scoped internship application counts and safe selection rate (%)."""
+
+    total = serializers.IntegerField(read_only=True)
+    applied = serializers.IntegerField(read_only=True)
+    shortlisted = serializers.IntegerField(read_only=True)
+    selected = serializers.IntegerField(read_only=True)
+    rejected = serializers.IntegerField(read_only=True)
+    withdrawn = serializers.IntegerField(read_only=True)
+    selection_rate_percent = serializers.DecimalField(
+        max_digits=10, decimal_places=2, read_only=True
+    )
+
+
+class IndustryOpsDashboardStudentInternshipsSerializer(serializers.Serializer[Any]):
+    """Scoped student internships & PPO full-time conversions."""
+
+    offered_count = serializers.IntegerField(read_only=True)
+    active_count = serializers.IntegerField(read_only=True)
+    completed_count = serializers.IntegerField(read_only=True)
+    dropped_count = serializers.IntegerField(read_only=True)
+    ppo_count = serializers.IntegerField(read_only=True)
+
+
+class IndustryOpsDashboardVisitsSerializer(serializers.Serializer[Any]):
+    """Scoped faculty-industry visits & participant headcounts."""
+
+    total_count = serializers.IntegerField(read_only=True)
+    planned_count = serializers.IntegerField(read_only=True)
+    completed_count = serializers.IntegerField(read_only=True)
+    cancelled_count = serializers.IntegerField(read_only=True)
+    total_participants = serializers.IntegerField(read_only=True)
+
+
+class IndustryOpsDashboardSponsoredProjectsSerializer(serializers.Serializer[Any]):
+    """Scoped sponsored projects with M6-PO-10-A4 confidential amount masking."""
+
+    total_count = serializers.IntegerField(read_only=True)
+    proposed_count = serializers.IntegerField(read_only=True)
+    active_count = serializers.IntegerField(read_only=True)
+    completed_count = serializers.IntegerField(read_only=True)
+    sponsorship_amounts_visible = serializers.BooleanField(read_only=True)
+    total_amount_paise = serializers.IntegerField(allow_null=True, read_only=True)
+
+
+class IndustryOpsDashboardExpertSessionsSerializer(serializers.Serializer[Any]):
+    """Scoped expert sessions & attendee totals."""
+
+    total_count = serializers.IntegerField(read_only=True)
+    scheduled_count = serializers.IntegerField(read_only=True)
+    completed_count = serializers.IntegerField(read_only=True)
+    cancelled_count = serializers.IntegerField(read_only=True)
+    total_attendees = serializers.IntegerField(read_only=True)
+
+
+class IndustryOpsDashboardCollaborationOutcomesByTypeSerializer(
+    serializers.Serializer[Any]
+):
+    """Collaboration outcomes grouped across the 7 canonical outcome types."""
+
+    PROTOTYPE_DELIVERED = serializers.IntegerField(read_only=True)
+    JOINT_PATENT = serializers.IntegerField(read_only=True)
+    JOINT_PUBLICATION = serializers.IntegerField(read_only=True)
+    CONSULTANCY = serializers.IntegerField(read_only=True)
+    LAB_SETUP = serializers.IntegerField(read_only=True)
+    PLACEMENT_CONVERSION = serializers.IntegerField(read_only=True)
+    OTHER = serializers.IntegerField(read_only=True)
+
+
+class IndustryOpsDashboardCollaborationOutcomesSerializer(serializers.Serializer[Any]):
+    """Scoped non-financial collaboration outcome metrics."""
+
+    total_count = serializers.IntegerField(read_only=True)
+    by_type = IndustryOpsDashboardCollaborationOutcomesByTypeSerializer(read_only=True)
+
+
+class IndustryOpsDashboardMetricsSerializer(serializers.Serializer[Any]):
+    """Canonical 9 IndustryOps KPI metrics backing the 11 presentation cards."""
+
+    companies = IndustryOpsDashboardCompaniesSerializer(read_only=True)
+    mous = IndustryOpsDashboardMousSerializer(read_only=True)
+    internship_opportunities = IndustryOpsDashboardInternshipOpportunitiesSerializer(
+        read_only=True
+    )
+    internship_applications = IndustryOpsDashboardInternshipApplicationsSerializer(
+        read_only=True
+    )
+    student_internships = IndustryOpsDashboardStudentInternshipsSerializer(
+        read_only=True
+    )
+    visits = IndustryOpsDashboardVisitsSerializer(read_only=True)
+    sponsored_projects = IndustryOpsDashboardSponsoredProjectsSerializer(read_only=True)
+    expert_sessions = IndustryOpsDashboardExpertSessionsSerializer(read_only=True)
+    collaboration_outcomes = IndustryOpsDashboardCollaborationOutcomesSerializer(
+        read_only=True
+    )
+
+
+class IndustryOpsDashboardResponseSerializer(serializers.Serializer[Any]):
+    """M6.7 IndustryOps operational KPI dashboard response envelope."""
+
+    as_of_date = serializers.DateField(read_only=True)
+    tenant_timezone = serializers.CharField(read_only=True)
+    filters = IndustryOpsDashboardFiltersSerializer(read_only=True)
+    metrics = IndustryOpsDashboardMetricsSerializer(read_only=True)

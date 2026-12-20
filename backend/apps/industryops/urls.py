@@ -21,6 +21,7 @@ from apps.industryops.views import (
     ExpertSessionListCreateView,
     FacultyVisitDetailView,
     FacultyVisitListCreateView,
+    IndustryOpsDashboardView,
     IndustryOpsMemberCandidateListView,
     IndustryOpsStudentSelectorView,
     InternshipApplicationDetailView,
@@ -47,6 +48,11 @@ from apps.industryops.views import (
 )
 
 urlpatterns = [
+    path(
+        "dashboard/",
+        IndustryOpsDashboardView.as_view(),
+        name="industryops-dashboard",
+    ),
     path(
         "members/",
         IndustryOpsMemberCandidateListView.as_view(),

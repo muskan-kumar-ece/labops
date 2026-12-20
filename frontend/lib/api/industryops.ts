@@ -174,6 +174,17 @@ export type SponsoredProjectSowConfirmResponse =
 export type SponsoredProjectSowDownloadUrlResponse =
   components["schemas"]["SponsoredProjectSowDownloadUrlResponse"];
 
+export type IndustryOpsDashboardResponse =
+  components["schemas"]["IndustryOpsDashboardResponse"];
+
+export interface IndustryOpsDashboardParams {
+  campus_id?: string;
+  department_id?: string;
+  date_from?: string;
+  date_to?: string;
+  industry_sector?: string;
+}
+
 export type CollaborationOutcomeType = components["schemas"]["OutcomeTypeEnum"];
 export type OutcomeSponsoredProjectSummary =
   components["schemas"]["OutcomeSponsoredProjectSummary"];
@@ -1559,4 +1570,17 @@ export function updateCollaborationOutcome(
     method: "PATCH",
     body: payload,
   });
+}
+
+export function getIndustryOpsDashboard(
+  params: IndustryOpsDashboardParams = {}
+): Promise<IndustryOpsDashboardResponse> {
+  const qs = buildQuery({
+    campus_id: params.campus_id,
+    department_id: params.department_id,
+    date_from: params.date_from,
+    date_to: params.date_to,
+    industry_sector: params.industry_sector,
+  });
+  return apiFetch<IndustryOpsDashboardResponse>(`/industryops/dashboard/${qs}`);
 }

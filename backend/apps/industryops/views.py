@@ -95,6 +95,7 @@ from apps.industryops.serializers import (
     ExpertSessionCreateSerializer,
     ExpertSessionSerializer,
     ExpertSessionUpdateSerializer,
+    IndustryOpsDashboardResponseSerializer,
     IndustryOpsMemberCandidateSerializer,
     IndustryOpsStudentSelectorSerializer,
     IndustryOpsVisitCreateSerializer,
@@ -136,6 +137,8 @@ from apps.industryops.services import (
     COMPANY_WRITE_PERMISSIONS,
     EXPERT_SESSION_VIEW_PERMISSIONS,
     EXPERT_SESSION_WRITE_PERMISSIONS,
+    INDUSTRYOPS_DASHBOARD_ANCHOR_PERMISSION,
+    INDUSTRYOPS_DASHBOARD_ANY_PERMISSIONS,
     INTERNSHIP_DOCUMENT_MANAGE_PERMISSIONS,
     INTERNSHIP_MANAGE_PERMISSIONS,
     MAX_MOU_EXPIRY_LOOKAHEAD_DAYS,
@@ -172,6 +175,7 @@ from apps.industryops.services import (
     create_visit,
     get_company_for_scope,
     get_expert_session_for_scope,
+    get_industryops_dashboard_summary,
     get_internship_application_for_scope,
     get_internship_opportunity_for_scope,
     get_mou_for_scope,
@@ -4319,3 +4323,74 @@ class CollaborationOutcomeDetailView(TenantBoundAPIView):
         )
         enriched = enrich_collaboration_outcomes(tenant_id=tenant_id, rows=[outcome])
         return Response(CollaborationOutcomeSerializer(enriched[0]).data, status=200)
+
+
+class IndustryOpsDashboardView(TenantBoundAPIView):
+    """Scoped 9-metric IndustryOps operational dashboard requiring composite RBAC."""
+
+    http_method_names = ["get", "head", "options"]
+    serializer_class = IndustryOpsDashboardResponseSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(
+                read=(INDUSTRYOPS_DASHBOARD_ANCHOR_PERMISSION,)
+            )(),
+            require_tenant_permissions(read=INDUSTRYOPS_DASHBOARD_ANY_PERMISSIONS)(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param("campus_id", OpenApiTypes.UUID, "Optional campus UUID"),
+            _query_param(
+                "department_id", OpenApiTypes.UUID, "Optional department UUID"
+            ),
+            _query_param(
+                "date_from", OpenApiTypes.DATE, "Optional period start (YYYY-MM-DD)"
+            ),
+            _query_param(
+                "date_to", OpenApiTypes.DATE, "Optional period end (YYYY-MM-DD)"
+            ),
+            _query_param(
+                "industry_sector",
+                OpenApiTypes.STR,
+                "Optional partner company sector filter",
+            ),
+        ],
+        responses={200: IndustryOpsDashboardResponseSerializer},
+    )
+    def get(self, request: Request) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "campus_id",
+                "department_id",
+                "date_from",
+                "date_to",
+                "industry_sector",
+            },
+        )
+        summary = get_industryops_dashboard_summary(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            caller_permissions=_caller_permissions(request),
+            caller_roles=_caller_roles(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            department_id=_coerce_optional_uuid(
+                request.query_params.get("department_id"), param_name="department_id"
+            ),
+            date_from=_coerce_optional_date(
+                request.query_params.get("date_from"), param_name="date_from"
+            ),
+            date_to=_coerce_optional_date(
+                request.query_params.get("date_to"), param_name="date_to"
+            ),
+            industry_sector=request.query_params.get("industry_sector"),
+        )
+        return Response(
+            IndustryOpsDashboardResponseSerializer(summary).data, status=200
+        )
