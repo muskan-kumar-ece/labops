@@ -79,12 +79,12 @@ frontend/
         companies/[id]/page.tsx
         mous/page.tsx
         internships/page.tsx
-        sponsored-projects/page.tsx     # M6.6 Stage 2C Sponsored Projects (`M6-PO-10`: `.sponsored_projects.manage` ONLY; SOW PDF & financial isolation; Pending)
-        sponsored-projects/[id]/page.tsx # M6.6 Stage 2C Sponsored Project detail workspace & SOW manager (Pending)
+        sponsored-projects/page.tsx     # M6.6 Stage 2C Sponsored Projects (`M6-PO-10`: `.sponsored_projects.manage` ONLY; SOW PDF & financial isolation; Merged `PR #28`)
+        sponsored-projects/[id]/page.tsx # M6.6 Stage 2C Sponsored Project detail workspace & SOW manager (Merged `PR #28`)
         visits/page.tsx                 # M6.5 Faculty Industrial Visits (`M6-PO-09`; reads `.visits.manage || .companies.view`; Merged `PR #21`)
         expert-sessions/page.tsx        # M6.5 Industry Expert Sessions (`M6-PO-09`; reads `.visits.manage || .companies.manage || .companies.view`; Merged `PR #21`)
-        outcomes/page.tsx               # M6.6 Stage 2C Collaboration Outcomes (`M6-PO-10`: `.outcomes.manage` writes; `A3` scoped non-fin verifier/audit reads; Pending)
-        outcomes/[id]/page.tsx          # M6.6 Stage 2C Collaboration Outcome detail workspace (Pending)
+        outcomes/page.tsx               # M6.6 Stage 2C Collaboration Outcomes (`M6-PO-10`: `.outcomes.manage` writes; `A3` scoped non-fin verifier/audit reads; Merged `PR #28`)
+        outcomes/[id]/page.tsx          # M6.6 Stage 2C Collaboration Outcome detail workspace (Merged `PR #28`)
 
     (platform-admin)/platform/          # Isolated Super Admin Control Plane
       layout.tsx                        # Verifies is_platform_admin + mfa=true

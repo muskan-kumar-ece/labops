@@ -543,7 +543,7 @@ class TestPhase6M61PostgresIntegration(TransactionTestCase):
                 speaker_name="Dr. Meera Iyer",
                 speaker_designation="Principal Architect",
                 topic="Edge Sensor Fusion",
-                session_date=today + timedelta(days=5),
+                session_date=now + timedelta(days=5),
                 attendee_count=85,
                 status=ExpertSessionStatus.SCHEDULED,
                 coordinator_membership_id=m_a.id,
