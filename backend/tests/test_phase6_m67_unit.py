@@ -864,27 +864,34 @@ def test_m67_student_profile_scope_and_owned_only_offline() -> None:
             tenant_id=tenant_id,
             scope=owned_scope,
             caller_permissions=frozenset(
-                {"analytics.dashboard.view", "industryops.sponsored_projects.manage"}
+                {
+                    "analytics.dashboard.view",
+                    "industryops.sponsored_projects.manage",
+                    "industryops.outcomes.manage",
+                }
             ),
         )
 
     intern_mgr_own.aggregate.assert_not_called()
     intern_mgr_own.values_list.assert_not_called()
+    sp_mgr_own.aggregate.assert_not_called()
+    out_mgr_own.aggregate.assert_not_called()
     opp_mgr_own.filter.assert_any_call(
         created_by_membership_id=m_own_id, department_id__isnull=False
     )
     app_mgr_own.filter.assert_any_call(recorded_by_membership_id=m_own_id)
-    sp_mgr_own.filter.assert_any_call(
-        campus_id__isnull=False, managed_by_membership_id=m_own_id
-    )
-    out_mgr_own.filter.assert_any_call(
-        campus_id__isnull=False, recorded_by_membership_id=m_own_id
-    )
     assert own_summary.metrics.internship_opportunities.open_count == 1
     assert own_summary.metrics.internship_applications.total == 1
     assert own_summary.metrics.internship_applications.selected == 1
     assert own_summary.metrics.student_internships.active_count == 0
     assert own_summary.metrics.student_internships.completed_count == 0
-    assert own_summary.metrics.sponsored_projects.total_count == 2
-    assert own_summary.metrics.sponsored_projects.total_amount_paise == 250_000
-    assert own_summary.metrics.collaboration_outcomes.total_count == 2
+    assert own_summary.metrics.sponsored_projects.total_count == 0
+    assert own_summary.metrics.sponsored_projects.proposed_count == 0
+    assert own_summary.metrics.sponsored_projects.active_count == 0
+    assert own_summary.metrics.sponsored_projects.completed_count == 0
+    assert own_summary.metrics.sponsored_projects.sponsorship_amounts_visible is False
+    assert own_summary.metrics.sponsored_projects.total_amount_paise is None
+    assert own_summary.metrics.collaboration_outcomes.total_count == 0
+    assert all(
+        v == 0 for v in own_summary.metrics.collaboration_outcomes.by_type.values()
+    )

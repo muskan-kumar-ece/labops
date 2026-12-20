@@ -290,24 +290,6 @@ def _resolve_roles_once(
     )
 
 
-def _filter_owned_hybrid_org_qs(
-    *,
-    queryset: QuerySet[Any],
-    scope: ScopeResolver,
-    owner_field: str,
-) -> QuerySet[Any]:
-    """Enforce D-07 fail-closed OWNED_ONLY actor & org bounds for dashboard metrics."""
-    qs = queryset.filter(
-        campus_id__isnull=False,
-        **{owner_field: scope.membership.id},
-    )
-    if scope.campus_ids:
-        qs = qs.filter(campus_id__in=scope.campus_ids)
-    if scope.department_ids:
-        qs = qs.filter(department_id__in=scope.department_ids)
-    return qs
-
-
 def _scoped_internship_opportunities_qs(
     *,
     tenant_id: uuid.UUID,
@@ -433,7 +415,8 @@ def get_industryops_dashboard_summary(
     can_view_sponsorship_amounts = bool(
         trusted_internal
         or (
-            caller_permissions is not None
+            not is_owned_only
+            and caller_permissions is not None
             and "industryops.sponsored_projects.manage" in caller_permissions
         )
     )
@@ -726,12 +709,15 @@ def get_industryops_dashboard_summary(
             )
 
     # 6. Sponsored Projects & Funding (M6-PO-10-B1 scope + M6-PO-10-A4 masking).
+    # M6-PO-10-B1 explicitly denies OWNED_ONLY visibility on SponsoredProject.
     if is_owned_only:
-        assert scope is not None
-        sp_qs = _filter_owned_hybrid_org_qs(
-            queryset=SponsoredProject.objects.for_tenant(validated_tenant),
-            scope=scope,
-            owner_field="managed_by_membership_id",
+        sponsored_metrics = IndustryOpsDashboardSponsoredProjects(
+            total_count=0,
+            proposed_count=0,
+            active_count=0,
+            completed_count=0,
+            sponsorship_amounts_visible=False,
+            total_amount_paise=None,
         )
     else:
         sp_qs = filter_sponsored_projects_by_scope(
@@ -740,60 +726,62 @@ def get_industryops_dashboard_summary(
             scope=scope,
             trusted_internal=trusted_internal,
         )
-    if clean_campus_id is not None:
-        sp_qs = sp_qs.filter(campus_id=clean_campus_id)
-    if clean_dept_id is not None:
-        sp_qs = sp_qs.filter(department_id=clean_dept_id)
-    if resolved_from is not None or resolved_to is not None:
-        sp_qs = sp_qs.annotate(
-            _sp_eff_start=Coalesce(
-                "start_date",
-                TruncDate("created_at", tzinfo=tenant_tz),
-                output_field=DateField(),
-            ),
-            _sp_eff_end=Coalesce(
-                "end_date",
-                "start_date",
-                TruncDate("created_at", tzinfo=tenant_tz),
-                output_field=DateField(),
-            ),
-        )
-        if resolved_from is not None:
-            sp_qs = sp_qs.filter(_sp_eff_end__gte=resolved_from)
-        if resolved_to is not None:
-            sp_qs = sp_qs.filter(_sp_eff_start__lte=resolved_to)
+        if clean_campus_id is not None:
+            sp_qs = sp_qs.filter(campus_id=clean_campus_id)
+        if clean_dept_id is not None:
+            sp_qs = sp_qs.filter(department_id=clean_dept_id)
+        if resolved_from is not None or resolved_to is not None:
+            sp_qs = sp_qs.annotate(
+                _sp_eff_start=Coalesce(
+                    "start_date",
+                    TruncDate("created_at", tzinfo=tenant_tz),
+                    output_field=DateField(),
+                ),
+                _sp_eff_end=Coalesce(
+                    "end_date",
+                    "start_date",
+                    TruncDate("created_at", tzinfo=tenant_tz),
+                    output_field=DateField(),
+                ),
+            )
+            if resolved_from is not None:
+                sp_qs = sp_qs.filter(_sp_eff_end__gte=resolved_from)
+            if resolved_to is not None:
+                sp_qs = sp_qs.filter(_sp_eff_start__lte=resolved_to)
 
-    sp_agg_kwargs: dict[str, Any] = {
-        "proposed_count": Count("id", filter=Q(status=SponsoredProjectStatus.PROPOSED)),
-        "active_count": Count("id", filter=Q(status=SponsoredProjectStatus.ACTIVE)),
-        "completed_count": Count(
-            "id", filter=Q(status=SponsoredProjectStatus.COMPLETED)
-        ),
-    }
-    if can_view_sponsorship_amounts:
-        sp_agg_kwargs["total_amount_paise"] = Coalesce(
-            Sum(
-                "sponsorship_amount_paise",
-                filter=Q(status__in=_SPONSORED_ACTIVE_PORTFOLIO_STATUSES),
+        sp_agg_kwargs: dict[str, Any] = {
+            "proposed_count": Count(
+                "id", filter=Q(status=SponsoredProjectStatus.PROPOSED)
             ),
-            0,
+            "active_count": Count("id", filter=Q(status=SponsoredProjectStatus.ACTIVE)),
+            "completed_count": Count(
+                "id", filter=Q(status=SponsoredProjectStatus.COMPLETED)
+            ),
+        }
+        if can_view_sponsorship_amounts:
+            sp_agg_kwargs["total_amount_paise"] = Coalesce(
+                Sum(
+                    "sponsorship_amount_paise",
+                    filter=Q(status__in=_SPONSORED_ACTIVE_PORTFOLIO_STATUSES),
+                ),
+                0,
+            )
+        sp_agg = sp_qs.aggregate(**sp_agg_kwargs)
+        prop_c = int(sp_agg["proposed_count"] or 0)
+        act_sp_c = int(sp_agg["active_count"] or 0)
+        comp_sp_c = int(sp_agg["completed_count"] or 0)
+        sponsored_metrics = IndustryOpsDashboardSponsoredProjects(
+            total_count=prop_c + act_sp_c + comp_sp_c,
+            proposed_count=prop_c,
+            active_count=act_sp_c,
+            completed_count=comp_sp_c,
+            sponsorship_amounts_visible=can_view_sponsorship_amounts,
+            total_amount_paise=(
+                int(sp_agg["total_amount_paise"] or 0)
+                if can_view_sponsorship_amounts
+                else None
+            ),
         )
-    sp_agg = sp_qs.aggregate(**sp_agg_kwargs)
-    prop_c = int(sp_agg["proposed_count"] or 0)
-    act_sp_c = int(sp_agg["active_count"] or 0)
-    comp_sp_c = int(sp_agg["completed_count"] or 0)
-    sponsored_metrics = IndustryOpsDashboardSponsoredProjects(
-        total_count=prop_c + act_sp_c + comp_sp_c,
-        proposed_count=prop_c,
-        active_count=act_sp_c,
-        completed_count=comp_sp_c,
-        sponsorship_amounts_visible=can_view_sponsorship_amounts,
-        total_amount_paise=(
-            int(sp_agg["total_amount_paise"] or 0)
-            if can_view_sponsorship_amounts
-            else None
-        ),
-    )
 
     # 7. Industry Visits (indirect department -> campus_id + faculty self-scope).
     visit_qs = filter_visits_by_scope(
@@ -898,12 +886,11 @@ def get_industryops_dashboard_summary(
     )
 
     # 9. Collaboration Outcomes (M6-PO-10-B2 scope + period achieved_date).
+    # M6-PO-10-B2/C1 explicitly denies OWNED_ONLY visibility on CollaborationOutcome.
     if is_owned_only:
-        assert scope is not None
-        out_qs = _filter_owned_hybrid_org_qs(
-            queryset=CollaborationOutcome.objects.for_tenant(validated_tenant),
-            scope=scope,
-            owner_field="recorded_by_membership_id",
+        by_type_zero = {str(t): 0 for t in CollaborationOutcomeType.values}
+        outcome_metrics = IndustryOpsDashboardCollaborationOutcomes(
+            total_count=0, by_type=by_type_zero
         )
     else:
         out_qs = filter_outcomes_by_scope(
@@ -912,28 +899,29 @@ def get_industryops_dashboard_summary(
             scope=scope,
             trusted_internal=trusted_internal,
         )
-    if clean_campus_id is not None:
-        out_qs = out_qs.filter(campus_id=clean_campus_id)
-    if clean_dept_id is not None:
-        out_qs = out_qs.filter(department_id=clean_dept_id)
-    if resolved_from is not None:
-        out_qs = out_qs.filter(achieved_date__gte=resolved_from)
-    if resolved_to is not None:
-        out_qs = out_qs.filter(achieved_date__lte=resolved_to)
+        if clean_campus_id is not None:
+            out_qs = out_qs.filter(campus_id=clean_campus_id)
+        if clean_dept_id is not None:
+            out_qs = out_qs.filter(department_id=clean_dept_id)
+        if resolved_from is not None:
+            out_qs = out_qs.filter(achieved_date__gte=resolved_from)
+        if resolved_to is not None:
+            out_qs = out_qs.filter(achieved_date__lte=resolved_to)
 
-    out_agg = out_qs.aggregate(
-        **{
-            str(t): Count("id", filter=Q(outcome_type=t))
+        out_agg = out_qs.aggregate(
+            **{
+                str(t): Count("id", filter=Q(outcome_type=t))
+                for t in CollaborationOutcomeType.values
+            }
+        )
+        by_type_counts = {
+            str(t): int(out_agg.get(str(t)) or 0)
             for t in CollaborationOutcomeType.values
         }
-    )
-    by_type_counts = {
-        str(t): int(out_agg.get(str(t)) or 0) for t in CollaborationOutcomeType.values
-    }
-    outcome_metrics = IndustryOpsDashboardCollaborationOutcomes(
-        total_count=sum(by_type_counts.values()),
-        by_type=by_type_counts,
-    )
+        outcome_metrics = IndustryOpsDashboardCollaborationOutcomes(
+            total_count=sum(by_type_counts.values()),
+            by_type=by_type_counts,
+        )
 
     resolved_scope_level = scope.scope_level if scope is not None else ScopeLevel.TENANT
     return IndustryOpsDashboardSummary(

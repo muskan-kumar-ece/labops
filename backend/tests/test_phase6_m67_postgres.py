@@ -1239,6 +1239,7 @@ class TestPhase6M67DashboardPostgresIntegration(TransactionTestCase):
             for code in (
                 "analytics.dashboard.view",
                 "industryops.sponsored_projects.manage",
+                "industryops.outcomes.manage",
             ):
                 RolePermission.objects.create(
                     tenant_id=tenant_a.id,
@@ -1603,7 +1604,7 @@ class TestPhase6M67DashboardPostgresIntegration(TransactionTestCase):
                 managed_by_membership_id=m_own.id,
             )
 
-            # CollaborationOutcomes testing recorded_by_membership_id + org bounds
+            # CollaborationOutcomes testing M6-PO-10-B2 org scope & OWNED_ONLY block
             CollaborationOutcome.objects.create(
                 tenant_id=tenant_a.id,
                 company_id=comp_act.id,
@@ -1613,6 +1614,16 @@ class TestPhase6M67DashboardPostgresIntegration(TransactionTestCase):
                 title="Own D1 Consultancy",
                 achieved_date=date(2026, 4, 10),
                 recorded_by_membership_id=m_own.id,
+            )
+            CollaborationOutcome.objects.create(
+                tenant_id=tenant_a.id,
+                company_id=comp_act.id,
+                campus_id=c1.id,
+                department_id=d1_1.id,
+                outcome_type=CollaborationOutcomeType.PROTOTYPE_DELIVERED,
+                title="OwnFin D1 Prototype",
+                achieved_date=date(2026, 4, 10),
+                recorded_by_membership_id=m_own_fin.id,
             )
             CollaborationOutcome.objects.create(
                 tenant_id=tenant_a.id,
@@ -1681,6 +1692,15 @@ class TestPhase6M67DashboardPostgresIntegration(TransactionTestCase):
             "dropped_count": 0,
             "ppo_count": 1,
         }
+        assert r_campus.data["metrics"]["sponsored_projects"] == {
+            "total_count": 3,  # c1/d1_1 sp_own_d1 + sp_own_fin_d1 + sp_other_d1
+            "proposed_count": 1,
+            "active_count": 2,
+            "completed_count": 0,
+            "sponsorship_amounts_visible": True,
+            "total_amount_paise": 1_250_000,
+        }
+        assert r_campus.data["metrics"]["collaboration_outcomes"]["total_count"] == 3
 
         # Finding 1: DEPARTMENT d1_1 user sees d1_1 student on opp_null & opp_d2,
         # excludes d1_2 student stu_d1_2 & c2 student stu_d2 despite opp_d1_other
@@ -1702,6 +1722,25 @@ class TestPhase6M67DashboardPostgresIntegration(TransactionTestCase):
             "dropped_count": 0,
             "ppo_count": 1,
         }
+        assert r_hod.data["metrics"]["sponsored_projects"] == {
+            "total_count": 3,
+            "proposed_count": 1,
+            "active_count": 2,
+            "completed_count": 0,
+            "sponsorship_amounts_visible": False,
+            "total_amount_paise": None,  # M6-PO-10-A4 hidden for HOD
+        }
+        assert r_hod.data["metrics"]["collaboration_outcomes"]["total_count"] == 3
+
+        # TENANT sees all 5 sponsored projects (incl NULL + c2) & all 5 outcomes
+        r_iro = cl_iro.get("/api/v1/industryops/dashboard/")
+        assert r_iro.status_code == 200
+        assert r_iro.data["metrics"]["sponsored_projects"]["total_count"] == 5
+        assert (
+            r_iro.data["metrics"]["sponsored_projects"]["total_amount_paise"]
+            == 2_850_000
+        )
+        assert r_iro.data["metrics"]["collaboration_outcomes"]["total_count"] == 5
 
         # Finding 1: Explicit campus_id / department_id filters apply to student_profile
         r_t_dept = cl_iro.get(f"/api/v1/industryops/dashboard/?department_id={d1_1.id}")
@@ -1761,29 +1800,38 @@ class TestPhase6M67DashboardPostgresIntegration(TransactionTestCase):
             "ppo_count": 0,
         }
         assert om["sponsored_projects"] == {
-            "total_count": 1,  # sp_own_d1 ONLY (excl other, NULL, c2)
+            "total_count": 0,  # M6-PO-10-B1 fails closed for OWNED_ONLY
             "proposed_count": 0,
-            "active_count": 1,
+            "active_count": 0,
             "completed_count": 0,
             "sponsorship_amounts_visible": False,
             "total_amount_paise": None,
         }
         assert "300000" not in json.dumps(r_own.data)
-        assert om["collaboration_outcomes"]["total_count"] == 1
-        assert om["collaboration_outcomes"]["by_type"]["CONSULTANCY"] == 1
-        assert om["collaboration_outcomes"]["by_type"]["LAB_SETUP"] == 0
+        assert "450000" not in json.dumps(r_own.data)
+        assert om["collaboration_outcomes"]["total_count"] == 0
+        assert all(v == 0 for v in om["collaboration_outcomes"]["by_type"].values())
 
-        # OWNED_ONLY holding .sponsored_projects.manage sees ONLY own paise total
+        # OWNED_ONLY even holding .sponsored_projects.manage & .outcomes.manage
+        # fails closed for SponsoredProject & CollaborationOutcome per M6-PO-10-B1/B2
         r_own_fin = cl_own_fin.get("/api/v1/industryops/dashboard/")
         assert r_own_fin.status_code == 200
         assert r_own_fin.data["metrics"]["sponsored_projects"] == {
-            "total_count": 1,
-            "proposed_count": 1,
+            "total_count": 0,
+            "proposed_count": 0,
             "active_count": 0,
             "completed_count": 0,
-            "sponsorship_amounts_visible": True,
-            "total_amount_paise": 450_000,
+            "sponsorship_amounts_visible": False,
+            "total_amount_paise": None,
         }
+        assert "450000" not in json.dumps(r_own_fin.data)
+        assert r_own_fin.data["metrics"]["collaboration_outcomes"]["total_count"] == 0
+        assert all(
+            v == 0
+            for v in r_own_fin.data["metrics"]["collaboration_outcomes"][
+                "by_type"
+            ].values()
+        )
         assert r_own_fin.data["metrics"]["student_internships"]["completed_count"] == 0
         assert r_own_fin.data["metrics"]["internship_opportunities"]["open_count"] == 0
         assert r_own_fin.data["metrics"]["internship_applications"]["total"] == 0
