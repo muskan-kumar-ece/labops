@@ -1,9 +1,9 @@
 # M6.6 Stage 2 — Sponsored Projects & Collaboration Outcomes Execution Plan
 
-- **Status:** Product Owner approved scope and sequence; canonical documentation reconciled on [PR #24](https://github.com/muskan-kumar-ece/labops/pull/24). **Stage 2 implementation is not yet authorized.**
-- **Baseline:** `main` at `cfc71e2770665908d55be3560fbb0d964ff710ef`
+- **Status:** **Executed & Merged on `main`** — Documentation reconciled on [PR #24](https://github.com/muskan-kumar-ece/labops/pull/24), followed by Stage 2A (`PR #25`), Stage 2B (`PR #26`), Stage 2C (`PR #28`), M6.7 (`PR #29`), and M6.8 closure verification (`M6_8_PHASE_6_CLOSURE_REPORT.md`).
+- **Verified `main` Baseline:** `f3c8b5fa4593eb0a65efd12dda9bc41a0c09daa5` (post-merge CI Run [`50656859895`](https://github.com/muskan-kumar-ece/labops/actions/runs/50656859895) `4/4` green)
 - **Stage 1:** Merged via [PR #23](https://github.com/muskan-kumar-ece/labops/pull/23), merge commit `cfc71e2770665908d55be3560fbb0d964ff710ef`; post-merge CI run [`50342961850`](https://github.com/muskan-kumar-ece/labops/actions/runs/50342961850) completed successfully (4/4 jobs).
-- **Governance:** M6-PO-05 and M6-PO-10-A1–F3 are approved. This plan organizes the remaining approved requirements; it does not create new permissions, waive pending governance, or authorize code changes.
+- **Governance:** M6-PO-05 and M6-PO-10-A1–F3 are approved. All M6.6 Stage 1–2C deliverables are merged; pending governance gates (`GOV-003`, `GOV-004`, `GOV-006`, `GOV-015`, `GOV-024`) remain preserved fail-closed.
 
 ---
 
@@ -11,14 +11,14 @@
 
 | Work package | Scope | State |
 |---|---|---|
-| M6.6 Stage 1 | SponsoredProject hybrid organizational scope, deterministic historical backfill, dedicated SOW upload/confirm/download security, shared-download authorization, fail-closed authorizer behavior, malware-scan lifecycle | **Merged and CI green** |
-| Stage 2A | SponsoredProject domain services and APIs, bounded ResearchOps delegation, quota/transaction integration, lifecycle, financial amendments, idempotency and outbox | Planned; not implemented |
-| Stage 2B | CollaborationOutcome org-scope migration, deterministic backfill, services/APIs, strict linked-record scope consistency, audited optimistic updates | Planned; not implemented |
-| Stage 2C | Sponsored Projects and Outcomes frontend workspaces, API integration, end-to-end and accessibility verification | Planned; not implemented |
-| M6.7 | IndustryOps analytics/dashboard work | Separate milestone; not part of M6.6 Stage 2 |
-| Phase 7 | ResearchOps “Sponsored By” indicator | Deferred per M6-PO-10-A6 |
+| M6.6 Stage 1 | SponsoredProject hybrid organizational scope, deterministic historical backfill, dedicated SOW upload/confirm/download security, shared-download authorization, fail-closed authorizer behavior, malware-scan lifecycle | **Merged and CI green** (`PR #23`, `cfc71e27`) |
+| Stage 2A | SponsoredProject domain services and APIs, bounded ResearchOps delegation, quota/transaction integration, lifecycle, financial amendments, idempotency and outbox | **Merged and CI green** (`PR #25`, `5c934996`) |
+| Stage 2B | CollaborationOutcome org-scope migration (`0006_collaboration_outcome_org_scope`), deterministic backfill, services/APIs, strict linked-record scope consistency, audited optimistic updates | **Merged and CI green** (`PR #26`, `65581364`) |
+| Stage 2C | Sponsored Projects and Outcomes frontend workspaces, API integration, end-to-end and accessibility verification | **Merged and CI green** (`PR #28`, `198a7711`) |
+| M6.7 | IndustryOps analytics/dashboard work | **Merged and CI green** (`PR #29`, `f3c8b5fa`) |
+| Phase 7 | ResearchOps “Sponsored By” indicator | Deferred per M6-PO-10-A6 *(unimplemented; awaits Phase-7 authorization)* |
 
-M6.6 is not complete until Stage 2A, 2B and 2C pass their acceptance gates. A green Stage 1 CI run is not evidence that the remaining SponsoredProject CRUD/lifecycle or CollaborationOutcome workflows exist.
+M6.6 (Stages 1 and 2A/2B/2C) and M6.7 have passed their implementation and CI acceptance gates on `main` (`f3c8b5fa`), audited in [M6_8_PHASE_6_CLOSURE_REPORT.md](./M6_8_PHASE_6_CLOSURE_REPORT.md).
 
 ## 2. Stage 2A — SponsoredProject backend
 
