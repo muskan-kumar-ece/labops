@@ -181,13 +181,33 @@ function OutcomeFormBody({
     },
   });
 
+  const effectiveCampusId =
+    campusId || (!scopedOrg.isTenantScope ? scopedOrg.defaultCampusId : "");
+  const effectiveDepartmentId =
+    departmentId || (scopedOrg.isDepartmentScope ? scopedOrg.defaultDepartmentId : "");
+
+  const hasLinkedArtifact = Boolean(
+    sponsoredProjectId || mouId || researchProjectId || publicationId || patentId
+  );
+  const hasExplicitOrgScope = Boolean(effectiveCampusId || effectiveDepartmentId);
+
   const saveMutation = useMutation({
     mutationFn: async () => {
       if (isEdit && outcome) {
+        const omitUnchangedUnscopedOrg =
+          scopedOrg.isTenantScope &&
+          !hasExplicitOrgScope &&
+          hasLinkedArtifact &&
+          outcome.campus_id === null &&
+          outcome.department_id === null;
         const body: CollaborationOutcomeUpdateInput = {
           company_id: companyId,
-          campus_id: effectiveCampusId || null,
-          department_id: effectiveDepartmentId || null,
+          ...(omitUnchangedUnscopedOrg
+            ? {}
+            : {
+                campus_id: effectiveCampusId || null,
+                department_id: effectiveDepartmentId || null,
+              }),
           sponsored_project_id: sponsoredProjectId || null,
           mou_id: mouId || null,
           research_project_id: researchProjectId || null,
@@ -202,10 +222,20 @@ function OutcomeFormBody({
         return updateCollaborationOutcome(outcome.id, body);
       }
 
+      // Omit campus_id/department_id when a TENANT user links a scoped record without
+      // picking an org scope so the backend inherits from the linked target instead of
+      // treating explicit null keys as institution-wide unscoped placement.
+      const omitOrgForLinkInheritance =
+        scopedOrg.isTenantScope && !hasExplicitOrgScope && hasLinkedArtifact;
+
       const body: CollaborationOutcomeCreateInput = {
         company_id: companyId,
-        campus_id: effectiveCampusId || null,
-        department_id: effectiveDepartmentId || null,
+        ...(omitOrgForLinkInheritance
+          ? {}
+          : {
+              campus_id: effectiveCampusId || null,
+              department_id: effectiveDepartmentId || null,
+            }),
         sponsored_project_id: sponsoredProjectId || null,
         mou_id: mouId || null,
         research_project_id: researchProjectId || null,
@@ -254,11 +284,6 @@ function OutcomeFormBody({
       }
     },
   });
-
-  const effectiveCampusId =
-    campusId || (!scopedOrg.isTenantScope ? scopedOrg.defaultCampusId : "");
-  const effectiveDepartmentId =
-    departmentId || (scopedOrg.isDepartmentScope ? scopedOrg.defaultDepartmentId : "");
 
   const visibleDepartments = effectiveCampusId
     ? scopedOrg.departments.filter((d) => d.campus_id === effectiveCampusId)
@@ -557,7 +582,11 @@ function OutcomeFormBody({
             }}
           >
             {scopedOrg.isTenantScope ? (
-              <option value="">Institution-wide (Tenant Unscoped)</option>
+              <option value="">
+                {hasLinkedArtifact
+                  ? "Inherit from Linked Record (or Select Campus)"
+                  : "Institution-wide (Tenant Unscoped)"}
+              </option>
             ) : null}
             {scopedOrg.campuses.map((c) => (
               <option key={c.id} value={c.id}>

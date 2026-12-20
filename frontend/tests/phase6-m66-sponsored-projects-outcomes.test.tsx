@@ -1138,4 +1138,413 @@ describe("M6.6 Stage 2C — Sponsored Projects & Collaboration Outcomes UI", () 
       expected_updated_at: "2026-05-11T08:00:00Z",
     });
   });
+
+  it("omits undefined campus_id and department_id keys in createCollaborationOutcome and createSponsoredProject API payloads while preserving explicit null", async () => {
+    document.cookie = "csrftoken=test-csrf-token";
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify(SAMPLE_OUTCOME), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        })
+    );
+
+    await industryopsApi.createCollaborationOutcome({
+      company_id: "comp-1",
+      publication_id: "pub-1",
+      outcome_type: "JOINT_PUBLICATION",
+      title: "Inherited Scope Publication Outcome",
+      achieved_date: "2026-05-10",
+    });
+    const omittedOutcomeBody = JSON.parse(
+      String(fetchSpy.mock.calls[0]?.[1]?.body ?? "{}")
+    ) as Record<string, unknown>;
+    expect("campus_id" in omittedOutcomeBody).toBe(false);
+    expect("department_id" in omittedOutcomeBody).toBe(false);
+
+    await industryopsApi.createCollaborationOutcome({
+      company_id: "comp-1",
+      campus_id: null,
+      department_id: null,
+      outcome_type: "OTHER",
+      title: "Unlinked Institution-wide Outcome",
+      achieved_date: "2026-05-10",
+    });
+    const explicitNullOutcomeBody = JSON.parse(
+      String(fetchSpy.mock.calls[1]?.[1]?.body ?? "{}")
+    ) as Record<string, unknown>;
+    expect("campus_id" in explicitNullOutcomeBody).toBe(true);
+    expect(explicitNullOutcomeBody.campus_id).toBeNull();
+    expect("department_id" in explicitNullOutcomeBody).toBe(true);
+    expect(explicitNullOutcomeBody.department_id).toBeNull();
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify(SAMPLE_SPONSORED_PROJECT), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+    await industryopsApi.createSponsoredProject(
+      {
+        company_id: "comp-1",
+        research_project_id: "rp-opt-1",
+        title: "Omitted Scope Sponsorship",
+        sponsorship_amount_paise: 100000,
+      },
+      { idempotencyKey: "k-omit-sp-1" }
+    );
+    const omittedSpBody = JSON.parse(
+      String(fetchSpy.mock.calls[2]?.[1]?.body ?? "{}")
+    ) as Record<string, unknown>;
+    expect("campus_id" in omittedSpBody).toBe(false);
+    expect("department_id" in omittedSpBody).toBe(false);
+  });
+
+  it("omits campus_id and department_id when a TENANT user creates a linked outcome without manually selecting scope, while preserving unlinked and explicit scope payloads", async () => {
+    stubBaselineApi();
+    mockNavState.pathname = "/industryops/outcomes";
+    vi.spyOn(industryopsApi, "listCollaborationOutcomes").mockResolvedValue({
+      count: 0,
+      next: null,
+      previous: null,
+      results: [],
+    });
+    const createOutcomeSpy = vi
+      .spyOn(industryopsApi, "createCollaborationOutcome")
+      .mockResolvedValue(SAMPLE_OUTCOME);
+
+    // 1. Linked publication with default Campus Scope -> omits campus_id and department_id
+    renderWithProviders(<IndustryOpsCollaborationOutcomesPage />, buildAuth());
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /Record Collaboration Outcome/i })
+      ).toBeEnabled();
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Record Collaboration Outcome/i })
+    );
+    const linkedDlg = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(
+        within(linkedDlg)
+          .getByLabelText(/Partner Company/i)
+          .querySelector('option[value="comp-1"]')
+      ).not.toBeNull();
+      expect(
+        within(linkedDlg)
+          .getByLabelText(/Linked Verified Publication/i)
+          .querySelector('option[value="pub-1"]')
+      ).not.toBeNull();
+    });
+    fireEvent.change(within(linkedDlg).getByLabelText(/Partner Company/i), {
+      target: { value: "comp-1" },
+    });
+    fireEvent.change(within(linkedDlg).getByLabelText(/Outcome Title/i), {
+      target: { value: "Linked Publication Outcome Without Manual Scope" },
+    });
+    fireEvent.change(within(linkedDlg).getByLabelText(/Linked Verified Publication/i), {
+      target: { value: "pub-1" },
+    });
+    expect(
+      within(linkedDlg)
+        .getByLabelText(/Campus Scope/i)
+        .querySelector('option[value=""]')?.textContent
+    ).toMatch(/Inherit from Linked Record/i);
+    fireEvent.click(
+      within(linkedDlg).getByRole("button", { name: /^Record Collaboration Outcome$/i })
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(createOutcomeSpy).toHaveBeenCalledTimes(1);
+    const linkedPayload = createOutcomeSpy.mock.calls[0]?.[0] as unknown as Record<
+      string,
+      unknown
+    >;
+    expect(linkedPayload?.publication_id).toBe("pub-1");
+    expect("campus_id" in linkedPayload).toBe(false);
+    expect("department_id" in linkedPayload).toBe(false);
+
+    // 2. Unlinked outcome with default Campus Scope -> preserves explicit null institution-wide placement
+    createOutcomeSpy.mockClear();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Record Collaboration Outcome/i })
+    );
+    const unlinkedDlg = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(
+        within(unlinkedDlg)
+          .getByLabelText(/Partner Company/i)
+          .querySelector('option[value="comp-1"]')
+      ).not.toBeNull();
+    });
+    fireEvent.change(within(unlinkedDlg).getByLabelText(/Partner Company/i), {
+      target: { value: "comp-1" },
+    });
+    fireEvent.change(within(unlinkedDlg).getByLabelText(/Outcome Title/i), {
+      target: { value: "Intentional Institution-wide Outcome" },
+    });
+    fireEvent.click(
+      within(unlinkedDlg).getByRole("button", { name: /^Record Collaboration Outcome$/i })
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(createOutcomeSpy).toHaveBeenCalledTimes(1);
+    const unlinkedPayload = createOutcomeSpy.mock.calls[0]?.[0];
+    expect(unlinkedPayload?.campus_id).toBeNull();
+    expect(unlinkedPayload?.department_id).toBeNull();
+
+    // 3. Explicit Campus Scope selected alongside a link -> preserves explicit selection
+    createOutcomeSpy.mockClear();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Record Collaboration Outcome/i })
+    );
+    const explicitDlg = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(
+        within(explicitDlg)
+          .getByLabelText(/Campus Scope/i)
+          .querySelector('option[value="camp-1"]')
+      ).not.toBeNull();
+    });
+    fireEvent.change(within(explicitDlg).getByLabelText(/Campus Scope/i), {
+      target: { value: "camp-1" },
+    });
+    await waitFor(() => {
+      expect(
+        within(explicitDlg)
+          .getByLabelText(/Partner Company/i)
+          .querySelector('option[value="comp-1"]')
+      ).not.toBeNull();
+      expect(
+        within(explicitDlg)
+          .getByLabelText(/Linked Verified Publication/i)
+          .querySelector('option[value="pub-1"]')
+      ).not.toBeNull();
+    });
+    fireEvent.change(within(explicitDlg).getByLabelText(/Partner Company/i), {
+      target: { value: "comp-1" },
+    });
+    fireEvent.change(within(explicitDlg).getByLabelText(/Outcome Title/i), {
+      target: { value: "Explicit Campus Scope Linked Outcome" },
+    });
+    fireEvent.change(within(explicitDlg).getByLabelText(/Linked Verified Publication/i), {
+      target: { value: "pub-1" },
+    });
+    fireEvent.click(
+      within(explicitDlg).getByRole("button", { name: /^Record Collaboration Outcome$/i })
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(createOutcomeSpy).toHaveBeenCalledTimes(1);
+    expect(createOutcomeSpy.mock.calls[0]?.[0]).toMatchObject({
+      campus_id: "camp-1",
+      department_id: null,
+      publication_id: "pub-1",
+    });
+  });
+
+  it("tracks existing ResearchProject selection cleanly and enforces campus-only mismatch validation on Sponsored Project create", async () => {
+    stubBaselineApi();
+    const campus2: industryopsApi.CampusRecord = {
+      ...SAMPLE_CAMPUS,
+      id: "camp-2",
+      name: "North Campus",
+      code: "NORTH",
+      is_default: false,
+    };
+    const dept2: industryopsApi.DepartmentRecord = {
+      ...SAMPLE_DEPT,
+      id: "dept-2",
+      campus_id: "camp-2",
+      name: "Quantum Lab",
+      code: "QLAB",
+    };
+    vi.spyOn(industryopsApi, "listIndustryOpsCampuses").mockResolvedValue([
+      SAMPLE_CAMPUS,
+      campus2,
+    ]);
+    vi.spyOn(industryopsApi, "listIndustryOpsDepartments").mockResolvedValue([
+      SAMPLE_DEPT,
+      dept2,
+    ]);
+    vi.spyOn(industryopsApi, "listSponsoredProjects").mockResolvedValue({
+      count: 0,
+      next: null,
+      previous: null,
+      results: [],
+    });
+    const createSpy = vi
+      .spyOn(industryopsApi, "createSponsoredProject")
+      .mockResolvedValue(SAMPLE_SPONSORED_PROJECT);
+
+    renderWithProviders(<IndustryOpsSponsoredProjectsPage />, buildAuth());
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: /Create Sponsored Project/i })
+      ).toBeEnabled();
+    });
+
+    // 1. Default unselected TENANT scope + existing ResearchProject -> omits campus_id/department_id
+    fireEvent.click(screen.getByRole("button", { name: /Create Sponsored Project/i }));
+    const dlg1 = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(
+        within(dlg1)
+          .getByLabelText(/Partner Company/i)
+          .querySelector('option[value="comp-1"]')
+      ).not.toBeNull();
+      expect(
+        within(dlg1)
+          .getByLabelText(/Eligible Existing Research Project/i)
+          .querySelector('option[value="rp-opt-1"]')
+      ).not.toBeNull();
+    });
+    fireEvent.change(within(dlg1).getByLabelText(/Sponsorship Title/i), {
+      target: { value: "Inherited Existing RP Sponsorship" },
+    });
+    fireEvent.change(within(dlg1).getByLabelText(/Partner Company/i), {
+      target: { value: "comp-1" },
+    });
+    fireEvent.change(within(dlg1).getByLabelText(/Committed Amount/i), {
+      target: { value: "300000" },
+    });
+    fireEvent.change(within(dlg1).getByLabelText(/Eligible Existing Research Project/i), {
+      target: { value: "rp-opt-1" },
+    });
+    fireEvent.click(
+      within(dlg1).getByRole("button", { name: /^Create Sponsored Project$/i })
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    const spOmittedPayload = createSpy.mock.calls[0]?.[0] as unknown as Record<
+      string,
+      unknown
+    >;
+    expect(spOmittedPayload?.research_project_id).toBe("rp-opt-1");
+    expect("campus_id" in spOmittedPayload).toBe(false);
+    expect("department_id" in spOmittedPayload).toBe(false);
+
+    // 2. Mismatched Campus Scope ONLY (Department left blank) -> rejected client-side before API call
+    createSpy.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: /Create Sponsored Project/i }));
+    const dlg2 = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(
+        within(dlg2)
+          .getByLabelText(/Campus Scope/i)
+          .querySelector('option[value="camp-2"]')
+      ).not.toBeNull();
+    });
+    fireEvent.change(within(dlg2).getByLabelText(/Sponsorship Title/i), {
+      target: { value: "Mismatched Campus Only Sponsorship" },
+    });
+    fireEvent.change(within(dlg2).getByLabelText(/Partner Company/i), {
+      target: { value: "comp-1" },
+    });
+    fireEvent.change(within(dlg2).getByLabelText(/Committed Amount/i), {
+      target: { value: "300000" },
+    });
+    fireEvent.change(within(dlg2).getByLabelText(/Campus Scope/i), {
+      target: { value: "camp-2" },
+    });
+    await waitFor(() => {
+      expect(
+        within(dlg2)
+          .getByLabelText(/Eligible Existing Research Project/i)
+          .querySelector('option[value="rp-opt-1"]')
+      ).not.toBeNull();
+    });
+    fireEvent.change(within(dlg2).getByLabelText(/Eligible Existing Research Project/i), {
+      target: { value: "rp-opt-1" },
+    });
+    fireEvent.click(
+      within(dlg2).getByRole("button", { name: /^Create Sponsored Project$/i })
+    );
+    await waitFor(() => {
+      expect(
+        within(dlg2).getByText(
+          /Selected sponsorship campus must match the linked ResearchProject campus\./i
+        )
+      ).toBeInTheDocument();
+    });
+    expect(createSpy).not.toHaveBeenCalled();
+
+    // 3. Matching Campus Scope (Department left blank) -> resolves matching project scope & submits
+    fireEvent.change(within(dlg2).getByLabelText(/Campus Scope/i), {
+      target: { value: "camp-1" },
+    });
+    await waitFor(() => {
+      expect(
+        within(dlg2)
+          .getByLabelText(/Eligible Existing Research Project/i)
+          .querySelector('option[value="rp-opt-1"]')
+      ).not.toBeNull();
+    });
+    fireEvent.change(within(dlg2).getByLabelText(/Eligible Existing Research Project/i), {
+      target: { value: "rp-opt-1" },
+    });
+    fireEvent.click(
+      within(dlg2).getByRole("button", { name: /^Create Sponsored Project$/i })
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(createSpy).toHaveBeenCalledTimes(1);
+    expect(createSpy.mock.calls[0]?.[0]).toMatchObject({
+      campus_id: "camp-1",
+      department_id: "dept-1",
+      research_project_id: "rp-opt-1",
+    });
+  });
+
+  it("disables collaboration outcomes query when invalidDateOrder is true and resumes once date range is valid", async () => {
+    stubBaselineApi();
+    mockNavState.pathname = "/industryops/outcomes";
+    const listSpy = vi
+      .spyOn(industryopsApi, "listCollaborationOutcomes")
+      .mockResolvedValue({
+        count: 1,
+        next: null,
+        previous: null,
+        results: [SAMPLE_OUTCOME],
+      });
+
+    renderWithProviders(<IndustryOpsCollaborationOutcomesPage />, buildAuth());
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledTimes(1);
+    });
+
+    const fromInput = screen.getByLabelText(/From Achieved Date/i);
+    const toInput = screen.getByLabelText(/To Achieved Date/i);
+
+    fireEvent.change(fromInput, { target: { value: "2026-06-15" } });
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ date_from: "2026-06-15" })
+      );
+    });
+
+    listSpy.mockClear();
+    fireEvent.change(toInput, { target: { value: "2026-06-01" } });
+    expect(
+      screen.getByText(/Start date cannot be later than end date\./i)
+    ).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(listSpy).not.toHaveBeenCalled();
+
+    fireEvent.change(toInput, { target: { value: "2026-06-30" } });
+    await waitFor(() => {
+      expect(listSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          date_from: "2026-06-15",
+          date_to: "2026-06-30",
+        })
+      );
+    });
+  });
 });

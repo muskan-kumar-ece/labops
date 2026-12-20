@@ -1,6 +1,11 @@
 "use client";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import {
+  InfiniteData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import {
   FileCheck2,
   GitBranch,
@@ -52,6 +57,7 @@ import {
   listMous,
   listSponsorableResearchProjectOptions,
   MouAgreementRecord,
+  PaginatedResult,
   ResearchProjectStatus,
   ResearchProjectType,
   requestSponsoredProjectSowUploadUrl,
@@ -100,6 +106,7 @@ function SponsoredProjectCreateFormBody({
   const canPickMous = canQueryMouSelector(canAny);
   const canPickFaculty = canQueryFacultyProfileSelector(canAny);
 
+  const queryClient = useQueryClient();
   const [idempotencyKey, setIdempotencyKey] = useState<string>(() =>
     createIndustryOpsIdempotencyKey()
   );
@@ -118,6 +125,9 @@ function SponsoredProjectCreateFormBody({
   const [existingProjectId, setExistingProjectId] = useState("");
   const [selectedExistingProject, setSelectedExistingProject] =
     useState<SponsorableResearchProjectOptionRecord | null>(null);
+  const [loadedExistingProjects, setLoadedExistingProjects] = useState<
+    Record<string, SponsorableResearchProjectOptionRecord>
+  >({});
 
   const [inlineCode, setInlineCode] = useState("");
   const [inlineTitle, setInlineTitle] = useState("");
@@ -165,6 +175,38 @@ function SponsoredProjectCreateFormBody({
   const inlineDeptObj = scopedOrgs.departments.find(
     (d) => d.id === effectiveInlineDeptId
   );
+  const rpSelectorScope = `sp-rp-options-${effectiveCampusId || "any"}-${effectiveDepartmentId || "any"}-${status}`;
+
+  function findLoadedExistingProject(
+    targetId: string
+  ): SponsorableResearchProjectOptionRecord | null {
+    if (!targetId) {
+      return null;
+    }
+    if (selectedExistingProject && selectedExistingProject.id === targetId) {
+      return selectedExistingProject;
+    }
+    const indexed = loadedExistingProjects[targetId];
+    if (indexed) {
+      return indexed;
+    }
+    const cachedQueries = queryClient.getQueriesData<
+      InfiniteData<PaginatedResult<SponsorableResearchProjectOptionRecord>>
+    >({
+      queryKey: tenantId
+        ? tenantQueryKey(tenantId, rpSelectorScope)
+        : ["idle", rpSelectorScope],
+    });
+    for (const [, data] of cachedQueries) {
+      for (const page of data?.pages ?? []) {
+        const matched = page.results.find((item) => item.id === targetId);
+        if (matched) {
+          return matched;
+        }
+      }
+    }
+    return null;
+  }
 
   const visibleCampuses = scopedOrgs.campuses;
   const visibleDepartments = effectiveCampusId
@@ -200,8 +242,8 @@ function SponsoredProjectCreateFormBody({
         }
       }
 
-      let resolvedCampusId: string | null = effectiveCampusId || null;
-      let resolvedDepartmentId: string | null = effectiveDepartmentId || null;
+      let resolvedCampusId: string | undefined = effectiveCampusId || undefined;
+      let resolvedDepartmentId: string | undefined = effectiveDepartmentId || undefined;
 
       if (linkMode === "existing") {
         const cleanExistingId = existingProjectId.trim();
@@ -210,25 +252,34 @@ function SponsoredProjectCreateFormBody({
             "Select an eligible ResearchProject or switch to Create New Research Project."
           );
         }
-        if (selectedExistingProject && selectedExistingProject.id === cleanExistingId) {
+        const matchedProject = findLoadedExistingProject(cleanExistingId);
+        if (matchedProject) {
+          if (resolvedCampusId && resolvedCampusId !== matchedProject.campus_id) {
+            throw new Error(
+              "Selected sponsorship campus must match the linked ResearchProject campus."
+            );
+          }
           if (
             resolvedDepartmentId &&
-            resolvedDepartmentId !== selectedExistingProject.department_id
+            resolvedDepartmentId !== matchedProject.department_id
           ) {
             throw new Error(
               "Selected sponsorship department must match the linked ResearchProject department."
             );
           }
-          resolvedCampusId = resolvedCampusId ?? selectedExistingProject.campus_id;
-          resolvedDepartmentId =
-            resolvedDepartmentId ?? selectedExistingProject.department_id;
+          if (resolvedCampusId || resolvedDepartmentId) {
+            resolvedCampusId = resolvedCampusId ?? matchedProject.campus_id;
+            resolvedDepartmentId = resolvedDepartmentId ?? matchedProject.department_id;
+          }
         }
         return createSponsoredProject(
           {
             company_id: companyId.trim(),
             mou_id: mouId.trim() || null,
-            campus_id: resolvedCampusId,
-            department_id: resolvedDepartmentId,
+            ...(resolvedCampusId !== undefined ? { campus_id: resolvedCampusId } : {}),
+            ...(resolvedDepartmentId !== undefined
+              ? { department_id: resolvedDepartmentId }
+              : {}),
             title: cleanTitle,
             sponsorship_amount_paise: amountPaise,
             start_date: startDate || null,
@@ -690,11 +741,14 @@ function SponsoredProjectCreateFormBody({
             <PaginatedSearchSelect<SponsorableResearchProjectOptionRecord>
               id="sp-create-rp-existing"
               tenantId={tenantId}
-              queryKeyScope={`sp-rp-options-${effectiveCampusId || "any"}-${effectiveDepartmentId || "any"}-${status}`}
+              queryKeyScope={rpSelectorScope}
               enabled={Boolean(tenantId)}
               value={existingProjectId}
               onChange={(nextId) => {
                 setExistingProjectId(nextId);
+                setSelectedExistingProject(
+                  nextId ? findLoadedExistingProject(nextId) : null
+                );
               }}
               required
               label="Eligible Existing Research Project"
@@ -717,21 +771,26 @@ function SponsoredProjectCreateFormBody({
                   page,
                   page_size: pageSize,
                 });
+                if (res.results.length > 0) {
+                  setLoadedExistingProjects((prev) => {
+                    let changed = false;
+                    const next = { ...prev };
+                    for (const item of res.results) {
+                      if (next[item.id] !== item) {
+                        next[item.id] = item;
+                        changed = true;
+                      }
+                    }
+                    return changed ? next : prev;
+                  });
+                }
                 const found = res.results.find((r) => r.id === existingProjectId);
                 if (found) {
                   setSelectedExistingProject(found);
                 }
                 return res;
               }}
-              getOptionId={(rp) => {
-                if (
-                  rp.id === existingProjectId &&
-                  selectedExistingProject?.id !== rp.id
-                ) {
-                  queueMicrotask(() => setSelectedExistingProject(rp));
-                }
-                return rp.id;
-              }}
+              getOptionId={(rp) => rp.id}
               getOptionLabel={formatSponsorableResearchProjectOptionLabel}
             />
           </div>

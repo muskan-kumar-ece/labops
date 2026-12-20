@@ -1332,7 +1332,9 @@ export function createSponsoredProject(
     payload.create_research_project
       ? {
           department_id: payload.create_research_project.department_id,
-          campus_id: payload.create_research_project.campus_id ?? null,
+          ...(payload.create_research_project.campus_id !== undefined
+            ? { campus_id: payload.create_research_project.campus_id }
+            : {}),
           project_code: payload.create_research_project.project_code,
           title: payload.create_research_project.title,
           description: payload.create_research_project.description ?? "",
@@ -1360,8 +1362,10 @@ export function createSponsoredProject(
   const body: SponsoredProjectCreatePayload = {
     company_id: payload.company_id,
     mou_id: payload.mou_id ?? null,
-    campus_id: payload.campus_id ?? null,
-    department_id: payload.department_id ?? null,
+    ...(payload.campus_id !== undefined ? { campus_id: payload.campus_id } : {}),
+    ...(payload.department_id !== undefined
+      ? { department_id: payload.department_id }
+      : {}),
     title: payload.title,
     sponsorship_amount_paise: payload.sponsorship_amount_paise,
     start_date: payload.start_date ?? null,
@@ -1526,8 +1530,10 @@ export function createCollaborationOutcome(
 ): Promise<CollaborationOutcomeRecord> {
   const body: CollaborationOutcomeCreatePayload = {
     company_id: payload.company_id,
-    campus_id: payload.campus_id ?? null,
-    department_id: payload.department_id ?? null,
+    ...(payload.campus_id !== undefined ? { campus_id: payload.campus_id } : {}),
+    ...(payload.department_id !== undefined
+      ? { department_id: payload.department_id }
+      : {}),
     sponsored_project_id: payload.sponsored_project_id ?? null,
     mou_id: payload.mou_id ?? null,
     research_project_id: payload.research_project_id ?? null,

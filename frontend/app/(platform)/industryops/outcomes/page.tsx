@@ -118,6 +118,10 @@ export default function IndustryOpsCollaborationOutcomesPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [notice, setNotice] = useState<{ text: string; createdId?: string } | null>(null);
 
+  const invalidDateOrder = Boolean(
+    dateRange.from && dateRange.to && dateRange.from > dateRange.to
+  );
+
   const campusesQuery = useQuery({
     queryKey: tenantId
       ? tenantQueryKey(tenantId, "industryops-outcomes-filter-campuses")
@@ -182,7 +186,7 @@ export default function IndustryOpsCollaborationOutcomesPage() {
         page,
         page_size: pageSize,
       }),
-    enabled: allowed && Boolean(tenantId),
+    enabled: allowed && Boolean(tenantId) && !invalidDateOrder,
   });
 
   if (!allowed) {

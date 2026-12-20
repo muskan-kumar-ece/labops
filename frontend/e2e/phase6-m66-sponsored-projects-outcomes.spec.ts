@@ -330,7 +330,8 @@ test.describe("M6.6 IndustryOps Sponsored Projects & Collaboration Outcomes E2E 
       await page.waitForURL(/\/researchops\/projects\/[0-9a-f-]+$/);
       await expect(page.getByText(/Sponsored By/i)).toHaveCount(0);
 
-      // 3. IRO creates linked Collaboration Outcome on /industryops/outcomes
+      // 3. IRO (TENANT scope) creates linked Collaboration Outcome on /industryops/outcomes
+      // WITHOUT manually selecting #outcome-campus or #outcome-department -> backend inherits org scope.
       await page.goto("/industryops/outcomes");
       await expect(
         page.getByRole("heading", { level: 1, name: /^Collaboration Outcomes$/i })
@@ -348,8 +349,6 @@ test.describe("M6.6 IndustryOps Sponsored Projects & Collaboration Outcomes E2E 
       await outDlg
         .locator("#outcome-description")
         .fill("Verified peer-reviewed collaboration outcome.");
-      await outDlg.locator("#outcome-campus").selectOption(firstDept.campus_id);
-      await outDlg.locator("#outcome-department").selectOption(firstDept.id);
       await expect(
         outDlg.locator(`#outcome-sponsored-project option[value="${spId}"]`)
       ).toBeAttached({ timeout: 15_000 });
@@ -358,11 +357,36 @@ test.describe("M6.6 IndustryOps Sponsored Projects & Collaboration Outcomes E2E 
         outDlg.locator(`#outcome-publication option[value="${pubJson.id}"]`)
       ).toBeAttached({ timeout: 15_000 });
       await outDlg.locator("#outcome-publication").selectOption(pubJson.id);
+      await expect(outDlg.locator("#outcome-campus")).toHaveValue("");
+      await expect(outDlg.locator("#outcome-department")).toHaveValue("");
+      const createOutcomeReqPromise = page.waitForRequest(
+        (req) =>
+          req.method() === "POST" && req.url().endsWith("/api/v1/industryops/outcomes/")
+      );
+      const createOutcomeResPromise = page.waitForResponse(
+        (res) =>
+          res.request().method() === "POST" &&
+          res.url().endsWith("/api/v1/industryops/outcomes/")
+      );
       await outDlg
         .getByRole("button", { name: /^Record Collaboration Outcome$/i })
         .click();
+      const [createOutcomeReq, createOutcomeRes] = await Promise.all([
+        createOutcomeReqPromise,
+        createOutcomeResPromise,
+      ]);
+      expect(createOutcomeRes.status()).toBe(201);
+      const sentOutcomeBody = createOutcomeReq.postDataJSON() as Record<string, unknown>;
+      expect("campus_id" in sentOutcomeBody).toBe(false);
+      expect("department_id" in sentOutcomeBody).toBe(false);
+      const createdOutcomeJson = await createOutcomeRes.json();
+      expect(createdOutcomeJson.campus_id).toBe(firstDept.campus_id);
+      expect(createdOutcomeJson.department_id).toBe(firstDept.id);
       await expect(outDlg).toBeHidden();
       await expect(page.getByRole("link", { name: outcomeTitle })).toBeVisible();
+      await expect(page.locator("tr", { hasText: outcomeTitle })).not.toContainText(
+        /Institution-wide \(Tenant\)/i
+      );
 
       // 4. Placement Officer records manual aggregate PLACEMENT_CONVERSION outcome cleanly
       const plcCtx = await browser.newContext();
