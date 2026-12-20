@@ -7,6 +7,7 @@
 - **Audit date:** 2026-12-20
 - **Baseline mainline commit:** `f3c8b5fa4593eb0a65efd12dda9bc41a0c09daa5` (`Merge pull request #29 from muskan-kumar-ece/feat/industryops-m6.7-operational-dashboard`)
 - **Baseline post-merge CI Run:** [`50656859895`](https://github.com/muskan-kumar-ece/labops/actions/runs/50656859895) (`4/4` jobs green on `main` `f3c8b5fa`)
+- **M6.8 Verification PR:** [PR #30](https://github.com/muskan-kumar-ece/labops/pull/30) on `feat/industryops-m6.8-phase6-closure` — full code/test/doc commit `e7c24a4a0596587be35c4df2a672b801bf1b95dd` verified `4/4` green in push CI [`50662939637`](https://github.com/muskan-kumar-ece/labops/actions/runs/50662939637) and PR CI [`50662949325`](https://github.com/muskan-kumar-ece/labops/actions/runs/50662949325)
 - **Implementation & Governance PRs (`M6.0`–`M6.7`):** `#18` (`M6.0`), `#19` (`M6.1`–`M6.4`), `#20` (`M6.5` gov), `#21` (`M6.5`), `#22` (`M6.6` gov), `#23` (`M6.6 Stage 1`), `#24` (`M6.6 Stage 2` plan), `#25` (`M6.6 Stage 2A`), `#26` (`M6.6 Stage 2B`), `#28` (`M6.6 Stage 2C`), `#29` (`M6.7`)
 - **Scope:** Verify `AC-IND-01` through `AC-IND-06`, `M6-PO-01` through `M6-PO-10`, database migrations `0001`–`0006` and `FORCE RLS`, security/privacy/RBAC invariants, Celery Beat/Outbox reliability, OpenAPI contract, frontend Vitest/build/Playwright/Axe coverage, and canonical documentation alignment. No Phase-7, Phase-8, or production deployment changes are included.
 
@@ -38,7 +39,7 @@ This is **engineering-scope closure only**. It does **not** certify external leg
 | `#26` | M6.6 Stage 2B — CollaborationOutcome Backend & Org Scope Migration (`0006`) | `65581364ba8645bf6ba19aac7dc255c6dd5b20f2` | Merged |
 | `#28` | M6.6 Stage 2C — Sponsored Projects & Collaboration Outcomes Frontend | `198a7711271658172686ffaf2640a3a6d76440cd` | Merged |
 | `#29` | M6.7 — IndustryOps Operational Dashboard (`M6-PO-03`) | `f3c8b5fa4593eb0a65efd12dda9bc41a0c09daa5` | Merged |
-| `#30` | M6.8 — Acceptance Verification, Regression Hardening & Phase-6 Formal Closure | Pending PR `#30` (`feat/industryops-m6.8-phase6-closure`) | **Open / Audited (Do Not Merge)** |
+| `#30` | M6.8 — Acceptance Verification, Regression Hardening & Phase-6 Formal Closure | Open [PR #30](https://github.com/muskan-kumar-ece/labops/pull/30) (`feat/industryops-m6.8-phase6-closure`, verified commit `e7c24a4` `4/4` CI green + docs-only closure report update) | **Open / CI-Verified (Do Not Merge)** |
 
 *(Note: Superseded unmerged documentation PR `#27` on `docs/m66-stage2ab-reconciliation` was left untouched per authorization boundaries; the M6.8 canonical documentation update atop `main` supersedes those stale Stage 2C-pending notes.)*
 
@@ -86,12 +87,8 @@ This is **engineering-scope closure only**. It does **not** certify external leg
 
 Targeted M6.8 hardening changes (no production business logic mutations, no new migrations, no new permissions):
 
-1. **[`backend/tests/test_phase6_m61_postgres.py`](../../backend/tests/test_phase6_m61_postgres.py):** Replaced naive `today + timedelta(days=5)` on `ExpertSession.session_date` with timezone-aware `now + timedelta(days=5)` to eliminate the single Django `RuntimeWarning` (`DateTimeField ExpertSession.session_date received a naive datetime`) observed in CI Run `50656859895`.
-2. **[`backend/tests/test_phase6_m68_acceptance_unit.py`](../../backend/tests/test_phase6_m68_acceptance_unit.py):** Added 4 deterministic cross-milestone acceptance regression tests covering:
-   - Permission catalog invariants (`52` keys, `7` `industryops.*`, `GOV-015 = False`), Celery Beat `"scheduled"` routing + wrapper delegation (`apps/industryops/tasks.py` local offline coverage raised from `90.00%` to `100.00%`), and migrations `0001`–`0006`;
-   - Cross-milestone governance fail-closed invariants (`GOV-024` nomination/onboarding blocks + 9-field student selector, `GOV-003` billable companies, `GOV-004` inline `INNOVATION` `PROPOSED` rejection, `M6-PO-10-F3` telemetry-only outbox zero-PII & zero-mail);
-   - `update_collaboration_outcome` PATCH validation, company/link updates, and `B2-C1` scope-inheritance branches in `apps/industryops/services/outcomes.py` (raising local `-m unit` branch coverage on `outcomes.py` from `73.98%` to `85.96%`);
-   - OpenAPI `openapi-v1.yaml` IndustryOps path contract (`40` paths, zero `DELETE` methods, key M6.2–M6.7 endpoints present).
+1. **[`backend/tests/test_phase6_m61_postgres.py`](../../backend/tests/test_phase6_m61_postgres.py):** Replaced naive `today + timedelta(days=5)` on `ExpertSession.session_date` with timezone-aware `now + timedelta(days=5)` to eliminate the single Django `RuntimeWarning` (`DateTimeField ExpertSession.session_date received a naive datetime`) previously reported in Stage 8 Phase-6 pytest (`115 passed, 1 warning` -> **`119 passed, 0 warnings`**).
+2. **[`backend/tests/test_phase6_m68_acceptance_unit.py`](../../backend/tests/test_phase6_m68_acceptance_unit.py):** Added 4 deterministic cross-milestone acceptance regression tests covering permission catalog invariants (`52` keys, `7` `industryops.*`, `GOV-015 = False`), Celery Beat `"scheduled"` routing + wrapper delegation (`apps/industryops/tasks.py` **`100.00%`** in both local offline and CI Stage 8 runs), and migrations `0001`–`0006`; cross-milestone governance fail-closed invariants (`GOV-024`, `GOV-003`, `GOV-004`, `M6-PO-10-F3`); `update_collaboration_outcome` PATCH validation, company/link updates, and `B2-C1` scope-inheritance branches (`apps/industryops/services/outcomes.py` improved from `73.98%` to `85.96%` offline and **`95.32%`** in PG16 CI Stage 8); and `openapi-v1.yaml` IndustryOps path contract (`40` paths, zero `DELETE`).
 3. **Canonical Documentation Reconciliation (`20` active tracked Markdown documents updated + this new closure report = `21` Markdown files total):** Synchronized wave specifications, API/business/frontend/QA contracts, `PRODUCTION_READINESS_CHECKLIST.md` (`PRC-09-01` -> `PASSED`, `2 PASSED | 0 FAILED | 15 IN PROGRESS | 18 NOT STARTED | 8 BLOCKED`), `IMPLEMENTATION_ROADMAP.md`, `GOVERNANCE_DECISION_REGISTER.md` (preserving `GOV-001`–`038` `15 APPROVED / 8 PENDING / 15 PENDING SPECIALIST REVIEW` tallies), `DOCUMENTATION_INDEX.md`, and this formal closure report (`0` broken relative links across updated docs).
 
 ---
@@ -99,19 +96,25 @@ Targeted M6.8 hardening changes (no production business logic mutations, no new 
 ## 7. Verification Categorization
 
 ### A. Verified / Passed
-- **Baseline Merged Mainline CI ([Run `50656859895`](https://github.com/muskan-kumar-ece/labops/actions/runs/50656859895) at `main` `f3c8b5fa`):** `4/4` jobs green — Gitleaks (`0` leaks), Backend (`ruff`, `mypy` `259` files, `import-linter` `5/0`, `bandit` `0` issues, `pip-audit` `0` vulns, Stage 7a PG16 migrations/`FORCE RLS`, Stage 8 `497 passed, 6 deselected` @ `88.92%` overall / `115` Phase-6 tests @ `88.15%`, Phase 3 `96.86%`, Phase 4 `86.12%`, Phase 5 `86.57%`), Frontend (`prettier`, `eslint`, `next typegen && tsc --noEmit`, Vitest `19` files / `126` tests, `npm audit --audit-level=high` clean, `next build`), and Playwright + Axe (`92 passed` + `--repeat-each=3` `276 passed`, `0` skipped, `0` critical/serious Axe violations).
-- **M6.8 Local Offline Backend & Frontend Verification (Windows, post-edit):**
-  - `ruff format --check .`, `ruff check .`, `mypy apps config` (`259` source files), `mypy --follow-imports=silent` on modified/added test files, `lint-imports` (`Contracts: 5 kept, 0 broken`), `bandit -r apps config -q -ll` (`0` issues), `manage.py check` (`0` issues, `5` silenced), `spectacular --validate --fail-on-warn` (`0` warnings, byte-identical LF schema hash to `backend/schema/openapi-v1.yaml`);
+- **M6.8 PR `#30` CI Verification (Push Run [`50662939637`](https://github.com/muskan-kumar-ece/labops/actions/runs/50662939637) & PR Run [`50662949325`](https://github.com/muskan-kumar-ece/labops/actions/runs/50662949325) on `e7c24a4`, plus follow-up docs-only CI verification on this report update):** `4/4` jobs green on both workflows:
+  - **Secret Detection (Gitleaks):** `334` full-history commits + PR commit scanned, **`0` leaks found**;
+  - **Backend Lint, Typecheck, DAG, OpenAPI & Real PG 16 Tests:** `ruff`, `mypy` (`259` files), `import-linter` (`Contracts: 5 kept, 0 broken`), `bandit` (`0` issues across `100,135` LOC, `0` `#nosec`), `pip-audit` (`No known vulnerabilities found`), Stage 7a PG16 migrations (`83` domain tables, `76` `FORCE RLS`, `0004`–`0006` rollback/re-apply), Stage 8 full suite **`501 passed, 6 deselected` @ `89.10%`** branch coverage, Phase 3 **`59 passed` @ `96.86%`**, Phase 4 **`105 passed` @ `86.12%`**, Phase 5 **`99 passed` @ `86.57%`**, and Phase 6 (`test_phase6_*.py`) **`119 passed, 0 warnings` @ `88.92%`** (`outcomes.py` **`95.32%`**, `tasks.py` **`100.00%`**);
+  - **Frontend Format, Lint, Typecheck, Vitest & Next Build:** Prettier, ESLint, `next typegen && tsc --noEmit`, Vitest (`19` files, **`126 passed`**), `npm audit --audit-level=high` (`0` high/critical), and Next.js production build passed;
+  - **Playwright + `@axe-core/playwright` (`PG 16 + Redis`):** **`92 passed`** initial + `--repeat-each=3 --retries=0` **`276 passed`**, `0` skipped, `0` critical/serious Axe violations.
+- **Baseline Merged Mainline CI ([Run `50656859895`](https://github.com/muskan-kumar-ece/labops/actions/runs/50656859895) at `main` `f3c8b5fa`):** `4/4` jobs green (`497 passed, 6 deselected` @ `88.92%` overall / `115` Phase-6 tests @ `88.15%`, `126` Vitest tests, `92` + `276` Playwright/Axe tests).
+- **M6.8 Local Offline Backend & Frontend Verification (Windows, post-code-edit):**
+  - `ruff format --check .`, `ruff check .`, `mypy apps config` (`259` source files), `mypy --follow-imports=silent` on modified/added test files, `lint-imports` (`Contracts: 5 kept, 0 broken`), `bandit -r apps config -q -ll` (`0` issues), `manage.py check` (`0` issues, `5` silenced), `spectacular --validate --fail-on-warn` (`0` warnings, byte-identical LF schema hash `0c2fe3416e5f` to `backend/schema/openapi-v1.yaml`);
   - Full offline `pytest -m unit` sweep across repository: `399 passed, 108 deselected` (offline unit subset excluding `108` DB/PG16-marked tests); offline `-m unit` Phase-6 run across `tests/test_phase6_*_unit.py`: `76 passed, 21 deselected`; M6.8 acceptance file `tests/test_phase6_m68_acceptance_unit.py`: `4 passed` (`apps/industryops/services/outcomes.py` `85.96%`, `apps/industryops/tasks.py` `100.00%`);
   - Frontend `npm run api:generate` (`0` diff), `prettier`, `eslint`, `next typegen && tsc --noEmit`, Vitest (`19` files, `126 passed`), `next build` (`Next.js 16.4.6`), and `docs/` relative markdown link check (`0` broken links across updated docs).
 
 ### B. Non-Blocking Observations
 - **`GOV-015` Deferred View Keys & Direct Permission Fallbacks:** Existing `catalog.py` retains `7` `industryops.*` keys with `LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS=False`; M6.3–M6.7 documented RBAC alignments operate accurately without modifying seeded roles.
+- **Stage 7a CI Seed Date Warning:** Stage 8 Phase-6 pytest now runs with **`0` warnings** (`119 passed`). Separately, the Stage 7a migration-rollback seed snippet in `.github/workflows/ci.yml` (`ExpertSession.objects.create(..., session_date=date.today() + timedelta(days=7))`) emits one non-blocking Django naive-datetime `RuntimeWarning`; `.github/workflows/ci.yml` was kept unchanged to preserve CI parity.
 - **`frontend` `npm audit --audit-level=high`:** Passes the CI high/critical blocking gate (`1` low-severity transitive advisory in `minimatch`).
 - **PR `#27` Remained Unmerged:** Stale open doc PR `#27` (`docs/m66-stage2ab-reconciliation`) was left untouched per scope rules; `main` + PR `#30` docs remain authoritative.
 
 ### C. Failed Checks
-- **None (`0`).** *(Verification of M6.8 PR `#30` push and `pull_request` GitHub Actions workflows executes upon push and is recorded prior to completion.)*
+- **None (`0`).** All local checks, baseline `main` CI (`50656859895`), and PR `#30` push & pull-request CI workflows (`50662939637`, `50662949325`) passed `4/4` jobs.
 
 ### D. Blocked by External Specialist Approval (Preserved Intact)
 - **`GOV-024` (Legal/DPDP):** Student contact fields (`email`/`phone`/DOB/Aadhaar) remain blocked and student internship nomination (`POST /internship-applications/`) and onboarding (`POST /student-internships/`) remain fail-closed (`403`) until qualified legal adult-eligibility verification establishes.
@@ -119,7 +122,7 @@ Targeted M6.8 hardening changes (no production business logic mutations, no new 
 - **`GOV-015`–`019` & `GOV-026`–`031` (Security Owner / Infrastructure):** Proposed `.view` permissions remain disabled; staging load tests, DR restore drills, and India cloud/email/APM vendor selection (`PRC-06-03`, `PRC-14-01`..`PRC-24-01`) remain pending.
 
 ### E. Not Tested Locally (Verified via Linux PostgreSQL 16 + Redis + Playwright CI)
-- **PostgreSQL 16 (`5432`) & Redis (`6379`) Live Execution:** Local Windows environment runs neither PostgreSQL 16 nor Redis; all DB-backed unit/integration tests, migrations `0001`–`0006` rollback/re-apply, `FORCE RLS` (`labops_app`), concurrency lock races, Celery/Redis Beat sweeps, `pip-audit` network scan, and full-stack Playwright/Axe runs execute in GitHub Actions CI (`50656859895` verified prior to M6.8 edits; PR `#30` CI verifies final M6.8 commit).
+- **PostgreSQL 16 (`5432`) & Redis (`6379`) Live Execution:** Local Windows environment runs neither PostgreSQL 16 nor Redis; all DB-backed unit/integration tests, migrations `0001`–`0006` rollback/re-apply, `FORCE RLS` (`labops_app`), concurrency lock races, Celery/Redis Beat sweeps, `pip-audit` network scan, and full-stack Playwright/Axe runs execute in GitHub Actions CI (`50656859895`, `50662939637`, `50662949325`).
 
 ---
 
