@@ -53,7 +53,11 @@ from apps.labops.enums import (
     BookingStatus,
     LaboratoryStatus,
 )
-from apps.labops.events import BookingImpactSummary, flag_impacted_bookings_and_notify
+from apps.labops.events import (
+    BookingImpactSummary,
+    BookingRestorationSummary,
+    flag_impacted_bookings_and_notify,
+)
 from apps.labops.exceptions import (
     ConcurrentModificationError,
     DuplicateResourceError,
@@ -158,6 +162,50 @@ from apps.subscriptions.services import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+def _wire_asset_locks(
+    m_ast: Any,
+    m_lab: Any,
+    *,
+    extra_labs: tuple[Any, ...] = (),
+    extra_lab_fn: Any | None = None,
+) -> Any:
+    """Wire offline mock chain for canonical Laboratory -> Asset lock helpers."""
+    ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
+    ast_first = ast_lock.filter.return_value.first
+    m_ast.for_tenant.return_value.filter.return_value.only.return_value.first.side_effect = (  # noqa: E501
+        lambda: ast_first()
+    )
+
+    def _ordered_labs(*_args: Any, **_kwargs: Any) -> list[Any]:
+        cur = ast_first()
+        labs_list: list[Any] = list(extra_labs)
+        if extra_lab_fn is not None:
+            dyn_lab = extra_lab_fn()
+            if dyn_lab is not None and not any(
+                getattr(item, "id", None) == dyn_lab.id for item in labs_list
+            ):
+                labs_list.append(dyn_lab)
+        cur_lab_id = getattr(cur, "laboratory_id", None) if cur is not None else None
+        if cur_lab_id is not None and not any(
+            getattr(item, "id", None) == cur_lab_id for item in labs_list
+        ):
+            labs_list.append(
+                SimpleNamespace(
+                    id=cur_lab_id,
+                    status=LaboratoryStatus.ACTIVE,
+                    is_bookable=True,
+                    lock_contained_assets=False,
+                    incharge_membership_id=None,
+                )
+            )
+        return labs_list
+
+    m_lab.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.side_effect = (  # noqa: E501
+        _ordered_labs
+    )
+    return ast_lock
 
 
 @contextmanager
@@ -682,13 +730,14 @@ def test_asset_lifecycle_draft_delete_qr_and_transfer_units() -> None:
         with (
             patch("apps.labops.services.assets.transaction.atomic", _noop_tx),
             patch("apps.labops.services.assets.Asset.objects") as mock_am,
+            patch("apps.labops.services.assets.Laboratory.objects") as mock_lm,
             patch(
                 "apps.labops.services.assets._has_operational_history",
                 return_value=True,
             ),
             pytest.raises(AssetHasHistoryError),
         ):
-            am_qs = mock_am.for_tenant.return_value.select_for_update.return_value
+            am_qs = _wire_asset_locks(mock_am, mock_lm)
             am_qs.filter.return_value.first.return_value = asset
             delete_draft_asset(
                 tenant_id=tid,
@@ -702,6 +751,7 @@ def test_asset_lifecycle_draft_delete_qr_and_transfer_units() -> None:
         with (
             patch("apps.labops.services.assets.transaction.atomic", _noop_tx),
             patch("apps.labops.services.assets.Asset.objects") as mock_am,
+            patch("apps.labops.services.assets.Laboratory.objects") as mock_lm,
             patch(
                 "apps.labops.services.assets._has_operational_history",
                 return_value=False,
@@ -710,7 +760,7 @@ def test_asset_lifecycle_draft_delete_qr_and_transfer_units() -> None:
             patch("apps.labops.services.assets.AuditService.log_tenant_event"),
             patch("apps.labops.services.assets.OutboxService.publish"),
         ):
-            am_qs = mock_am.for_tenant.return_value.select_for_update.return_value
+            am_qs = _wire_asset_locks(mock_am, mock_lm)
             am_qs.filter.return_value.first.return_value = asset
             delete_draft_asset(
                 tenant_id=tid,
@@ -740,8 +790,9 @@ def test_asset_lifecycle_draft_delete_qr_and_transfer_units() -> None:
         with (
             patch("apps.labops.services.assets.transaction.atomic", _noop_tx),
             patch("apps.labops.services.assets.Asset.objects") as mock_am,
+            patch("apps.labops.services.assets.Laboratory.objects") as mock_lm,
         ):
-            am_qs = mock_am.for_tenant.return_value.select_for_update.return_value
+            am_qs = _wire_asset_locks(mock_am, mock_lm)
             am_qs.filter.return_value.first.return_value = disposed_asset
             mock_am.for_tenant.return_value.filter.return_value.first.return_value = (
                 disposed_asset
@@ -819,7 +870,7 @@ def test_asset_lifecycle_draft_delete_qr_and_transfer_units() -> None:
             patch("apps.labops.services.transfers.Laboratory.objects") as mock_lm,
             pytest.raises(PermissionDeniedDomainError, match="Destination"),
         ):
-            am_qs = mock_am.for_tenant.return_value.select_for_update.return_value
+            am_qs = _wire_asset_locks(mock_am, mock_lm, extra_labs=(dest_lab,))
             am_qs.filter.return_value.first.return_value = asset
             mock_lm.for_tenant.return_value.filter.return_value.first.return_value = (
                 dest_lab
@@ -905,6 +956,7 @@ def test_booking_impact_notification_formatting_and_document_idor_guard() -> Non
     with (
         _tenant_ctx(tid),
         patch("apps.labops.events.Booking.objects") as mock_bm,
+        patch("apps.labops.events.AuditService.log_tenant_event"),
         patch("apps.labops.events.OutboxService.publish") as mock_pub,
     ):
         bm_qs = mock_bm.for_tenant.return_value.select_for_update.return_value
@@ -1346,9 +1398,9 @@ def test_selectors_services_and_lifecycle_coverage_units() -> None:
             from apps.labops.events import BookingImpactSummary
 
             m_blk.return_value = BookingImpactSummary(0, (), ())
+            ast_lock = _wire_asset_locks(m_ast, m_lab, extra_labs=(lab,))
             m_lab.for_tenant.return_value.filter.return_value.first.return_value = lab
             m_cat.for_tenant.return_value.filter.return_value.first.return_value = cat
-            ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
             ast_lock.filter.return_value.exists.return_value = False
             m_ast.filter.return_value.exists.return_value = False
             m_ast.create.return_value = asset
@@ -1367,7 +1419,14 @@ def test_selectors_services_and_lifecycle_coverage_units() -> None:
 
             ast_lock.filter.return_value.first.return_value = asset
             m_ash.create.return_value = hist_row
-            with patch.object(asset, "full_clean"), patch.object(asset, "save"):
+            with (
+                patch.object(asset, "full_clean"),
+                patch.object(asset, "save"),
+                patch(
+                    "apps.labops.services.assets.reconcile_restored_bookings_for_resource",
+                    return_value=BookingRestorationSummary(0, (), ()),
+                ),
+            ):
                 tr_res = transition_asset_status(
                     tenant_id=tid,
                     asset_id=asset.id,
@@ -1460,7 +1519,7 @@ def test_selectors_services_and_lifecycle_coverage_units() -> None:
             from apps.labops.events import BookingImpactSummary
 
             m_blk.return_value = BookingImpactSummary(1, (generate_uuid7(),), ())
-            ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
+            ast_lock = _wire_asset_locks(m_ast, m_lab, extra_labs=(lab2,))
             ast_lock.filter.return_value.first.return_value = asset
             m_lab.for_tenant.return_value.filter.return_value.first.return_value = lab2
             active_asgn = SimpleNamespace(
@@ -1469,6 +1528,9 @@ def test_selectors_services_and_lifecycle_coverage_units() -> None:
             active_asgn.full_clean = MagicMock()
             active_asgn.save = MagicMock()
             asgn_lock = m_asgn.for_tenant.return_value.select_for_update.return_value
+            asgn_lock.filter.return_value.order_by.return_value.first.return_value = (
+                active_asgn
+            )
             asgn_lock.filter.return_value.first.return_value = active_asgn
             m_tr.create.return_value = tr_row
             with patch.object(asset, "full_clean"), patch.object(asset, "save"):
@@ -2645,8 +2707,9 @@ def test_asset_update_metadata_clears_bookability_and_lifecycle_guards_units() -
         with (
             patch("apps.labops.services.assets.transaction.atomic", _noop_tx),
             patch("apps.labops.services.assets.Asset.objects") as m_ast,
+            patch("apps.labops.services.assets.Laboratory.objects") as m_lab,
         ):
-            ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
+            ast_lock = _wire_asset_locks(m_ast, m_lab)
             ast_lock.filter.return_value.first.return_value = None
             with pytest.raises(ResourceNotFoundDomainError):
                 update_asset(
@@ -2671,6 +2734,7 @@ def test_asset_update_metadata_clears_bookability_and_lifecycle_guards_units() -
         with (
             patch("apps.labops.services.assets.transaction.atomic", _noop_tx),
             patch("apps.labops.services.assets.Asset.objects") as m_ast,
+            patch("apps.labops.services.assets.Laboratory.objects") as m_lab,
             patch("apps.labops.services.assets.AssetCategory.objects") as m_cat,
             patch("apps.labops.services.assets.Supplier.objects") as m_sup,
             patch("apps.labops.services.assets.AssetStatusHistory.objects") as m_ash,
@@ -2680,7 +2744,7 @@ def test_asset_update_metadata_clears_bookability_and_lifecycle_guards_units() -
             patch("apps.labops.services.assets.AuditService.log_tenant_event") as m_aud,
             patch("apps.labops.services.assets.OutboxService.publish"),
         ):
-            ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
+            ast_lock = _wire_asset_locks(m_ast, m_lab)
             ast_lock.filter.return_value.first.return_value = asset
             m_ast.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
                 False
@@ -2927,8 +2991,9 @@ def test_asset_update_metadata_clears_bookability_and_lifecycle_guards_units() -
         with (
             patch("apps.labops.services.assets.transaction.atomic", _noop_tx),
             patch("apps.labops.services.assets.Asset.objects") as m_ast,
+            patch("apps.labops.services.assets.Laboratory.objects") as m_lab,
         ):
-            ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
+            ast_lock = _wire_asset_locks(m_ast, m_lab)
             ast_lock.filter.return_value.first.return_value = None
             m_ast.for_tenant.return_value.filter.return_value.first.return_value = None
 
@@ -4293,7 +4358,13 @@ def test_custodian_and_transfer_validation_units() -> None:
             patch("apps.labops.services.transfers.AuditService.log_tenant_event"),
             patch("apps.labops.services.transfers.OutboxService.publish"),
         ):
-            ast_lock = m_ast.for_tenant.return_value.select_for_update.return_value
+            ast_lock = _wire_asset_locks(
+                m_ast,
+                m_lab,
+                extra_lab_fn=lambda: (
+                    m_lab.for_tenant.return_value.filter.return_value.first()
+                ),
+            )
             ast_lock.filter.return_value.first.return_value = None
             for fn_call in (
                 lambda: assign_asset_custodian(
@@ -4506,6 +4577,9 @@ def test_custodian_and_transfer_validation_units() -> None:
 
             m_lab.for_tenant.return_value.filter.return_value.first.return_value = (
                 active_dest_lab
+            )
+            asgn_lock.filter.return_value.order_by.return_value.first.return_value = (
+                None
             )
             asgn_lock.filter.return_value.first.return_value = None
             m_tr.create.return_value = SimpleNamespace(id=generate_uuid7())

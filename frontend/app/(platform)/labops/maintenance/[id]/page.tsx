@@ -113,6 +113,18 @@ export default function MaintenanceTicketDetailPage() {
     void queryClient.invalidateQueries({
       queryKey: tenantQueryKey(tenantId, "labops-maintenance-tickets"),
     });
+    void queryClient.invalidateQueries({
+      queryKey: tenantQueryKey(tenantId, "labops-bookings"),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: tenantQueryKey(tenantId, "labops-booking-detail"),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: tenantQueryKey(tenantId, "labops-asset-detail"),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: tenantQueryKey(tenantId, "labops-qr-resolve-entry"),
+    });
   }
 
   function handleMutationOutcome(res: MaintenanceMutationResponse, message: string) {

@@ -23,6 +23,7 @@ from apps.labops.exceptions import (
     DuplicateResourceError,
     InvalidStateTransitionError,
 )
+from apps.labops.locks import lock_asset_hierarchy
 from apps.labops.models import Asset, AssetAssignment, AssetTransfer, Laboratory
 from apps.organizations.models import Membership, MembershipStatus, ScopeLevel
 from apps.outbox.services import OutboxService
@@ -55,14 +56,13 @@ def assign_asset_custodian(
     """Assign an active staff custodian enforcing uq_asset_active_custodian."""
     validated_tenant = require_matching_tenant(tenant_id)
     with transaction.atomic():
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=asset_id)
-            .first()
+        _, asset, _ = lock_asset_hierarchy(
+            tenant_id=validated_tenant,
+            asset_id=asset_id,
+            not_found_message="Asset was not found.",
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if asset is None:
-            raise ResourceNotFoundDomainError("Asset was not found.")
         if scope is not None and not scope.allows_object(asset):
             raise PermissionDeniedDomainError(
                 "Assigning this asset lies outside your institutional scope."
@@ -177,14 +177,13 @@ def unassign_asset_custodian(
     """Close the active custodian assignment on an asset."""
     validated_tenant = require_matching_tenant(tenant_id)
     with transaction.atomic():
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=asset_id)
-            .first()
+        _, asset, _ = lock_asset_hierarchy(
+            tenant_id=validated_tenant,
+            asset_id=asset_id,
+            not_found_message="Asset was not found.",
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if asset is None:
-            raise ResourceNotFoundDomainError("Asset was not found.")
         if scope is not None and not scope.allows_object(asset):
             raise PermissionDeniedDomainError(
                 "Unassigning this asset lies outside your institutional scope."
@@ -271,14 +270,14 @@ def transfer_asset(
         raise ValidationDomainError("A transfer reason is required.")
 
     with transaction.atomic():
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=asset_id)
-            .first()
+        _, asset, locked_labs = lock_asset_hierarchy(
+            tenant_id=validated_tenant,
+            asset_id=asset_id,
+            extra_laboratory_ids=(to_laboratory_id,),
+            not_found_message="Asset was not found.",
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if asset is None:
-            raise ResourceNotFoundDomainError("Asset was not found.")
         if scope is not None and not scope.allows_object(asset):
             raise PermissionDeniedDomainError(
                 "Transferring this asset lies outside your source scope."
@@ -298,11 +297,7 @@ def transfer_asset(
                 "Destination laboratory must differ from the current laboratory."
             )
 
-        to_lab = (
-            Laboratory.objects.for_tenant(validated_tenant)
-            .filter(id=to_laboratory_id)
-            .first()
-        )
+        to_lab = locked_labs.get(to_laboratory_id)
         if to_lab is None:
             raise ResourceNotFoundDomainError("Destination laboratory was not found.")
         if to_lab.status == LaboratoryStatus.INACTIVE:
@@ -323,6 +318,7 @@ def transfer_asset(
             AssetAssignment.objects.for_tenant(validated_tenant)
             .select_for_update()
             .filter(asset_id=asset.id, unassigned_at__isnull=True)
+            .order_by("id")
             .first()
         )
         if active_assignment is not None:

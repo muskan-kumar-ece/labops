@@ -18,7 +18,11 @@ from apps.core.exceptions import (
 from apps.core.models import generate_uuid7
 from apps.labops.concurrency import assert_expected_updated_at, require_matching_tenant
 from apps.labops.enums import AssetBookingMode, LaboratoryStatus
-from apps.labops.events import BookingImpactSummary, flag_impacted_bookings_and_notify
+from apps.labops.events import (
+    BookingImpactSummary,
+    flag_impacted_bookings_and_notify,
+    reconcile_restored_bookings_for_resource,
+)
 from apps.labops.exceptions import DuplicateResourceError
 from apps.labops.models import Asset, Laboratory, LaboratoryType
 from apps.labops.quota_guards import LABORATORY_QUOTA_KEY, assert_labops_quota
@@ -289,7 +293,25 @@ def update_laboratory(
     if capacity is not None and int(capacity) < 0:
         raise ValidationDomainError("Laboratory capacity cannot be negative.")
 
+    preflight_status = (
+        Laboratory.objects.for_tenant(validated_tenant)
+        .filter(id=laboratory_id)
+        .values_list("status", flat=True)
+        .first()
+    )
     with transaction.atomic():
+        if (
+            status_value is not None
+            and preflight_status == LaboratoryStatus.INACTIVE
+            and status_value in BILLABLE_LABORATORY_STATUSES
+        ):
+            assert_labops_quota(
+                tenant_id=validated_tenant,
+                entitlement_key=LABORATORY_QUOTA_KEY,
+                requested_delta=1,
+                lock_for_update=True,
+            )
+
         lab = (
             Laboratory.objects.for_tenant(validated_tenant)
             .select_for_update()
@@ -320,6 +342,7 @@ def update_laboratory(
         if (
             status_value is not None
             and old_status == LaboratoryStatus.INACTIVE
+            and preflight_status != LaboratoryStatus.INACTIVE
             and status_value in BILLABLE_LABORATORY_STATUSES
         ):
             assert_labops_quota(
@@ -434,6 +457,12 @@ def update_laboratory(
             and lab.lock_contained_assets
             and (lab.status != LaboratoryStatus.ACTIVE or not lab.is_bookable)
         )
+        lab_became_available = (
+            lab.status == LaboratoryStatus.ACTIVE
+            and bool(lab.is_bookable)
+            and (old_status != LaboratoryStatus.ACTIVE or not old_bookable)
+        )
+        lock_deactivated = old_lock_contained and not lab.lock_contained_assets
 
         booking_impact = BookingImpactSummary(
             impacted_count=0, booking_ids=(), recipient_membership_ids=()
@@ -443,10 +472,12 @@ def update_laboratory(
             if lab.lock_contained_assets:
                 follow_asset_ids = list(
                     Asset.objects.for_tenant(validated_tenant)
+                    .select_for_update()
                     .filter(
                         laboratory_id=lab.id,
                         booking_mode=AssetBookingMode.FOLLOW_LAB_LOCK,
                     )
+                    .order_by("id")
                     .values_list("id", flat=True)
                 )
             impact_reason = (
@@ -467,6 +498,34 @@ def update_laboratory(
                 laboratory_id=lab.id,
                 include_lab_bookings=lab_became_unavailable,
                 asset_ids=follow_asset_ids,
+            )
+        elif lab_became_available or lock_deactivated:
+            locked_follow_assets = list(
+                Asset.objects.for_tenant(validated_tenant)
+                .select_for_update()
+                .filter(
+                    laboratory_id=lab.id,
+                    booking_mode=AssetBookingMode.FOLLOW_LAB_LOCK,
+                )
+                .order_by("id")
+            )
+            reconcile_restored_bookings_for_resource(
+                tenant_id=validated_tenant,
+                resource_type="laboratory",
+                resource_id=lab.id,
+                resource_code=lab.code,
+                resource_name=lab.name,
+                clearance_reason=reason.strip()
+                or (
+                    "Laboratory restored to active service."
+                    if lab_became_available
+                    else "Laboratory contained-asset lock disabled."
+                ),
+                actor_user_id=actor_user_id,
+                actor_membership_id=actor_membership_id,
+                laboratory=lab,
+                contained_assets=locked_follow_assets,
+                include_lab_bookings=lab_became_available,
             )
 
         if reason.strip():

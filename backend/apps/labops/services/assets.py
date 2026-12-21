@@ -26,11 +26,16 @@ from apps.labops.enums import (
     AssetOperationalStatus,
     LaboratoryStatus,
 )
-from apps.labops.events import BookingImpactSummary, flag_impacted_bookings_and_notify
+from apps.labops.events import (
+    BookingImpactSummary,
+    flag_impacted_bookings_and_notify,
+    reconcile_restored_bookings_for_resource,
+)
 from apps.labops.exceptions import (
     DuplicateResourceError,
     InvalidStateTransitionError,
 )
+from apps.labops.locks import lock_asset_hierarchy
 from apps.labops.models import (
     Asset,
     AssetAssignment,
@@ -338,14 +343,13 @@ def update_asset(
         raise ValidationDomainError("Purchase cost cannot be negative.")
 
     with transaction.atomic():
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=asset_id)
-            .first()
+        lab, asset, _ = lock_asset_hierarchy(
+            tenant_id=validated_tenant,
+            asset_id=asset_id,
+            not_found_message="Asset was not found.",
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if asset is None:
-            raise ResourceNotFoundDomainError("Asset was not found.")
         if scope is not None and not scope.allows_object(asset):
             raise PermissionDeniedDomainError(
                 "Updating this asset lies outside your institutional scope."
@@ -364,6 +368,7 @@ def update_asset(
 
         old_condition = asset.condition
         old_bookable = asset.is_bookable
+        old_booking_mode = asset.booking_mode
         changes: dict[str, object] = {}
 
         if category_id is not None and category_id != asset.category_id:
@@ -509,6 +514,30 @@ def update_asset(
                 actor_membership_id=actor_membership_id,
                 asset_ids=[asset.id],
             )
+        elif (
+            asset.operational_status == AssetOperationalStatus.ACTIVE
+            and asset.is_bookable
+            and (
+                (not old_bookable and asset.is_bookable)
+                or (
+                    old_booking_mode == AssetBookingMode.FOLLOW_LAB_LOCK
+                    and asset.booking_mode == AssetBookingMode.EXCLUSIVE_INDEPENDENT
+                )
+            )
+        ):
+            reconcile_restored_bookings_for_resource(
+                tenant_id=validated_tenant,
+                resource_type="asset",
+                resource_id=asset.id,
+                resource_code=asset.asset_code,
+                resource_name=asset.name,
+                clearance_reason=reason.strip()
+                or "Equipment booking availability restored.",
+                actor_user_id=actor_user_id,
+                actor_membership_id=actor_membership_id,
+                laboratory=lab,
+                asset=asset,
+            )
 
         if reason.strip():
             changes["reason"] = reason.strip()
@@ -559,14 +588,13 @@ def delete_draft_asset(
     """Hard-delete a draft asset ONLY when zero operational history exists."""
     validated_tenant = require_matching_tenant(tenant_id)
     with transaction.atomic():
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=asset_id)
-            .first()
+        _, asset, _ = lock_asset_hierarchy(
+            tenant_id=validated_tenant,
+            asset_id=asset_id,
+            not_found_message="Asset was not found.",
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if asset is None:
-            raise ResourceNotFoundDomainError("Asset was not found.")
         if scope is not None and not scope.allows_object(asset):
             raise PermissionDeniedDomainError(
                 "Deleting this asset lies outside your institutional scope."
@@ -639,14 +667,13 @@ def transition_asset_status(
         raise ValidationDomainError(f"Unsupported asset condition '{to_condition}'.")
 
     with transaction.atomic():
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=asset_id)
-            .first()
+        lab, asset, _ = lock_asset_hierarchy(
+            tenant_id=validated_tenant,
+            asset_id=asset_id,
+            not_found_message="Asset was not found.",
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if asset is None:
-            raise ResourceNotFoundDomainError("Asset was not found.")
         if scope is not None and not scope.allows_object(asset):
             raise PermissionDeniedDomainError(
                 "Updating this asset lies outside your institutional scope."
@@ -708,6 +735,23 @@ def transition_asset_status(
                 actor_user_id=actor_user_id,
                 actor_membership_id=actor_membership_id,
                 asset_ids=[asset.id],
+            )
+        elif (
+            to_status == AssetOperationalStatus.ACTIVE
+            and old_status != AssetOperationalStatus.ACTIVE
+        ):
+            reconcile_restored_bookings_for_resource(
+                tenant_id=validated_tenant,
+                resource_type="asset",
+                resource_id=asset.id,
+                resource_code=asset.asset_code,
+                resource_name=asset.name,
+                clearance_reason=clean_reason,
+                actor_user_id=actor_user_id,
+                actor_membership_id=actor_membership_id,
+                laboratory=lab,
+                asset=asset,
+                idempotency_key=f"labops-asset-restored:{asset.id}:{hist.id}",
             )
 
         AuditService.log_tenant_event(
@@ -778,14 +822,13 @@ def decommission_asset(
         )
 
     with transaction.atomic():
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=asset_id)
-            .first()
+        _, asset, _ = lock_asset_hierarchy(
+            tenant_id=validated_tenant,
+            asset_id=asset_id,
+            not_found_message="Asset was not found.",
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if asset is None:
-            raise ResourceNotFoundDomainError("Asset was not found.")
         if scope is not None and not scope.allows_object(asset):
             raise PermissionDeniedDomainError(
                 "Retiring this asset lies outside your institutional scope."
@@ -949,14 +992,13 @@ def reactivate_asset(
             requested_delta=1,
             lock_for_update=True,
         )
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=asset_id)
-            .first()
+        lab, asset, _ = lock_asset_hierarchy(
+            tenant_id=validated_tenant,
+            asset_id=asset_id,
+            not_found_message="Asset was not found.",
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if asset is None:
-            raise ResourceNotFoundDomainError("Asset was not found.")
         if scope is not None and not scope.allows_object(asset):
             raise PermissionDeniedDomainError(
                 "Reactivating this asset lies outside your institutional scope."
@@ -992,6 +1034,20 @@ def reactivate_asset(
             changed_by_membership_id=actor_membership_id,
             reason=clean_reason,
         )
+        if target_status == AssetOperationalStatus.ACTIVE:
+            reconcile_restored_bookings_for_resource(
+                tenant_id=validated_tenant,
+                resource_type="asset",
+                resource_id=asset.id,
+                resource_code=asset.asset_code,
+                resource_name=asset.name,
+                clearance_reason=clean_reason,
+                actor_user_id=actor_user_id,
+                actor_membership_id=actor_membership_id,
+                laboratory=lab,
+                asset=asset,
+                idempotency_key=f"labops-asset-restored:{asset.id}:{hist.id}",
+            )
 
         AuditService.log_tenant_event(
             tenant_id=validated_tenant,
@@ -1047,14 +1103,13 @@ def regenerate_asset_qr(
         raise ValidationDomainError("A reason is required to regenerate the QR code.")
 
     with transaction.atomic():
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=asset_id)
-            .first()
+        _, asset, _ = lock_asset_hierarchy(
+            tenant_id=validated_tenant,
+            asset_id=asset_id,
+            not_found_message="Asset was not found.",
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if asset is None:
-            raise ResourceNotFoundDomainError("Asset was not found.")
         if scope is not None and not scope.allows_object(asset):
             raise PermissionDeniedDomainError(
                 "Regenerating QR for this asset lies outside your institutional scope."
@@ -1121,4 +1176,4 @@ def regenerate_asset_qr(
             },
             idempotency_key=f"labops-asset-qr:{asset.id}:{generate_uuid7()}",
         )
-        return cast(Asset, asset)
+        return asset

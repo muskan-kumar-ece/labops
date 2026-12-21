@@ -5,7 +5,8 @@ export function proxy(request: NextRequest) {
   if (
     !pathname.startsWith("/labops") &&
     !pathname.startsWith("/researchops") &&
-    !pathname.startsWith("/industryops")
+    !pathname.startsWith("/industryops") &&
+    !pathname.startsWith("/q")
   ) {
     return NextResponse.next();
   }
@@ -25,5 +26,6 @@ export const config = {
     "/researchops/:path*",
     "/industryops",
     "/industryops/:path*",
+    "/q/:path*",
   ],
 };

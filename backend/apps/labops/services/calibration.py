@@ -31,6 +31,7 @@ from apps.labops.events import (
     flag_impacted_bookings_and_notify,
 )
 from apps.labops.exceptions import DuplicateResourceError, InvalidStateTransitionError
+from apps.labops.locks import lock_asset_hierarchy
 from apps.labops.models import (
     Asset,
     AssetStatusHistory,
@@ -358,16 +359,13 @@ def record_calibration(
         )
 
     with transaction.atomic():
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=asset_id)
-            .first()
+        _, asset, _ = lock_asset_hierarchy(
+            tenant_id=validated_tenant,
+            asset_id=asset_id,
+            not_found_message="Referenced equipment asset was not found.",
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if asset is None:
-            raise ResourceNotFoundDomainError(
-                "Referenced equipment asset was not found."
-            )
         if scope is not None and not scope.allows_object(asset):
             raise PermissionDeniedDomainError(
                 "Recording calibration for this asset lies outside your "

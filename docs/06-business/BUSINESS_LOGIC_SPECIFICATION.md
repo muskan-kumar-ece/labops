@@ -465,12 +465,12 @@ sequenceDiagram
 - **Boundary Verification:** Zero duplicated project titles; `research_projects` owns team/milestones; `sponsored_projects` owns commercial sponsorship; `bookings`/`stock_transactions` carry composite `(tenant_id, research_project_id)` FKs.
 
 ### Workflow B — Equipment Maintenance & Booking Conflict Handling (`P0`)
-**Path:** `Asset → Maintenance ticket → Technician assignment → Repair → Booking conflict handling → Maintenance completion → Asset availability`
-1. Faculty/Technician scans asset QR (`/q/{qr_identifier}`), verifies `labops.assets.view`, and creates `maintenance_tickets` (`OPEN`, `HIGH`).
-2. `lab_manager` assigns `lab_technician` (`ASSIGNED`) and transitions asset `operational_status → UNDER_MAINTENANCE` inside `@transaction.atomic()`.
-3. System queries upcoming `bookings` (`status IN ('PENDING', 'APPROVED')` and `ends_at > now()`) on that asset (or dependent bookings), sets `impact_flagged = true`, blocks any new booking approvals for the asset, and emits `labops.asset.status_changed` via `outbox_events` to alert affected researchers.
+**Path:** `QR Scan (/q/{qr_identifier}) → Maintenance ticket → Technician assignment → Outage & Booking impact → Repair → Safe Restoration Reconciliation`
+1. Faculty/Technician scans asset QR (`/q/{qr_identifier}`, encoded using controlled `LABOPS_PUBLIC_APP_URL` / `FRONTEND_ORIGIN`), authenticates fail-closed via `/login?next=/q/...` + MFA if needed, verifies `labops.assets.view`, and opens/creates `maintenance_tickets` (`OPEN`, `HIGH`).
+2. `lab_manager` assigns `lab_technician` (`ASSIGNED`) and transitions asset `operational_status → UNDER_MAINTENANCE` inside `@transaction.atomic()` acquiring locks strictly in canonical `Laboratory → Asset → MaintenanceTicket → Booking` order.
+3. System queries upcoming `bookings` (`status IN ('PENDING', 'APPROVED')` and `ends_at > now()`) on that asset (leaving `CHECKED_IN` untouched, never auto-cancelling reservations), sets `impact_flagged = true`, blocks any new booking approvals (`400`), resolves active deduplicated stakeholders (booking requester + ResearchOps `principal_investigator_id` & active `project_guides` via public selectors with zero student/financial PII), and emits unique per-outage-cycle `outbox_events` (`labops.booking.impact_flagged`, `labops.asset.status_changed`).
 4. Technician records `maintenance_records` (`repair_cost_paise`, `downtime_minutes`) → `RESOLVED`.
-5. `lab_manager` closes ticket (`CLOSED`) and restores `assets.operational_status → ACTIVE` (writing `asset_status_history`), immediately re-enabling bookings.
+5. `lab_manager` closes ticket (`CLOSED`, or cancels with restore) and restores `assets.operational_status → ACTIVE` (when no other active maintenance ticket remains open, writing `asset_status_history`), immediately re-enabling bookings and clearing `Booking.impact_flagged = false` (`labops.booking.impact_cleared`) only when `asset` and parent `laboratory` (`FOLLOW_LAB_LOCK`) have zero remaining active outage restrictions.
 
 ### Workflow C — Student Innovation Project (`P0`)
 **Path:** `Student profiles → Innovation project → Guide assignment → Milestones → Prototype records → Laboratory booking → Final outcome`

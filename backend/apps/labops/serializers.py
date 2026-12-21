@@ -48,6 +48,7 @@ from apps.labops.models import (
     StockTransaction,
     Supplier,
 )
+from apps.labops.qr import build_asset_qr_url
 from apps.labops.selectors import (
     compute_calibration_due_status,
     compute_effective_asset_bookable,
@@ -107,10 +108,11 @@ def _reject_protected_fields(
 
 
 def render_qr_svg(qr_identifier: str) -> str:
-    """Render inline monochrome QR SVG locally without network requests."""
-    if not qr_identifier:
+    """Render inline monochrome QR SVG locally encoding controlled /q/ URL."""
+    qr_url = build_asset_qr_url(qr_identifier)
+    if not qr_url:
         return ""
-    qr = segno.make(qr_identifier, error="m")
+    qr = segno.make(qr_url, error="m")
     return str(qr.svg_inline(scale=4, border=2, dark="#0f172a"))
 
 
@@ -277,6 +279,7 @@ class AssetSerializer(serializers.ModelSerializer[Asset]):
     supplier_name = serializers.SerializerMethodField()
     effective_is_bookable = serializers.SerializerMethodField()
     active_assignment = serializers.SerializerMethodField()
+    qr_url = serializers.SerializerMethodField()
     qr_svg = serializers.SerializerMethodField()
 
     class Meta:
@@ -303,6 +306,7 @@ class AssetSerializer(serializers.ModelSerializer[Asset]):
             "condition",
             "operational_status",
             "qr_identifier",
+            "qr_url",
             "qr_svg",
             "is_bookable",
             "booking_mode",
@@ -350,6 +354,9 @@ class AssetSerializer(serializers.ModelSerializer[Asset]):
         if row is None:
             return None
         return dict(AssetAssignmentSerializer(row).data)
+
+    def get_qr_url(self, obj: Asset) -> str:
+        return build_asset_qr_url(obj.qr_identifier)
 
     def get_qr_svg(self, obj: Asset) -> str:
         if not bool(self.context.get("include_qr_svg", False)):
@@ -652,6 +659,7 @@ class AssetRegenerateQrResponseSerializer(serializers.Serializer[dict[str, Any]]
 
     asset = AssetSerializer()
     qr_identifier = serializers.CharField()
+    qr_url = serializers.CharField()
     qr_svg = serializers.CharField()
 
 
@@ -2444,6 +2452,7 @@ class BookingSerializer(serializers.ModelSerializer[Booking]):
             "labops.booking.checked_in": "CHECKED_IN",
             "labops.booking.completed": "COMPLETED",
             "labops.booking.impact_flagged": "IMPACT_FLAGGED",
+            "labops.booking.impact_cleared": "IMPACT_CLEARED",
         }
         for evt in self.context.get("audit_events", {}).get(obj.id, []):
             label = action_labels.get(evt.action)

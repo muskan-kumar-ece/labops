@@ -46,6 +46,16 @@ PUBLIC_MODULE_CONTRACTS: Final[tuple[PublicModuleContractSpec, ...]] = (
         ),
     ),
     PublicModuleContractSpec(
+        contract_id="researchops.project_stakeholders",
+        provider_module="apps.researchops.selectors",
+        entrypoint="get_research_project_stakeholder_membership_ids",
+        access_mode="READ_ONLY",
+        summary=(
+            "Verified active tenant PI and guide membership lookup consumed by "
+            "LabOps outage alerts without direct ResearchOps ORM access."
+        ),
+    ),
+    PublicModuleContractSpec(
         contract_id="industryops.sponsorship_indicator",
         provider_module="apps.industryops.selectors",
         entrypoint="get_research_project_sponsorship_indicator",

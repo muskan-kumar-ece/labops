@@ -10521,6 +10521,9 @@ components:
         qr_identifier:
           type: string
           readOnly: true
+        qr_url:
+          type: string
+          readOnly: true
         qr_svg:
           type: string
           readOnly: true
@@ -10580,6 +10583,7 @@ components:
       - purchase_date
       - qr_identifier
       - qr_svg
+      - qr_url
       - serial_number
       - specifications
       - supplier_id
@@ -11083,12 +11087,15 @@ components:
           $ref: '#/components/schemas/Asset'
         qr_identifier:
           type: string
+        qr_url:
+          type: string
         qr_svg:
           type: string
       required:
       - asset
       - qr_identifier
       - qr_svg
+      - qr_url
     AssetStatusHistory:
       type: object
       description: Read serializer for immutable AssetStatusHistory entries.
