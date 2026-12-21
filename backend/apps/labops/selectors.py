@@ -86,7 +86,6 @@ from apps.permissions.models import (
     Role,
     RolePermission,
 )
-from apps.researchops.models import ResearchProject
 from apps.researchops.selectors import (
     ResearchProjectSummary,
     get_research_project_summaries_by_ids,
@@ -1759,11 +1758,11 @@ def build_stock_transaction_context(
             tenant_id=tenant_id, id__in=m_ids
         ).select_related("user")
     }
-    projects = (
-        {
-            p.id: p
-            for p in ResearchProject.objects.for_tenant(tenant_id).filter(id__in=p_ids)
-        }
+    projects: dict[uuid.UUID, ResearchProjectSummary] = (
+        get_research_project_summaries_by_ids(
+            tenant_id=tenant_id,
+            project_ids=p_ids,
+        )
         if p_ids
         else {}
     )

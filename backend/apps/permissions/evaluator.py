@@ -187,24 +187,32 @@ class ScopeResolver:
         if self.scope_level == ScopeLevel.TENANT:
             return qs
         if self.scope_level == ScopeLevel.CAMPUS:
-            if not campus_field:
-                return qs
-            if not self.campus_ids:
+            clean_campus_field = (
+                campus_field.strip() if isinstance(campus_field, str) else ""
+            )
+            if not clean_campus_field or not self.campus_ids:
                 return qs.none()
-            return qs.filter(**{f"{campus_field}__in": self.campus_ids})
+            return qs.filter(**{f"{clean_campus_field}__in": self.campus_ids})
         if self.scope_level == ScopeLevel.DEPARTMENT:
-            if not department_field:
-                return qs
-            if not self.department_ids:
+            clean_department_field = (
+                department_field.strip() if isinstance(department_field, str) else ""
+            )
+            if not clean_department_field or not self.department_ids:
                 return qs.none()
-            return qs.filter(**{f"{department_field}__in": self.department_ids})
-        # OWNED_ONLY
-        q_filter = Q()
-        matched_any = False
-        for field_name in owner_fields:
-            matched_any = True
-            q_filter |= Q(**{field_name: self.membership.id})
-        return qs.filter(q_filter) if matched_any else qs.none()
+            return qs.filter(**{f"{clean_department_field}__in": self.department_ids})
+        if self.scope_level == ScopeLevel.OWNED_ONLY:
+            q_filter = Q()
+            matched_any = False
+            for field_name in owner_fields:
+                clean_owner_field = (
+                    field_name.strip() if isinstance(field_name, str) else ""
+                )
+                if not clean_owner_field:
+                    continue
+                matched_any = True
+                q_filter |= Q(**{clean_owner_field: self.membership.id})
+            return qs.filter(q_filter) if matched_any else qs.none()
+        return qs.none()
 
     def allows_location(
         self,
