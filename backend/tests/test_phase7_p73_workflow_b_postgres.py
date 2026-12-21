@@ -25,6 +25,7 @@ from apps.labops.enums import (
     BookingStatus,
     LaboratoryStatus,
     MaintenancePriority,
+    MaintenanceTicketStatus,
 )
 from apps.labops.models import (
     Asset,
@@ -513,6 +514,15 @@ class TestPhase7P73WorkflowBPostgres(TransactionTestCase):
             format="json",
         )
         assert r_asg.status_code == 200
+        r_prog = c_tech.patch(
+            f"/api/v1/labops/maintenance/{tkt_id}/",
+            {
+                "expected_updated_at": r_asg.json()["ticket"]["updated_at"],
+                "status": MaintenanceTicketStatus.IN_PROGRESS,
+            },
+            format="json",
+        )
+        assert r_prog.status_code == 200
         r_rec = c_tech.post(
             f"/api/v1/labops/maintenance/{tkt_id}/records/",
             {
@@ -523,9 +533,11 @@ class TestPhase7P73WorkflowBPostgres(TransactionTestCase):
             format="json",
         )
         assert r_rec.status_code == 201
+        r_tkt_latest = c_tech.get(f"/api/v1/labops/maintenance/{tkt_id}/")
+        assert r_tkt_latest.status_code == 200
         r_res = c_tech.post(
             f"/api/v1/labops/maintenance/{tkt_id}/resolve/",
-            {"expected_updated_at": r_asg.json()["ticket"]["updated_at"]},
+            {"expected_updated_at": r_tkt_latest.json()["ticket"]["updated_at"]},
             format="json",
         )
         assert r_res.status_code == 200
@@ -662,15 +674,36 @@ class TestPhase7P73WorkflowBPostgres(TransactionTestCase):
         )
         assert r_triage.status_code == 200
 
+        r_asg2 = c_mgr.post(
+            f"/api/v1/labops/maintenance/{tkt_id}/assign/",
+            {
+                "expected_updated_at": r_triage.json()["ticket"]["updated_at"],
+                "technician_membership_id": str(members["tech"].id),
+                "notes": "Assign sensor swap",
+            },
+            format="json",
+        )
+        assert r_asg2.status_code == 200
+        r_prog2 = c_mgr.patch(
+            f"/api/v1/labops/maintenance/{tkt_id}/",
+            {
+                "expected_updated_at": r_asg2.json()["ticket"]["updated_at"],
+                "status": MaintenanceTicketStatus.IN_PROGRESS,
+            },
+            format="json",
+        )
+        assert r_prog2.status_code == 200
         r_rec = c_mgr.post(
             f"/api/v1/labops/maintenance/{tkt_id}/records/",
             {"work_summary": "Installed replacement sensor", "downtime_minutes": 30},
             format="json",
         )
         assert r_rec.status_code == 201
+        r_tkt_latest2 = c_mgr.get(f"/api/v1/labops/maintenance/{tkt_id}/")
+        assert r_tkt_latest2.status_code == 200
         r_res = c_mgr.post(
             f"/api/v1/labops/maintenance/{tkt_id}/resolve/",
-            {"expected_updated_at": r_triage.json()["ticket"]["updated_at"]},
+            {"expected_updated_at": r_tkt_latest2.json()["ticket"]["updated_at"]},
             format="json",
         )
         assert r_res.status_code == 200
