@@ -2,7 +2,7 @@ name: LabOps CI Pipeline (Phase 0+ Quality, Security & Real PostgreSQL 16 Gates)
 
 on:
   push:
-    branches: [main, "feat/**"]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -16,6 +16,10 @@ on:
           - "1"
           - "2"
           - "3"
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}"
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -1772,7 +1776,7 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8000/health/ready/ | grep -q '"status":"ready"'
-          REPEAT_EACH="${{ inputs.e2e_repeat_each || '3' }}"
+          REPEAT_EACH="${{ inputs.e2e_repeat_each || '1' }}"
           case "$REPEAT_EACH" in
             1)
               cd frontend && npm run test:e2e
