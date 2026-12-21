@@ -155,7 +155,6 @@ class TestPhase7P71IntegrationsPostgres(TransactionTestCase):
                     password="StrongPassword!123",
                     full_name=f"P71 {role_tag}",
                     status=UserStatus.ACTIVE,
-                    is_email_verified=True,
                 )
                 users[role_tag] = u
                 self._cleanup_users.append(u.id)
