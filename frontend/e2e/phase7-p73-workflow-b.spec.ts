@@ -114,10 +114,9 @@ test.describe("Phase 7 P7.3 — Workflow B (QR -> Maintenance -> Booking Impact 
     const assetSvgJson = (await assetSvgRes.json()) as { qr_svg: string };
     expect(assetSvgJson.qr_svg).toContain("<svg");
 
-    const urlLookupRes = await page.request.post("/api/v1/labops/assets/resolve-qr/", {
-      headers: { "X-CSRFToken": csrfToken },
-      data: { qr_identifier: assetJson.qr_url },
-    });
+    const urlLookupRes = await page.request.get(
+      `/api/v1/labops/assets/resolve-qr/?code=${encodeURIComponent(assetJson.qr_url)}`
+    );
     expect(urlLookupRes.status()).toBe(200);
     expect(((await urlLookupRes.json()) as { id: string }).id).toBe(assetJson.id);
 
@@ -197,6 +196,9 @@ test.describe("Phase 7 P7.3 — Workflow B (QR -> Maintenance -> Booking Impact 
 
     const createDialog = page.getByRole("dialog");
     await expect(createDialog).toBeVisible();
+    await expect(
+      createDialog.locator(`#mnt-create-asset option[value="${assetJson.id}"]`)
+    ).toBeAttached();
     await expect(createDialog.locator("#mnt-create-asset")).toHaveValue(assetJson.id);
     await createDialog.locator("#mnt-create-title").fill(`Laser interlock fault ${tag}`);
     await createDialog.locator("#mnt-create-priority").selectOption("HIGH");
@@ -242,12 +244,11 @@ test.describe("Phase 7 P7.3 — Workflow B (QR -> Maintenance -> Booking Impact 
 
     // 4. Verify Bookings UI shows impacted non-cancelled reservations & blocked PENDING approval
     await page.goto("/labops/bookings");
+    const searchBookings = page.getByLabel("Search bookings");
+    await searchBookings.fill(tag);
     await expect(
       page.getByText(/Impacted reservations remain active \(not cancelled\)/i)
     ).toBeVisible();
-
-    const searchBookings = page.getByLabel("Search bookings");
-    await searchBookings.fill(tag);
 
     const approvedRow = page.locator("tr", { hasText: `WFB Approved Run ${tag}` });
     const pendingRow = page.locator("tr", { hasText: `WFB Pending Run ${tag}` });
@@ -283,7 +284,8 @@ test.describe("Phase 7 P7.3 — Workflow B (QR -> Maintenance -> Booking Impact 
     ).toBeVisible();
     await assertAccessible(page);
 
-    // Mobile viewport check on impacted /q/ & booking detail pages
+    // Mobile viewport check on booking detail page
+    const prevViewport = page.viewportSize();
     await page.setViewportSize({ width: 390, height: 844 });
     const detailOverflow = await page.evaluate(
       () =>
@@ -291,7 +293,9 @@ test.describe("Phase 7 P7.3 — Workflow B (QR -> Maintenance -> Booking Impact 
     );
     expect(detailOverflow).toBe(true);
     await assertAccessible(page);
-    await page.setViewportSize({ width: 1280, height: 800 });
+    if (prevViewport) {
+      await page.setViewportSize(prevViewport);
+    }
 
     // 5. Assign, Start Repair, Log Work, Resolve, Verify & Close + Restore ACTIVE
     await page.goto(ticketUrl);
@@ -301,6 +305,7 @@ test.describe("Phase 7 P7.3 — Workflow B (QR -> Maintenance -> Booking Impact 
     await assignDialog.locator("#mnt-assign-tech").selectOption({ index: 1 });
     await assignDialog.getByRole("button", { name: /Save Assignment/i }).click();
     await expect(assignDialog).toBeHidden();
+    await expect(page.getByText(/Technician assigned to/i)).toBeVisible();
 
     await page.getByRole("button", { name: /^Start Repair$/i }).click();
     await expect(page.getByText("Repair execution marked IN_PROGRESS.")).toBeVisible();
@@ -313,6 +318,7 @@ test.describe("Phase 7 P7.3 — Workflow B (QR -> Maintenance -> Booking Impact 
     await recordDialog.locator("#mnt-rec-downtime").fill("45");
     await recordDialog.getByRole("button", { name: /Append Repair Record/i }).click();
     await expect(recordDialog).toBeHidden();
+    await expect(page.getByText(/Repair worklog and expense recorded/i)).toBeVisible();
 
     await page.getByRole("button", { name: /^Mark Resolved$/i }).click();
     await expect(
