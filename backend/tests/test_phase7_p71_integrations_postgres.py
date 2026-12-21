@@ -650,11 +650,12 @@ class TestPhase7P71IntegrationsPostgres(TransactionTestCase):
         tenant_b: Tenant = t_b["tenant"]
         m_owner_a: Membership = t_a["memberships"]["owner"]
 
-        with platform_admin_db_context():
+        with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
             OutboxEvent.objects.using("platform_admin").filter(
                 processing_status__in=(
                     OutboxProcessingStatus.PENDING,
                     OutboxProcessingStatus.FAILED,
+                    OutboxProcessingStatus.PROCESSING,
                 )
             ).update(
                 processing_status=OutboxProcessingStatus.PROCESSED,
