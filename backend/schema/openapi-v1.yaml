@@ -3171,6 +3171,48 @@ paths:
           description: Requires .visits.manage + org/faculty scope
         '409':
           description: CONFLICT (stale updated_at) or INVALID_STATE_TRANSITION
+  /api/v1/integrations/contracts/:
+    get:
+      operationId: api_v1_integrations_contracts_retrieve
+      description: List Layer-3 published module contracts & active outbox consumers.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IntegrationContractCatalog'
+          description: ''
+  /api/v1/integrations/research-projects/{project_id}/summary/:
+    get:
+      operationId: api_v1_integrations_research_projects_summary_retrieve
+      description: Read-only non-financial cross-module summary for one ResearchProject.
+      parameters:
+      - in: path
+        name: project_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResearchProjectIntegrationSummary'
+          description: ''
+        '403':
+          description: ResearchProject lies outside institutional scope or missing
+            researchops.projects.view.
+        '404':
+          description: ResearchProject not found in tenant.
   /api/v1/labops/asset-categories/:
     get:
       operationId: api_v1_labops_asset_categories_list
@@ -15388,6 +15430,109 @@ components:
         * `MULTI_CAMPUS_UNIVERSITY` - Multi-Campus University
         * `RESEARCH_INSTITUTE` - Research Institute
         * `OTHER` - Other
+    IntegrationBookingSummary:
+      type: object
+      description: Scoped booking counts attributed to a ResearchProject.
+      properties:
+        total_bookings:
+          type: integer
+          readOnly: true
+        active_bookings:
+          type: integer
+          readOnly: true
+        completed_bookings:
+          type: integer
+          readOnly: true
+        impact_flagged_bookings:
+          type: integer
+          readOnly: true
+      required:
+      - active_bookings
+      - completed_bookings
+      - impact_flagged_bookings
+      - total_bookings
+    IntegrationConsumableUsageSummary:
+      type: object
+      description: Scoped consumable ledger counts & quantities for a ResearchProject.
+      properties:
+        total_stock_transactions:
+          type: integer
+          readOnly: true
+        issue_transactions_count:
+          type: integer
+          readOnly: true
+        return_transactions_count:
+          type: integer
+          readOnly: true
+        total_issued_quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,3})?$
+          readOnly: true
+        total_returned_quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,13}(?:\.\d{0,3})?$
+          readOnly: true
+      required:
+      - issue_transactions_count
+      - return_transactions_count
+      - total_issued_quantity
+      - total_returned_quantity
+      - total_stock_transactions
+    IntegrationConsumerSpec:
+      type: object
+      description: Registered Layer-3 outbox consumer descriptor.
+      properties:
+        consumer_name:
+          type: string
+          readOnly: true
+        pattern:
+          type: string
+          readOnly: true
+        owner_module:
+          type: string
+          readOnly: true
+        description:
+          type: string
+          readOnly: true
+      required:
+      - consumer_name
+      - description
+      - owner_module
+      - pattern
+    IntegrationContractCatalog:
+      type: object
+      description: Catalog of public Layer-3 contracts & active outbox consumers.
+      properties:
+        contracts:
+          type: array
+          items:
+            $ref: '#/components/schemas/PublicModuleContract'
+          readOnly: true
+        outbox_consumers:
+          type: array
+          items:
+            $ref: '#/components/schemas/IntegrationConsumerSpec'
+          readOnly: true
+      required:
+      - contracts
+      - outbox_consumers
+    IntegrationOutcomeSummary:
+      type: object
+      description: Scoped non-financial collaboration outcome totals.
+      properties:
+        total_outcomes:
+          type: integer
+          readOnly: true
+        by_type:
+          type: object
+          additionalProperties:
+            type: integer
+          readOnly: true
+      required:
+      - by_type
+      - total_outcomes
     InteractionTypeEnum:
       enum:
       - CALL
@@ -21911,6 +22056,31 @@ components:
         * `IN_BUILD` - In Build
         * `TESTED` - Tested
         * `DEMONSTRATED` - Demonstrated
+    PublicModuleContract:
+      type: object
+      description: Published cross-module interface descriptor.
+      properties:
+        contract_id:
+          type: string
+          readOnly: true
+        provider_module:
+          type: string
+          readOnly: true
+        entrypoint:
+          type: string
+          readOnly: true
+        access_mode:
+          type: string
+          readOnly: true
+        summary:
+          type: string
+          readOnly: true
+      required:
+      - access_mode
+      - contract_id
+      - entrypoint
+      - provider_module
+      - summary
     Publication:
       type: object
       description: Read representation of an institutional Publication with ordered
@@ -23179,6 +23349,82 @@ components:
       - status_history
       - title
       - updated_at
+    ResearchProjectIntegrationSummary:
+      type: object
+      description: Read-only Layer-3 ResearchProject summary spanning Research/Lab/Industry.
+      properties:
+        research_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+        tenant_id:
+          type: string
+          format: uuid
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        project_code:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        project_type:
+          type: string
+          readOnly: true
+        status:
+          type: string
+          readOnly: true
+        sponsorship:
+          allOf:
+          - $ref: '#/components/schemas/SponsorshipIndicator'
+          readOnly: true
+        bookings_permitted:
+          type: boolean
+          readOnly: true
+        bookings:
+          allOf:
+          - $ref: '#/components/schemas/IntegrationBookingSummary'
+          readOnly: true
+          nullable: true
+        inventory_permitted:
+          type: boolean
+          readOnly: true
+        inventory:
+          allOf:
+          - $ref: '#/components/schemas/IntegrationConsumableUsageSummary'
+          readOnly: true
+          nullable: true
+        outcomes_permitted:
+          type: boolean
+          readOnly: true
+        outcomes:
+          allOf:
+          - $ref: '#/components/schemas/IntegrationOutcomeSummary'
+          readOnly: true
+          nullable: true
+      required:
+      - bookings
+      - bookings_permitted
+      - campus_id
+      - department_id
+      - inventory
+      - inventory_permitted
+      - outcomes
+      - outcomes_permitted
+      - project_code
+      - project_type
+      - research_project_id
+      - sponsorship
+      - status
+      - tenant_id
+      - title
     ResearchProjectStatusEnum:
       enum:
       - DRAFT
@@ -23888,6 +24134,65 @@ components:
         * `ACTIVE` - Active
         * `COMPLETED` - Completed
         * `CANCELLED` - Cancelled
+    SponsorshipIndicator:
+      type: object
+      description: Strictly non-financial M6-PO-10-A6 sponsorship indicator.
+      properties:
+        is_sponsored:
+          type: boolean
+          readOnly: true
+        sponsored_project_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        title:
+          type: string
+          readOnly: true
+          nullable: true
+        status:
+          type: string
+          readOnly: true
+          nullable: true
+        company_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        company_name:
+          type: string
+          readOnly: true
+          nullable: true
+        mou_id:
+          type: string
+          format: uuid
+          readOnly: true
+          nullable: true
+        mou_reference_number:
+          type: string
+          readOnly: true
+          nullable: true
+        start_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        end_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+      required:
+      - company_id
+      - company_name
+      - end_date
+      - is_sponsored
+      - mou_id
+      - mou_reference_number
+      - sponsored_project_id
+      - start_date
+      - status
+      - title
     StockAdjustment:
       type: object
       description: Approval-gated stock variance adjustment request projection.

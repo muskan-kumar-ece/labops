@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any, cast
 
@@ -90,6 +91,7 @@ from apps.researchops.selectors import (
 )
 
 __all__ = [
+    "ResearchProjectSponsorshipIndicator",
     "enrich_collaboration_outcomes",
     "enrich_companies",
     "enrich_company_documents",
@@ -105,6 +107,7 @@ __all__ = [
     "enrich_sponsored_projects",
     "enrich_student_internships",
     "enrich_visits",
+    "get_research_project_sponsorship_indicator",
     "list_collaboration_outcomes_queryset",
     "list_companies_queryset",
     "list_company_contacts_queryset",
@@ -2460,3 +2463,82 @@ def enrich_collaboration_outcomes(
             }
         )
     return result
+
+
+@dataclass(frozen=True, slots=True)
+class ResearchProjectSponsorshipIndicator:
+    """Strictly non-financial M6-PO-10-A6 sponsorship indicator projection."""
+
+    is_sponsored: bool
+    sponsored_project_id: uuid.UUID | None
+    title: str | None
+    status: str | None
+    company_id: uuid.UUID | None
+    company_name: str | None
+    mou_id: uuid.UUID | None
+    mou_reference_number: str | None
+    start_date: date | None
+    end_date: date | None
+
+
+def get_research_project_sponsorship_indicator(
+    *,
+    tenant_id: uuid.UUID,
+    project_id: uuid.UUID,
+) -> ResearchProjectSponsorshipIndicator:
+    """Return M6-PO-10-A6 non-financial sponsorship indicator without amounts."""
+    validated_tenant = require_matching_tenant(tenant_id)
+    validated_project = coerce_uuid(project_id)
+    sp = (
+        SponsoredProject.objects.for_tenant(validated_tenant)
+        .filter(research_project_id=validated_project)
+        .only(
+            "id",
+            "company_id",
+            "mou_id",
+            "title",
+            "status",
+            "start_date",
+            "end_date",
+        )
+        .first()
+    )
+    if sp is None:
+        return ResearchProjectSponsorshipIndicator(
+            is_sponsored=False,
+            sponsored_project_id=None,
+            title=None,
+            status=None,
+            company_id=None,
+            company_name=None,
+            mou_id=None,
+            mou_reference_number=None,
+            start_date=None,
+            end_date=None,
+        )
+    company_name = (
+        Company.objects.for_tenant(validated_tenant)
+        .filter(id=sp.company_id)
+        .values_list("name", flat=True)
+        .first()
+    )
+    mou_ref = (
+        MouAgreement.objects.for_tenant(validated_tenant)
+        .filter(id=sp.mou_id)
+        .values_list("reference_number", flat=True)
+        .first()
+        if sp.mou_id is not None
+        else None
+    )
+    return ResearchProjectSponsorshipIndicator(
+        is_sponsored=True,
+        sponsored_project_id=sp.id,
+        title=sp.title,
+        status=sp.status,
+        company_id=sp.company_id,
+        company_name=str(company_name) if company_name else None,
+        mou_id=sp.mou_id,
+        mou_reference_number=str(mou_ref) if mou_ref else None,
+        start_date=sp.start_date,
+        end_date=sp.end_date,
+    )

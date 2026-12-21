@@ -1524,6 +1524,7 @@ jobs:
           pytest --reuse-db tests/test_phase4_*.py -m "not cloud_live" --cov=apps/labops --cov-branch --cov-fail-under=85 --cov-precision=2 --cov-report=term-missing
           pytest --reuse-db tests/test_phase5_*.py -m "not cloud_live" --cov=apps/researchops --cov-branch --cov-fail-under=85 --cov-precision=2 --cov-report=term-missing
           pytest --reuse-db tests/test_phase6_*.py -m "not cloud_live" --cov=apps/industryops --cov-branch --cov-fail-under=85 --cov-precision=2 --cov-report=term-missing
+          pytest --reuse-db tests/test_phase7_*.py -m "not cloud_live" --cov=apps/integrations --cov-branch --cov-fail-under=85 --cov-precision=2 --cov-report=term-missing
 
   frontend-checks:
     name: Frontend Format, Lint, Typecheck, Vitest & Next Build
