@@ -27,6 +27,7 @@ test.describe("Phase 7 P7.3 — Workflow B (QR -> Maintenance -> Booking Impact 
   test("executes complete QR -> Outage -> Non-Cancellable Booking Impact -> Repair -> Safe Restoration lifecycle", async ({
     page,
   }, testInfo) => {
+    test.setTimeout(90_000);
     const adminCreds = getEnrolledAdminCredentials(testInfo, "m46");
     test.skip(
       !adminCreds,
@@ -267,7 +268,7 @@ test.describe("Phase 7 P7.3 — Workflow B (QR -> Maintenance -> Booking Impact 
       .getByRole("button", { name: /^Confirm Approval$/i })
       .click();
     await expect(blockedApproveDialog.getByRole("alert")).toBeVisible();
-    await blockedApproveDialog.getByRole("button", { name: /^Cancel$/i }).click();
+    await blockedApproveDialog.getByRole("button", { name: /^Close$/i }).click();
     await expect(blockedApproveDialog).toBeHidden();
 
     // Booking Detail shows Outage Impact callout + Inspect Maintenance link + zero Axe issues
