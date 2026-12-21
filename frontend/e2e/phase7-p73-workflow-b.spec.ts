@@ -320,8 +320,13 @@ test.describe("Phase 7 P7.3 — Workflow B (QR -> Maintenance -> Booking Impact 
     await recordDialog.getByRole("button", { name: /Append Repair Record/i }).click();
     await expect(recordDialog).toBeHidden();
     await expect(page.getByText(/Repair worklog and expense recorded/i)).toBeVisible();
+    await expect(
+      page.getByText("Replaced laser interlock relay & aligned optical beam path.")
+    ).toBeVisible();
 
-    await page.getByRole("button", { name: /^Mark Resolved$/i }).click();
+    const markResolvedBtn = page.getByRole("button", { name: /^Mark Resolved$/i });
+    await expect(markResolvedBtn).toBeEnabled();
+    await markResolvedBtn.click();
     await expect(
       page.getByText("Ticket marked RESOLVED and queued for manager closure.")
     ).toBeVisible();

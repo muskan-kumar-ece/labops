@@ -426,7 +426,7 @@ export default function MaintenanceTicketDetailPage() {
             (ticket.status === "IN_PROGRESS" || ticket.status === "WAITING_PARTS") ? (
               <Button
                 type="button"
-                disabled={resolveMutation.isPending}
+                disabled={resolveMutation.isPending || detailQuery.isFetching}
                 onClick={() => resolveMutation.mutate()}
               >
                 <CheckCircle2 className="size-4" aria-hidden="true" />
