@@ -11,6 +11,7 @@ from apps.organizations.models import (
     Campus,
     Department,
     InstitutionRelationship,
+    InstitutionRelationshipStatus,
     InstitutionRelationshipType,
     Invitation,
     MembershipStatus,
@@ -367,6 +368,22 @@ class InstitutionRelationshipCreateSerializer(serializers.Serializer[dict[str, A
     effective_from = serializers.DateField(required=False, allow_null=True)
     effective_to = serializers.DateField(required=False, allow_null=True)
     notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+class InstitutionRelationshipUpdateSerializer(serializers.Serializer[dict[str, Any]]):
+    """Update metadata or lifecycle status on an institutional relationship."""
+
+    related_institution_name = serializers.CharField(max_length=255, required=False)
+    relationship_type = serializers.ChoiceField(
+        choices=InstitutionRelationshipType.choices, required=False
+    )
+    related_tenant_id = serializers.UUIDField(required=False, allow_null=True)
+    effective_from = serializers.DateField(required=False, allow_null=True)
+    effective_to = serializers.DateField(required=False, allow_null=True)
+    status = serializers.ChoiceField(
+        choices=InstitutionRelationshipStatus.choices, required=False
+    )
+    notes = serializers.CharField(required=False, allow_blank=True)
 
 
 class TenantAuditLogSerializer(serializers.ModelSerializer[AuditLog]):
