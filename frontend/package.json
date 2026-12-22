@@ -39,7 +39,7 @@
     "@vitejs/plugin-react": "^4.4.1",
     "eslint": "^9.26.0",
     "eslint-config-next": "^16.4.6",
-    "jsdom": "^26.1.0",
+    "jsdom": "^31.3.0",
     "openapi-typescript": "^7.6.1",
     "prettier": "^3.5.3",
     "tailwindcss": "^4.1.7",
