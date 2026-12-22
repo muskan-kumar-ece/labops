@@ -245,7 +245,7 @@ test.describe("Phase 7 P7.6 — Workflow E: Multi-Campus University vs Affiliate
     await expect(
       page.getByRole("heading", { level: 1, name: /Institution Profile & Affiliations/i })
     ).toBeVisible();
-    await expect(page.getByText(fx.univ_name).first()).toBeVisible();
+    await expect(page.getByLabel(/Display Name/i)).toHaveValue(fx.univ_name);
     await expect(page.getByRole("button", { name: /Add Relationship/i })).toHaveCount(0);
     expect(forbiddenRelCalls).toEqual([]);
     await assertAccessible(page);
