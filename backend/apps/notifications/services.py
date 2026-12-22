@@ -492,6 +492,26 @@ def _format_event_copy(event: OutboxEvent) -> tuple[str, str, str, str]:
             action_url,
             str(event.idempotency_key),
         )
+    if ev == "labops.booking.impact_cleared":
+        code = str(data.get("resource_code", "")).strip()
+        name = str(data.get("resource_name", "")).strip()
+        label = f"{name} ({code})" if name and code else (name or code or "resource")
+        reason = str(data.get("clearance_reason", "")).strip()
+        action_url = str(data.get("action_url", "") or "/notifications").strip()
+        return (
+            f"Upcoming Booking Restored: {label}",
+            (
+                f"{label} is available again ({reason}). The outage warning on "
+                "your active reservation has been cleared."
+                if reason
+                else (
+                    f"{label} is available again. The outage warning on your active "
+                    "reservation has been cleared."
+                )
+            ),
+            action_url,
+            str(event.idempotency_key),
+        )
     if ev == "labops.booking.requested":
         code = str(data.get("resource_code", "")).strip()
         name = str(data.get("resource_name", "")).strip()

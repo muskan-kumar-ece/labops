@@ -6,6 +6,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -34,6 +35,7 @@ from apps.labops.enums import (
     AssetOperationalStatus,
     BookingStatus,
     CalibrationResult,
+    LaboratoryStatus,
     MaintenancePriority,
     MaintenanceTicketStatus,
 )
@@ -120,6 +122,51 @@ from apps.permissions.models import PermissionOverrideEffect
 from apps.subscriptions.guards import SubscriptionActiveWriteRequired
 
 pytestmark = pytest.mark.unit
+
+
+def _wire_maint_locks(
+    m_tkt: Any | None,
+    m_ast: Any,
+    m_lab: Any,
+) -> None:
+    """Wire offline mock chain for Laboratory -> Asset -> MaintenanceTicket locks."""
+    ast_first = m_ast.for_tenant.return_value.select_for_update.return_value.filter.return_value.first  # noqa: E501
+    m_ast.for_tenant.return_value.filter.return_value.only.return_value.first.side_effect = (  # noqa: E501
+        lambda: ast_first()
+    )
+    if m_tkt is not None:
+        tkt_first = m_tkt.for_tenant.return_value.select_for_update.return_value.filter.return_value.first  # noqa: E501
+        m_tkt.for_tenant.return_value.filter.return_value.only.return_value.first.side_effect = (  # noqa: E501
+            lambda: tkt_first()
+        )
+    else:
+        tkt_first = lambda: None  # noqa: E731
+
+    def _ordered_labs(*_args: Any, **_kwargs: Any) -> list[Any]:
+        seen: set[uuid.UUID] = set()
+        labs_list: list[Any] = []
+        ast_obj = ast_first()
+        tkt_obj = tkt_first()
+        for candidate in (
+            getattr(ast_obj, "laboratory_id", None) if ast_obj is not None else None,
+            getattr(tkt_obj, "laboratory_id", None) if tkt_obj is not None else None,
+        ):
+            if candidate is not None and candidate not in seen:
+                seen.add(candidate)
+                labs_list.append(
+                    SimpleNamespace(
+                        id=candidate,
+                        status=LaboratoryStatus.ACTIVE,
+                        is_bookable=True,
+                        lock_contained_assets=False,
+                        incharge_membership_id=None,
+                    )
+                )
+        return labs_list
+
+    m_lab.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.side_effect = (  # noqa: E501
+        _ordered_labs
+    )
 
 
 @contextmanager
@@ -255,10 +302,12 @@ def test_maintenance_creation_triage_and_optimistic_locking_guards() -> None:
             patch("apps.labops.services.maintenance.transaction.atomic", _noop_tx),
             patch("apps.labops.services.maintenance._acquire_ticket_sequence_lock"),
             patch("apps.labops.services.maintenance.Asset.objects") as m_asset,
+            patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
         ):
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 disposed_asset
             )
+            _wire_maint_locks(None, m_asset, m_lab)
             with pytest.raises(InvalidStateTransitionError, match="DISPOSED"):
                 create_maintenance_ticket(
                     tenant_id=tid,
@@ -295,6 +344,7 @@ def test_maintenance_creation_triage_and_optimistic_locking_guards() -> None:
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 active_asset
             )
+            _wire_maint_locks(None, m_asset, m_lab)
             m_lab.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = SimpleNamespace(  # noqa: E501
                 id=lab_id, incharge_membership_id=None
             )
@@ -353,6 +403,7 @@ def test_maintenance_creation_triage_and_optimistic_locking_guards() -> None:
                 "apps.labops.services.maintenance.MaintenanceTicket.objects"
             ) as m_tkt,
             patch("apps.labops.services.maintenance.Asset.objects") as m_asset,
+            patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
         ):
             m_tkt.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 tkt
@@ -360,6 +411,7 @@ def test_maintenance_creation_triage_and_optimistic_locking_guards() -> None:
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 active_asset
             )
+            _wire_maint_locks(m_tkt, m_asset, m_lab)
             with pytest.raises(ConcurrentModificationError):
                 triage_maintenance_ticket(
                     tenant_id=tid,
@@ -439,6 +491,7 @@ def test_assignment_rbac_scope_and_outage_flags_pending_approved_only() -> None:
                 "apps.labops.services.maintenance.MaintenanceTicket.objects"
             ) as m_tkt,
             patch("apps.labops.services.maintenance.Asset.objects") as m_asset,
+            patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
             patch("apps.labops.services.maintenance.Membership.objects") as m_mem,
         ):
             m_tkt.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
@@ -447,6 +500,7 @@ def test_assignment_rbac_scope_and_outage_flags_pending_approved_only() -> None:
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 asset
             )
+            _wire_maint_locks(m_tkt, m_asset, m_lab)
             m_mem.filter.return_value.only.return_value.first.return_value = (
                 tech_wrong_dept
             )
@@ -468,6 +522,7 @@ def test_assignment_rbac_scope_and_outage_flags_pending_approved_only() -> None:
                 "apps.labops.services.maintenance.MaintenanceTicket.objects"
             ) as m_tkt,
             patch("apps.labops.services.maintenance.Asset.objects") as m_asset,
+            patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
             patch("apps.labops.services.maintenance.Membership.objects") as m_mem,
             patch(
                 "apps.labops.services.maintenance.evaluate_membership_rbac",
@@ -500,6 +555,7 @@ def test_assignment_rbac_scope_and_outage_flags_pending_approved_only() -> None:
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 asset
             )
+            _wire_maint_locks(m_tkt, m_asset, m_lab)
             m_mem.filter.return_value.only.return_value.first.return_value = tech_ok
             created_assign = MaintenanceAssignment(
                 id=generate_uuid7(),
@@ -592,6 +648,7 @@ def test_repair_record_validation_closure_requirements_and_restoration() -> None
                 "apps.labops.services.maintenance.MaintenanceTicket.objects"
             ) as m_tkt,
             patch("apps.labops.services.maintenance.Asset.objects") as m_asset,
+            patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
             patch(
                 "apps.labops.services.maintenance.MaintenanceAssignment.objects"
             ) as m_asg,
@@ -602,6 +659,7 @@ def test_repair_record_validation_closure_requirements_and_restoration() -> None
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 asset
             )
+            _wire_maint_locks(m_tkt, m_asset, m_lab)
             m_asg.for_tenant.return_value.filter.return_value.exists.return_value = (
                 False
             )
@@ -637,6 +695,7 @@ def test_repair_record_validation_closure_requirements_and_restoration() -> None
                 "apps.labops.services.maintenance.MaintenanceTicket.objects"
             ) as m_tkt,
             patch("apps.labops.services.maintenance.Asset.objects") as m_asset,
+            patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
             patch(
                 "apps.labops.services.maintenance.MaintenanceRecord.objects"
             ) as m_rec,
@@ -647,6 +706,7 @@ def test_repair_record_validation_closure_requirements_and_restoration() -> None
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 asset
             )
+            _wire_maint_locks(m_tkt, m_asset, m_lab)
             m_rec.for_tenant.return_value.filter.return_value.exists.return_value = (
                 False
             )
@@ -672,6 +732,8 @@ def test_repair_record_validation_closure_requirements_and_restoration() -> None
                 "apps.labops.services.maintenance.MaintenanceTicket.objects"
             ) as m_tkt,
             patch("apps.labops.services.maintenance.Asset.objects") as m_asset,
+            patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
+            patch("apps.labops.events.Booking.objects") as m_ev_bkg,
             patch(
                 "apps.labops.services.maintenance.MaintenanceRecord.objects"
             ) as m_rec,
@@ -690,6 +752,9 @@ def test_repair_record_validation_closure_requirements_and_restoration() -> None
             patch("apps.labops.services.maintenance.AuditService.log_tenant_event"),
             patch("apps.labops.services.maintenance.OutboxService.publish") as m_out,
         ):
+            m_ev_bkg.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.return_value = (  # noqa: E501
+                []
+            )
             m_tkt.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 resolved_tkt
             )
@@ -699,6 +764,7 @@ def test_repair_record_validation_closure_requirements_and_restoration() -> None
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 asset
             )
+            _wire_maint_locks(m_tkt, m_asset, m_lab)
             m_rec.for_tenant.return_value.filter.return_value.exists.return_value = True
             m_asg.for_tenant.return_value.filter.return_value.first.return_value = None
             closed_res = close_maintenance_ticket(
@@ -1068,6 +1134,7 @@ def test_calibration_date_validation_is_latest_locking_and_immutability() -> Non
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 asset
             )
+            _wire_maint_locks(None, m_asset, m_lab)
             m_cal.for_tenant.return_value.filter.return_value.select_for_update.return_value.values_list.return_value = (  # noqa: E501
                 []
             )
@@ -1702,6 +1769,7 @@ def test_maintenance_cancel_transitions_and_attachment_download_detach_units() -
                 "apps.labops.services.maintenance.MaintenanceTicket.objects"
             ) as m_tkt,
             patch("apps.labops.services.maintenance.Asset.objects") as m_asset,
+            patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
         ):
             m_tkt.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 tkt
@@ -1709,6 +1777,7 @@ def test_maintenance_cancel_transitions_and_attachment_download_detach_units() -
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 asset
             )
+            _wire_maint_locks(m_tkt, m_asset, m_lab)
             with pytest.raises(InvalidStateTransitionError, match="Cannot transition"):
                 transition_maintenance_ticket(
                     tenant_id=tid,
@@ -1722,45 +1791,56 @@ def test_maintenance_cancel_transitions_and_attachment_download_detach_units() -
                 )
 
             # Cancel restores UNDER_MAINTENANCE asset when no other outage is open
+        with (
+            patch("apps.labops.services.maintenance.transaction.atomic", _noop_tx),
+            patch(
+                "apps.labops.services.maintenance.MaintenanceTicket.objects"
+            ) as m_tkt,
+            patch("apps.labops.services.maintenance.Asset.objects") as m_asset,
+            patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
+            patch("apps.labops.events.Booking.objects") as m_ev_bkg,
+            patch.object(MaintenanceTicket, "full_clean"),
+            patch.object(MaintenanceTicket, "save"),
+            patch.object(Asset, "full_clean"),
+            patch.object(Asset, "save"),
+            patch("apps.labops.services.maintenance.AssetStatusHistory.objects.create"),
+            patch(
+                "apps.labops.services.maintenance.MaintenanceAssignment.objects"
+            ) as m_asg,
+            patch(
+                "apps.labops.services.maintenance.resolve_scoped_lab_recipients",
+                return_value=[mgr_id],
+            ),
+            patch("apps.labops.services.maintenance.AuditService.log_tenant_event"),
+            patch("apps.labops.services.maintenance.OutboxService.publish"),
+        ):
+            m_ev_bkg.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.return_value = (  # noqa: E501
+                []
+            )
             m_tkt.for_tenant.return_value.filter.return_value.exclude.return_value.exists.return_value = (  # noqa: E501
                 False
             )
-            with (
-                patch.object(MaintenanceTicket, "full_clean"),
-                patch.object(MaintenanceTicket, "save"),
-                patch.object(Asset, "full_clean"),
-                patch.object(Asset, "save"),
-                patch(
-                    "apps.labops.services.maintenance.AssetStatusHistory.objects.create"
-                ),
-                patch(
-                    "apps.labops.services.maintenance.MaintenanceAssignment.objects"
-                ) as m_asg,
-                patch(
-                    "apps.labops.services.maintenance.resolve_scoped_lab_recipients",
-                    return_value=[mgr_id],
-                ),
-                patch("apps.labops.services.maintenance.AuditService.log_tenant_event"),
-                patch("apps.labops.services.maintenance.OutboxService.publish"),
-            ):
-                m_asg.for_tenant.return_value.filter.return_value.first.return_value = (
-                    None
-                )
-                cancelled = cancel_maintenance_ticket(
-                    tenant_id=tid,
-                    ticket_id=tkt.id,
-                    expected_updated_at=now_ts,
-                    reason="False alarm",
-                    restore_asset_active=True,
-                    scope=scope,
-                    caller_permissions=frozenset({"labops.maintenance.assign"}),
-                    actor_user_id=uid,
-                    actor_membership_id=mgr_id,
-                )
-                assert cancelled.ticket.status == MaintenanceTicketStatus.CANCELLED
-                assert (
-                    cancelled.asset.operational_status == AssetOperationalStatus.ACTIVE
-                )
+            m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+                asset
+            )
+            m_tkt.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+                tkt
+            )
+            _wire_maint_locks(m_tkt, m_asset, m_lab)
+            m_asg.for_tenant.return_value.filter.return_value.first.return_value = None
+            cancelled = cancel_maintenance_ticket(
+                tenant_id=tid,
+                ticket_id=tkt.id,
+                expected_updated_at=now_ts,
+                reason="False alarm",
+                restore_asset_active=True,
+                scope=scope,
+                caller_permissions=frozenset({"labops.maintenance.assign"}),
+                actor_user_id=uid,
+                actor_membership_id=mgr_id,
+            )
+            assert cancelled.ticket.status == MaintenanceTicketStatus.CANCELLED
+            assert cancelled.asset.operational_status == AssetOperationalStatus.ACTIVE
 
         # Download & detach maintenance attachment + calibration upload presign
         att = MaintenanceAttachment(
@@ -1923,6 +2003,7 @@ def test_m44_remediation_restoration_uploads_scope_calibration_and_alerts_units(
                 "apps.labops.services.maintenance.MaintenanceTicket.objects"
             ) as m_tkt,
             patch("apps.labops.services.maintenance.Asset.objects") as m_asset,
+            patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
             patch(
                 "apps.labops.services.maintenance.MaintenanceRecord.objects"
             ) as m_rec,
@@ -1943,6 +2024,7 @@ def test_m44_remediation_restoration_uploads_scope_calibration_and_alerts_units(
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 asset
             )
+            _wire_maint_locks(m_tkt, m_asset, m_lab)
             m_rec.for_tenant.return_value.filter.return_value.exists.return_value = True
             m_asg.for_tenant.return_value.filter.return_value.first.return_value = None
             res_blocked = close_maintenance_ticket(
@@ -1982,6 +2064,7 @@ def test_m44_remediation_restoration_uploads_scope_calibration_and_alerts_units(
                 "apps.labops.services.maintenance.MaintenanceTicket.objects"
             ) as m_tkt,
             patch("apps.labops.services.maintenance.Asset.objects") as m_asset,
+            patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
             patch(
                 "apps.labops.services.maintenance.resolve_scoped_lab_recipients",
                 return_value=[mgr_id],
@@ -1997,6 +2080,7 @@ def test_m44_remediation_restoration_uploads_scope_calibration_and_alerts_units(
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 asset
             )
+            _wire_maint_locks(m_tkt, m_asset, m_lab)
             reopened = transition_maintenance_ticket(
                 tenant_id=tid,
                 ticket_id=tkt_reopen.id,
@@ -2045,6 +2129,7 @@ def test_m44_remediation_restoration_uploads_scope_calibration_and_alerts_units(
                 "apps.labops.services.maintenance.MaintenanceTicket.objects"
             ) as m_tkt,
             patch("apps.labops.services.maintenance.Asset.objects") as m_asset,
+            patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
             patch("apps.labops.services.maintenance.Membership.objects") as m_mem,
             patch(
                 "apps.labops.services.maintenance.evaluate_membership_rbac",
@@ -2065,6 +2150,7 @@ def test_m44_remediation_restoration_uploads_scope_calibration_and_alerts_units(
             m_asset.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
                 asset
             )
+            _wire_maint_locks(m_tkt, m_asset, m_lab)
             m_mem.filter.return_value.only.return_value.first.return_value = (
                 multi_dept_tech
             )
@@ -2596,6 +2682,7 @@ def test_m44_rbac_per_permission_deny_semantics_units() -> None:
         patch("apps.labops.services.maintenance.transaction.atomic", _noop_tx),
         patch("apps.labops.services.maintenance.MaintenanceTicket.objects") as m_tkt,
         patch("apps.labops.services.maintenance.Asset.objects") as m_ast,
+        patch("apps.labops.services.maintenance.Laboratory.objects") as m_lab,
         patch("apps.labops.services.maintenance.Membership.objects") as m_mem,
         patch(
             "apps.labops.services.maintenance.MaintenanceAssignment.objects"
@@ -2614,6 +2701,7 @@ def test_m44_rbac_per_permission_deny_semantics_units() -> None:
         m_ast.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
             asset
         )
+        _wire_maint_locks(m_tkt, m_ast, m_lab)
         m_mem.filter.return_value.only.return_value.first.return_value = m_split
         with patch(
             "apps.labops.services.maintenance.evaluate_membership_rbac",

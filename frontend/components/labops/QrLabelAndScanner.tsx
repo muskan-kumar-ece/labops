@@ -268,8 +268,9 @@ export function QrScannerWidget({
               Manual QR Token or Asset Code Lookup
             </h2>
             <p className="text-[12px] text-[var(--muted-foreground)]">
-              Enter or paste the printed QR identifier (for example{" "}
-              <code className="font-mono">LABOPS-QR-...</code>) or the asset code (such as{" "}
+              Enter or paste a printed <code className="font-mono">/q/LABOPS-QR-...</code>{" "}
+              scan URL, the QR identifier (
+              <code className="font-mono">LABOPS-QR-...</code>), or the asset code (
               <code className="font-mono">AST-001</code>).
             </p>
           </div>
@@ -278,13 +279,13 @@ export function QrScannerWidget({
               htmlFor="manual-qr-code-input"
               className="block text-[13px] font-medium text-[var(--foreground)]"
             >
-              QR Identifier or Asset Code
+              QR Identifier, Scan URL, or Asset Code
             </label>
             <Input
               id="manual-qr-code-input"
               variant="monospace"
               required
-              placeholder="LABOPS-QR-... or AST-SPEC-001"
+              placeholder="/q/LABOPS-QR-... or AST-SPEC-001"
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value)}
             />

@@ -219,6 +219,7 @@ def validate_environment(*, strict: bool | None = None) -> None:
     jwt_alg = str(getattr(settings, "JWT_SIGNING_ALGORITHM", "HS256") or "HS256")
     samesite = str(getattr(settings, "COOKIE_SAMESITE", "Lax") or "Lax").strip()
     frontend_origin = str(getattr(settings, "FRONTEND_ORIGIN", "") or "").strip()
+    qr_public_url = str(getattr(settings, "LABOPS_PUBLIC_APP_URL", "") or "").strip()
     mfa_key = str(getattr(settings, "MFA_ENCRYPTION_KEY", "") or "").strip()
 
     if jwt_alg not in {"HS256", "HS384", "HS512", "RS256", "ES256"}:
@@ -281,6 +282,23 @@ def validate_environment(*, strict: bool | None = None) -> None:
                 "FRONTEND_ORIGIN must be an HTTPS non-local origin in "
                 "staging/production."
             )
+
+        if qr_public_url:
+            parsed_qr = urlparse(qr_public_url)
+            qr_host = (parsed_qr.hostname or "").strip().lower()
+            if (
+                parsed_qr.scheme.lower() != "https"
+                or not qr_host
+                or _is_local_host(qr_host)
+                or parsed_qr.username is not None
+                or parsed_qr.password is not None
+                or bool(parsed_qr.query)
+                or bool(parsed_qr.fragment)
+            ):
+                errors.append(
+                    "LABOPS_PUBLIC_APP_URL must be an HTTPS non-local URL without "
+                    "credentials or query parameters in staging/production."
+                )
 
         allowed_hosts = list(getattr(settings, "ALLOWED_HOSTS", []))
         if not allowed_hosts or "*" in allowed_hosts:

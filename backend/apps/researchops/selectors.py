@@ -9,19 +9,20 @@ All selectors fail closed when `active_tenant_id()` does not match `tenant_id`.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from django.db.models import Q, QuerySet, Subquery
 
+from apps.accounts.models import UserStatus
 from apps.core.exceptions import (
     PermissionDeniedDomainError,
     ResourceNotFoundDomainError,
     ValidationDomainError,
 )
 from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerce_uuid
-from apps.organizations.models import ScopeLevel
+from apps.organizations.models import Membership, MembershipStatus, ScopeLevel
 from apps.researchops.enums import (
     ResearchProjectStatus,
     StudentProfileStatus,
@@ -31,6 +32,7 @@ from apps.researchops.exceptions import InvalidStateTransitionError
 from apps.researchops.models import (
     ACTIVE_RESEARCH_PROJECT_STATUSES,
     Patent,
+    ProjectGuide,
     Publication,
     ResearchProject,
     StudentProfile,
@@ -967,3 +969,99 @@ def require_verified_patent_for_outcome(
             },
         )
     return _to_patent_summary(pat)
+
+
+@dataclass(frozen=True, slots=True)
+class ResearchProjectStakeholderIds:
+    """Verified active tenant PI & guide membership IDs for one ResearchProject."""
+
+    research_project_id: uuid.UUID
+    principal_investigator_id: uuid.UUID | None
+    guide_membership_ids: tuple[uuid.UUID, ...]
+
+
+def get_research_project_stakeholder_membership_ids(
+    *,
+    tenant_id: uuid.UUID | str,
+    project_ids: Iterable[uuid.UUID | str],
+) -> dict[uuid.UUID, ResearchProjectStakeholderIds]:
+    """Return active tenant PI & guide membership IDs per ResearchProject.
+
+    Fails closed per project and stakeholder: missing projects, inactive/suspended
+    memberships, inactive users, and cross-tenant rows are excluded without raising.
+    """
+    validated_tenant = _require_matching_tenant(tenant_id)
+    unique_project_ids: list[uuid.UUID] = []
+    seen_proj: set[uuid.UUID] = set()
+    for raw_id in project_ids:
+        if not raw_id:
+            continue
+        try:
+            pid = coerce_uuid(raw_id)
+        except (ValidationDomainError, ValueError, TypeError):
+            # Fail closed per project ID when caller passes a malformed UUID.
+            continue
+        if pid not in seen_proj:
+            seen_proj.add(pid)
+            unique_project_ids.append(pid)
+
+    if not unique_project_ids:
+        return {}
+
+    projects = list(
+        ResearchProject.objects.for_tenant(validated_tenant)
+        .filter(id__in=unique_project_ids)
+        .only("id", "principal_investigator_id")
+    )
+    if not projects:
+        return {}
+
+    found_project_ids = [p.id for p in projects]
+    guides = list(
+        ProjectGuide.objects.for_tenant(validated_tenant)
+        .filter(research_project_id__in=found_project_ids, is_active=True)
+        .order_by("guide_role", "assigned_at", "id")
+        .only("research_project_id", "guide_membership_id")
+    )
+
+    candidate_membership_ids: set[uuid.UUID] = set()
+    guides_by_project: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for proj in projects:
+        if proj.principal_investigator_id is not None:
+            candidate_membership_ids.add(proj.principal_investigator_id)
+    for guide in guides:
+        candidate_membership_ids.add(guide.guide_membership_id)
+        guides_by_project.setdefault(guide.research_project_id, []).append(
+            guide.guide_membership_id
+        )
+
+    active_membership_ids: set[uuid.UUID] = set()
+    if candidate_membership_ids:
+        active_membership_ids = set(
+            Membership.objects.filter(
+                tenant_id=validated_tenant,
+                id__in=candidate_membership_ids,
+                status=MembershipStatus.ACTIVE,
+                user__status=UserStatus.ACTIVE,
+            ).values_list("id", flat=True)
+        )
+
+    result: dict[uuid.UUID, ResearchProjectStakeholderIds] = {}
+    for proj in projects:
+        pi_id = (
+            proj.principal_investigator_id
+            if proj.principal_investigator_id in active_membership_ids
+            else None
+        )
+        dedup_guides: list[uuid.UUID] = []
+        seen_guides: set[uuid.UUID] = set()
+        for gid in guides_by_project.get(proj.id, []):
+            if gid in active_membership_ids and gid not in seen_guides:
+                seen_guides.add(gid)
+                dedup_guides.append(gid)
+        result[proj.id] = ResearchProjectStakeholderIds(
+            research_project_id=proj.id,
+            principal_investigator_id=pi_id,
+            guide_membership_ids=tuple(dedup_guides),
+        )
+    return result

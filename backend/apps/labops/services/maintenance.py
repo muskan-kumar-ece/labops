@@ -14,11 +14,7 @@ from django.utils import timezone
 
 from apps.accounts.models import UserStatus
 from apps.audit.services import AuditService
-from apps.core.exceptions import (
-    PermissionDeniedDomainError,
-    ResourceNotFoundDomainError,
-    ValidationDomainError,
-)
+from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainError
 from apps.core.models import generate_uuid7
 from apps.labops.concurrency import assert_expected_updated_at, require_matching_tenant
 from apps.labops.enums import (
@@ -31,8 +27,13 @@ from apps.labops.events import (
     MAINTENANCE_IMPACTED_BOOKING_STATUSES,
     BookingImpactSummary,
     flag_impacted_bookings_and_notify,
+    reconcile_restored_bookings_for_resource,
 )
 from apps.labops.exceptions import DuplicateResourceError, InvalidStateTransitionError
+from apps.labops.locks import (
+    lock_asset_hierarchy,
+    lock_maintenance_ticket_hierarchy,
+)
 from apps.labops.models import (
     Asset,
     AssetStatusHistory,
@@ -334,7 +335,7 @@ def _transition_asset_under_maintenance(
                 "ticket_id": str(ticket.id),
                 "ticket_number": ticket.ticket_number,
             },
-            idempotency_key=f"labops-maint-impact:{ticket.id}:outage",
+            idempotency_key=f"labops-maint-impact:{ticket.id}:outage:{generate_uuid7()}",
             skip_already_flagged=True,
         )
 
@@ -467,6 +468,23 @@ def _restore_asset_active_after_maintenance(
         ip_address=ip_address,
         user_agent=user_agent,
     )
+    lab = (
+        Laboratory.objects.for_tenant(tenant_id).filter(id=asset.laboratory_id).first()
+    )
+    hist_key = getattr(hist, "id", None) or generate_uuid7()
+    reconcile_restored_bookings_for_resource(
+        tenant_id=tenant_id,
+        resource_type="asset",
+        resource_id=asset.id,
+        resource_code=asset.asset_code,
+        resource_name=asset.name,
+        clearance_reason=reason,
+        actor_user_id=actor_user_id,
+        actor_membership_id=actor_membership_id,
+        laboratory=lab,
+        asset=asset,
+        idempotency_key=f"labops-asset-restored:{asset.id}:{hist_key}",
+    )
     OutboxService.publish(
         event_type="labops.asset.status_changed",
         aggregate_type="asset",
@@ -485,7 +503,7 @@ def _restore_asset_active_after_maintenance(
             "reason": reason,
             "impacted_bookings_count": 0,
         },
-        idempotency_key=f"labops-asset-status:{asset.id}:{hist.id}",
+        idempotency_key=f"labops-asset-status:{asset.id}:{hist_key}",
     )
     return True
 
@@ -524,16 +542,13 @@ def create_maintenance_ticket(
     ticket_year = now.year
 
     with _LOCAL_TICKET_SEQ_LOCK, transaction.atomic():
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=asset_id)
-            .first()
+        lab, asset, _ = lock_asset_hierarchy(
+            tenant_id=validated_tenant,
+            asset_id=asset_id,
+            not_found_message="Referenced equipment asset was not found.",
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if asset is None:
-            raise ResourceNotFoundDomainError(
-                "Referenced equipment asset was not found."
-            )
         if scope is not None and not scope.allows_object(asset):
             raise PermissionDeniedDomainError(
                 "Reporting maintenance on this asset lies outside your scope."
@@ -543,13 +558,6 @@ def create_maintenance_ticket(
                 "Cannot open maintenance ticket for "
                 f"'{asset.operational_status}' equipment."
             )
-
-        lab = (
-            Laboratory.objects.for_tenant(validated_tenant)
-            .filter(id=asset.laboratory_id)
-            .only("id", "incharge_membership_id")
-            .first()
-        )
 
         _acquire_ticket_sequence_lock(tenant_id=validated_tenant, year=ticket_year)
         ticket_number = _next_ticket_number(
@@ -659,24 +667,13 @@ def triage_maintenance_ticket(
         raise ValidationDomainError(f"Unsupported maintenance priority '{priority}'.")
 
     with transaction.atomic():
-        ticket = (
-            MaintenanceTicket.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=ticket_id)
-            .first()
+        _, asset, ticket = lock_maintenance_ticket_hierarchy(
+            tenant_id=validated_tenant,
+            ticket_id=ticket_id,
+            ticket_manager=MaintenanceTicket.objects,
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if ticket is None:
-            raise ResourceNotFoundDomainError("Maintenance ticket was not found.")
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=ticket.asset_id)
-            .first()
-        )
-        if asset is None:
-            raise ResourceNotFoundDomainError(
-                "Referenced equipment asset was not found."
-            )
         _assert_ticket_scope(
             tenant_id=validated_tenant,
             ticket=ticket,
@@ -786,24 +783,13 @@ def assign_maintenance_technician(
     clean_notes = (notes or "").strip()
 
     with transaction.atomic():
-        ticket = (
-            MaintenanceTicket.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=ticket_id)
-            .first()
+        _, asset, ticket = lock_maintenance_ticket_hierarchy(
+            tenant_id=validated_tenant,
+            ticket_id=ticket_id,
+            ticket_manager=MaintenanceTicket.objects,
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if ticket is None:
-            raise ResourceNotFoundDomainError("Maintenance ticket was not found.")
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=ticket.asset_id)
-            .first()
-        )
-        if asset is None:
-            raise ResourceNotFoundDomainError(
-                "Referenced equipment asset was not found."
-            )
         _assert_ticket_scope(
             tenant_id=validated_tenant,
             ticket=ticket,
@@ -1021,23 +1007,13 @@ def add_maintenance_record(
     unique_file_ids = list(dict.fromkeys(fid for fid in attachment_file_ids if fid))
 
     with transaction.atomic():
-        ticket = (
-            MaintenanceTicket.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=ticket_id)
-            .first()
+        _, asset, ticket = lock_maintenance_ticket_hierarchy(
+            tenant_id=validated_tenant,
+            ticket_id=ticket_id,
+            ticket_manager=MaintenanceTicket.objects,
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if ticket is None:
-            raise ResourceNotFoundDomainError("Maintenance ticket was not found.")
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .filter(id=ticket.asset_id)
-            .first()
-        )
-        if asset is None:
-            raise ResourceNotFoundDomainError(
-                "Referenced equipment asset was not found."
-            )
         _assert_ticket_scope(
             tenant_id=validated_tenant,
             ticket=ticket,
@@ -1130,24 +1106,13 @@ def close_maintenance_ticket(
         )
 
     with transaction.atomic():
-        ticket = (
-            MaintenanceTicket.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=ticket_id)
-            .first()
+        _, asset, ticket = lock_maintenance_ticket_hierarchy(
+            tenant_id=validated_tenant,
+            ticket_id=ticket_id,
+            ticket_manager=MaintenanceTicket.objects,
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if ticket is None:
-            raise ResourceNotFoundDomainError("Maintenance ticket was not found.")
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=ticket.asset_id)
-            .first()
-        )
-        if asset is None:
-            raise ResourceNotFoundDomainError(
-                "Referenced equipment asset was not found."
-            )
         _assert_ticket_scope(
             tenant_id=validated_tenant,
             ticket=ticket,
@@ -1287,24 +1252,13 @@ def cancel_maintenance_ticket(
     )
 
     with transaction.atomic():
-        ticket = (
-            MaintenanceTicket.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=ticket_id)
-            .first()
+        _, asset, ticket = lock_maintenance_ticket_hierarchy(
+            tenant_id=validated_tenant,
+            ticket_id=ticket_id,
+            ticket_manager=MaintenanceTicket.objects,
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if ticket is None:
-            raise ResourceNotFoundDomainError("Maintenance ticket was not found.")
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=ticket.asset_id)
-            .first()
-        )
-        if asset is None:
-            raise ResourceNotFoundDomainError(
-                "Referenced equipment asset was not found."
-            )
         _assert_ticket_scope(
             tenant_id=validated_tenant,
             ticket=ticket,
@@ -1478,24 +1432,13 @@ def transition_maintenance_ticket(
         )
 
     with transaction.atomic():
-        ticket = (
-            MaintenanceTicket.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=ticket_id)
-            .first()
+        _, asset, ticket = lock_maintenance_ticket_hierarchy(
+            tenant_id=validated_tenant,
+            ticket_id=ticket_id,
+            ticket_manager=MaintenanceTicket.objects,
+            asset_manager=Asset.objects,
+            laboratory_manager=Laboratory.objects,
         )
-        if ticket is None:
-            raise ResourceNotFoundDomainError("Maintenance ticket was not found.")
-        asset = (
-            Asset.objects.for_tenant(validated_tenant)
-            .select_for_update()
-            .filter(id=ticket.asset_id)
-            .first()
-        )
-        if asset is None:
-            raise ResourceNotFoundDomainError(
-                "Referenced equipment asset was not found."
-            )
         _assert_ticket_scope(
             tenant_id=validated_tenant,
             ticket=ticket,

@@ -1099,6 +1099,40 @@ export interface paths {
         patch: operations["api_v1_industryops_visits_partial_update"];
         trace?: never;
     };
+    "/api/v1/integrations/contracts/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description List Layer-3 published module contracts & active outbox consumers. */
+        get: operations["api_v1_integrations_contracts_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/integrations/research-projects/{project_id}/summary/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read-only non-financial cross-module summary for one ResearchProject. */
+        get: operations["api_v1_integrations_research_projects_summary_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/labops/asset-categories/": {
         parameters: {
             query?: never;
@@ -3684,6 +3718,7 @@ export interface components {
             readonly condition: components["schemas"]["AssetConditionEnum"];
             readonly operational_status: components["schemas"]["AssetOperationalStatusEnum"];
             readonly qr_identifier: string;
+            readonly qr_url: string;
             readonly qr_svg: string;
             readonly is_bookable: boolean;
             readonly booking_mode: components["schemas"]["AssetBookingModeEnum"];
@@ -3913,6 +3948,7 @@ export interface components {
         AssetRegenerateQrResponse: {
             asset: components["schemas"]["Asset"];
             qr_identifier: string;
+            qr_url: string;
             qr_svg: string;
         };
         /** @description Read serializer for immutable AssetStatusHistory entries. */
@@ -5563,6 +5599,42 @@ export interface components {
          * @enum {string}
          */
         InstitutionTypeEnum: "ENGINEERING_COLLEGE" | "POLYTECHNIC" | "SCIENCE_COLLEGE" | "PRIVATE_UNIVERSITY" | "DEEMED_UNIVERSITY" | "MULTI_CAMPUS_UNIVERSITY" | "RESEARCH_INSTITUTE" | "OTHER";
+        /** @description Scoped booking counts attributed to a ResearchProject. */
+        IntegrationBookingSummary: {
+            readonly total_bookings: number;
+            readonly active_bookings: number;
+            readonly completed_bookings: number;
+            readonly impact_flagged_bookings: number;
+        };
+        /** @description Scoped consumable ledger counts & quantities for a ResearchProject. */
+        IntegrationConsumableUsageSummary: {
+            readonly total_stock_transactions: number;
+            readonly issue_transactions_count: number;
+            readonly return_transactions_count: number;
+            /** Format: decimal */
+            readonly total_issued_quantity: string;
+            /** Format: decimal */
+            readonly total_returned_quantity: string;
+        };
+        /** @description Registered Layer-3 outbox consumer descriptor. */
+        IntegrationConsumerSpec: {
+            readonly consumer_name: string;
+            readonly pattern: string;
+            readonly owner_module: string;
+            readonly description: string;
+        };
+        /** @description Catalog of public Layer-3 contracts & active outbox consumers. */
+        IntegrationContractCatalog: {
+            readonly contracts: components["schemas"]["PublicModuleContract"][];
+            readonly outbox_consumers: components["schemas"]["IntegrationConsumerSpec"][];
+        };
+        /** @description Scoped non-financial collaboration outcome totals. */
+        IntegrationOutcomeSummary: {
+            readonly total_outcomes: number;
+            readonly by_type: {
+                [key: string]: number;
+            };
+        };
         /**
          * @description * `CALL` - Call
          *     * `EMAIL` - Email
@@ -8613,6 +8685,14 @@ export interface components {
          * @enum {string}
          */
         PrototypeStatusEnum: "IN_BUILD" | "TESTED" | "DEMONSTRATED";
+        /** @description Published cross-module interface descriptor. */
+        PublicModuleContract: {
+            readonly contract_id: string;
+            readonly provider_module: string;
+            readonly entrypoint: string;
+            readonly access_mode: string;
+            readonly summary: string;
+        };
         /** @description Read representation of an institutional Publication with ordered authors. */
         Publication: {
             /** Format: uuid */
@@ -9108,6 +9188,28 @@ export interface components {
             readonly innovation_profile: components["schemas"]["InnovationProject"] | null;
             readonly status_history: components["schemas"]["ProjectStatusHistoryEntry"][];
         };
+        /** @description Read-only Layer-3 ResearchProject summary spanning Research/Lab/Industry. */
+        ResearchProjectIntegrationSummary: {
+            /** Format: uuid */
+            readonly research_project_id: string;
+            /** Format: uuid */
+            readonly tenant_id: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            readonly project_code: string;
+            readonly title: string;
+            readonly project_type: string;
+            readonly status: string;
+            readonly sponsorship: components["schemas"]["SponsorshipIndicator"];
+            readonly bookings_permitted: boolean;
+            readonly bookings: components["schemas"]["IntegrationBookingSummary"] | null;
+            readonly inventory_permitted: boolean;
+            readonly inventory: components["schemas"]["IntegrationConsumableUsageSummary"] | null;
+            readonly outcomes_permitted: boolean;
+            readonly outcomes: components["schemas"]["IntegrationOutcomeSummary"] | null;
+        };
         /**
          * @description * `DRAFT` - Draft
          *     * `PROPOSED` - Proposed
@@ -9359,6 +9461,24 @@ export interface components {
          * @enum {string}
          */
         SponsoredProjectStatusEnum: "PROPOSED" | "ACTIVE" | "COMPLETED" | "CANCELLED";
+        /** @description Strictly non-financial M6-PO-10-A6 sponsorship indicator. */
+        SponsorshipIndicator: {
+            readonly is_sponsored: boolean;
+            /** Format: uuid */
+            readonly sponsored_project_id: string | null;
+            readonly title: string | null;
+            readonly status: string | null;
+            /** Format: uuid */
+            readonly company_id: string | null;
+            readonly company_name: string | null;
+            /** Format: uuid */
+            readonly mou_id: string | null;
+            readonly mou_reference_number: string | null;
+            /** Format: date */
+            readonly start_date: string | null;
+            /** Format: date */
+            readonly end_date: string | null;
+        };
         /** @description Approval-gated stock variance adjustment request projection. */
         StockAdjustment: {
             /** Format: uuid */
@@ -12992,6 +13112,60 @@ export interface operations {
             };
             /** @description CONFLICT (stale updated_at) or INVALID_STATE_TRANSITION */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_integrations_contracts_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IntegrationContractCatalog"];
+                };
+            };
+        };
+    };
+    api_v1_integrations_research_projects_summary_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchProjectIntegrationSummary"];
+                };
+            };
+            /** @description ResearchProject lies outside institutional scope or missing researchops.projects.view. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description ResearchProject not found in tenant. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

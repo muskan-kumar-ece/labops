@@ -71,6 +71,7 @@ from apps.labops.models import (
     StockTransaction,
     Supplier,
 )
+from apps.labops.qr import extract_qr_lookup_code
 from apps.organizations.models import (
     Campus,
     Department,
@@ -311,7 +312,7 @@ def resolve_asset_by_qr_or_code(
 ) -> Asset:
     """Resolve an asset by exact opaque qr_identifier first, then asset_code."""
     validated = require_matching_tenant(tenant_id)
-    clean = (raw_code or "").strip()
+    clean = extract_qr_lookup_code(raw_code)
     if not clean:
         raise ValidationDomainError("QR identifier or asset code cannot be blank.")
     asset = Asset.objects.for_tenant(validated).filter(qr_identifier=clean).first()

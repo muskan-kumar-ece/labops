@@ -6,6 +6,7 @@ import {
   CalendarDays,
   Check,
   CheckCheck,
+  CheckCircle2,
   Eye,
   Play,
   Plus,
@@ -188,17 +189,50 @@ function BookingsWorkspaceContent() {
     {
       id: "status",
       header: "Status",
-      cell: (row) => (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <BookingStatusBadge status={row.status} />
-          {row.impact_flagged ? (
-            <Badge variant="warning" className="gap-1">
-              <AlertTriangle className="size-3" aria-hidden="true" />
-              <span>Outage Impact</span>
-            </Badge>
-          ) : null}
-        </div>
-      ),
+      cell: (row) => {
+        const hasClearedHistory =
+          !row.impact_flagged &&
+          (row.status === "PENDING" || row.status === "APPROVED") &&
+          (row.timeline ?? []).some((evt) => evt.event_type === "IMPACT_CLEARED");
+        return (
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <BookingStatusBadge status={row.status} />
+              {row.impact_flagged ? (
+                <Badge variant="warning" className="gap-1">
+                  <AlertTriangle className="size-3" aria-hidden="true" />
+                  <span>Outage Impact</span>
+                </Badge>
+              ) : null}
+              {hasClearedHistory ? (
+                <Badge variant="success" className="gap-1">
+                  <CheckCircle2 className="size-3" aria-hidden="true" />
+                  <span>Restored</span>
+                </Badge>
+              ) : null}
+            </div>
+            {row.impact_flagged ? (
+              <p className="text-[11px] text-[var(--muted-foreground)]">
+                Active (not cancelled) ·{" "}
+                <Link
+                  href={
+                    row.asset_id
+                      ? `/labops/maintenance?asset_id=${row.asset_id}`
+                      : `/labops/laboratories/${row.laboratory_id}`
+                  }
+                  className="font-medium text-[var(--primary)] hover:underline"
+                >
+                  {row.asset_id ? "Inspect maintenance" : "View laboratory"}
+                </Link>
+              </p>
+            ) : hasClearedHistory ? (
+              <p className="text-[11px] text-[var(--success)]">
+                Outage cleared after restoration
+              </p>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: "actions",
@@ -412,6 +446,43 @@ function BookingsWorkspaceContent() {
               <span>Impact Flagged Only</span>
             </label>
           </div>
+
+          {impactedCount > 0 ? (
+            <div
+              role="region"
+              aria-label="Operational outage impact summary"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-md)] border border-[var(--warning)] bg-[var(--warning-subtle)] px-4 py-3 text-[13px] text-[var(--foreground)]"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle
+                  className="mt-0.5 size-4 shrink-0 text-[var(--warning)]"
+                  aria-hidden="true"
+                />
+                <div>
+                  <p className="font-semibold">
+                    {impactedCount} reservation{impactedCount === 1 ? "" : "s"} flagged
+                    for equipment or laboratory outage
+                  </p>
+                  <p className="mt-0.5 text-[12px] text-[var(--muted-foreground)]">
+                    Impacted reservations remain active (not cancelled). New approvals
+                    stay paused until the equipment or parent laboratory returns to Active
+                    status.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setImpactOnly((prev) => !prev);
+                  setPage(1);
+                }}
+              >
+                {impactOnly ? "Show All Bookings" : "Filter Impacted Only"}
+              </Button>
+            </div>
+          ) : null}
 
           <DataTable
             columns={columns}

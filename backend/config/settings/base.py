@@ -156,6 +156,10 @@ FRONTEND_ORIGIN = (
     os.environ.get("FRONTEND_ORIGIN", "http://localhost:3000").strip()
     or "http://localhost:3000"
 )
+LABOPS_PUBLIC_APP_URL = (
+    os.environ.get("LABOPS_PUBLIC_APP_URL", "").strip()
+    or os.environ.get("PUBLIC_APP_URL", "").strip()
+)
 TRUSTED_PROXY_IPS: tuple[str, ...] = tuple(
     hop.strip()
     for hop in os.environ.get("TRUSTED_PROXY_IPS", "").split(",")

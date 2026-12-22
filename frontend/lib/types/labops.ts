@@ -85,6 +85,7 @@ export interface AssetRecord {
   condition: AssetCondition;
   operational_status: AssetOperationalStatus;
   qr_identifier: string;
+  qr_url?: string;
   qr_svg: string;
   is_bookable: boolean;
   booking_mode: AssetBookingMode;
@@ -172,6 +173,7 @@ export interface AssetTransferResponse {
 export interface AssetQrRegenerateResponse {
   asset: AssetRecord;
   qr_identifier: string;
+  qr_url?: string;
   qr_svg: string;
 }
 

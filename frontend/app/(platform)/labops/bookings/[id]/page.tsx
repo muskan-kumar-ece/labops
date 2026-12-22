@@ -6,9 +6,11 @@ import {
   ArrowLeft,
   Check,
   CheckCheck,
+  CheckCircle2,
   Clock,
   Play,
   ShieldCheck,
+  Wrench,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -210,11 +212,63 @@ export default function BookingDetailPage() {
             className="mt-0.5 size-4 shrink-0 text-[var(--warning)]"
             aria-hidden="true"
           />
+          <div className="space-y-2">
+            <div>
+              <p className="font-semibold">Resource Outage or Status Impact Flagged</p>
+              <p className="mt-0.5 text-[var(--muted-foreground)]">
+                Your reservation has NOT been cancelled and remains {booking.status}. The
+                underlying laboratory or equipment entered maintenance, transfer, or
+                availability restriction after submission, and approvals remain paused
+                until restoration.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {booking.asset_id ? (
+                <>
+                  <Link
+                    href={`/labops/assets/${booking.asset_id}`}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+                  >
+                    <span>View Equipment Asset</span>
+                  </Link>
+                  <Link
+                    href={`/labops/maintenance?asset_id=${booking.asset_id}`}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+                  >
+                    <Wrench className="size-3.5" aria-hidden="true" />
+                    <span>Inspect Maintenance Status</span>
+                  </Link>
+                </>
+              ) : booking.laboratory_id ? (
+                <Link
+                  href={`/labops/laboratories/${booking.laboratory_id}`}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+                >
+                  <span>View Laboratory Status</span>
+                </Link>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : booking &&
+        (booking.status === "PENDING" || booking.status === "APPROVED") &&
+        booking.timeline.some((evt) => evt.event_type === "IMPACT_CLEARED") ? (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-[var(--radius-md)] border border-[var(--success)] bg-[var(--success-subtle)] px-4 py-3 text-[13px] text-[var(--foreground)]"
+        >
+          <CheckCircle2
+            className="mt-0.5 size-4 shrink-0 text-[var(--success)]"
+            aria-hidden="true"
+          />
           <div>
-            <p className="font-semibold">Resource Outage or Status Impact Flagged</p>
+            <p className="font-semibold text-[var(--success)]">
+              Equipment Restored — Outage Impact Cleared
+            </p>
             <p className="mt-0.5 text-[var(--muted-foreground)]">
-              The underlying laboratory or asset underwent maintenance, transfer, or a
-              status change after this booking was submitted. Review before session start.
+              The underlying resource returned to active bookable service with zero
+              remaining outage restrictions, and this reservation&apos;s impact flag was
+              reconciled automatically.
             </p>
           </div>
         </div>

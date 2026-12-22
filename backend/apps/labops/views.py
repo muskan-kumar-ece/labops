@@ -36,6 +36,7 @@ from apps.labops.models import (
     MaintenanceTicket,
     Supplier,
 )
+from apps.labops.qr import build_asset_qr_url
 from apps.labops.selectors import (
     build_booking_context,
     build_calibration_record_context,
@@ -1426,6 +1427,7 @@ class AssetRegenerateQrView(TenantBoundAPIView):
             {
                 "asset": AssetSerializer(asset, context=ctx).data,
                 "qr_identifier": asset.qr_identifier,
+                "qr_url": build_asset_qr_url(asset.qr_identifier),
                 "qr_svg": render_qr_svg(asset.qr_identifier),
             },
             status=200,
