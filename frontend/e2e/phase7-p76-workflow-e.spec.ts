@@ -269,18 +269,18 @@ test.describe("Phase 7 P7.6 — Workflow E: Multi-Campus University vs Affiliate
     await openNavLink(page, /^LabOps Dashboard$/i);
     await page.waitForURL(/\/labops\/dashboard$/);
     await expect(
-      page
-        .getByText(/Live Scoped Totals/i)
-        .or(page.getByText(/Total Equipment Assets/i))
-        .first()
+      page.getByRole("heading", { level: 1, name: /Operational Dashboard/i })
     ).toBeVisible();
+    await expect(page.getByText("Total Assets", { exact: true })).toBeVisible();
 
     // 7. Dual-tenant Workspace Switch from University A (CAMPUS) -> Affiliated College B (DEPARTMENT)
     const switcher = page.getByLabel("Active institutional workspace");
     await expect(switcher).toBeVisible();
     await switcher.selectOption(fx.college_id);
+    await expect(switcher).toHaveValue(fx.college_id);
     await page.waitForLoadState("networkidle");
     await openNavLink(page, /^Campuses$/i);
+    await page.waitForURL(/\/organization\/campuses$/);
     await expect(page.getByText(fx.college_campus_name)).toBeVisible();
     await expect(page.getByText(fx.campus1_name)).toHaveCount(0);
   });

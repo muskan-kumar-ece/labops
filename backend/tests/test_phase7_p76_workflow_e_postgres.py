@@ -172,7 +172,7 @@ class TestPhase7P76WorkflowEPostgres(TransactionTestCase):
                 EntitlementKey.MAX_LABORATORIES: 20,
                 EntitlementKey.MAX_ASSETS: 50,
                 EntitlementKey.MAX_RESEARCH_PROJECTS: 20,
-                EntitlementKey.MAX_INDUSTRY_MOUS: 20,
+                EntitlementKey.MAX_COMPANIES: 20,
             },
         )
         return t
@@ -202,7 +202,7 @@ class TestPhase7P76WorkflowEPostgres(TransactionTestCase):
         active_d = self._seed_tenant(
             name=f"Partner Consortium {tag}",
             slug=f"part-d-{tag}",
-            inst_type=InstitutionType.AUTONOMOUS_COLLEGE,
+            inst_type=InstitutionType.SCIENCE_COLLEGE,
             max_campuses=1,
         )
 
