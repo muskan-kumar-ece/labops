@@ -48,13 +48,17 @@ class EvaluatedRBAC:
     requires_mfa: bool
 
 
-def _cache_key(membership_id: uuid.UUID, permission_version: int) -> str:
-    return f"perm:m:{membership_id}:v{permission_version}"
+def _cache_key(
+    tenant_id: uuid.UUID, membership_id: uuid.UUID, permission_version: int
+) -> str:
+    return f"labops:v1:t:{tenant_id}:perm:m:{membership_id}:v{permission_version}"
 
 
 def evaluate_membership_rbac(membership: Membership) -> EvaluatedRBAC:
     """Evaluate `(Union(Active Roles) U GRANT) - DENY` cached by version."""
-    key = _cache_key(membership.id, int(membership.permission_version))
+    key = _cache_key(
+        membership.tenant_id, membership.id, int(membership.permission_version)
+    )
     try:
         cached = cache.get(key)
         if isinstance(cached, dict) and "permissions" in cached and "roles" in cached:

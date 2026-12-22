@@ -8,7 +8,7 @@ from typing import Any, cast
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.conf import settings
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 
 from apps.accounts.auth_crypto import generate_opaque_token, hash_token
@@ -31,9 +31,11 @@ from apps.organizations.models import (
     Invitation,
     InvitationStatus,
     Membership,
+    MembershipStatus,
     OrgUnitStatus,
     ScopeLevel,
     Tenant,
+    TenantStatus,
 )
 from apps.outbox.services import OutboxService
 from config.db_routers import platform_admin_db_context
@@ -595,6 +597,98 @@ def delete_department(
         )
 
 
+_UNSET: Any = object()
+
+
+def _validate_relationship_dates(
+    effective_from: date | None,
+    effective_to: date | None,
+) -> None:
+    if (
+        effective_from is not None
+        and effective_to is not None
+        and effective_to < effective_from
+    ):
+        raise ValidationDomainError(
+            "effective_to must be on or after effective_from.",
+            field_errors={
+                "effective_to": [
+                    {
+                        "code": "INVALID_DATE_RANGE",
+                        "message": "End date cannot be earlier than start date.",
+                    }
+                ]
+            },
+        )
+
+
+def _validate_relationship_external_tenant_link(
+    *,
+    tenant_id: uuid.UUID,
+    actor_user_id: uuid.UUID,
+    related_tenant_id: uuid.UUID,
+) -> None:
+    """Authorize related_tenant_id without global tenant oracles (FND-P7-09)."""
+    if related_tenant_id == tenant_id:
+        raise ValidationDomainError("Institution cannot link to itself.")
+
+    # Resolve purely through caller-scoped SECURITY DEFINER helper; never open
+    # platform_admin_db_context() or return distinct errors across nonexistent,
+    # unauthorized, and ineligible external tenants.
+    eligible = False
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT tenant_id, tenant_status, membership_status
+            FROM auth_get_user_memberships(%s);
+            """,
+            [str(actor_user_id)],
+        )
+        rows = cursor.fetchall()
+    for row in rows:
+        row_tid = uuid.UUID(str(row[0]))
+        t_status = str(row[1])
+        m_status = str(row[2])
+        if (
+            row_tid == related_tenant_id
+            and m_status == MembershipStatus.ACTIVE
+            and t_status in {TenantStatus.ACTIVE, TenantStatus.PILOT}
+        ):
+            eligible = True
+            break
+    if not eligible:
+        msg = (
+            "Referenced external tenant is unavailable or cannot be linked "
+            "from this workspace."
+        )
+        raise ValidationDomainError(
+            msg,
+            field_errors={
+                "related_tenant_id": [
+                    {
+                        "code": "INVALID_RELATED_TENANT",
+                        "message": msg,
+                    }
+                ]
+            },
+        )
+
+
+def get_relationship(
+    *,
+    tenant_id: uuid.UUID,
+    relationship_id: uuid.UUID,
+) -> InstitutionRelationship:
+    """Fetch a tenant-owned institutional relationship or fail closed with 404."""
+    _require_matching_tenant(tenant_id)
+    rel = InstitutionRelationship.objects.filter(
+        tenant_id=tenant_id, id=relationship_id
+    ).first()
+    if rel is None:
+        raise ResourceNotFoundDomainError("Institution relationship was not found.")
+    return cast(InstitutionRelationship, rel)
+
+
 def create_relationship(
     *,
     tenant_id: uuid.UUID,
@@ -609,25 +703,26 @@ def create_relationship(
     ip_address: str | None = None,
     user_agent: str = "",
 ) -> InstitutionRelationship:
-    """Record metadata-only affiliation/consortium link (Workflow E)."""
+    """Record metadata-only affiliation/consortium link (Workflow E / ADR-007)."""
     _require_matching_tenant(tenant_id)
     clean_rel_name = _require_non_blank(
         related_institution_name, "Related institution name"
     )
+    if len(clean_rel_name) > 255:
+        raise ValidationDomainError(
+            "Related institution name cannot exceed 255 characters."
+        )
     if relationship_type not in InstitutionRelationshipType.values:
         raise ValidationDomainError(
             f"Unsupported relationship_type '{relationship_type}'."
         )
-    if effective_from and effective_to and effective_to < effective_from:
-        raise ValidationDomainError("effective_to must be on or after effective_from.")
-    if related_tenant_id == tenant_id:
-        raise ValidationDomainError("Institution cannot link to itself.")
+    _validate_relationship_dates(effective_from, effective_to)
     if related_tenant_id is not None:
-        with platform_admin_db_context():
-            if not Tenant.objects.filter(id=related_tenant_id).exists():
-                raise ValidationDomainError(
-                    "Referenced related_tenant_id does not exist."
-                )
+        _validate_relationship_external_tenant_link(
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            related_tenant_id=related_tenant_id,
+        )
 
     with transaction.atomic():
         rel = cast(
@@ -650,11 +745,161 @@ def create_relationship(
             resource_id=rel.id,
             actor_user_id=actor_user_id,
             actor_membership_id=actor_membership_id,
-            changes={"relationship_type": rel.relationship_type},
+            changes={
+                "relationship_type": rel.relationship_type,
+                "related_institution_name": rel.related_institution_name,
+                "status": rel.status,
+            },
             ip_address=ip_address,
             user_agent=user_agent,
         )
         return rel
+
+
+def update_relationship(
+    *,
+    tenant_id: uuid.UUID,
+    relationship_id: uuid.UUID,
+    related_institution_name: str | None = None,
+    relationship_type: str | None = None,
+    related_tenant_id: Any = _UNSET,
+    effective_from: Any = _UNSET,
+    effective_to: Any = _UNSET,
+    status_value: str | None = None,
+    notes: str | None = None,
+    actor_user_id: uuid.UUID,
+    actor_membership_id: uuid.UUID | None,
+    ip_address: str | None = None,
+    user_agent: str = "",
+) -> InstitutionRelationship:
+    """Update metadata or lifecycle state (`ACTIVE <-> INACTIVE -> ENDED`) safely."""
+    _require_matching_tenant(tenant_id)
+    with transaction.atomic():
+        rel = (
+            InstitutionRelationship.objects.select_for_update()
+            .filter(tenant_id=tenant_id, id=relationship_id)
+            .first()
+        )
+        if rel is None:
+            raise ResourceNotFoundDomainError("Institution relationship was not found.")
+        if rel.status == InstitutionRelationshipStatus.ENDED:
+            raise LabOpsAPIError(
+                "Ended institution relationships are terminal and immutable.",
+                code="INVALID_STATE_TRANSITION",
+                status_code=409,
+            )
+
+        changes: dict[str, Any] = {}
+        update_fields: list[str] = []
+
+        if related_institution_name is not None:
+            clean_rel_name = _require_non_blank(
+                related_institution_name, "Related institution name"
+            )
+            if len(clean_rel_name) > 255:
+                raise ValidationDomainError(
+                    "Related institution name cannot exceed 255 characters."
+                )
+            if clean_rel_name != rel.related_institution_name:
+                changes["related_institution_name"] = {
+                    "from": rel.related_institution_name,
+                    "to": clean_rel_name,
+                }
+                rel.related_institution_name = clean_rel_name
+                update_fields.append("related_institution_name")
+
+        if relationship_type is not None:
+            if relationship_type not in InstitutionRelationshipType.values:
+                raise ValidationDomainError(
+                    f"Unsupported relationship_type '{relationship_type}'."
+                )
+            if relationship_type != rel.relationship_type:
+                changes["relationship_type"] = {
+                    "from": rel.relationship_type,
+                    "to": relationship_type,
+                }
+                rel.relationship_type = relationship_type
+                update_fields.append("relationship_type")
+
+        if related_tenant_id is not _UNSET:
+            target_related_tid = (
+                uuid.UUID(str(related_tenant_id))
+                if related_tenant_id is not None
+                else None
+            )
+            if target_related_tid != rel.related_tenant_id:
+                if target_related_tid is not None:
+                    _validate_relationship_external_tenant_link(
+                        tenant_id=tenant_id,
+                        actor_user_id=actor_user_id,
+                        related_tenant_id=target_related_tid,
+                    )
+                changes["related_tenant_id"] = {
+                    "from": (
+                        str(rel.related_tenant_id) if rel.related_tenant_id else None
+                    ),
+                    "to": str(target_related_tid) if target_related_tid else None,
+                }
+                rel.related_tenant_id = target_related_tid
+                update_fields.append("related_tenant_id")
+
+        next_effective_from = (
+            effective_from if effective_from is not _UNSET else rel.effective_from
+        )
+        next_effective_to = (
+            effective_to if effective_to is not _UNSET else rel.effective_to
+        )
+        _validate_relationship_dates(next_effective_from, next_effective_to)
+
+        if effective_from is not _UNSET and next_effective_from != rel.effective_from:
+            changes["effective_from"] = {
+                "from": rel.effective_from.isoformat() if rel.effective_from else None,
+                "to": (
+                    next_effective_from.isoformat() if next_effective_from else None
+                ),
+            }
+            rel.effective_from = next_effective_from
+            update_fields.append("effective_from")
+
+        if effective_to is not _UNSET and next_effective_to != rel.effective_to:
+            changes["effective_to"] = {
+                "from": rel.effective_to.isoformat() if rel.effective_to else None,
+                "to": next_effective_to.isoformat() if next_effective_to else None,
+            }
+            rel.effective_to = next_effective_to
+            update_fields.append("effective_to")
+
+        if notes is not None:
+            clean_notes = notes.strip()
+            if clean_notes != rel.notes:
+                changes["notes"] = {"from": rel.notes, "to": clean_notes}
+                rel.notes = clean_notes
+                update_fields.append("notes")
+
+        if status_value is not None:
+            if status_value not in InstitutionRelationshipStatus.values:
+                raise ValidationDomainError(
+                    f"Unsupported relationship status '{status_value}'."
+                )
+            if status_value != rel.status:
+                changes["status"] = {"from": rel.status, "to": status_value}
+                rel.status = status_value
+                update_fields.append("status")
+
+        if update_fields:
+            rel.save(update_fields=update_fields)
+            AuditService.log_tenant_event(
+                tenant_id=tenant_id,
+                action="organization.relationship_updated",
+                resource_type="institution_relationship",
+                resource_id=rel.id,
+                actor_user_id=actor_user_id,
+                actor_membership_id=actor_membership_id,
+                changes=changes,
+                ip_address=ip_address,
+                user_agent=user_agent,
+            )
+        return cast(InstitutionRelationship, rel)
 
 
 def create_invitation(

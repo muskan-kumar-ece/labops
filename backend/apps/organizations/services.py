@@ -45,19 +45,15 @@ def switch_session_tenant(
             .exclude(status__in=[TenantStatus.SUSPENDED, TenantStatus.TERMINATED])
             .first()
         )
-        if tenant is None:
-            raise TenantAccessDeniedError(
-                "Target workspace does not exist or is suspended/terminated."
-            )
-
         membership: Membership | None = Membership.objects.filter(
             tenant_id=target_tid,
             user_id=user.id,
             status=MembershipStatus.ACTIVE,
         ).first()
-        if membership is None:
+        if tenant is None or membership is None:
             raise TenantAccessDeniedError(
-                "No active membership exists for this institution."
+                "Target workspace is unavailable or no active membership exists "
+                "for this institution."
             )
 
         session.active_tenant_id = target_tid

@@ -33,6 +33,8 @@ from apps.organizations.models import (
     Campus,
     Department,
     InstitutionRelationship,
+    InstitutionRelationshipStatus,
+    InstitutionRelationshipType,
     Invitation,
     InvitationStatus,
     Membership,
@@ -41,15 +43,18 @@ from apps.organizations.models import (
     TenantStatus,
 )
 from apps.organizations.org_services import (
+    _UNSET,
     create_campus,
     create_department,
     create_invitation,
     create_relationship,
     delete_campus,
     delete_department,
+    get_relationship,
     revoke_invitation,
     update_campus,
     update_department,
+    update_relationship,
     update_tenant_profile,
 )
 from apps.permissions.auth_services import lookup_user_memberships
@@ -82,6 +87,7 @@ from apps.permissions.serializers import (
     DepartmentUpdateSerializer,
     InstitutionRelationshipCreateSerializer,
     InstitutionRelationshipSerializer,
+    InstitutionRelationshipUpdateSerializer,
     InvitationCreateSerializer,
     InvitationSerializer,
     MembershipOverridesUpdateSerializer,
@@ -1318,12 +1324,44 @@ class InstitutionRelationshipListCreateView(TenantBoundAPIView):
             )()
         ]
 
-    @extend_schema(responses={200: InstitutionRelationshipSerializer(many=True)})
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(name="status", type=str, required=False),
+            OpenApiParameter(name="relationship_type", type=str, required=False),
+            OpenApiParameter(name="search", type=str, required=False),
+        ],
+        responses={200: InstitutionRelationshipSerializer(many=True)},
+    )
     def get(self, request: Request) -> Response:
         tenant_id, _, _ = _ctx_ids(request)
+        scope = _scope(request)
+        if scope is not None and scope.scope_level != ScopeLevel.TENANT:
+            raise PermissionDeniedDomainError(
+                "Viewing institution relationships requires "
+                "institution-wide (TENANT) scope."
+            )
         qs = InstitutionRelationship.objects.filter(tenant_id=tenant_id).order_by(
             "-created_at"
         )
+        status_filter = str(request.query_params.get("status") or "").strip().upper()
+        if status_filter:
+            if status_filter not in InstitutionRelationshipStatus.values:
+                raise ValidationDomainError(
+                    f"Unsupported institution relationship status '{status_filter}'."
+                )
+            qs = qs.filter(status=status_filter)
+        type_filter = (
+            str(request.query_params.get("relationship_type") or "").strip().upper()
+        )
+        if type_filter:
+            if type_filter not in InstitutionRelationshipType.values:
+                raise ValidationDomainError(
+                    f"Unsupported institution relationship type '{type_filter}'."
+                )
+            qs = qs.filter(relationship_type=type_filter)
+        search = str(request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(related_institution_name__icontains=search)
         page = self.paginate_queryset(qs)
         if page is not None:
             return self.get_paginated_response(
@@ -1341,7 +1379,7 @@ class InstitutionRelationshipListCreateView(TenantBoundAPIView):
     def post(self, request: Request) -> Response:
         tenant_id, user_id, member_id = _ctx_ids(request)
         scope = _scope(request)
-        if scope is not None and scope.scope_level != "TENANT":
+        if scope is not None and scope.scope_level != ScopeLevel.TENANT:
             raise PermissionDeniedDomainError(
                 "Creating institution relationships requires "
                 "institution-wide (TENANT) scope."
@@ -1363,6 +1401,78 @@ class InstitutionRelationshipListCreateView(TenantBoundAPIView):
             user_agent=_ua(request),
         )
         return Response(InstitutionRelationshipSerializer(rel).data, status=201)
+
+
+class InstitutionRelationshipDetailView(TenantBoundAPIView):
+    """Retrieve or update metadata and status of an institutional relationship."""
+
+    serializer_class = InstitutionRelationshipSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            require_tenant_permissions(
+                read=("organization.profile.manage",),
+                write=("organization.profile.manage",),
+            )()
+        ]
+
+    @extend_schema(
+        responses={
+            200: InstitutionRelationshipSerializer,
+            403: OpenApiResponse(description="Requires TENANT scope"),
+            404: OpenApiResponse(description="Relationship not found"),
+        }
+    )
+    def get(self, request: Request, relationship_id: uuid.UUID) -> Response:
+        tenant_id, _, _ = _ctx_ids(request)
+        scope = _scope(request)
+        if scope is not None and scope.scope_level != ScopeLevel.TENANT:
+            raise PermissionDeniedDomainError(
+                "Viewing institution relationships requires "
+                "institution-wide (TENANT) scope."
+            )
+        rel = get_relationship(tenant_id=tenant_id, relationship_id=relationship_id)
+        return Response(InstitutionRelationshipSerializer(rel).data, status=200)
+
+    @extend_schema(
+        request=InstitutionRelationshipUpdateSerializer,
+        responses={
+            200: InstitutionRelationshipSerializer,
+            400: OpenApiResponse(description="Validation error"),
+            403: OpenApiResponse(description="Requires TENANT scope"),
+            404: OpenApiResponse(description="Relationship not found"),
+            409: OpenApiResponse(description="Ended relationship is immutable"),
+        },
+    )
+    def patch(self, request: Request, relationship_id: uuid.UUID) -> Response:
+        tenant_id, user_id, member_id = _ctx_ids(request)
+        scope = _scope(request)
+        if scope is not None and scope.scope_level != ScopeLevel.TENANT:
+            raise PermissionDeniedDomainError(
+                "Updating institution relationships requires "
+                "institution-wide (TENANT) scope."
+            )
+        serializer = InstitutionRelationshipUpdateSerializer(
+            data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        updated = update_relationship(
+            tenant_id=tenant_id,
+            relationship_id=relationship_id,
+            related_institution_name=data.get("related_institution_name"),
+            relationship_type=data.get("relationship_type"),
+            related_tenant_id=data.get("related_tenant_id", _UNSET),
+            effective_from=data.get("effective_from", _UNSET),
+            effective_to=data.get("effective_to", _UNSET),
+            status_value=data.get("status"),
+            notes=data.get("notes"),
+            actor_user_id=user_id,
+            actor_membership_id=member_id,
+            ip_address=extract_client_ip(request._request),
+            user_agent=_ua(request),
+        )
+        return Response(InstitutionRelationshipSerializer(updated).data, status=200)
 
 
 class TenantAuditLogListView(TenantBoundAPIView):

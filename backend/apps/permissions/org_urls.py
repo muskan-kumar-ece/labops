@@ -9,6 +9,7 @@ from apps.permissions.org_views import (
     CampusListCreateView,
     DepartmentDetailView,
     DepartmentListCreateView,
+    InstitutionRelationshipDetailView,
     InstitutionRelationshipListCreateView,
     InvitationListCreateView,
     InvitationRevokeView,
@@ -66,6 +67,11 @@ urlpatterns = [
         "relationships/",
         InstitutionRelationshipListCreateView.as_view(),
         name="org-relationships",
+    ),
+    path(
+        "relationships/<uuid:relationship_id>/",
+        InstitutionRelationshipDetailView.as_view(),
+        name="org-relationship-detail",
     ),
     path("audit-logs/", TenantAuditLogListView.as_view(), name="org-audit-logs"),
 ]

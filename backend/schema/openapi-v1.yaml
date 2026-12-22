@@ -7594,6 +7594,18 @@ paths:
         description: Number of results to return per page.
         schema:
           type: integer
+      - in: query
+        name: relationship_type
+        schema:
+          type: string
+      - in: query
+        name: search
+        schema:
+          type: string
+      - in: query
+        name: status
+        schema:
+          type: string
       tags:
       - api
       security:
@@ -7631,6 +7643,72 @@ paths:
               schema:
                 $ref: '#/components/schemas/InstitutionRelationship'
           description: ''
+  /api/v1/organization/relationships/{relationship_id}/:
+    get:
+      operationId: api_v1_organization_relationships_retrieve
+      description: Retrieve or update metadata and status of an institutional relationship.
+      parameters:
+      - in: path
+        name: relationship_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InstitutionRelationship'
+          description: ''
+        '403':
+          description: Requires TENANT scope
+        '404':
+          description: Relationship not found
+    patch:
+      operationId: api_v1_organization_relationships_partial_update
+      description: Retrieve or update metadata and status of an institutional relationship.
+      parameters:
+      - in: path
+        name: relationship_id
+        schema:
+          type: string
+          format: uuid
+        required: true
+      tags:
+      - api
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedInstitutionRelationshipUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedInstitutionRelationshipUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedInstitutionRelationshipUpdateRequest'
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InstitutionRelationship'
+          description: ''
+        '400':
+          description: Validation error
+        '403':
+          description: Requires TENANT scope
+        '404':
+          description: Relationship not found
+        '409':
+          description: Ended relationship is immutable
   /api/v1/organization/roles/:
     get:
       operationId: api_v1_organization_roles_list
@@ -20118,6 +20196,32 @@ components:
           type: string
           format: date-time
           nullable: true
+    PatchedInstitutionRelationshipUpdateRequest:
+      type: object
+      description: Update metadata or lifecycle status on an institutional relationship.
+      properties:
+        related_institution_name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        relationship_type:
+          $ref: '#/components/schemas/RelationshipTypeEnum'
+        related_tenant_id:
+          type: string
+          format: uuid
+          nullable: true
+        effective_from:
+          type: string
+          format: date
+          nullable: true
+        effective_to:
+          type: string
+          format: date
+          nullable: true
+        status:
+          $ref: '#/components/schemas/InstitutionRelationshipStatusEnum'
+        notes:
+          type: string
     PatchedInternshipApplicationUpdateRequest:
       type: object
       description: Stage transition / notes payload for InternshipApplication.

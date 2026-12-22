@@ -490,8 +490,8 @@ sequenceDiagram
 **Path:** `Multiple campuses → Departments → Laboratories → Assets → Research projects → Industry collaborations → Unified university dashboard`
 1. Central university operates as **1 Tenant** (`max_campuses > 1`); `university_admin` creates Campus A (`Engineering`) and Campus B (`Sciences`) plus campus-bound `departments` (`ADR-006`).
 2. Campus A Admin (`campus_admin`, `scope_level = 'CAMPUS'`, `scoped_campus_ids = [CampusA]`) manages Campus A labs, assets, and staff without seeing or mutating Campus B operational records.
-3. Independent affiliated colleges operate as **separate Tenants** (`ADR-007`), maintaining metadata-only `institution_relationships` with zero cross-tenant leakage.
-4. `institution_owner` / `university_admin` (`scope_level = 'TENANT'`) views unified multi-campus KPIs across all campuses, departments, laboratories, assets, research outputs, and industry partnerships in one dashboard.
+3. Independent affiliated colleges operate as **separate Tenants** (`ADR-007`), maintaining metadata-only `institution_relationships` (`GET / POST / PATCH` gated to `TENANT` scope + `organization.profile.manage`, non-enumerable `related_tenant_id` without `platform_admin` shortcut per `FND-P7-09`, `ACTIVE <-> INACTIVE -> ENDED` terminal `409`, `DELETE` `405` per `FND-P7-10`) with zero cross-tenant leakage.
+4. `institution_owner` / `university_admin` (`scope_level = 'TENANT'`) views unified multi-campus module KPIs across all campuses, departments, laboratories, assets, research outputs, and industry partnerships (via LabOps, ResearchOps, and IndustryOps operational dashboards with `?campus_id=` filtering; Phase 8 adds unified `/analytics/dashboard/`), with tenant-isolated Redis cache keys (`labops:v1:t:{tid}:*`) and verified scope recalculation on `/auth/switch-tenant/`.
 
 ---
 
