@@ -325,10 +325,16 @@ test.describe("M6.6 IndustryOps Sponsored Projects & Collaboration Outcomes E2E 
         }
       }
 
-      // Verify linked ResearchOps project detail page remains untouched (zero "Sponsored By" badge)
+      // Verify linked ResearchOps project detail page renders read-only M6-PO-10-A6 indicator with zero financial amounts
       await page.getByRole("link", { name: /Open Linked Research Project/i }).click();
       await page.waitForURL(/\/researchops\/projects\/[0-9a-f-]+$/);
-      await expect(page.getByText(/Sponsored By/i)).toHaveCount(0);
+      await expect(page.getByTestId("researchops-sponsored-by-badge")).toHaveText(
+        new RegExp(`Sponsored By:\\s*${compName}`)
+      );
+      await expect(
+        page.getByText(new RegExp(`Sponsored By:\\s*${compName}`))
+      ).toHaveCount(1);
+      await expect(page.getByText(/1,25,000/)).toHaveCount(0);
 
       // 3. IRO (TENANT scope) creates linked Collaboration Outcome on /industryops/outcomes
       // WITHOUT manually selecting #outcome-campus or #outcome-department -> backend inherits org scope.

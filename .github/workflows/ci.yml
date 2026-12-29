@@ -1509,13 +1509,13 @@ jobs:
           PY
           )
 
-      - name: Stage 7b — Verify OpenAPI schema & live PG/Redis connectivity as labops_app
+      - name: Stage 7b — Verify OpenAPI schema, semantic drift & live PG/Redis connectivity as labops_app
         working-directory: backend
         env:
           LABOPS_VERIFY_DB_ROLE_ON_STARTUP: "true"
         run: |
           python manage.py check
-          python manage.py spectacular --validate --fail-on-warn
+          python scripts/check_openapi_drift.py
           python -c "import django; django.setup(); from django.conf import settings; from redis import Redis; from django.db import connection; from apps.core.env_validation import assert_non_bypassrls_runtime_role; assert settings.LABOPS_VERIFY_DB_ROLE_ON_STARTUP is True; cur = connection.cursor(); assert_non_bypassrls_runtime_role(cur); r0 = Redis.from_url(settings.REDIS_URL); r1 = Redis.from_url(settings.CELERY_BROKER_URL); assert r0.ping() and r1.ping(); r0.close(); r1.close(); print('PG16 + Redis ready OK')"
 
       - name: Stage 8 — Pytest suite (Sequential Single-DB Unit + Real PostgreSQL 16 labops_app checks)
@@ -1553,11 +1553,13 @@ jobs:
       - name: Stage 1 & 2 — Prettier & ESLint
         run: |
           npm run format:check
-          npx prettier --check "e2e/**/*.ts" next.config.ts
+          npx prettier --check "e2e/**/*.ts" "scripts/**/*.mjs" next.config.ts
           npm run lint
 
-      - name: Stage 3 — Strict TypeScript check
-        run: npm run typecheck
+      - name: Stage 3 — Strict TypeScript & OpenAPI contract drift check
+        run: |
+          npm run typecheck
+          npm run api:check
 
       - name: Stage 4 — Vitest unit & component tests
         run: npm test
