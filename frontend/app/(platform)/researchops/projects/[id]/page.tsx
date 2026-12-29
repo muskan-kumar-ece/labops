@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Handshake } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -21,6 +21,7 @@ import {
   ProjectStatusBadge,
   ProjectTypeBadge,
 } from "@/components/researchops/ResearchOpsBadges";
+import { ProjectSponsorshipBanner } from "@/components/researchops/ProjectSponsorshipBanner";
 import {
   canViewLabOpsBookings,
   canViewLabOpsInventory,
@@ -31,6 +32,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LabOpsClientError } from "@/lib/api/errors";
+import { getResearchProjectIntegrationSummary } from "@/lib/api/integrations";
 import {
   getResearchProject,
   listAllOrganizationCampuses,
@@ -84,6 +86,15 @@ export default function ResearchOpsProjectWorkspacePage() {
     enabled: Boolean(tenantId && id && canViewProject),
   });
 
+  const integrationSummaryQuery = useQuery({
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "integrations", "research-project", id)
+      : ["idle"],
+    queryFn: () => getResearchProjectIntegrationSummary(id),
+    enabled: Boolean(tenantId && id && canViewProject && projectQuery.isSuccess),
+    retry: false,
+  });
+
   const campusesQuery = useQuery({
     queryKey: tenantId ? tenantQueryKey(tenantId, "org", "campuses", "all") : ["idle"],
     queryFn: listAllOrganizationCampuses,
@@ -123,6 +134,9 @@ export default function ResearchOpsProjectWorkspacePage() {
   const refreshProject = () => {
     void queryClient.invalidateQueries({
       queryKey: tenantQueryKey(tenantId, "researchops", "project", id),
+    });
+    void queryClient.invalidateQueries({
+      queryKey: tenantQueryKey(tenantId, "integrations", "research-project", id),
     });
     void queryClient.invalidateQueries({
       queryKey: tenantQueryKey(tenantId, "researchops", "projects"),
@@ -201,6 +215,16 @@ export default function ResearchOpsProjectWorkspacePage() {
               </Badge>
               <ProjectTypeBadge type={project.project_type} />
               <ProjectStatusBadge status={project.status} />
+              {integrationSummaryQuery.data?.sponsorship.is_sponsored ? (
+                <Badge variant="industryops" data-testid="researchops-sponsored-by-badge">
+                  <Handshake className="size-3.5" aria-hidden="true" />
+                  <span>
+                    Sponsored By:{" "}
+                    {integrationSummaryQuery.data.sponsorship.company_name ??
+                      "Industry Partner"}
+                  </span>
+                </Badge>
+              ) : null}
             </div>
             <h1 className="text-[24px] font-semibold leading-8 tracking-[-0.02em]">
               {project.title}
@@ -211,6 +235,13 @@ export default function ResearchOpsProjectWorkspacePage() {
                 .join(" · ")}
             </p>
           </header>
+
+          <ProjectSponsorshipBanner
+            summary={integrationSummaryQuery.data}
+            isLoading={integrationSummaryQuery.isLoading}
+            error={integrationSummaryQuery.error}
+            onRetry={() => void integrationSummaryQuery.refetch()}
+          />
 
           <div
             role="tablist"

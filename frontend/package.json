@@ -12,7 +12,8 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "api:generate": "openapi-typescript ../backend/schema/openapi-v1.yaml -o lib/api/generated/v1.ts"
+    "api:generate": "openapi-typescript ../backend/schema/openapi-v1.yaml -o lib/api/generated/v1.ts",
+    "api:check": "node scripts/check-openapi-drift.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.76.1",
