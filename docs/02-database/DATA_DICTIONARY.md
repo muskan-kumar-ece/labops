@@ -1167,7 +1167,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 5.14 `prototype_records`
 - **Domain / Module:** ResearchOps (`researchops.innovation`)
-- **Purpose:** Hardware/software prototype iterations built strictly under `INNOVATION` projects (`project_type = 'INNOVATION'`, per `PO-M56-01`, preserving `GOV-004` quota restrictions).
+- **Purpose:** Hardware/software prototype iterations built strictly under `INNOVATION` projects (`project_type = 'INNOVATION'`, per `PO-M56-01`, following `GOV-004` quota/lifecycle policy — `DRAFT`-only in merged `M5.7`/`P7.7` runtime; full lifecycle + `max_innovation_projects` eligible for `P7.2`/`P7.4` per `2026-12-29` `G4-Q1`–`Q3`/`Q7`).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
 - **PK:** `id` | **Index:** `(tenant_id, research_project_id)`
 
@@ -1563,7 +1563,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Tenant Ownership & Tier:** Tier 2 (`FORCE RLS` tenant reads; control-plane writes).
 - **Sensitive-Data Classification:** `Confidential Institutional`
 - **PK:** `id` | **Unique:** `(tenant_id, subscription_id, entitlement_key)`
-- **Check:** `limit_value >= 0`; `entitlement_key IN ('max_campuses', 'max_laboratories', 'max_assets', 'max_staff_users', 'max_research_projects', 'max_student_projects', 'max_innovation_projects', 'max_companies', 'max_storage_bytes', 'max_student_profiles')` *(separated faculty/student/configurable innovation quotas per `GOV-004`; `max_companies` counting rule approved per `M6-PO-04` Option A as `PROSPECT`/`ACTIVE` excluding `INACTIVE`; numeric limits & final `INNOVATION` quota rule pending under `GOV-003`/`GOV-004`)*
+- **Check:** `limit_value >= 0`; `entitlement_key IN ('max_campuses', 'max_laboratories', 'max_assets', 'max_staff_users', 'max_research_projects', 'max_student_projects', 'max_innovation_projects', 'max_companies', 'max_storage_bytes', 'max_student_profiles')` *(separated `max_research_projects` / `max_student_projects` / dedicated `max_innovation_projects` quotas per `GOV-004` `2026-11-27` + `2026-12-29` `G4-Q1`–`Q3`/`Q7` with uniform `{DRAFT, CANCELLED, REJECTED}` exemption and active-subscription backfill before fail-closed enforcement [runtime `INNOVATION` unlock pending `P7.2`/`P7.4`]; `max_companies` counting rule approved per `M6-PO-04` Option A as `PROSPECT`/`ACTIVE` excluding `INACTIVE`; numeric tier caps `G4-Q4` & commercial add-on packaging/SKUs/pricing `G4-Q5` remain `PENDING` under `GOV-003`/`GOV-004`)*
 - **Index:** `(tenant_id, subscription_id)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
