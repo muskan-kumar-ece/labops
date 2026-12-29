@@ -539,11 +539,11 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
         )
         assert r_rp_prog.status_code == 200, r_rp_prog.json()
 
-        # Assign faculty guide
+        # Assign faculty guide (HOD has projects.approve; target holds faculty role)
         r_guide = c_hod.post(
             f"/api/v1/researchops/projects/{rp_id}/guides/",
             {
-                "guide_membership_id": str(mems["hod_d1"].id),
+                "guide_membership_id": str(mems["fac_d1"].id),
                 "guide_role": "PRIMARY_GUIDE",
             },
             format="json",
@@ -1020,7 +1020,7 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
                     "innovation": {
                         "problem_statement": "Grid fault detection",
                         "trl_level": 3,
-                        "incubation_stage": IncubationStage.CONCEPT,
+                        "incubation_stage": IncubationStage.IDEATION,
                         "target_sector": "Energy",
                     },
                 },
@@ -1097,9 +1097,14 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
         assert r_stu_draft.status_code == 201, r_stu_draft.json()
         draft_rp_id = r_stu_draft.json()["research_project_id"]
 
+        r_draft_cur = c_hod_t1.get(f"/api/v1/researchops/projects/{draft_rp_id}/")
+        assert r_draft_cur.status_code == 200
         r_promote_blocked = c_hod_t1.patch(
             f"/api/v1/researchops/projects/{draft_rp_id}/",
-            {"status": ResearchProjectStatus.PROPOSED},
+            {
+                "status": ResearchProjectStatus.PROPOSED,
+                "expected_updated_at": r_draft_cur.json()["updated_at"],
+            },
             format="json",
         )
         assert r_promote_blocked.status_code == 403

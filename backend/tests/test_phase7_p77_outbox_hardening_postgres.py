@@ -92,7 +92,7 @@ class TestPhase7P77OutboxFailureInjectionPostgres(TransactionTestCase):
             tenant = Tenant.objects.create(
                 name=f"P77 Outbox Inst {suffix}",
                 slug=f"p77-obx-{suffix}",
-                institution_type=InstitutionType.SINGLE_COLLEGE,
+                institution_type=InstitutionType.ENGINEERING_COLLEGE,
                 legal_name=f"P77 Outbox Trust {suffix}",
                 billing_email=f"billing-p77obx-{suffix}@labops.internal",
                 timezone="Asia/Kolkata",

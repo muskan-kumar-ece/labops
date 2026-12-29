@@ -58,191 +58,221 @@ test.describe("Phase 7 P7.7 — Workflow A Limited Integrated Acceptance", () =>
       prefix: `fac-p77-${projectTag}`,
     });
 
-    // 1. IRO signs in and provisions Company + SponsoredProject (FACULTY_RESEARCH PROPOSED)
-    await completePasswordAndMfaSignIn(page, iroCreds, {
-      startPath: "/industryops/sponsored-projects",
-      expectedMfaUrl: /\/mfa\?next=%2Findustryops%2Fsponsored-projects/,
-      expectedUrl: /\/industryops\/sponsored-projects$/,
-    });
-    const iroCsrf = await readCsrfCookie(page);
-
-    const deptsRes = await page.request.get("/api/v1/organization/departments/");
-    expect(deptsRes.status()).toBe(200);
-    const deptsPayload = await deptsRes.json();
-    const firstDept = Array.isArray(deptsPayload)
-      ? deptsPayload[0]
-      : deptsPayload.results?.[0];
-    expect(firstDept).toBeTruthy();
-
-    const compName = `WFA Tech Corp ${tag}`;
-    const compRes = await page.request.post("/api/v1/industryops/companies/", {
-      headers: { "X-CSRFToken": iroCsrf },
-      data: {
-        name: compName,
-        status: "ACTIVE",
-        industry_sector: "Industrial IoT",
-        city: "Bengaluru",
-      },
-    });
-    expect(compRes.status()).toBe(201);
-    const compJson = await compRes.json();
-
-    const spTitle = `WFA Edge Sensor Grant ${tag}`;
-    await page.getByRole("button", { name: /Create Sponsored Project/i }).click();
-    const dlg = page.getByRole("dialog");
-    await dlg.locator("#sp-create-title").fill(spTitle);
-    await expect(
-      dlg.locator(`#sp-create-company option[value="${compJson.id}"]`)
-    ).toBeAttached({ timeout: 15_000 });
-    await dlg.locator("#sp-create-company").selectOption(compJson.id);
-    await dlg.locator("#sp-create-amount-inr").fill("185000");
-    await dlg.locator("#sp-create-campus").selectOption(firstDept.campus_id);
-    await dlg.locator("#sp-create-department").selectOption(firstDept.id);
-    await dlg.getByRole("button", { name: /^Create Inline Project$/i }).click();
-    await dlg.locator("#sp-create-rp-code").fill(`WFA-${tag}`);
-    await dlg.locator("#sp-create-rp-department").selectOption(firstDept.id);
-    await dlg.locator("#sp-create-rp-title").fill(`Edge Telemetry Study ${tag}`);
-    await dlg.locator("#sp-create-rp-type").selectOption("FACULTY_RESEARCH");
-    await dlg.locator("#sp-create-rp-status").selectOption("PROPOSED");
-    await expect(
-      dlg.locator(`#sp-create-rp-pi option[value="${facCreds.membershipId}"]`)
-    ).toBeAttached({ timeout: 15_000 });
-    await dlg.locator("#sp-create-rp-pi").selectOption(facCreds.membershipId!);
-    await dlg.getByRole("button", { name: /^Create Sponsored Project$/i }).click();
-    await expect(dlg).toBeHidden();
-
-    // Navigate to Sponsored Project Detail -> capture spId and open Linked Research Project
-    await page.getByRole("link", { name: spTitle }).click();
-    await page.waitForURL(/\/industryops\/sponsored-projects\/([0-9a-f-]+)$/);
-    const spId =
-      page.url().match(/\/industryops\/sponsored-projects\/([0-9a-f-]+)$/)?.[1] ?? "";
-    expect(spId).not.toBe("");
-
-    await page.getByRole("link", { name: /Open Linked Research Project/i }).click();
-    await page.waitForURL(/\/researchops\/projects\/([0-9a-f-]+)$/);
-    const rpId = page.url().match(/\/researchops\/projects\/([0-9a-f-]+)$/)?.[1] ?? "";
-    expect(rpId).not.toBe("");
-
-    await expect(page.getByTestId("researchops-sponsored-by-badge")).toHaveText(
-      new RegExp(`Sponsored By:\\s*${compName}`)
-    );
-    await expect(
-      page.getByRole("link", { name: /Open Sponsored Project/i })
-    ).toHaveAttribute("href", `/industryops/sponsored-projects/${spId}`);
-    await expect(page.getByText(/1,85,000|paise/i)).toHaveCount(0);
-    await page.waitForLoadState("networkidle");
-    await assertAccessible(page);
-
-    // 2. HOD approves ResearchProject, sets up Lab/Asset/Consumable, executes booking/stock, verifies Patent
-    const hodCtx = await browser.newContext();
-    let patId = "";
+    // 1. Authenticate Faculty once & ensure FacultyProfile exists for PI selector
+    const facCtx = await browser.newContext();
+    let facProfileName = "";
+    let campusId = "";
+    let deptId = "";
     try {
-      const hodPage = await hodCtx.newPage();
-      await completePasswordAndMfaSignIn(hodPage, hodCreds, {
-        startPath: `/researchops/projects/${rpId}`,
-        expectedMfaUrl: new RegExp(`/mfa\\?next=%2Fresearchops%2Fprojects%2F${rpId}`),
-        expectedUrl: new RegExp(`/researchops/projects/${rpId}$`),
+      const fp = await facCtx.newPage();
+      await completePasswordAndMfaSignIn(fp, facCreds, {
+        startPath: "/researchops/projects",
+        expectedMfaUrl: /\/mfa\?next=%2Fresearchops%2Fprojects/,
+        expectedUrl: /\/researchops\/projects$/,
       });
-      const hodCsrf = await readCsrfCookie(hodPage);
+      const facCsrf = await readCsrfCookie(fp);
+      const meRes = await fp.request.get("/api/v1/auth/me/");
+      expect(meRes.status()).toBe(200);
+      const meJson = (await meRes.json()) as {
+        membership: { primary_campus_id: string; primary_department_id: string };
+      };
+      campusId = meJson.membership.primary_campus_id;
+      deptId = meJson.membership.primary_department_id;
+      expect(campusId).toBeTruthy();
+      expect(deptId).toBeTruthy();
 
-      // Activate sponsorship + move project PROPOSED -> APPROVED -> IN_PROGRESS
-      const rpGet = await hodPage.request.get(`/api/v1/researchops/projects/${rpId}/`);
-      expect(rpGet.status()).toBe(200);
-      const rpApp = await hodPage.request.patch(`/api/v1/researchops/projects/${rpId}/`, {
-        headers: { "X-CSRFToken": hodCsrf },
+      const facProfRes = await fp.request.post("/api/v1/researchops/faculty-profiles/", {
+        headers: { "X-CSRFToken": facCsrf },
         data: {
-          status: "APPROVED",
-          expected_updated_at: (await rpGet.json()).updated_at,
+          membership_id: facCreds.membershipId,
+          campus_id: campusId,
+          department_id: deptId,
+          designation: "Associate Professor",
+          highest_qualification: "Ph.D.",
+          research_areas: ["Industrial IoT & Telemetry"],
+          orcid_id: "",
+          scopus_id: "",
+          google_scholar_url: "",
+          bio: "",
         },
       });
-      expect(rpApp.status()).toBe(200);
-      const rpProg = await hodPage.request.patch(
-        `/api/v1/researchops/projects/${rpId}/`,
-        {
-          headers: { "X-CSRFToken": hodCsrf },
-          data: {
-            status: "IN_PROGRESS",
-            expected_updated_at: (await rpApp.json()).updated_at,
-          },
-        }
+      expect([200, 201]).toContain(facProfRes.status());
+      const facProfJson = (await facProfRes.json()) as { full_name?: string };
+      facProfileName = facProfJson.full_name ?? "";
+
+      // 2. IRO signs in and provisions Company + SponsoredProject (FACULTY_RESEARCH PROPOSED)
+      await completePasswordAndMfaSignIn(page, iroCreds, {
+        startPath: "/industryops/sponsored-projects",
+        expectedMfaUrl: /\/mfa\?next=%2Findustryops%2Fsponsored-projects/,
+        expectedUrl: /\/industryops\/sponsored-projects$/,
+      });
+      const iroCsrf = await readCsrfCookie(page);
+
+      const compName = `WFA Tech Corp ${tag}`;
+      const compRes = await page.request.post("/api/v1/industryops/companies/", {
+        headers: { "X-CSRFToken": iroCsrf },
+        data: {
+          name: compName,
+          status: "ACTIVE",
+          industry_sector: "Industrial IoT",
+          city: "Bengaluru",
+        },
+      });
+      expect(compRes.status()).toBe(201);
+      const compJson = await compRes.json();
+
+      const spTitle = `WFA Edge Sensor Grant ${tag}`;
+      await page.getByRole("button", { name: /Create Sponsored Project/i }).click();
+      const dlg = page.getByRole("dialog");
+      await dlg.locator("#sp-create-title").fill(spTitle);
+      await dlg.locator("#sp-create-company-search").fill(compName);
+      await expect(
+        dlg.locator(`#sp-create-company option[value="${compJson.id}"]`)
+      ).toBeAttached({ timeout: 15_000 });
+      await dlg.locator("#sp-create-company").selectOption(compJson.id);
+      await dlg.locator("#sp-create-amount-inr").fill("185000");
+      await dlg.locator("#sp-create-campus").selectOption(campusId);
+      await dlg.locator("#sp-create-department").selectOption(deptId);
+      await dlg.getByRole("button", { name: /^Create Inline Project$/i }).click();
+      await dlg.locator("#sp-create-rp-code").fill(`WFA-${tag}`);
+      await dlg.locator("#sp-create-rp-department").selectOption(deptId);
+      await dlg.locator("#sp-create-rp-title").fill(`Edge Telemetry Study ${tag}`);
+      await dlg.locator("#sp-create-rp-type").selectOption("FACULTY_RESEARCH");
+      await dlg.locator("#sp-create-rp-status").selectOption("PROPOSED");
+      if (facProfileName) {
+        await dlg.locator("#sp-create-rp-pi-search").fill(facProfileName);
+      }
+      await expect(
+        dlg.locator(`#sp-create-rp-pi option[value="${facCreds.membershipId}"]`)
+      ).toBeAttached({ timeout: 15_000 });
+      await dlg.locator("#sp-create-rp-pi").selectOption(facCreds.membershipId!);
+      await dlg.getByRole("button", { name: /^Create Sponsored Project$/i }).click();
+      await expect(dlg).toBeHidden();
+
+      // Navigate to Sponsored Project Detail -> capture spId and open Linked Research Project
+      await page.getByRole("link", { name: spTitle }).click();
+      await page.waitForURL(/\/industryops\/sponsored-projects\/([0-9a-f-]+)$/);
+      const spId =
+        page.url().match(/\/industryops\/sponsored-projects\/([0-9a-f-]+)$/)?.[1] ?? "";
+      expect(spId).not.toBe("");
+
+      await page.getByRole("link", { name: /Open Linked Research Project/i }).click();
+      await page.waitForURL(/\/researchops\/projects\/([0-9a-f-]+)$/);
+      const rpId = page.url().match(/\/researchops\/projects\/([0-9a-f-]+)$/)?.[1] ?? "";
+      expect(rpId).not.toBe("");
+
+      await expect(page.getByTestId("researchops-sponsored-by-badge")).toHaveText(
+        new RegExp(`Sponsored By:\\s*${compName}`)
       );
-      expect(rpProg.status()).toBe(200);
+      await expect(
+        page.getByRole("link", { name: /Open Sponsored Project/i })
+      ).toHaveAttribute("href", `/industryops/sponsored-projects/${spId}`);
+      await expect(page.getByText(/1,85,000|paise/i)).toHaveCount(0);
+      await page.waitForLoadState("networkidle");
+      await assertAccessible(page);
 
-      // LabOps resources + booking + stock issue
-      const ltRes = await hodPage.request.post("/api/v1/labops/laboratory-types/", {
-        headers: { "X-CSRFToken": hodCsrf },
-        data: { code: `WLT-${tag}`, name: `WFA Lab Type ${tag}` },
-      });
-      expect(ltRes.status()).toBe(201);
-      const labRes = await hodPage.request.post("/api/v1/labops/laboratories/", {
-        headers: { "X-CSRFToken": hodCsrf },
-        data: {
-          campus_id: firstDept.campus_id,
-          department_id: firstDept.id,
-          laboratory_type_id: (await ltRes.json()).id,
-          code: `WLAB-${tag}`,
-          name: `WFA Bench Lab ${tag}`,
-          is_bookable: true,
-        },
-      });
-      expect(labRes.status()).toBe(201);
-      const labJson = await labRes.json();
-
-      const catRes = await hodPage.request.post("/api/v1/labops/asset-categories/", {
-        headers: { "X-CSRFToken": hodCsrf },
-        data: { code: `WCAT-${tag}`, name: `WFA Meters ${tag}` },
-      });
-      expect(catRes.status()).toBe(201);
-      const assetRes = await hodPage.request.post("/api/v1/labops/assets/", {
-        headers: { "X-CSRFToken": hodCsrf },
-        data: {
-          laboratory_id: labJson.id,
-          category_id: (await catRes.json()).id,
-          asset_code: `WAST-${tag}`,
-          name: `WFA Logic Analyzer ${tag}`,
-          operational_status: "ACTIVE",
-        },
-      });
-      expect(assetRes.status()).toBe(201);
-      const assetJson = await assetRes.json();
-
-      const bkRes = await hodPage.request.post("/api/v1/labops/bookings/", {
-        headers: { "X-CSRFToken": hodCsrf },
-        data: {
-          resource_type: "ASSET",
-          asset_id: assetJson.id,
-          research_project_id: rpId,
-          starts_at: futureIsoOffset(2),
-          ends_at: futureIsoOffset(4),
-          purpose: "Workflow A hardware bring-up validation",
-        },
-      });
-      expect(bkRes.status()).toBe(201);
-      const bkId = (await bkRes.json()).id;
-      expect(
-        (
-          await hodPage.request.post(`/api/v1/labops/bookings/${bkId}/approve/`, {
-            headers: { "X-CSRFToken": hodCsrf },
-            data: {},
-          })
-        ).status()
-      ).toBe(200);
-
-      // Faculty records a patent; HOD verifies it (separation of duties)
-      const facCtxPat = await browser.newContext();
+      // 3. HOD approves ResearchProject, sets up Lab/Asset, creates Booking, verifies Patent
+      const hodCtx = await browser.newContext();
+      let patId = "";
       try {
-        const fp = await facCtxPat.newPage();
-        await completePasswordAndMfaSignIn(fp, facCreds, {
+        const hodPage = await hodCtx.newPage();
+        await completePasswordAndMfaSignIn(hodPage, hodCreds, {
           startPath: `/researchops/projects/${rpId}`,
           expectedMfaUrl: new RegExp(`/mfa\\?next=%2Fresearchops%2Fprojects%2F${rpId}`),
           expectedUrl: new RegExp(`/researchops/projects/${rpId}$`),
         });
-        const facCsrf = await readCsrfCookie(fp);
+        const hodCsrf = await readCsrfCookie(hodPage);
+
+        const rpGet = await hodPage.request.get(`/api/v1/researchops/projects/${rpId}/`);
+        expect(rpGet.status()).toBe(200);
+        const rpApp = await hodPage.request.patch(
+          `/api/v1/researchops/projects/${rpId}/`,
+          {
+            headers: { "X-CSRFToken": hodCsrf },
+            data: {
+              status: "APPROVED",
+              expected_updated_at: (await rpGet.json()).updated_at,
+            },
+          }
+        );
+        expect(rpApp.status()).toBe(200);
+        const rpProg = await hodPage.request.patch(
+          `/api/v1/researchops/projects/${rpId}/`,
+          {
+            headers: { "X-CSRFToken": hodCsrf },
+            data: {
+              status: "IN_PROGRESS",
+              expected_updated_at: (await rpApp.json()).updated_at,
+            },
+          }
+        );
+        expect(rpProg.status()).toBe(200);
+
+        const ltRes = await hodPage.request.post("/api/v1/labops/laboratory-types/", {
+          headers: { "X-CSRFToken": hodCsrf },
+          data: { code: `WLT-${tag}`, name: `WFA Lab Type ${tag}` },
+        });
+        expect(ltRes.status()).toBe(201);
+        const labRes = await hodPage.request.post("/api/v1/labops/laboratories/", {
+          headers: { "X-CSRFToken": hodCsrf },
+          data: {
+            campus_id: campusId,
+            department_id: deptId,
+            laboratory_type_id: (await ltRes.json()).id,
+            code: `WLAB-${tag}`,
+            name: `WFA Bench Lab ${tag}`,
+            is_bookable: true,
+          },
+        });
+        expect(labRes.status()).toBe(201);
+        const labJson = await labRes.json();
+
+        const catRes = await hodPage.request.post("/api/v1/labops/asset-categories/", {
+          headers: { "X-CSRFToken": hodCsrf },
+          data: { code: `WCAT-${tag}`, name: `WFA Meters ${tag}` },
+        });
+        expect(catRes.status()).toBe(201);
+        const assetRes = await hodPage.request.post("/api/v1/labops/assets/", {
+          headers: { "X-CSRFToken": hodCsrf },
+          data: {
+            laboratory_id: labJson.id,
+            category_id: (await catRes.json()).id,
+            asset_code: `WAST-${tag}`,
+            name: `WFA Logic Analyzer ${tag}`,
+            booking_mode: "FOLLOW_LAB_LOCK",
+          },
+        });
+        expect(assetRes.status()).toBe(201);
+        const assetJson = await assetRes.json();
+
+        const bkRes = await hodPage.request.post("/api/v1/labops/bookings/", {
+          headers: { "X-CSRFToken": hodCsrf },
+          data: {
+            resource_type: "ASSET",
+            asset_id: assetJson.id,
+            research_project_id: rpId,
+            starts_at: futureIsoOffset(2),
+            ends_at: futureIsoOffset(4),
+            purpose: "Workflow A hardware bring-up validation",
+          },
+        });
+        expect(bkRes.status()).toBe(201);
+        const bkId = (await bkRes.json()).id;
+        expect(
+          (
+            await hodPage.request.post(`/api/v1/labops/bookings/${bkId}/approve/`, {
+              headers: { "X-CSRFToken": hodCsrf },
+              data: {},
+            })
+          ).status()
+        ).toBe(200);
+
+        // Reuse authenticated Faculty page -> create patent, assert redacted banner & GOV-024 403
         const patRes = await fp.request.post("/api/v1/researchops/patents/", {
           headers: { "X-CSRFToken": facCsrf },
           data: {
-            campus_id: firstDept.campus_id,
-            department_id: firstDept.id,
+            campus_id: campusId,
+            department_id: deptId,
             research_project_id: rpId,
             title: `WFA Relay Patent ${tag}`,
             application_number: `IN2026P77${tag}`,
@@ -255,8 +285,7 @@ test.describe("Phase 7 P7.7 — Workflow A Limited Integrated Acceptance", () =>
         expect(patRes.status()).toBe(201);
         patId = (await patRes.json()).id;
 
-        // Reload as Faculty after LabOps booking & verify strictly non-financial Sponsored By banner
-        await fp.reload();
+        await fp.goto(`/researchops/projects/${rpId}`);
         await expect(fp.getByTestId("researchops-sponsored-by-badge")).toHaveText(
           new RegExp(`Sponsored By:\\s*${compName}`)
         );
@@ -269,7 +298,6 @@ test.describe("Phase 7 P7.7 — Workflow A Limited Integrated Acceptance", () =>
         await expect(fp.getByText(/1,85,000|paise/i)).toHaveCount(0);
         await assertAccessible(fp);
 
-        // Confirm GOV-024 fail-closed remains active on internships nomination
         const gov024Res = await fp.request.post(
           "/api/v1/industryops/internship-applications/",
           {
@@ -278,41 +306,41 @@ test.describe("Phase 7 P7.7 — Workflow A Limited Integrated Acceptance", () =>
           }
         );
         expect(gov024Res.status()).toBe(403);
+
+        const verPatRes = await hodPage.request.post(
+          `/api/v1/researchops/patents/${patId}/verify/`,
+          {
+            headers: { "X-CSRFToken": hodCsrf },
+            data: { decision: "VERIFIED", remarks: "Verified in P7.7 Workflow A E2E" },
+          }
+        );
+        expect(verPatRes.status()).toBe(200);
       } finally {
-        await facCtxPat.close();
+        await hodCtx.close();
       }
 
-      const verPatRes = await hodPage.request.post(
-        `/api/v1/researchops/patents/${patId}/verify/`,
-        {
-          headers: { "X-CSRFToken": hodCsrf },
-          data: { decision: "VERIFIED", remarks: "Verified in P7.7 Workflow A E2E" },
-        }
+      // 4. IRO records linked CollaborationOutcome (JOINT_PATENT) and reloads ResearchOps view
+      const outcomeRes = await page.request.post("/api/v1/industryops/outcomes/", {
+        headers: { "X-CSRFToken": iroCsrf },
+        data: {
+          company_id: compJson.id,
+          sponsored_project_id: spId,
+          research_project_id: rpId,
+          patent_id: patId,
+          outcome_type: "JOINT_PATENT",
+          title: `WFA Connected Joint Patent Outcome ${tag}`,
+          achieved_date: "2026-05-10",
+        },
+      });
+      expect(outcomeRes.status()).toBe(201);
+      await page.reload();
+      await expect(page.getByTestId("researchops-sponsorship-banner")).toContainText(
+        /Recorded outcomes:\s*1/i
       );
-      expect(verPatRes.status()).toBe(200);
+      await expect(page.getByText(/1,85,000|paise/i)).toHaveCount(0);
+      await assertAccessible(page);
     } finally {
-      await hodCtx.close();
+      await facCtx.close();
     }
-
-    // 3. IRO records linked CollaborationOutcome (JOINT_PATENT) and opens Outcomes directory
-    const outcomeRes = await page.request.post("/api/v1/industryops/outcomes/", {
-      headers: { "X-CSRFToken": iroCsrf },
-      data: {
-        company_id: compJson.id,
-        sponsored_project_id: spId,
-        research_project_id: rpId,
-        patent_id: patId,
-        outcome_type: "JOINT_PATENT",
-        title: `WFA Connected Joint Patent Outcome ${tag}`,
-        achieved_date: "2026-05-10",
-      },
-    });
-    expect(outcomeRes.status()).toBe(201);
-    await page.goto(`/researchops/projects/${rpId}`);
-    await expect(page.getByTestId("researchops-sponsorship-banner")).toContainText(
-      /Recorded outcomes:\s*1/i
-    );
-    await expect(page.getByText(/1,85,000|paise/i)).toHaveCount(0);
-    await assertAccessible(page);
   });
 });
