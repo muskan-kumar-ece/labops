@@ -75,6 +75,7 @@ from apps.researchops.enums import (
     ResearchProjectType,
 )
 from apps.researchops.models import (
+    FacultyProfile,
     Patent,
     ResearchMilestone,
     ResearchProject,
@@ -305,6 +306,15 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
                 scope_level=ScopeLevel.OWNED_ONLY,
                 cid=c1.id,
                 did=d1.id,
+            )
+            FacultyProfile.objects.create(
+                tenant_id=tenant.id,
+                membership_id=m_fac_d1.id,
+                campus_id=c1.id,
+                department_id=d1.id,
+                designation="Associate Professor",
+                highest_qualification="Ph.D.",
+                research_areas=["Embedded Systems", "IoT"],
             )
 
             lab_type = LaboratoryType.objects.create(
@@ -1111,7 +1121,10 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
         assert r_promote_blocked.json()["error"]["code"] == "QUOTA_EXCEEDED"
 
         # 6. Raising T1 capacity allows exact same Idempotency-Key retry to succeed
-        with tenant_context(t1.id):
+        with (
+            platform_admin_db_context(),
+            transaction.atomic(using="platform_admin"),
+        ):
             SubscriptionEntitlement.objects.for_tenant(t1.id).filter(
                 entitlement_key=EntitlementKey.MAX_RESEARCH_PROJECTS
             ).update(limit_value=2)
