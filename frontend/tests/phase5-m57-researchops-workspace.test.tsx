@@ -44,6 +44,7 @@ import ResearchOpsStudentDetailPage from "@/app/(platform)/researchops/students/
 import ResearchOpsStudentsPage from "@/app/(platform)/researchops/students/page";
 import { SessionRefreshGate } from "@/components/auth/SessionRefreshGate";
 import { ProjectOverviewAndLifecycleTab } from "@/components/researchops/ProjectOverviewAndLifecycleTab";
+import * as integrationsApi from "@/lib/api/integrations";
 import * as researchopsApi from "@/lib/api/researchops";
 import { proxy } from "@/proxy";
 import { AuthProvider } from "@/lib/auth/context";
@@ -219,6 +220,34 @@ describe("M5.7 ResearchOps Stage 2 Complete Workspace Suite", () => {
     vi.spyOn(researchopsApi, "listAllOrganizationDepartments").mockResolvedValue(
       DEPARTMENTS
     );
+    vi.spyOn(integrationsApi, "getResearchProjectIntegrationSummary").mockResolvedValue({
+      research_project_id: "proj-default",
+      tenant_id: "tenant-1",
+      campus_id: "camp-1",
+      department_id: "dept-1",
+      project_code: "RES-DEFAULT",
+      title: "Default Research Project",
+      project_type: "FACULTY_RESEARCH",
+      status: "IN_PROGRESS",
+      sponsorship: {
+        is_sponsored: false,
+        sponsored_project_id: null,
+        title: null,
+        status: null,
+        company_id: null,
+        company_name: null,
+        mou_id: null,
+        mou_reference_number: null,
+        start_date: null,
+        end_date: null,
+      },
+      bookings_permitted: false,
+      bookings: null,
+      inventory_permitted: false,
+      inventory: null,
+      outcomes_permitted: false,
+      outcomes: null,
+    });
   });
 
   afterEach(() => {
