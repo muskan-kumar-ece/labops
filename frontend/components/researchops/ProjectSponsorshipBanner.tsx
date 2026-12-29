@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, FileCheck2, Handshake } from "lucide-react";
+import { ArrowUpRight, FileCheck2 } from "lucide-react";
 import Link from "next/link";
 
 import { formatResearchOpsDate } from "@/components/researchops/ResearchOpsBadges";
@@ -109,21 +109,19 @@ export function ProjectSponsorshipBanner({
     >
       <CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="industryops">
-              <Handshake className="size-3.5" aria-hidden="true" />
-              <span>Sponsored By: {sponsorship.company_name ?? "Industry Partner"}</span>
-            </Badge>
-            {sponsorship.status ? (
-              <Badge variant="outline">{sponsorship.status}</Badge>
-            ) : null}
-            {sponsorship.mou_reference_number ? (
-              <Badge variant="neutral">
-                <FileCheck2 className="size-3.5" aria-hidden="true" />
-                <span>MoU {sponsorship.mou_reference_number}</span>
-              </Badge>
-            ) : null}
-          </div>
+          {sponsorship.status || sponsorship.mou_reference_number ? (
+            <div className="flex flex-wrap items-center gap-2">
+              {sponsorship.status ? (
+                <Badge variant="outline">{sponsorship.status}</Badge>
+              ) : null}
+              {sponsorship.mou_reference_number ? (
+                <Badge variant="neutral">
+                  <FileCheck2 className="size-3.5" aria-hidden="true" />
+                  <span>MoU {sponsorship.mou_reference_number}</span>
+                </Badge>
+              ) : null}
+            </div>
+          ) : null}
 
           <p className="text-[13px] font-medium text-[var(--foreground)]">
             {sponsorship.title ?? "Industry Sponsored Research Engagement"}

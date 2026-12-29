@@ -153,7 +153,15 @@ def verify_openapi_yaml_matches_live(
 
 def main() -> int:
     """CLI entrypoint returning zero when validated live schema matches committed."""
-    report = verify_openapi_yaml_matches_live()
+    try:
+        report = verify_openapi_yaml_matches_live()
+    except Exception as exc:
+        print(
+            f"ERROR: OpenAPI schema verification failed: {exc}",
+            file=sys.stderr,
+        )
+        return 1
+
     if report.in_sync:
         print(
             "OpenAPI schema check passed: backend/schema/openapi-v1.yaml "

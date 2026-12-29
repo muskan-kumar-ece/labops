@@ -218,15 +218,22 @@ describe("P7.7 Workflow A — ResearchOps Sponsored By Indicator & OpenAPI TS Dr
     await waitFor(() => {
       expect(screen.getByTestId("researchops-sponsored-by-badge")).toBeInTheDocument();
     });
+    expect(screen.getAllByText(/Sponsored By:/i)).toHaveLength(1);
     expect(screen.getByTestId("researchops-sponsored-by-badge")).toHaveTextContent(
       "Sponsored By: VoltEdge Robotics Pvt Ltd"
     );
     const banner = screen.getByTestId("researchops-sponsorship-banner");
+    expect(banner).not.toHaveTextContent(/Sponsored By:/i);
     expect(banner).toHaveTextContent("VoltEdge Substation Grant");
+    expect(banner).toHaveTextContent("ACTIVE");
     expect(banner).toHaveTextContent("MoU MOU-VE-2026");
+    expect(banner).toHaveTextContent(/Term:/i);
     expect(banner).toHaveTextContent("Lab bookings: 2");
     expect(banner).toHaveTextContent("Consumables issued: 3.500");
     expect(banner).toHaveTextContent("Recorded outcomes: 1");
+    expect(banner).toHaveTextContent(
+      "Non-financial sponsorship visibility (M6-PO-10-A6 / A4)"
+    );
 
     const openLink = screen.getByRole("link", { name: /Open Sponsored Project/i });
     expect(openLink).toHaveAttribute("href", "/industryops/sponsored-projects/spon-wf-a");
@@ -374,5 +381,58 @@ describe("P7.7 Workflow A — ResearchOps Sponsored By Indicator & OpenAPI TS Dr
     expect(driftReport.inSync).toBe(false);
     expect(driftReport.pathsDiff.removed).toEqual(["/api/v1/b/"]);
     expect(driftReport.schemasDiff.modified).toEqual(["Thing"]);
-  });
+
+    const enumBase = `
+      export interface paths { "/api/v1/x/": { get: operations["x_get"]; }; }
+      export interface operations { x_get: { parameters: { query?: { status?: "ACTIVE" } }; responses: { 200: { content: unknown } } }; }
+      export interface components { schemas: { XStatus: "ACTIVE" | "PROPOSED"; }; }
+    `;
+    const enumDrifted = `
+      export interface paths { "/api/v1/x/": { get: operations["x_get"]; }; }
+      export interface operations { x_get: { parameters: { query?: { status?: "ACTIVE"; page?: number } }; responses: { 200: { content: unknown } } }; }
+      export interface components { schemas: { XStatus: "ACTIVE" | "COMPLETED"; }; }
+    `;
+    const enumReport = analyzeTypeScriptSchemaDrift(enumDrifted, enumBase);
+    expect(enumReport.inSync).toBe(false);
+    expect(enumReport.operationsDiff.modified).toEqual(["x_get"]);
+    expect(enumReport.schemasDiff.modified).toEqual(["XStatus"]);
+  }, 20_000);
+
+  it("renders strictly one Sponsored By badge for faculty without banner duplication and fails cleanly on invalid drift inputs", async () => {
+    vi.spyOn(integrationsApi, "getResearchProjectIntegrationSummary").mockResolvedValue(
+      SPONSORED_SUMMARY
+    );
+    renderWithAuth(
+      <ResearchOpsProjectWorkspacePage />,
+      buildAuth({ permissions: ["researchops.projects.view"] })
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("researchops-sponsored-by-badge")).toBeInTheDocument();
+    });
+    expect(screen.getAllByText(/Sponsored By:/i)).toHaveLength(1);
+    expect(screen.getByTestId("researchops-sponsorship-banner")).not.toHaveTextContent(
+      /Sponsored By:/i
+    );
+    expect(
+      screen.queryByRole("link", { name: /Open Sponsored Project/i })
+    ).not.toBeInTheDocument();
+
+    const fs = await import("node:fs");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const { generateFreshOpenApiTypeScript } =
+      await import("../scripts/check-openapi-drift.mjs");
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "labops-drift-"));
+    const badSchema = path.join(tmpDir, "bad-openapi.yaml");
+    fs.writeFileSync(badSchema, "not_openapi: [\n", "utf8");
+    try {
+      expect(() =>
+        verifyOpenApiTypeScriptDrift({ schemaPath: path.join(tmpDir, "missing.yaml") })
+      ).toThrow(/not found|ENOENT/i);
+      expect(() => generateFreshOpenApiTypeScript(badSchema)).toThrow();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 20_000);
 });

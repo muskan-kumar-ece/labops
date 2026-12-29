@@ -16,6 +16,8 @@ export function normalizeTypeScriptAst(
   virtualName?: string
 ): { normalizedText: string };
 
+export function generateFreshOpenApiTypeScript(schemaPath?: string): string;
+
 export function analyzeTypeScriptSchemaDrift(
   expectedSourceText: string,
   actualSourceText: string

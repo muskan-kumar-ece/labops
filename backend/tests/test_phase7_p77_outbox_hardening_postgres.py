@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any, cast
 
@@ -475,3 +477,81 @@ class TestPhase7P77OutboxFailureInjectionPostgres(TransactionTestCase):
                 "Sibling Alpha Delivered Once",
                 "Sibling Beta Transient Write",
             ]
+
+    def test_p77_outbox_concurrent_workers_skip_locked_single_execution(
+        self,
+    ) -> None:
+        """Two concurrent outbox dispatchers claim via SKIP LOCKED with 1 execution."""
+        tag = generate_uuid7().hex[:8]
+        seeded = self._seed_tenant_with_owner(suffix=f"conc-{tag}")
+        tenant: Tenant = seeded["tenant"]
+        owner: Membership = seeded["membership"]
+
+        with tenant_context(tenant.id):
+            ev = OutboxService.publish(
+                tenant_id=tenant.id,
+                event_type="integrations.p77.conc_worker",
+                aggregate_type="sponsored_project",
+                aggregate_id=generate_uuid7(),
+                data={"scenario": "concurrent_skip_locked"},
+                idempotency_key=f"p77-conc-{tag}",
+                schedule_kick=False,
+            )
+
+        reg = OutboxConsumerRegistry()
+        lock = threading.Lock()
+        runs = 0
+
+        def _deliver(event: OutboxEvent) -> None:
+            nonlocal runs
+            with lock:
+                runs += 1
+            Notification.objects.create(
+                tenant_id=event.tenant_id,
+                recipient_membership_id=owner.id,
+                event_type=event.event_type,
+                title="Concurrent Worker Single Delivery",
+                body="Dispatched exactly once under SKIP LOCKED.",
+                dedup_key=f"p77-conc-{event.id}",
+            )
+
+        reg.register(
+            consumer_name="p77_conc_worker",
+            pattern="integrations.p77.conc_worker",
+            handler=_deliver,
+        )
+
+        connections.close_all()
+        barrier = threading.Barrier(2)
+
+        def _worker() -> Any:
+            try:
+                barrier.wait(timeout=10)
+                return dispatch_outbox_batch(limit=10, registry=reg, jitter=False)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(_worker)
+            f2 = pool.submit(_worker)
+            results = [f1.result(), f2.result()]
+
+        assert sorted(r.claimed for r in results) == [0, 1]
+        assert sum(r.processed for r in results) == 1
+        assert runs == 1
+
+        with tenant_context(tenant.id):
+            ev.refresh_from_db()
+            assert ev.processing_status == OutboxProcessingStatus.PROCESSED
+            assert (
+                OutboxProcessedConsumer.objects.filter(
+                    tenant_id=tenant.id, outbox_event=ev
+                ).count()
+                == 1
+            )
+            assert (
+                Notification.objects.for_tenant(tenant.id)
+                .filter(dedup_key=f"p77-conc-{ev.id}")
+                .count()
+                == 1
+            )

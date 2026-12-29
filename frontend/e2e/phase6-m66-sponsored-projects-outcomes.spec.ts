@@ -331,6 +331,9 @@ test.describe("M6.6 IndustryOps Sponsored Projects & Collaboration Outcomes E2E 
       await expect(page.getByTestId("researchops-sponsored-by-badge")).toHaveText(
         new RegExp(`Sponsored By:\\s*${compName}`)
       );
+      await expect(
+        page.getByText(new RegExp(`Sponsored By:\\s*${compName}`))
+      ).toHaveCount(1);
       await expect(page.getByText(/1,25,000/)).toHaveCount(0);
 
       // 3. IRO (TENANT scope) creates linked Collaboration Outcome on /industryops/outcomes

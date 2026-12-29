@@ -170,6 +170,9 @@ test.describe("Phase 7 P7.7 — Workflow A Limited Integrated Acceptance", () =>
         new RegExp(`Sponsored By:\\s*${compName}`)
       );
       await expect(
+        page.getByText(new RegExp(`Sponsored By:\\s*${compName}`))
+      ).toHaveCount(1);
+      await expect(
         page.getByRole("link", { name: /Open Sponsored Project/i })
       ).toHaveAttribute("href", `/industryops/sponsored-projects/${spId}`);
       await expect(page.getByText(/1,85,000|paise/i)).toHaveCount(0);
@@ -316,6 +319,9 @@ test.describe("Phase 7 P7.7 — Workflow A Limited Integrated Acceptance", () =>
         await expect(fp.getByTestId("researchops-sponsored-by-badge")).toHaveText(
           new RegExp(`Sponsored By:\\s*${compName}`)
         );
+        await expect(
+          fp.getByText(new RegExp(`Sponsored By:\\s*${compName}`))
+        ).toHaveCount(1);
         await expect(
           fp.getByRole("link", { name: /Open Sponsored Project/i })
         ).toHaveCount(0);

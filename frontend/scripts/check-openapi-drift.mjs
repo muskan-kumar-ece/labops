@@ -223,25 +223,33 @@ const isEntrypoint =
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isEntrypoint) {
-  const result = verifyOpenApiTypeScriptDrift();
-  if (result.inSync) {
-    console.log(
-      "OpenAPI TypeScript contract check passed: lib/api/generated/v1.ts matches backend/schema/openapi-v1.yaml."
+  try {
+    const result = verifyOpenApiTypeScriptDrift();
+    if (result.inSync) {
+      console.log(
+        "OpenAPI TypeScript contract check passed: lib/api/generated/v1.ts matches backend/schema/openapi-v1.yaml."
+      );
+      process.exit(0);
+    }
+    console.error(
+      "ERROR: Semantic OpenAPI -> TypeScript contract drift detected between backend/schema/openapi-v1.yaml and frontend/lib/api/generated/v1.ts."
     );
-    process.exit(0);
+    for (const line of [
+      ...formatDiffSummary("paths", result.pathsDiff),
+      ...formatDiffSummary("operations", result.operationsDiff),
+      ...formatDiffSummary("components.schemas", result.schemasDiff),
+    ]) {
+      console.error(line);
+    }
+    console.error(
+      "Fix: cd frontend && npm run api:generate && npx prettier --write lib/api/generated/v1.ts"
+    );
+    process.exit(1);
+  } catch (error) {
+    console.error(
+      "ERROR: OpenAPI TypeScript contract check failed:",
+      error instanceof Error ? error.message : String(error)
+    );
+    process.exit(1);
   }
-  console.error(
-    "ERROR: Semantic OpenAPI -> TypeScript contract drift detected between backend/schema/openapi-v1.yaml and frontend/lib/api/generated/v1.ts."
-  );
-  for (const line of [
-    ...formatDiffSummary("paths", result.pathsDiff),
-    ...formatDiffSummary("operations", result.operationsDiff),
-    ...formatDiffSummary("components.schemas", result.schemasDiff),
-  ]) {
-    console.error(line);
-  }
-  console.error(
-    "Fix: cd frontend && npm run api:generate && npx prettier --write lib/api/generated/v1.ts"
-  );
-  process.exit(1);
 }

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import threading
 import uuid
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, cast
@@ -1143,4 +1145,105 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
                 ResearchProject.objects.for_tenant(t1.id)
                 .filter(id=r_fac_retry.json()["research_project_id"])
                 .exists()
+            )
+
+    def test_p77_concurrent_sponsorship_inline_project_quota_race(self) -> None:
+        """Concurrent inline project creations racing for 1 quota slot yield 201+403."""
+        tag = generate_uuid7().hex[:8]
+        seeded = self._seed_tenant(
+            suffix=f"rc-{tag}",
+            max_research_projects=1,
+            max_student_projects=1,
+        )
+        tenant: Tenant = seeded["tenant"]
+        _, dept = seeded["campuses"][0], seeded["depts"][0]
+        m_iro = seeded["memberships"]["iro"]
+        m_fac = seeded["memberships"]["fac_d1"]
+
+        c1 = _auth_client_for_member(
+            user=seeded["users"]["iro"], tenant_id=tenant.id, membership=m_iro
+        )
+        c2 = _auth_client_for_member(
+            user=seeded["users"]["iro"], tenant_id=tenant.id, membership=m_iro
+        )
+
+        with tenant_context(tenant.id):
+            comp = Company.objects.create(
+                tenant_id=tenant.id,
+                name=f"Race Co {tag}",
+                status=CompanyStatus.ACTIVE,
+                owner_membership_id=m_iro.id,
+            )
+
+        def _payload(label: str) -> dict[str, Any]:
+            return {
+                "company_id": str(comp.id),
+                "campus_id": str(dept.campus_id),
+                "department_id": str(dept.id),
+                "title": f"Concurrent Sponsorship {label} {tag}",
+                "sponsorship_amount_paise": 500_000,
+                "status": SponsoredProjectStatus.PROPOSED,
+                "create_research_project": {
+                    "department_id": str(dept.id),
+                    "project_code": f"RC-{label}-{tag[:4]}",
+                    "title": f"Concurrent Research Project {label}",
+                    "project_type": ResearchProjectType.FACULTY_RESEARCH,
+                    "principal_investigator_id": str(m_fac.id),
+                    "initial_status": ResearchProjectStatus.PROPOSED,
+                },
+            }
+
+        connections.close_all()
+        barrier = threading.Barrier(2)
+
+        def _submit(client: APIClient, label: str, idem_key: str) -> Any:
+            try:
+                barrier.wait(timeout=10)
+                return client.post(
+                    "/api/v1/industryops/sponsored-projects/",
+                    _payload(label),
+                    format="json",
+                    HTTP_IDEMPOTENCY_KEY=idem_key,
+                )
+            finally:
+                connections.close_all()
+
+        key_a = f"race-a-{tag}"
+        key_b = f"race-b-{tag}"
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            fa = pool.submit(_submit, c1, "A", key_a)
+            fb = pool.submit(_submit, c2, "B", key_b)
+            resps = [(key_a, fa.result()), (key_b, fb.result())]
+
+        winners = [(k, r) for k, r in resps if r.status_code == 201]
+        losers = [(k, r) for k, r in resps if r.status_code == 403]
+        assert len(winners) == 1, [r.status_code for _, r in resps]
+        assert len(losers) == 1, [r.status_code for _, r in resps]
+        assert losers[0][1].json()["error"]["code"] == "QUOTA_EXCEEDED"
+
+        winner_key, winner_resp = winners[0]
+        loser_key, _ = losers[0]
+        winner_data = winner_resp.json()
+
+        with tenant_context(tenant.id):
+            assert SponsoredProject.objects.for_tenant(tenant.id).count() == 1
+            assert ResearchProject.objects.for_tenant(tenant.id).count() == 1
+            assert (
+                SponsoredProject.objects.for_tenant(tenant.id)
+                .filter(
+                    id=winner_data["id"],
+                    research_project_id=winner_data["research_project_id"],
+                )
+                .exists()
+            )
+            assert (
+                IdempotencyRecord.objects.for_tenant(tenant.id)
+                .filter(idempotency_key=winner_key)
+                .exists()
+            )
+            assert (
+                IdempotencyRecord.objects.for_tenant(tenant.id)
+                .filter(idempotency_key=loser_key)
+                .count()
+                == 0
             )
