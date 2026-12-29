@@ -42,6 +42,11 @@ test.describe("Phase 7 P7.7 — Workflow A Limited Integrated Acceptance", () =>
       ? "mob"
       : "desk";
 
+    const adminCreds = provisionIsolatedUser({
+      role: "institution_admin",
+      mfaEnrolled: true,
+      prefix: `adm-p77-${projectTag}`,
+    });
     const iroCreds = provisionIsolatedUser({
       role: "industry_relations_officer",
       mfaEnrolled: true,
@@ -208,17 +213,44 @@ test.describe("Phase 7 P7.7 — Workflow A Limited Integrated Acceptance", () =>
         );
         expect(rpProg.status()).toBe(200);
 
-        const ltRes = await hodPage.request.post("/api/v1/labops/laboratory-types/", {
-          headers: { "X-CSRFToken": hodCsrf },
-          data: { code: `WLT-${tag}`, name: `WFA Lab Type ${tag}` },
-        });
-        expect(ltRes.status()).toBe(201);
+        // Tenant-scoped taxonomy prerequisites require TENANT scope (institution_admin)
+        let laboratoryTypeId = "";
+        let assetCategoryId = "";
+        const adminCtx = await browser.newContext();
+        try {
+          const adminPage = await adminCtx.newPage();
+          await completePasswordAndMfaSignIn(adminPage, adminCreds, {
+            startPath: "/labops/assets",
+            expectedMfaUrl: /\/mfa\?next=%2Flabops%2Fassets/,
+            expectedUrl: /\/labops\/assets$/,
+          });
+          const adminCsrf = await readCsrfCookie(adminPage);
+          const ltRes = await adminPage.request.post("/api/v1/labops/laboratory-types/", {
+            headers: { "X-CSRFToken": adminCsrf },
+            data: { code: `WLT-${tag}`, name: `WFA Lab Type ${tag}` },
+          });
+          expect(ltRes.status()).toBe(201);
+          laboratoryTypeId = ((await ltRes.json()) as { id: string }).id;
+
+          const catRes = await adminPage.request.post(
+            "/api/v1/labops/asset-categories/",
+            {
+              headers: { "X-CSRFToken": adminCsrf },
+              data: { code: `WCAT-${tag}`, name: `WFA Meters ${tag}` },
+            }
+          );
+          expect(catRes.status()).toBe(201);
+          assetCategoryId = ((await catRes.json()) as { id: string }).id;
+        } finally {
+          await adminCtx.close();
+        }
+
         const labRes = await hodPage.request.post("/api/v1/labops/laboratories/", {
           headers: { "X-CSRFToken": hodCsrf },
           data: {
             campus_id: campusId,
             department_id: deptId,
-            laboratory_type_id: (await ltRes.json()).id,
+            laboratory_type_id: laboratoryTypeId,
             code: `WLAB-${tag}`,
             name: `WFA Bench Lab ${tag}`,
             is_bookable: true,
@@ -227,16 +259,11 @@ test.describe("Phase 7 P7.7 — Workflow A Limited Integrated Acceptance", () =>
         expect(labRes.status()).toBe(201);
         const labJson = await labRes.json();
 
-        const catRes = await hodPage.request.post("/api/v1/labops/asset-categories/", {
-          headers: { "X-CSRFToken": hodCsrf },
-          data: { code: `WCAT-${tag}`, name: `WFA Meters ${tag}` },
-        });
-        expect(catRes.status()).toBe(201);
         const assetRes = await hodPage.request.post("/api/v1/labops/assets/", {
           headers: { "X-CSRFToken": hodCsrf },
           data: {
             laboratory_id: labJson.id,
-            category_id: (await catRes.json()).id,
+            category_id: assetCategoryId,
             asset_code: `WAST-${tag}`,
             name: `WFA Logic Analyzer ${tag}`,
             booking_mode: "FOLLOW_LAB_LOCK",
