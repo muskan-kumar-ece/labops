@@ -22,6 +22,7 @@ import {
   KeyRound,
   Landmark,
   LayoutDashboard,
+  Link2,
   LogOut,
   MapPin,
   Menu,
@@ -256,6 +257,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       label: "Institution Profile",
       icon: Building2,
       visible: true,
+    },
+    {
+      href: "/organization/relationships",
+      label: "Affiliated Institutions",
+      icon: Link2,
+      visible:
+        can("organization.profile.manage") && auth?.membership?.scope_level === "TENANT",
     },
     {
       href: "/organization/campuses",

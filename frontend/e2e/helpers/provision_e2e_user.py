@@ -152,19 +152,19 @@ def main() -> int:
         if role is None:
             role = seed_tenant_default_roles(tenant.id).roles_by_slug[role_slug]
 
-        scope_level = (
-            ScopeLevel.DEPARTMENT
-            if role_slug
-            in {
-                "lab_technician",
-                "read_only_user",
-                "department_head",
-                "research_coordinator",
-                "faculty_member",
-                "student_portal_user",
-            }
-            else ScopeLevel.TENANT
-        )
+        if role_slug == "campus_admin":
+            scope_level = ScopeLevel.CAMPUS
+        elif role_slug in {
+            "lab_technician",
+            "read_only_user",
+            "department_head",
+            "research_coordinator",
+            "faculty_member",
+            "student_portal_user",
+        }:
+            scope_level = ScopeLevel.DEPARTMENT
+        else:
+            scope_level = ScopeLevel.TENANT
         membership = Membership.objects.create(
             tenant_id=tenant.id,
             user=user,

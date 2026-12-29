@@ -514,37 +514,47 @@ def test_org_services_validation_and_lifecycle_offline() -> None:
             )
             dept_mock.delete.assert_called_once()
 
-        # 4. create_relationship checks related_tenant_id existence
+        # 4. create_relationship authorizes related_tenant_id via memberships
+        partner_tid = uuid.uuid4()
+        cursor_mock = MagicMock()
+        cursor_cm = MagicMock()
+        cursor_cm.__enter__.return_value = cursor_mock
+        cursor_cm.__exit__.return_value = False
         with (
             patch(
-                "apps.organizations.org_services.platform_admin_db_context", _noop_cm
+                "apps.organizations.org_services.connection.cursor",
+                return_value=cursor_cm,
             ),
             patch("apps.organizations.org_services.transaction.atomic", _noop_cm),
-            patch("apps.organizations.org_services.Tenant.objects.filter") as m_rt_f,
             patch(
                 "apps.organizations.org_services.InstitutionRelationship.objects.create"
             ) as m_rc,
             patch("apps.organizations.org_services.AuditService.log_tenant_event"),
         ):
-            m_rt_f.return_value.exists.return_value = False
+            cursor_mock.fetchall.return_value = []
             with pytest.raises(ValidationDomainError):
                 create_relationship(
                     tenant_id=tid,
                     related_institution_name="Ghost Uni",
                     relationship_type="RESEARCH_CONSORTIUM",
-                    related_tenant_id=uuid.uuid4(),
+                    related_tenant_id=partner_tid,
                     actor_user_id=uid,
                     actor_membership_id=mid,
                 )
-            m_rt_f.return_value.exists.return_value = True
+            cursor_mock.fetchall.return_value = [
+                (partner_tid, "ACTIVE", "ACTIVE"),
+            ]
             m_rc.return_value = SimpleNamespace(
-                id=uuid.uuid4(), relationship_type="RESEARCH_CONSORTIUM"
+                id=uuid.uuid4(),
+                relationship_type="RESEARCH_CONSORTIUM",
+                related_institution_name="Partner Uni",
+                status="ACTIVE",
             )
             rel = create_relationship(
                 tenant_id=tid,
                 related_institution_name="Partner Uni",
                 relationship_type="RESEARCH_CONSORTIUM",
-                related_tenant_id=uuid.uuid4(),
+                related_tenant_id=partner_tid,
                 actor_user_id=uid,
                 actor_membership_id=mid,
             )

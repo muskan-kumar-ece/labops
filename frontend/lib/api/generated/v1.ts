@@ -2848,6 +2848,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organization/relationships/{relationship_id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Retrieve or update metadata and status of an institutional relationship. */
+        get: operations["api_v1_organization_relationships_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Retrieve or update metadata and status of an institutional relationship. */
+        patch: operations["api_v1_organization_relationships_partial_update"];
+        trace?: never;
+    };
     "/api/v1/organization/roles/": {
         parameters: {
             query?: never;
@@ -7862,6 +7880,19 @@ export interface components {
             target_sector?: string;
             /** Format: date-time */
             expected_updated_at?: string | null;
+        };
+        /** @description Update metadata or lifecycle status on an institutional relationship. */
+        PatchedInstitutionRelationshipUpdateRequest: {
+            related_institution_name?: string;
+            relationship_type?: components["schemas"]["RelationshipTypeEnum"];
+            /** Format: uuid */
+            related_tenant_id?: string | null;
+            /** Format: date */
+            effective_from?: string | null;
+            /** Format: date */
+            effective_to?: string | null;
+            status?: components["schemas"]["InstitutionRelationshipStatusEnum"];
+            notes?: string;
         };
         /** @description Stage transition / notes payload for InternshipApplication. */
         PatchedInternshipApplicationUpdateRequest: {
@@ -17039,6 +17070,9 @@ export interface operations {
                 page?: number;
                 /** @description Number of results to return per page. */
                 page_size?: number;
+                relationship_type?: string;
+                search?: string;
+                status?: string;
             };
             header?: never;
             path?: never;
@@ -17078,6 +17112,96 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InstitutionRelationship"];
                 };
+            };
+        };
+    };
+    api_v1_organization_relationships_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                relationship_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstitutionRelationship"];
+                };
+            };
+            /** @description Requires TENANT scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Relationship not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    api_v1_organization_relationships_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                relationship_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedInstitutionRelationshipUpdateRequest"];
+                "application/x-www-form-urlencoded": components["schemas"]["PatchedInstitutionRelationshipUpdateRequest"];
+                "multipart/form-data": components["schemas"]["PatchedInstitutionRelationshipUpdateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstitutionRelationship"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Requires TENANT scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Relationship not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Ended relationship is immutable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
