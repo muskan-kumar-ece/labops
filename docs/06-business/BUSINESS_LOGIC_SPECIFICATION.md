@@ -1,6 +1,6 @@
 # LabOps — Unified Business Logic Specification
 
-**Document Status:** Active (Wave 4 — Unified Business Rules & Lifecycle Contracts; `M6.2`–`M6.7` [`PR #19`–`#29`] delivered and merged on `main` [`f3c8b5fa`, CI Run `50656859895` `4/4` green]; Phase-6 acceptance audited in [M6_8_PHASE_6_CLOSURE_REPORT.md](../11-project-management/M6_8_PHASE_6_CLOSURE_REPORT.md))
+**Document Status:** Active (Wave 4 — Unified Business Rules & Lifecycle Contracts; Phases 0–6 plus Phase 7 `P7.1`/`P7.3`/`P7.6` merged on `main` [`97fdfa93`]; `P7.7` limited Workflow A acceptance reconciled, while `GOV-004`/`GOV-024` keep Workflows C & D blocked)
 **Primary Source of Truth:** [labops-master-prd-architecture.md](../labops-master-prd-architecture.md)  
 **Module Specs:** [LABOPS_SPECIFICATION.md](../04-modules/LABOPS_SPECIFICATION.md) | [RESEARCHOPS_SPECIFICATION.md](../04-modules/RESEARCHOPS_SPECIFICATION.md) | [INDUSTRYOPS_SPECIFICATION.md](../04-modules/INDUSTRYOPS_SPECIFICATION.md) | [SUBSCRIPTION_BILLING_SPECIFICATION.md](./SUBSCRIPTION_BILLING_SPECIFICATION.md)  
 **DB & Security:** [DATA_DICTIONARY.md](../02-database/DATA_DICTIONARY.md) | [DATABASE_CONSTRAINTS.md](../02-database/DATABASE_CONSTRAINTS.md) | [AUTHENTICATION_AUTHORIZATION.md](../03-security/AUTHENTICATION_AUTHORIZATION.md)
@@ -439,8 +439,8 @@ Maps **Create (C) / View (V) / Edit (E) / Approve (A) / Close (X) / Audit (Au)**
 
 ## 4. Cross-Module Workflow Validations (Workflows A–E)
 
-### Workflow A — Industry-Sponsored IoT Project (`P0`)
-**Path:** `Company → IndustryOps sponsorship → ResearchOps project → Faculty guide → Student team → LabOps booking → Asset usage → Project completion → Collaboration outcome`
+### Workflow A — Industry-Sponsored IoT Project (`P0` — `P7.7` Limited Connected Acceptance)
+**Path:** `Company → IndustryOps sponsorship → ResearchOps project (w/ M6-PO-10-A6 Sponsored By banner) → Faculty guide → Student team → LabOps booking → Asset usage → Project completion → Collaboration outcome`
 
 ```mermaid
 sequenceDiagram
@@ -450,21 +450,23 @@ sequenceDiagram
     participant Ind as IndustryOps
     participant Res as ResearchOps
     participant Lab as LabOps
-    participant Dash as Unified Analytics
+    participant Int as Integrations Summary
+    participant Dash as Unified Analytics (Phase 8)
 
     IRO->>Ind: 1. Register Company & active MoU
     IRO->>Ind: 2. Create sponsored_project (sponsorship_amount_paise)
-    Ind->>Res: 3. Create unapproved linked research_project (DRAFT/PROPOSED, atomic tx; INNOVATION stays fail-closed per GOV-004)
+    Ind->>Res: 3. Create unapproved linked research_project (FACULTY_RESEARCH/STUDENT_PROJECT DRAFT|PROPOSED; INNOVATION remains DRAFT-only per GOV-004)
+    Res->>Int: 3a. ResearchOps detail fetches non-financial Sponsored By banner (M6-PO-10-A6; no sponsorship_amount_paise)
     PI->>Res: 4. HOD/Coordinator approves project; PI assigns project_guides, student_profiles team & research_milestones
-    PI->>Lab: 5. Book IoT Lab / Oscilloscope (bookings.research_project_id)
+    PI->>Lab: 5. Book Lab / Oscilloscope (bookings.research_project_id)
     LabMgr->>Lab: 6. Approve booking (EXCLUDE lock) & issue stock (stock_transactions.research_project_id)
-    PI->>Res: 7. Complete milestones, log prototype_records, mark project COMPLETED
-    IRO->>Ind: 8. Record collaboration_outcomes (FKs: company_id, research_project_id, sponsored_project_id)
-    Dash-->>IRO: 9. Unified Dashboard reports combined sponsorship -> research -> lab metrics
+    PI->>Res: 7. Complete milestones, register & HOD-verify IP/patent, mark project COMPLETED
+    IRO->>Ind: 8. Complete sponsorship & record collaboration_outcomes (single-scope FKs + VERIFIED patent)
+    Int-->>PI: 9. Public integration summary reports scoped non-financial sponsorship, lab & outcome totals (Unified Dashboard deferred to Phase 8)
 ```
-- **Boundary Verification:** Zero duplicated project titles; `research_projects` owns team/milestones; `sponsored_projects` owns commercial sponsorship; `bookings`/`stock_transactions` carry composite `(tenant_id, research_project_id)` FKs.
+- **Boundary Verification:** Zero duplicated project titles; `research_projects` owns team/milestones; `sponsored_projects` owns commercial sponsorship; `bookings`/`stock_transactions` carry composite `(tenant_id, research_project_id)` FKs; ResearchOps UI reads non-financial sponsorship metadata strictly via Layer-3 `GET /api/v1/integrations/research-projects/{project_id}/summary/` (`M6-PO-10-A6`); `GOV-004` continues keeping `INNOVATION` `DRAFT`-only, and Unified `/analytics/dashboard/` remains deferred to Phase 8.
 
-### Workflow B — Equipment Maintenance & Booking Conflict Handling (`P0`)
+### Workflow B — Equipment Maintenance & Booking Conflict Handling (`P0` — Merged `P7.3` [`PR #32`])
 **Path:** `QR Scan (/q/{qr_identifier}) → Maintenance ticket → Technician assignment → Outage & Booking impact → Repair → Safe Restoration Reconciliation`
 1. Faculty/Technician scans asset QR (`/q/{qr_identifier}`, encoded using controlled `LABOPS_PUBLIC_APP_URL` / `FRONTEND_ORIGIN`), authenticates fail-closed via `/login?next=/q/...` + MFA if needed, verifies `labops.assets.view`, and opens/creates `maintenance_tickets` (`OPEN`, `HIGH`).
 2. `lab_manager` assigns `lab_technician` (`ASSIGNED`) and transitions asset `operational_status → UNDER_MAINTENANCE` inside `@transaction.atomic()` acquiring locks strictly in canonical `Laboratory → Asset → MaintenanceTicket → Booking` order.
@@ -472,14 +474,13 @@ sequenceDiagram
 4. Technician records `maintenance_records` (`repair_cost_paise`, `downtime_minutes`) → `RESOLVED`.
 5. `lab_manager` closes ticket (`CLOSED`, or cancels with restore) and restores `assets.operational_status → ACTIVE` (when no other active maintenance ticket remains open, writing `asset_status_history`), immediately re-enabling bookings and clearing `Booking.impact_flagged = false` (`labops.booking.impact_cleared`) only when `asset` and parent `laboratory` (`FOLLOW_LAB_LOCK`) have zero remaining active outage restrictions.
 
-### Workflow C — Student Innovation Project (`P0`)
-**Path:** `Student profiles → Innovation project → Guide assignment → Milestones → Prototype records → Laboratory booking → Final outcome`
+### Workflow C — Student Innovation Project (`P0` — Quota-Consuming Progression Blocked Pending `GOV-004`)
+**Path:** `Student profiles → Innovation project (DRAFT-only until GOV-004 cleared) → Guide assignment → Milestones → Prototype records → Laboratory booking → Final outcome`
 1. `faculty_member` or `research_coordinator` ensures `student_profiles` exist (no student login/staff seat consumed per `ADR-003`).
-2. Registers `research_projects` (`project_type = 'INNOVATION'`) + 1:1 `innovation_projects` (`trl_level`, `incubation_stage`).
-3. `department_head` / `research_coordinator` assigns `project_guides` (`PRIMARY_GUIDE`) and links students via `research_project_members`.
-4. Team tracks `research_milestones`, builds iterative `prototype_records` (`v1.0` → `TESTED` → `DEMONSTRATED`), books fabrication/testing labs via `bookings.research_project_id`, and records final `outcome_summary` (+ optional `publications`/`patents`) upon `COMPLETED`.
+2. Registers `research_projects` (`project_type = 'INNOVATION'`) + `1:1` `innovation_projects` (`trl_level`, `incubation_stage`). **Governance Boundary:** While `GOV-004` remains `PENDING`, `INNOVATION` projects stay fail-closed in `DRAFT` (`403 GOVERNANCE_POLICY_PENDING` on quota-consuming progression), so full end-to-end Workflow C acceptance stays blocked.
+3. Once `GOV-004` clears in a future release, `department_head` / `research_coordinator` assigns `project_guides` (`PRIMARY_GUIDE`) and links students via `research_project_members`, tracks `research_milestones` + `prototype_records`, books labs via `bookings.research_project_id`, and records final `outcome_summary` upon `COMPLETED`.
 
-### Workflow D — Internship (`P0` — Gated Under `M6-PO-08-A`–`D`)
+### Workflow D — Internship (`P0` — Fail-Closed Blocked Under `GOV-024` / `M6-PO-08-A`–`D`)
 **Path:** `Company → Internship opportunity → Student application (GOV-024 gated) → Selection (capacity lock) → Explicit OFFERED internship → IN_PROGRESS → COMPLETED + PDF cert → PPO indicator`
 1. `placement_officer` / `industry_relations_officer` / `TENANT` or `CAMPUS` admin (`.internships.manage` ONLY) creates `internship_opportunities` under non-`INACTIVE` `companies` (`source_channel = 'INTERNAL_OFFICER'`; hard `openings_count`).
 2. Per `M6-PO-08-A`, student nomination (`POST /internship-applications/`) and internship onboarding (`POST /student-internships/`) remain fail-closed blocked until a legally approved adult-eligibility verification mechanism establishes under `GOV-024`; once cleared in the future, officers record eligible `student_profiles` into `internship_applications` (`APPLIED → SHORTLISTED → SELECTED`, locking hard `openings_count` -> `FILLED`).

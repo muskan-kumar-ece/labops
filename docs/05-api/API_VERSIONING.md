@@ -50,9 +50,9 @@ When a future `v2` contract or endpoint replacement becomes necessary:
 
 ## 4. OpenAPI, Contract Testing & Schema Sync
 
-- **Single Schema Generator:** `drf-spectacular` exports the authoritative OpenAPI 3.1 YAML/JSON specification (`openapi-v1.yaml`) directly from Django REST Framework serializers and viewsets.
-- **CI Contract Drift Gate:** GitHub Actions verifies that committed OpenAPI schema matches `manage.py spectacular --validate --fail-on-warn` and checks for accidental breaking diffs (`oasdiff` or schema snapshot diff) on pull requests touching `/api/v1/`.
-- **Frontend Type Generation:** Next.js TypeScript DTOs (`frontend/lib/api/generated/`) regenerate deterministically from `openapi-v1.yaml`, ensuring compile-time detection of any API payload mismatch before deployment.
+- **Single Schema Generator:** `drf-spectacular` exports the authoritative OpenAPI 3.0.3 YAML specification (`backend/schema/openapi-v1.yaml`) directly from Django REST Framework serializers and viewsets (`python manage.py spectacular --validate --fail-on-warn`).
+- **CI Contract Drift Gate (`P7.7` Automated Semantic Parity):** GitHub Actions runs `python scripts/check_openapi_drift.py` (validating with `spectacular --validate --fail-on-warn` and performing semantic comparison of `paths` and `components.schemas` against `backend/schema/openapi-v1.yaml`) and `npm run api:check` (running pinned `openapi-typescript` to a temp file and verifying TypeScript Compiler API AST parity against `frontend/lib/api/generated/v1.ts`), failing CI on any uncommitted API or client schema drift regardless of formatter whitespace or OS line endings.
+- **Frontend Type Generation:** Next.js TypeScript DTOs (`frontend/lib/api/generated/v1.ts`) regenerate deterministically via `npm run api:generate` inside `frontend/` from `backend/schema/openapi-v1.yaml` and are verified offline via `npm run api:check`, ensuring compile-time detection of any API payload mismatch before deployment.
 
 ---
 

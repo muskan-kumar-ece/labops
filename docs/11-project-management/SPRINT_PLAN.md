@@ -53,7 +53,7 @@ To illustrate sequencing without sacrificing mandatory RLS, concurrency, securit
 ---
 
 ### Sprint 2 — RBAC, Organization Hierarchy, S3 Documents, Outbox & Billing Guard
-- **Planning Assumptions:** `2 weeks` · Target ~`46 pts` *(Assumed — Unapproved)*
+- **Planning Assumptions:** `2 weeks` · Target ~`46 pts` *(Assumed — Unapproved; **Actual Repo Execution Status:** Phase 7 `P7.1` [`PR #31`], `P7.3` [`PR #32`], and `P7.6` [`PR #33`, `main` `97fdfa93`, CI `52541828242` `4/4` green] are merged on `main`, and `P7.7` delivers limited Workflow A + `M6-PO-10-A6` `"Sponsored By"` indicator, outbox fault-injection, quota rollback, and OpenAPI/TypeScript drift gates; Phase 7 remains NOT formally closed pending `GOV-004`/`GOV-024` & Phase 8 Unified Analytics)*
 - **Sprint Goal:** Complete Shared Core: server-side tenant switching, 15-role RBAC + overrides, campus/department hierarchy, two-step S3 upload/confirm, transactional outbox + Celery/Redis, and subscription quota/expiry foundation.
 - **Stories Assigned:**
   - `US-TNT-02` (`switch-tenant` + cache clear), `US-PLT-02` (Campuses & Depts), `US-PLT-03` (Org Profile & Relationships), `US-PLT-04` (Two-step S3 Presigned Upload), `US-PLT-05` (Audit Logs & Support Tickets)
@@ -104,12 +104,12 @@ To illustrate sequencing without sacrificing mandatory RLS, concurrency, securit
 - **Dependencies:** Sprint 4 (`US-RES-01` student profiles & `US-RES-02` project creation service; `M6.6 Stage 2A` `PR #25` delivered bounded `researchops.services.create_project_for_sponsorship(...)` & `researchops.selectors.list_sponsorable_research_projects_queryset(...)`).
 - **Expected Deliverables:** Complete standalone + linkable ResearchOps and IndustryOps modules across API and Next.js App Router (`M6.1`–`M6.7` merged on `main`, audited in `M6_8_PHASE_6_CLOSURE_REPORT.md`).
 - **Sprint Exit Criteria:** `AC-RES-05`–`06`, `AC-IND-01`–`06` pass (`M6-PO-01`–`M6-PO-10` compliant; all IndustryOps tests, PG16 RLS suites, Vitest, Build & Playwright Journeys `#15`–`#17` passing in CI `50656859895` on `main` `f3c8b5fa`); zero `import-linter` boundary violations (`industryops` never touches `researchops.models` directly for writes).
-- **Risks & Blockers:** Engineering delivery of `M6.0`–`M6.7` (`AC-IND-01`–`06`, preserving `catalog.py` unchanged & `GOV-015` disabled) is complete; active open gates remain `M6-PO-08-A` keeping internship nomination/onboarding blocked fail-closed under `GOV-024`, unresolved `GOV-003` numeric limits / `GOV-004` quota-consuming `INNOVATION` / `GOV-006` CA GST review, corporate B2B contact audit scrubbing (`SECURITY_SPECIFICATION.md §26` & `DATA_PRIVACY.md §5`), and Phase-7 ResearchOps badge deferral (`M6-PO-10-A6`).
+- **Risks & Blockers:** Engineering delivery of `M6.0`–`M6.8` (`AC-IND-01`–`06`, preserving `catalog.py` unchanged & `GOV-015` disabled) and Phase 7 `P7.1`/`P7.3`/`P7.6` (`97fdfa93`) + `P7.7` (`Workflow A` connected acceptance & `M6-PO-10-A6` ResearchOps `"Sponsored By"` badge) is reconciled; active open gates remain `M6-PO-08-A` keeping internship nomination/onboarding blocked fail-closed under `GOV-024`, unresolved `GOV-003` numeric limits / `GOV-004` quota-consuming `INNOVATION` / `GOV-006` CA GST review, and corporate B2B contact audit scrubbing (`SECURITY_SPECIFICATION.md §26` & `DATA_PRIVACY.md §5`).
 
 ---
 
 ### Sprint 6 — Cross-Module Workflows (`A`–`E`), Analytics (Unified / Trends / `38` Metrics) & Compliance Exports
-- **Planning Assumptions:** `2 weeks` · Target ~`46 pts` *(Assumed — Unapproved)*
+- **Planning Assumptions:** `2 weeks` · Target ~`46 pts` *(Assumed — Unapproved; **Actual Repo Execution Status:** Phase 7 `P7.1` [`PR #31`], `P7.3` [`PR #32`], and `P7.6` [`PR #33`, `main` `97fdfa93`, CI `52541828242` `4/4` green] are merged on `main`, and `P7.7` delivers limited Workflow A + `M6-PO-10-A6` `"Sponsored By"` indicator, outbox fault-injection, quota rollback, and OpenAPI/TypeScript drift gates; Phase 7 remains NOT formally closed pending `GOV-004`/`GOV-024` & Phase 8 Unified Analytics)*
 - **Sprint Goal:** Integrate Workflows A–E end-to-end, deliver the Unified institutional dashboard + Phase-8 advanced analytics (`38` canonical metrics, trends, Recharts charts, Redis caching + outbox invalidation), implement 4 standard CSV/XLSX/PDF reports + DPDP full-archive export/anonymization (`US-SEC-02`), and enforce query-count assertions.
 - **Stories Assigned:**
   - `US-XMD-01` (`Workflow A`), `US-XMD-02` (`Workflow B`), `US-XMD-03` (`Workflow C`), `US-XMD-04` (`Workflow D`), `US-XMD-05` (`Workflow E`)
