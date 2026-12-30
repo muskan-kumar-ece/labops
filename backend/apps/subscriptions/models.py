@@ -74,6 +74,14 @@ class EntitlementKey(models.TextChoices):
     MAX_STORAGE_BYTES = "max_storage_bytes", "Max Storage Bytes"
 
 
+class EntitlementSource(models.TextChoices):
+    """Provenance classification for SubscriptionEntitlement records (G4-Q7)."""
+
+    PLAN_DEFAULT = "PLAN_DEFAULT", "Plan Default"
+    TENANT_OVERRIDE = "TENANT_OVERRIDE", "Tenant Override"
+    LEGACY_UNKNOWN = "LEGACY_UNKNOWN", "Legacy Unknown"
+
+
 class SubscriptionPlanManager(models.Manager["SubscriptionPlan"]):
     """Route plan reads to platform_admin inside platform_admin_db_context()."""
 
@@ -320,6 +328,11 @@ class SubscriptionEntitlement(models.Model):
     )
     limit_value: models.BigIntegerField[int, int] = models.BigIntegerField(default=0)
     is_unlimited: models.BooleanField[bool, bool] = models.BooleanField(default=False)
+    source: models.CharField[str, str] = models.CharField(
+        max_length=24,
+        choices=EntitlementSource.choices,
+        default=EntitlementSource.TENANT_OVERRIDE,
+    )
     updated_at: models.DateTimeField[datetime, datetime] = models.DateTimeField(
         auto_now=True
     )
@@ -341,6 +354,10 @@ class SubscriptionEntitlement(models.Model):
             models.CheckConstraint(
                 condition=Q(limit_value__gte=0),
                 name="chk_entitlement_limit_nonneg",
+            ),
+            models.CheckConstraint(
+                condition=Q(source__in=EntitlementSource.values),
+                name="chk_entitlement_source",
             ),
         ]
 

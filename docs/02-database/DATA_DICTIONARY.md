@@ -1563,7 +1563,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Tenant Ownership & Tier:** Tier 2 (`FORCE RLS` tenant reads; control-plane writes).
 - **Sensitive-Data Classification:** `Confidential Institutional`
 - **PK:** `id` | **Unique:** `(tenant_id, subscription_id, entitlement_key)`
-- **Check:** `limit_value >= 0`; `entitlement_key IN ('max_campuses', 'max_laboratories', 'max_assets', 'max_staff_users', 'max_research_projects', 'max_student_projects', 'max_innovation_projects', 'max_companies', 'max_storage_bytes', 'max_student_profiles')` *(separated `max_research_projects` / `max_student_projects` / dedicated `max_innovation_projects` quotas per `GOV-004` `2026-11-27` + `2026-12-29` `G4-Q1`–`Q3`/`Q7` with uniform `{DRAFT, CANCELLED, REJECTED}` exemption and active-subscription backfill before fail-closed enforcement [runtime `INNOVATION` unlock pending `P7.2`/`P7.4`]; `max_companies` counting rule approved per `M6-PO-04` Option A as `PROSPECT`/`ACTIVE` excluding `INACTIVE`; numeric tier caps `G4-Q4` & commercial add-on packaging/SKUs/pricing `G4-Q5` remain `PENDING` under `GOV-003`/`GOV-004`)*
+- **Check:** `limit_value >= 0`; `entitlement_key IN ('max_campuses', 'max_laboratories', 'max_assets', 'max_staff_users', 'max_research_projects', 'max_student_projects', 'max_innovation_projects', 'max_companies', 'max_storage_bytes', 'max_student_profiles')`; `source IN ('PLAN_DEFAULT', 'TENANT_OVERRIDE', 'LEGACY_UNKNOWN')` *(separated `max_research_projects` / `max_student_projects` / dedicated `max_innovation_projects` quotas per `GOV-004` `2026-11-27` + `2026-12-29` `G4-Q1`–`Q3`/`Q7` with uniform `{DRAFT, CANCELLED, REJECTED}` exemption and **`P7.2 Stage 1` `G4-Q7` entitlement provenance, pre-existing `LEGACY_UNKNOWN` classification, removal of `_DEV_FALLBACK_LIMITS["max_innovation_projects"]=25` for explicit non-bootstrap plans, & `provision_innovation_entitlements` active-subscription backfill before `P7.2 Stage 2`/`P7.4` runtime unlock**; `max_companies` counting rule approved per `M6-PO-04` Option A as `PROSPECT`/`ACTIVE` excluding `INACTIVE`; numeric tier caps `G4-Q4` & commercial add-on packaging/SKUs/pricing `G4-Q5` remain `PENDING` under `GOV-003`/`GOV-004`)*
 - **Index:** `(tenant_id, subscription_id)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
@@ -1573,7 +1573,8 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 | `subscription_id` | `UUID` | NOT NULL | — | Composite FK → `subscriptions(tenant_id, id)` (`CASCADE`) | Parent subscription |
 | `entitlement_key` | `VARCHAR(40)` | NOT NULL | — | Check & Unique | Resource quota key |
 | `limit_value` | `BIGINT` | NOT NULL | — | Check | Numeric cap including independent resource add-ons (`GOV-003`; supports bytes for `max_storage_bytes`) |
-| `is_unlimited` | `BOOLEAN` | NOT NULL | `false` | — | True for custom unlimited allocations |
+| `is_unlimited` | `BOOLEAN` | NOT NULL | `false` | — | True for custom unlimited allocations (`PLAN_DEFAULT` prohibits unlimited at service validation) |
+| `source` | `VARCHAR(24)` | NOT NULL | `'TENANT_OVERRIDE'` *(Django default; migration `0003` populates pre-existing rows as `'LEGACY_UNKNOWN'`)* | Check (`chk_entitlement_source`) | Entitlement provenance (`PLAN_DEFAULT`, `TENANT_OVERRIDE`, `LEGACY_UNKNOWN`) added in `subscriptions/0003` (`G4-Q7`) |
 | `updated_at` | `TIMESTAMPTZ` | NOT NULL | `now()` | — | Update timestamp |
 
 ### 7.4 `billing_invoices`

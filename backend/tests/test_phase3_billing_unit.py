@@ -403,6 +403,9 @@ def test_invoice_payment_verify_and_support_services() -> None:
         patch("apps.billing.services.BillingInvoice.objects") as mock_bm,
         patch("apps.billing.services.Subscription.objects") as mock_sm,
         patch("apps.billing.services.Tenant.objects") as mock_tm,
+        patch(
+            "apps.billing.services.assert_subscription_has_valid_innovation_entitlement"
+        ),
         patch("apps.billing.services.AuditService.log_platform_event"),
         patch("apps.billing.services.OutboxService.publish") as mock_pub,
         patch.object(pay, "save"),
