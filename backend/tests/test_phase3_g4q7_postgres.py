@@ -1,20 +1,25 @@
-"""PostgreSQL 16 + FORCE RLS + Migration tests for G4-Q7 Stage 1 safeguards."""
+"""PostgreSQL 16 + FORCE RLS + G4-Q7 Stage 1 integration & isolation tests."""
 
 from __future__ import annotations
 
 import io
 import uuid
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
-from typing import Any
+from typing import Any, cast
+from unittest.mock import patch
 
 import pytest
 from django.core.management import CommandError, call_command
 from django.db import DatabaseError, connections, transaction
+from django.db.models import Q
+from django.test import TransactionTestCase
 from django.utils import timezone
 
 from apps.accounts.models import User
 from apps.audit.models import PlatformAuditLog
+from apps.audit.services import AuditService
 from apps.billing.models import (
     BillingInvoice,
     InvoiceStatus,
@@ -29,6 +34,7 @@ from apps.core.tenancy import tenant_context
 from apps.organizations.models import InstitutionType, Tenant, TenantStatus
 from apps.platform_admin.services import onboard_tenant
 from apps.subscriptions.models import (
+    ACTIVE_LIKE_SUBSCRIPTION_STATUSES,
     BillingInterval,
     EntitlementKey,
     EntitlementSource,
@@ -43,53 +49,217 @@ from apps.subscriptions.services import (
     update_tenant_subscription,
 )
 from config.db_routers import platform_admin_db_context
+from tests.db_safety import (
+    assert_disposable_postgres_test_environment,
+    assert_live_connections_are_disposable_test_db,
+)
 
-pytestmark = pytest.mark.postgres_rls
+# Explicit slug prefixes belonging strictly to synthetic LabOps test suites using
+# the reserved @labops.internal test domain. Combined with Tenant.status == TERMINATED
+# so active or production-like tenants are never affected under --reuse-db.
+_LABOPS_INTERNAL_TEST_SLUG_PREFIXES: tuple[str, ...] = (
+    "bill-",
+    "blocked-",
+    "doc-",
+    "g4q7-",
+    "m4",
+    "m5",
+    "m6",
+    "nr-",
+    "outbox-",
+    "p71-",
+    "p73-",
+    "p77-",
+    "sub-",
+)
+
+_P76_WORKFLOW_E_SLUG_PREFIXES: tuple[str, ...] = (
+    "univ-a-",
+    "col-b-",
+    "susp-c-",
+    "part-d-",
+    "conc-u-",
+)
+
+_SYNTHETIC_SLUG_EMAIL_RULES: tuple[tuple[str, str, str], ...] = (
+    ("iit-alpha-", "", "@iit-alpha.edu.in"),
+    ("nit-beta-", "", "@nit-beta.edu.in"),
+    ("alpha-", "billing.", "@alpha.edu"),
+    ("beta-", "billing.", "@beta.edu"),
+    ("gamma-", "billing.", "@gamma.edu"),
+    ("delta-", "billing.", "@delta.edu"),
+    ("m45-hard-", "m45h-", "@example.edu"),
+    ("m45-mix-", "mix-", "@iit.edu"),
+)
 
 
-@pytest.mark.django_db(transaction=True)
-class TestG4Q7EntitlementProvenancePostgres:
-    """Real PostgreSQL 16 verification of migration 0003, FORCE RLS, and G4-Q7."""
+def _positive_disposable_test_tenant_q() -> Q:
+    """Build strict conjunction matching known retired synthetic test tenants."""
+    internal_slug_q = Q()
+    for prefix in _LABOPS_INTERNAL_TEST_SLUG_PREFIXES:
+        internal_slug_q |= Q(slug__startswith=prefix)
 
-    @pytest.fixture(autouse=True)
-    def _cleanup(self) -> Any:
-        self._tenant_ids: list[uuid.UUID] = []
-        self._user_ids: list[uuid.UUID] = []
-        self._plan_ids: list[uuid.UUID] = []
-        yield
+    p76_slug_q = Q()
+    for prefix in _P76_WORKFLOW_E_SLUG_PREFIXES:
+        p76_slug_q |= Q(slug__startswith=prefix)
+
+    explicit_rules_q = Q()
+    for slug_prefix, email_prefix, email_suffix in _SYNTHETIC_SLUG_EMAIL_RULES:
+        rule_q = Q(slug__startswith=slug_prefix, billing_email__endswith=email_suffix)
+        if email_prefix:
+            rule_q &= Q(billing_email__startswith=email_prefix)
+        explicit_rules_q |= rule_q
+
+    synthetic_identity_q = (
+        (Q(billing_email__endswith="@labops.internal") & internal_slug_q)
+        | explicit_rules_q
+        | (
+            p76_slug_q
+            & Q(billing_email__startswith="billing@", billing_email__endswith=".edu.in")
+        )
+    )
+    return Q(status=TenantStatus.TERMINATED) & synthetic_identity_q
+
+
+def _is_positively_identified_disposable_tenant(tenant: Tenant) -> bool:
+    """Confirm exact synthetic fixture match before retiring its test subscription."""
+    if tenant.status != TenantStatus.TERMINATED:
+        return False
+    slug = str(tenant.slug)
+    email = str(tenant.billing_email)
+    if email.endswith("@labops.internal") and slug.startswith(
+        _LABOPS_INTERNAL_TEST_SLUG_PREFIXES
+    ):
+        return True
+    if slug.startswith(_P76_WORKFLOW_E_SLUG_PREFIXES) and email == (
+        f"billing@{slug}.edu.in"
+    ):
+        return True
+    return any(
+        slug.startswith(slug_prefix)
+        and (not email_prefix or email.startswith(email_prefix))
+        and email.endswith(email_suffix)
+        for slug_prefix, email_prefix, email_suffix in _SYNTHETIC_SLUG_EMAIL_RULES
+    )
+
+
+@pytest.mark.postgres_rls
+class TestG4Q7EntitlementProvenancePostgres(TransactionTestCase):
+    """Real PG16 verification of provenance constraints, FORCE RLS, and G4-Q7."""
+
+    databases = {"default", "platform_admin"}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._cleanup_tenants: list[uuid.UUID] = []
+        self._cleanup_subscriptions: list[uuid.UUID] = []
+        expected_db = assert_disposable_postgres_test_environment(
+            check_live_db_name=True
+        )
+        assert_live_connections_are_disposable_test_db(
+            cast(Mapping[str, Any], connections),
+            expected_test_db_name=expected_db,
+        )
+
+    def _fixture_teardown(self) -> None:
+        assert_disposable_postgres_test_environment(check_live_db_name=True)
+        sub_ids = getattr(self, "_cleanup_subscriptions", [])
+        tenant_ids = getattr(self, "_cleanup_tenants", [])
+        now = timezone.now()
         with platform_admin_db_context():
-            for tid in self._tenant_ids:
-                PlatformAuditLog.objects.filter(target_tenant_id=tid).delete()
-                PaymentTransaction.objects.filter(tenant_id=tid).delete()
-                BillingInvoice.objects.filter(tenant_id=tid).delete()
-                SubscriptionEntitlement.objects.filter(tenant_id=tid).delete()
-                Subscription.objects.filter(tenant_id=tid).delete()
-            if self._tenant_ids:
-                with connections["platform_admin"].cursor() as cur:
-                    for tid in self._tenant_ids:
-                        cur.execute(
-                            "DELETE FROM audit_logs WHERE tenant_id = %s;", [str(tid)]
-                        )
-                Tenant.objects.filter(id__in=self._tenant_ids).delete()
-            if self._plan_ids:
-                SubscriptionPlan.objects.filter(id__in=self._plan_ids).delete()
-            if self._user_ids:
-                User.objects.using("platform_admin").filter(
-                    id__in=self._user_ids
-                ).delete()
+            if sub_ids:
+                Subscription.objects.filter(id__in=sub_ids).exclude(
+                    status=SubscriptionStatus.CANCELLED
+                ).update(
+                    status=SubscriptionStatus.CANCELLED,
+                    updated_at=now,
+                )
+            if tenant_ids:
+                # Also catch any tracked-tenant subscription created indirectly
+                # via onboard_tenant or compensating handlers without deleting
+                # immutable audit logs or invoice/payment history.
+                Subscription.objects.filter(tenant_id__in=tenant_ids).exclude(
+                    status=SubscriptionStatus.CANCELLED
+                ).update(
+                    status=SubscriptionStatus.CANCELLED,
+                    updated_at=now,
+                )
+                Tenant.objects.filter(id__in=tenant_ids).exclude(
+                    status=TenantStatus.TERMINATED
+                ).update(
+                    status=TenantStatus.TERMINATED,
+                    updated_at=now,
+                )
+        for conn in connections.all():
+            conn.close()
 
-    def _create_tenant(self, tag: str, status: str = TenantStatus.ACTIVE) -> Tenant:
+    def _retire_disposable_prior_fixture_subscriptions(self) -> int:
+        """Retire prior test-suite active subscriptions identified positively.
+
+        Under ``--reuse-db``, prior PG16 test classes retire their ``Tenant`` rows
+        to ``TERMINATED`` while leaving ``Subscription.status`` active-like.
+        This helper verifies disposable-DB guards first, selects only tenants
+        matching explicit known synthetic test-suite identities in conjunction
+        with ``TERMINATED``, and transitions their active-like subscriptions to
+        ``CANCELLED`` without touching non-fixture records or audit history.
+        """
+        expected_db = assert_disposable_postgres_test_environment(
+            check_live_db_name=True
+        )
+        assert_live_connections_are_disposable_test_db(
+            cast(Mapping[str, Any], connections),
+            expected_test_db_name=expected_db,
+        )
+        now = timezone.now()
+        with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
+            candidates = list(
+                Tenant.objects.filter(_positive_disposable_test_tenant_q())
+            )
+            verified_ids = [
+                t.id
+                for t in candidates
+                if _is_positively_identified_disposable_tenant(t)
+            ]
+            if not verified_ids:
+                return 0
+            retired = (
+                Subscription.objects.filter(
+                    tenant_id__in=verified_ids,
+                    status__in=ACTIVE_LIKE_SUBSCRIPTION_STATUSES,
+                )
+                .exclude(id__in=self._cleanup_subscriptions)
+                .update(
+                    status=SubscriptionStatus.CANCELLED,
+                    updated_at=now,
+                )
+            )
+            return int(retired)
+
+    def _create_tenant(
+        self,
+        tag: str,
+        status: str = TenantStatus.ACTIVE,
+        *,
+        slug: str | None = None,
+        billing_email: str | None = None,
+    ) -> Tenant:
         with platform_admin_db_context():
             t = Tenant.objects.create(
                 name=f"G4Q7 Uni {tag}",
-                slug=f"g4q7-{tag}-{generate_uuid7().hex[-6:]}",
+                slug=slug or f"g4q7-{tag}-{generate_uuid7().hex[-6:]}",
                 institution_type=InstitutionType.ENGINEERING_COLLEGE,
                 legal_name=f"G4Q7 Trust {tag}",
-                billing_email=f"billing-{tag}@labops.internal",
+                billing_email=billing_email or f"billing-{tag}@labops.internal",
                 status=status,
             )
-        self._tenant_ids.append(t.id)
+        self._cleanup_tenants.append(t.id)
         return t
+
+    def _create_subscription(self, **kwargs: Any) -> Subscription:
+        with platform_admin_db_context():
+            sub = Subscription.objects.create(**kwargs)
+        self._cleanup_subscriptions.append(sub.id)
+        return cast(Subscription, sub)
 
     def test_provenance_constraints_force_rls_and_privilege_hardening(
         self,
@@ -109,21 +279,21 @@ class TestG4Q7EntitlementProvenancePostgres:
                 includes_all_modules=True,
                 is_active=True,
             )
-            self._plan_ids.append(plan.id)
-            sub_a = Subscription.objects.create(
-                tenant_id=t_a.id,
-                plan=plan,
-                status=SubscriptionStatus.ACTIVE,
-                starts_at=now - timedelta(days=10),
-                expires_at=now + timedelta(days=355),
-            )
-            sub_b = Subscription.objects.create(
-                tenant_id=t_b.id,
-                plan=plan,
-                status=SubscriptionStatus.PILOT,
-                starts_at=now - timedelta(days=5),
-                expires_at=now + timedelta(days=360),
-            )
+        sub_a = self._create_subscription(
+            tenant_id=t_a.id,
+            plan=plan,
+            status=SubscriptionStatus.ACTIVE,
+            starts_at=now - timedelta(days=10),
+            expires_at=now + timedelta(days=355),
+        )
+        sub_b = self._create_subscription(
+            tenant_id=t_b.id,
+            plan=plan,
+            status=SubscriptionStatus.PILOT,
+            starts_at=now - timedelta(days=5),
+            expires_at=now + timedelta(days=360),
+        )
+        with platform_admin_db_context():
             row_a = SubscriptionEntitlement.objects.create(
                 tenant_id=t_a.id,
                 subscription=sub_a,
@@ -192,7 +362,6 @@ class TestG4Q7EntitlementProvenancePostgres:
                     "platform.billing.verify",
                 ],
             )
-            self._user_ids.append(admin_user.id)
             incomplete_plan = SubscriptionPlan.objects.create(
                 code=f"INCOMP_{tag.upper()}",
                 name="Incomplete Commercial",
@@ -214,7 +383,6 @@ class TestG4Q7EntitlementProvenancePostgres:
                 includes_all_modules=True,
                 is_active=True,
             )
-            self._plan_ids.extend([incomplete_plan.id, full_plan.id])
 
         # 1. onboard_tenant with explicit incomplete plan rejects cleanly
         with pytest.raises(ValidationDomainError, match="max_innovation_projects"):
@@ -236,7 +404,12 @@ class TestG4Q7EntitlementProvenancePostgres:
                 with platform_admin_db_context():
                     failed_t = Tenant.objects.filter(slug=f"blocked-{tag}").first()
                     if failed_t is not None:
-                        self._tenant_ids.append(failed_t.id)
+                        self._cleanup_tenants.append(failed_t.id)
+                        self._cleanup_subscriptions.extend(
+                            Subscription.objects.filter(
+                                tenant_id=failed_t.id
+                            ).values_list("id", flat=True)
+                        )
 
         # 2. Non-active explicit sub omits innovation cap; payment verify blocks
         t_pay = self._create_tenant(
@@ -248,6 +421,7 @@ class TestG4Q7EntitlementProvenancePostgres:
             plan_id=incomplete_plan.id,
             allow_plan_bootstrap=False,
         )
+        self._cleanup_subscriptions.append(sub_pay.id)
         assert not any(
             e.entitlement_key == EntitlementKey.MAX_INNOVATION_PROJECTS
             for e in ents_pay
@@ -334,8 +508,14 @@ class TestG4Q7EntitlementProvenancePostgres:
             assert innov.source == EntitlementSource.TENANT_OVERRIDE
 
     def test_remediation_command_audit_atomicity_and_concurrency_on_pg16(self) -> None:
-        """Exercise dry-run, rollback, idempotency, verify & PG16 concurrency."""
+        """Exercise dry-run, rollback, audit-failure rollback & PG16 concurrency."""
         tag = generate_uuid7().hex[-8:]
+        now = timezone.now()
+
+        # Seed non-fixture records BEFORE running cross-suite disposable cleanup
+        # so we prove:
+        # 1. Production-like ACTIVE records without synthetic test patterns stay ACTIVE.
+        # 2. Terminated non-fixture tenants are NEVER matched by status alone.
         with platform_admin_db_context():
             valid_admin = User.objects.create_platform_admin(
                 f"g4q7-cli-{tag}@labops.internal",
@@ -349,8 +529,6 @@ class TestG4Q7EntitlementProvenancePostgres:
                 full_name="Weak Admin",
                 platform_permissions=["platform.billing.verify"],
             )
-            self._user_ids.extend([valid_admin.id, weak_admin.id])
-
             plan_with = SubscriptionPlan.objects.create(
                 code=f"WITH_{tag.upper()}",
                 name="Plan With Default",
@@ -369,50 +547,104 @@ class TestG4Q7EntitlementProvenancePostgres:
                 includes_all_modules=True,
                 is_active=True,
             )
-            self._plan_ids.extend([plan_with.id, plan_without.id])
 
-            now = timezone.now()
-            t_missing_plan_def = self._create_tenant(f"c1-{tag}")
-            t_override = self._create_tenant(f"c2-{tag}")
-            t_legacy = self._create_tenant(f"c3-{tag}")
-            t_needs_cli_def = self._create_tenant(f"c4-{tag}")
-            t_expired = self._create_tenant(f"c5-{tag}")
+        t_prod = self._create_tenant(
+            f"prod-{tag}",
+            status=TenantStatus.ACTIVE,
+            slug=f"enterprise-campus-{tag}",
+            billing_email=f"registrar-{tag}@st-xaviers.edu.in",
+        )
+        t_hist_non_fixture = self._create_tenant(
+            f"hist-{tag}",
+            status=TenantStatus.TERMINATED,
+            slug=f"legacy-partner-{tag}",
+            billing_email=f"accounts-{tag}@legacy-college.edu.in",
+        )
+        sub_prod = self._create_subscription(
+            tenant_id=t_prod.id,
+            plan=plan_with,
+            status=SubscriptionStatus.ACTIVE,
+            starts_at=now - timedelta(days=30),
+            expires_at=now + timedelta(days=335),
+        )
+        sub_hist_non_fixture = self._create_subscription(
+            tenant_id=t_hist_non_fixture.id,
+            plan=plan_with,
+            status=SubscriptionStatus.ACTIVE,
+            starts_at=now - timedelta(days=60),
+            expires_at=now + timedelta(days=300),
+        )
+        with platform_admin_db_context():
+            SubscriptionEntitlement.objects.create(
+                tenant_id=t_prod.id,
+                subscription=sub_prod,
+                entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+                limit_value=50,
+                is_unlimited=False,
+                source=EntitlementSource.TENANT_OVERRIDE,
+            )
+            SubscriptionEntitlement.objects.create(
+                tenant_id=t_hist_non_fixture.id,
+                subscription=sub_hist_non_fixture,
+                entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+                limit_value=11,
+                is_unlimited=False,
+                source=EntitlementSource.LEGACY_UNKNOWN,
+            )
 
-            sub_c1 = Subscription.objects.create(
-                tenant_id=t_missing_plan_def.id,
-                plan=plan_with,
-                status=SubscriptionStatus.ACTIVE,
-                starts_at=now - timedelta(days=5),
-                expires_at=now + timedelta(days=360),
-            )
-            sub_c2 = Subscription.objects.create(
-                tenant_id=t_override.id,
-                plan=plan_with,
-                status=SubscriptionStatus.PILOT,
-                starts_at=now - timedelta(days=2),
-                expires_at=now + timedelta(days=30),
-            )
-            sub_c3 = Subscription.objects.create(
-                tenant_id=t_legacy.id,
-                plan=plan_without,
-                status=SubscriptionStatus.GRACE_PERIOD,
-                starts_at=now - timedelta(days=370),
-                expires_at=now - timedelta(days=5),
-            )
-            sub_c4 = Subscription.objects.create(
-                tenant_id=t_needs_cli_def.id,
-                plan=plan_without,
-                status=SubscriptionStatus.PENDING_ACTIVATION,
-                starts_at=now,
-                expires_at=now + timedelta(days=365),
-            )
-            sub_c5 = Subscription.objects.create(
-                tenant_id=t_expired.id,
-                plan=plan_with,
-                status=SubscriptionStatus.EXPIRED_RESTRICTED,
-                starts_at=now - timedelta(days=400),
-                expires_at=now - timedelta(days=35),
-            )
+        # Clean up any prior test-suite fixtures left under --reuse-db
+        self._retire_disposable_prior_fixture_subscriptions()
+
+        # Both non-fixture records MUST remain untouched and ACTIVE
+        with platform_admin_db_context():
+            sub_prod.refresh_from_db()
+            sub_hist_non_fixture.refresh_from_db()
+            assert sub_prod.status == SubscriptionStatus.ACTIVE
+            assert sub_hist_non_fixture.status == SubscriptionStatus.ACTIVE
+
+        # Create controlled Stage 1 remediation estate
+        t_missing_plan_def = self._create_tenant(f"c1-{tag}")
+        t_override = self._create_tenant(f"c2-{tag}")
+        t_legacy = self._create_tenant(f"c3-{tag}")
+        t_needs_cli_def = self._create_tenant(f"c4-{tag}")
+        t_expired = self._create_tenant(f"c5-{tag}")
+
+        sub_c1 = self._create_subscription(
+            tenant_id=t_missing_plan_def.id,
+            plan=plan_with,
+            status=SubscriptionStatus.ACTIVE,
+            starts_at=now - timedelta(days=5),
+            expires_at=now + timedelta(days=360),
+        )
+        sub_c2 = self._create_subscription(
+            tenant_id=t_override.id,
+            plan=plan_with,
+            status=SubscriptionStatus.PILOT,
+            starts_at=now - timedelta(days=2),
+            expires_at=now + timedelta(days=30),
+        )
+        sub_c3 = self._create_subscription(
+            tenant_id=t_legacy.id,
+            plan=plan_without,
+            status=SubscriptionStatus.GRACE_PERIOD,
+            starts_at=now - timedelta(days=370),
+            expires_at=now - timedelta(days=5),
+        )
+        sub_c4 = self._create_subscription(
+            tenant_id=t_needs_cli_def.id,
+            plan=plan_without,
+            status=SubscriptionStatus.PENDING_ACTIVATION,
+            starts_at=now,
+            expires_at=now + timedelta(days=365),
+        )
+        sub_c5 = self._create_subscription(
+            tenant_id=t_expired.id,
+            plan=plan_with,
+            status=SubscriptionStatus.EXPIRED_RESTRICTED,
+            starts_at=now - timedelta(days=400),
+            expires_at=now - timedelta(days=35),
+        )
+        with platform_admin_db_context():
             SubscriptionEntitlement.objects.create(
                 tenant_id=t_override.id,
                 subscription=sub_c2,
@@ -458,6 +690,59 @@ class TestG4Q7EntitlementProvenancePostgres:
                 action="subscription.innovation_entitlement_provisioned",
             ).exists()
 
+        # Audit-failure injection: first sub writes entitlement + audit in PG16,
+        # second sub's AuditService.log_platform_event raises -> full rollback!
+        real_log_platform_event = AuditService.log_platform_event
+        audit_calls = {"count": 0}
+
+        def _fail_second_audit(*args: Any, **kwargs: Any) -> Any:
+            audit_calls["count"] += 1
+            if audit_calls["count"] == 2:
+                raise RuntimeError("Simulated audit persistence failure")
+            return real_log_platform_event(*args, **kwargs)
+
+        with (
+            patch.object(
+                AuditService,
+                "log_platform_event",
+                side_effect=_fail_second_audit,
+            ),
+            pytest.raises(RuntimeError, match="Simulated audit persistence failure"),
+        ):
+            run_innovation_entitlement_remediation(
+                actor_user_id=valid_admin.id,
+                mode="provision",
+                reason="verify audit failure rollback",
+                default_limit=6,
+            )
+
+        assert audit_calls["count"] == 2
+        with platform_admin_db_context():
+            for sub_obj in (sub_c1, sub_c4):
+                assert not SubscriptionEntitlement.objects.filter(
+                    subscription_id=sub_obj.id,
+                    entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+                ).exists()
+            assert not PlatformAuditLog.objects.filter(
+                target_tenant_id__in=[t_missing_plan_def.id, t_needs_cli_def.id],
+                action="subscription.innovation_entitlement_provisioned",
+            ).exists()
+            # Existing overrides and LEGACY_UNKNOWN remain completely unchanged
+            assert (
+                SubscriptionEntitlement.objects.get(
+                    subscription_id=sub_c2.id,
+                    entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+                ).limit_value
+                == 33
+            )
+            assert (
+                SubscriptionEntitlement.objects.get(
+                    subscription_id=sub_prod.id,
+                    entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+                ).limit_value
+                == 50
+            )
+
         # Verify-only fails before provisioning
         with pytest.raises(CommandError, match="Verification failed"):
             call_command(
@@ -468,7 +753,7 @@ class TestG4Q7EntitlementProvenancePostgres:
                 stdout=io.StringIO(),
             )
 
-        # Concurrent execution against valid --default-limit produces zero duplicates
+        # Concurrent provisioning with --default-limit proves exact mutual exclusion
         def _worker(_idx: int) -> Any:
             connections.close_all()
             return run_innovation_entitlement_remediation(
@@ -481,7 +766,7 @@ class TestG4Q7EntitlementProvenancePostgres:
         with ThreadPoolExecutor(max_workers=2) as pool:
             res_a, res_b = list(pool.map(_worker, (1, 2)))
 
-        assert res_a.provisioned_count + res_b.provisioned_count >= 2
+        assert sorted([res_a.provisioned_count, res_b.provisioned_count]) == [0, 2]
         with platform_admin_db_context():
             e_c1 = SubscriptionEntitlement.objects.get(
                 subscription_id=sub_c1.id,
@@ -499,6 +784,14 @@ class TestG4Q7EntitlementProvenancePostgres:
                 subscription_id=sub_c3.id,
                 entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
             )
+            e_prod = SubscriptionEntitlement.objects.get(
+                subscription_id=sub_prod.id,
+                entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            )
+            e_hist = SubscriptionEntitlement.objects.get(
+                subscription_id=sub_hist_non_fixture.id,
+                entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            )
             assert e_c1.limit_value == 14
             assert e_c1.source == EntitlementSource.PLAN_DEFAULT
             assert e_c4.limit_value == 6
@@ -507,6 +800,10 @@ class TestG4Q7EntitlementProvenancePostgres:
             assert e_c2.source == EntitlementSource.TENANT_OVERRIDE
             assert e_c3.limit_value == 0
             assert e_c3.source == EntitlementSource.LEGACY_UNKNOWN
+            assert e_prod.limit_value == 50
+            assert e_prod.source == EntitlementSource.TENANT_OVERRIDE
+            assert e_hist.limit_value == 11
+            assert e_hist.source == EntitlementSource.LEGACY_UNKNOWN
             # Expired subscription remains excluded
             assert not SubscriptionEntitlement.objects.filter(
                 subscription_id=sub_c5.id,

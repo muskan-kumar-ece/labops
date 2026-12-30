@@ -1605,7 +1605,37 @@ jobs:
             DATABASE_NAME=subscriptions_mig0003_test python manage.py migrate subscriptions 0002_subscriptions_constraints_and_rls --noinput
             PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d subscriptions_mig0003_test -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF EXISTS (SELECT 1 FROM django_migrations WHERE app = 'subscriptions' AND name = '0003_subscription_entitlement_provenance') THEN RAISE EXCEPTION 'REGRESSION: subscriptions/0003 still recorded after reverse'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'subscription_entitlements' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing after reverse to 0002'; END IF; END \$\$;"
             DATABASE_NAME=subscriptions_mig0003_test python manage.py migrate subscriptions 0003_subscription_entitlement_provenance --noinput
-            PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d subscriptions_mig0003_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_cnt INT; BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'subscriptions' AND name = '0003_subscription_entitlement_provenance') THEN RAISE EXCEPTION 'REGRESSION: subscriptions/0003 missing after re-apply'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'subscription_entitlements' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing after 0003 re-apply'; END IF; SELECT COUNT(*) INTO v_cnt FROM pg_constraint WHERE conrelid = 'public.subscription_entitlements'::regclass AND conname = 'chk_entitlement_source'; IF v_cnt <> 1 THEN RAISE EXCEPTION 'REGRESSION: chk_entitlement_source missing after 0003 re-apply'; END IF; END \$\$;"
+            PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d subscriptions_mig0003_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_cnt INT; v_notnull BOOLEAN; v_hasdef BOOLEAN; BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'subscriptions' AND name = '0003_subscription_entitlement_provenance') THEN RAISE EXCEPTION 'REGRESSION: subscriptions/0003 missing after re-apply'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'subscription_entitlements' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing after 0003 re-apply'; END IF; SELECT COUNT(*) INTO v_cnt FROM pg_constraint WHERE conrelid = 'public.subscription_entitlements'::regclass AND conname = 'chk_entitlement_source'; IF v_cnt <> 1 THEN RAISE EXCEPTION 'REGRESSION: chk_entitlement_source missing after 0003 re-apply'; END IF; SELECT attnotnull, atthasdef INTO v_notnull, v_hasdef FROM pg_attribute WHERE attrelid = 'public.subscription_entitlements'::regclass AND attname = 'source' AND NOT attisdropped; IF NOT v_notnull OR v_hasdef THEN RAISE EXCEPTION 'REGRESSION: unexpected source column NOT NULL (%) or PG attrdef (%) after 0003 re-apply', v_notnull, v_hasdef; END IF; END \$\$;"
+            DATABASE_NAME=subscriptions_mig0003_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import django
+          django.setup()
+          from apps.organizations.models import Tenant
+          from apps.subscriptions.models import EntitlementKey, EntitlementSource, Subscription, SubscriptionEntitlement
+          from config.db_routers import platform_admin_db_context
+
+          with platform_admin_db_context():
+              t = Tenant.objects.get(slug="subs0003-guard-tenant")
+              sub = Subscription.objects.for_tenant(t.id).get()
+              e_innov = SubscriptionEntitlement.objects.for_tenant(t.id).get(entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS)
+              e_asset = SubscriptionEntitlement.objects.for_tenant(t.id).get(entitlement_key=EntitlementKey.MAX_ASSETS)
+              assert e_innov.source == EntitlementSource.LEGACY_UNKNOWN
+              assert e_innov.limit_value == 17 and e_innov.is_unlimited is False
+              assert e_asset.source == EntitlementSource.LEGACY_UNKNOWN
+              assert e_asset.limit_value == 0 and e_asset.is_unlimited is True
+              post_reapply = SubscriptionEntitlement.objects.create(
+                  tenant_id=t.id,
+                  subscription=sub,
+                  entitlement_key=EntitlementKey.MAX_RESEARCH_PROJECTS,
+                  limit_value=9,
+              )
+              assert post_reapply.source == EntitlementSource.TENANT_OVERRIDE
+              e_innov.refresh_from_db()
+              e_asset.refresh_from_db()
+              assert e_innov.source == EntitlementSource.LEGACY_UNKNOWN
+              assert e_innov.limit_value == 17 and e_innov.is_unlimited is False
+              assert e_asset.source == EntitlementSource.LEGACY_UNKNOWN
+              assert e_asset.limit_value == 0 and e_asset.is_unlimited is True
+          PY
           )
 
       - name: Stage 7b — Verify OpenAPI schema, semantic drift & live PG/Redis connectivity as labops_app

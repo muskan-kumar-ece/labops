@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.core.management import CommandError, call_command
 from django.db import migrations
+from django.test import TransactionTestCase
 from django.utils import timezone
 
 from apps.accounts.models import UserStatus
@@ -27,7 +28,7 @@ from apps.billing.models import (
 from apps.billing.services import verify_payment_transaction
 from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainError
 from apps.core.models import generate_uuid7
-from apps.organizations.models import TenantStatus
+from apps.organizations.models import Tenant, TenantStatus
 from apps.subscriptions.models import (
     ACTIVE_LIKE_SUBSCRIPTION_STATUSES,
     BillingInterval,
@@ -1025,3 +1026,116 @@ def test_remediation_covers_plan_default_preserve_invalid_limits_and_patch() -> 
             reason="override incomplete target plan",
         )
         assert updated.plan == incomplete_plan
+
+
+def test_pg16_harness_architecture_positive_fixture_id_and_audit_rollback() -> None:
+    """Verify PG16 class config, positive fixture filter & audit failure rollback."""
+    from tests.test_phase3_g4q7_postgres import (
+        TestG4Q7EntitlementProvenancePostgres,
+        _is_positively_identified_disposable_tenant,
+    )
+
+    assert issubclass(TestG4Q7EntitlementProvenancePostgres, TransactionTestCase)
+    assert set(TestG4Q7EntitlementProvenancePostgres.databases) == {
+        "default",
+        "platform_admin",
+    }
+    marker_names = {
+        m.name for m in getattr(TestG4Q7EntitlementProvenancePostgres, "pytestmark", [])
+    }
+    assert "postgres_rls" in marker_names
+
+    # Positively identifies only retired synthetic test-suite fixtures
+    for slug, email, status, expected in (
+        (
+            "m43-alpha-abc123",
+            "m43-a-abc123@labops.internal",
+            TenantStatus.TERMINATED,
+            True,
+        ),
+        ("univ-a-1234", "billing@univ-a-1234.edu.in", TenantStatus.TERMINATED, True),
+        (
+            "iit-alpha-9999",
+            "owner-a-9999@iit-alpha.edu.in",
+            TenantStatus.TERMINATED,
+            True,
+        ),
+        ("m45-hard-1111", "m45h-1111@example.edu", TenantStatus.TERMINATED, True),
+        # Non-terminated synthetic tenant must never be retired by cleanup helper
+        (
+            "m43-alpha-abc123",
+            "m43-a-abc123@labops.internal",
+            TenantStatus.ACTIVE,
+            False,
+        ),
+        # Terminated non-fixture institution must NEVER be retired by status alone
+        (
+            "legacy-partner-12",
+            "accounts@legacy-college.edu.in",
+            TenantStatus.TERMINATED,
+            False,
+        ),
+        # Active production-like institution must remain untouched
+        (
+            "enterprise-campus-12",
+            "registrar@st-xaviers.edu.in",
+            TenantStatus.ACTIVE,
+            False,
+        ),
+    ):
+        candidate = Tenant(slug=slug, billing_email=email, status=status)
+        assert _is_positively_identified_disposable_tenant(candidate) is expected
+
+    # Offline audit-failure rollback check: atomic exits with error and skips on_commit
+    actor_id = generate_uuid7()
+    t1, t2 = generate_uuid7(), generate_uuid7()
+    plan = _make_plan(
+        code="GROWTH_AUD",
+        default_limits={EntitlementKey.MAX_INNOVATION_PROJECTS: 8},
+    )
+    s1 = _make_sub(tenant_id=t1, plan=plan, status=SubscriptionStatus.ACTIVE)
+    s2 = _make_sub(tenant_id=t2, plan=plan, status=SubscriptionStatus.PILOT)
+
+    mock_sm = MagicMock()
+    mock_pm = MagicMock()
+    mock_em = MagicMock()
+    mock_sm.exclude.return_value.count.return_value = 0
+    filt_qs = MagicMock()
+    filt_qs.order_by.return_value = filt_qs
+    filt_qs.select_for_update.return_value = [s1, s2]
+    filt_qs.__iter__.return_value = iter([s1, s2])
+    mock_sm.filter.return_value = filt_qs
+    mock_pm.filter.return_value = [plan]
+    ent_qs = MagicMock()
+    ent_qs.select_for_update.return_value = []
+    ent_qs.__iter__.return_value = iter([])
+    mock_em.filter.return_value = ent_qs
+    mock_em.create.side_effect = lambda **kw: SubscriptionEntitlement(**kw)
+
+    atomic_cm = MagicMock()
+    atomic_cm.__enter__.return_value = None
+    atomic_cm.__exit__.return_value = False
+    with (
+        patch("apps.subscriptions.services.assert_platform_permission"),
+        patch(
+            "apps.subscriptions.services.platform_admin_db_context",
+            return_value=nullcontext(),
+        ),
+        patch("apps.subscriptions.services.transaction.atomic", return_value=atomic_cm),
+        patch("apps.subscriptions.services.transaction.on_commit") as mock_commit,
+        patch("apps.subscriptions.services.Subscription.objects", mock_sm),
+        patch("apps.subscriptions.services.SubscriptionPlan.objects", mock_pm),
+        patch("apps.subscriptions.services.SubscriptionEntitlement.objects", mock_em),
+        patch(
+            "apps.subscriptions.services.AuditService.log_platform_event",
+            side_effect=[MagicMock(), RuntimeError("Simulated audit failure")],
+        ),
+        pytest.raises(RuntimeError, match="Simulated audit failure"),
+    ):
+        run_innovation_entitlement_remediation(
+            actor_user_id=actor_id,
+            mode="provision",
+            reason="offline audit failure test",
+        )
+    assert atomic_cm.__exit__.call_args[0][0] is RuntimeError
+    mock_commit.assert_not_called()
