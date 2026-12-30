@@ -39,6 +39,7 @@ from apps.subscriptions.guards import SubscriptionActiveWriteRequired
 from apps.subscriptions.models import (
     BillingInterval,
     EntitlementKey,
+    EntitlementSource,
     RenewalStatus,
     Subscription,
     SubscriptionEntitlement,
@@ -1033,7 +1034,10 @@ def test_subscription_eligibility_cache_resilience_and_quota_boundaries() -> Non
     qs_none.filter.return_value.first.return_value = None
     qs_unlim = MagicMock()
     qs_unlim.filter.return_value.first.return_value = SimpleNamespace(
-        is_unlimited=True, limit_value=0
+        entitlement_key=EntitlementKey.MAX_COMPANIES,
+        source=EntitlementSource.TENANT_OVERRIDE,
+        is_unlimited=True,
+        limit_value=0,
     )
     with (
         patch("apps.subscriptions.services._acquire_quota_lock"),

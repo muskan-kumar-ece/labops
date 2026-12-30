@@ -3448,7 +3448,7 @@ class SponsoredProjectListCreateView(TenantBoundAPIView):
                 description="Missing Idempotency-Key or validation/scope/XOR error"
             ),
             403: OpenApiResponse(
-                description="RBAC, OWNED_ONLY, GOV-004, quota, or subscription error"
+                description="RBAC, OWNED_ONLY, quota, or subscription error"
             ),
             404: OpenApiResponse(description="Referenced ResearchProject not found"),
             409: OpenApiResponse(

@@ -50,7 +50,6 @@ from apps.researchops.enums import (
 )
 from apps.researchops.exceptions import (
     DuplicateResourceError,
-    GovernanceBlockerError,
     InvalidStateTransitionError,
 )
 from apps.researchops.models import (
@@ -683,11 +682,12 @@ class TestPhase5M52PostgresIntegration(TransactionTestCase):
             tenant_id=tenant_other.id,
             initial_status=SubscriptionStatus.ACTIVE,
         )
-        # Strict GOV-004 quotas: 1 faculty project, 1 student project
+        # Strict GOV-004 quotas: 1 faculty, 1 student, 1 innovation project
         with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
             for key in (
                 EntitlementKey.MAX_RESEARCH_PROJECTS,
                 EntitlementKey.MAX_STUDENT_PROJECTS,
+                EntitlementKey.MAX_INNOVATION_PROJECTS,
             ):
                 SubscriptionEntitlement.objects.update_or_create(
                     tenant_id=tenant.id,
@@ -840,28 +840,9 @@ class TestPhase5M52PostgresIntegration(TransactionTestCase):
             assert inn_res.history_entry.from_status is None
             assert inn_res.history_entry.to_status == ResearchProjectStatus.DRAFT
 
-            # Non-DRAFT INNOVATION creation & transition fail closed w/ ZERO leakage
-            pre_rp_cnt = ResearchProject.objects.for_tenant(tenant.id).count()
-            pre_inn_cnt = InnovationProject.objects.for_tenant(tenant.id).count()
-            pre_hist_cnt = ProjectStatusHistory.objects.for_tenant(tenant.id).count()
-            pre_aud_cnt = AuditLog.objects.for_tenant(tenant.id).count()
-            pre_obx_cnt = OutboxEvent.objects.for_tenant(tenant.id).count()
-
-            with pytest.raises(GovernanceBlockerError):
-                create_research_project(
-                    tenant_id=tenant.id,
-                    department_id=d.id,
-                    project_code="INN-M52-BLOCK",
-                    title="Blocked Non-Draft Innovation",
-                    project_type=ResearchProjectType.INNOVATION,
-                    status=ResearchProjectStatus.PROPOSED,
-                    scope=scope_pi,
-                    caller_permissions=pi_perms,
-                    actor_user_id=u_pi.id,
-                    actor_membership_id=m_pi.id,
-                )
-            # Non-PI / non-approver direct start hits 403 before quota/governance;
-            # Approver direct start reaches GOV-004 blocker cleanly with zero writes.
+            # Non-PI / non-approver direct start hits 403 before quota checks;
+            # Approver direct start unlocks IN_PROGRESS using max_innovation_projects=1,
+            # after which additional non-draft INNOVATION fails closed w/ ZERO writes.
             with pytest.raises(PermissionDeniedDomainError):
                 transition_research_project_status(
                     tenant_id=tenant.id,
@@ -872,15 +853,36 @@ class TestPhase5M52PostgresIntegration(TransactionTestCase):
                     actor_user_id=u_pi.id,
                     actor_membership_id=m_pi.id,
                 )
-            with pytest.raises(GovernanceBlockerError):
-                transition_research_project_status(
+            inn_started = transition_research_project_status(
+                tenant_id=tenant.id,
+                project_id=inn_res.project.id,
+                to_status=ResearchProjectStatus.IN_PROGRESS,
+                remarks="Approved direct start",
+                scope=scope_coord,
+                caller_permissions=coord_perms,
+                actor_user_id=u_coord.id,
+                actor_membership_id=m_coord.id,
+            )
+            assert inn_started.project.status == ResearchProjectStatus.IN_PROGRESS
+
+            pre_rp_cnt = ResearchProject.objects.for_tenant(tenant.id).count()
+            pre_inn_cnt = InnovationProject.objects.for_tenant(tenant.id).count()
+            pre_hist_cnt = ProjectStatusHistory.objects.for_tenant(tenant.id).count()
+            pre_aud_cnt = AuditLog.objects.for_tenant(tenant.id).count()
+            pre_obx_cnt = OutboxEvent.objects.for_tenant(tenant.id).count()
+
+            with pytest.raises(QuotaExceededError):
+                create_research_project(
                     tenant_id=tenant.id,
-                    project_id=inn_res.project.id,
-                    to_status=ResearchProjectStatus.IN_PROGRESS,
-                    scope=scope_coord,
-                    caller_permissions=coord_perms,
-                    actor_user_id=u_coord.id,
-                    actor_membership_id=m_coord.id,
+                    department_id=d.id,
+                    project_code="INN-M52-BLOCK",
+                    title="Over Quota Innovation",
+                    project_type=ResearchProjectType.INNOVATION,
+                    status=ResearchProjectStatus.PROPOSED,
+                    scope=scope_pi,
+                    caller_permissions=pi_perms,
+                    actor_user_id=u_pi.id,
+                    actor_membership_id=m_pi.id,
                 )
             assert ResearchProject.objects.for_tenant(tenant.id).count() == pre_rp_cnt
             assert (

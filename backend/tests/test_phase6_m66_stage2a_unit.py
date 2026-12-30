@@ -21,6 +21,7 @@ from apps.core.exceptions import (
     IdempotencyKeyMismatchError,
     LabOpsAPIError,
     PermissionDeniedDomainError,
+    QuotaExceededError,
     ResourceNotFoundDomainError,
     ValidationDomainError,
 )
@@ -78,9 +79,6 @@ from apps.researchops.enums import (
     IncubationStage,
     ResearchProjectStatus,
     ResearchProjectType,
-)
-from apps.researchops.exceptions import (
-    GovernanceBlockerError,
 )
 from apps.researchops.exceptions import (
     InvalidStateTransitionError as ResearchOpsInvalidStateTransitionError,
@@ -539,29 +537,89 @@ def test_m66_stage2a_bounded_researchops_adapter_a1_and_c1b() -> None:
                 actor_membership_id=mid,
             )
 
-        # IN_PROGRESS disallowed on bounded adapter -> 400
-        with pytest.raises(ValidationDomainError, match="DRAFT or PROPOSED"):
-            create_project_for_sponsorship(
-                tenant_id=tid,
-                department_id=d1,
-                project_code="SP-003",
-                title="Bad Direct Start",
-                project_type=ResearchProjectType.FACULTY_RESEARCH,
-                principal_investigator_id=pi_id,
-                initial_status=ResearchProjectStatus.IN_PROGRESS,
-                scope=dept_scope,
-                caller_permissions=sp_only,
-                actor_user_id=uid,
-                actor_membership_id=mid,
-            )
+        # Mandatory boundary: disallowed initial_status values rejected 400
+        # across all 3 project types EVEN when caller holds .approve
+        for bad_pt, bad_pi in (
+            (ResearchProjectType.INNOVATION, None),
+            (ResearchProjectType.FACULTY_RESEARCH, pi_id),
+            (ResearchProjectType.STUDENT_PROJECT, None),
+        ):
+            for bad_st in (
+                ResearchProjectStatus.UNDER_REVIEW,
+                ResearchProjectStatus.APPROVED,
+                ResearchProjectStatus.IN_PROGRESS,
+                ResearchProjectStatus.ON_HOLD,
+                ResearchProjectStatus.COMPLETED,
+                ResearchProjectStatus.CANCELLED,
+                ResearchProjectStatus.REJECTED,
+            ):
+                with pytest.raises(ValidationDomainError, match="DRAFT or PROPOSED"):
+                    create_project_for_sponsorship(
+                        tenant_id=tid,
+                        department_id=d1,
+                        project_code=f"SP-BAD-{bad_st}",
+                        title="Bypass Status",
+                        project_type=bad_pt,
+                        principal_investigator_id=bad_pi,
+                        initial_status=bad_st,
+                        innovation=(
+                            InnovationProjectInput(
+                                problem_statement="Grid fault telemetry",
+                                trl_level=4,
+                                incubation_stage=IncubationStage.PROTOTYPING,
+                                target_sector="Energy",
+                            )
+                            if bad_pt == ResearchProjectType.INNOVATION
+                            else None
+                        ),
+                        scope=dept_scope,
+                        caller_permissions=sp_only | {"researchops.projects.approve"},
+                        actor_user_id=uid,
+                        actor_membership_id=mid,
+                    )
+        mock_quota.assert_not_called()
+        mock_outbox.assert_not_called()
 
-        # GOV-004: INNOVATION in PROPOSED fails closed with GovernanceBlockerError (403)
-        with pytest.raises(GovernanceBlockerError):
+        # GOV-004 P7.2 Stage 2: INNOVATION in PROPOSED enforces max_innovation_projects
+        inn_prop_summary = create_project_for_sponsorship(
+            tenant_id=tid,
+            department_id=d1,
+            project_code="SP-004",
+            title="IoT Edge Prototype Proposed",
+            project_type=ResearchProjectType.INNOVATION,
+            initial_status=ResearchProjectStatus.PROPOSED,
+            innovation=InnovationProjectInput(
+                problem_statement="Grid fault telemetry",
+                trl_level=4,
+                incubation_stage=IncubationStage.PROTOTYPING,
+                target_sector="Energy",
+            ),
+            scope=dept_scope,
+            caller_permissions=sp_only,
+            actor_user_id=uid,
+            actor_membership_id=mid,
+        )
+        assert inn_prop_summary.project_type == ResearchProjectType.INNOVATION
+        assert inn_prop_summary.status == ResearchProjectStatus.PROPOSED
+        assert (
+            mock_quota.call_args.kwargs["project_type"]
+            == ResearchProjectType.INNOVATION
+        )
+        assert (
+            mock_quota.call_args.kwargs["target_status"]
+            == ResearchProjectStatus.PROPOSED
+        )
+        assert mock_outbox.call_args.kwargs["data"]["recipient_membership_ids"] == []
+        mock_quota.reset_mock()
+
+        # Quota failure on PROPOSED INNOVATION bubbles QuotaExceededError without save
+        mock_quota.side_effect = QuotaExceededError("Innovation quota exhausted.")
+        with pytest.raises(QuotaExceededError):
             create_project_for_sponsorship(
                 tenant_id=tid,
                 department_id=d1,
-                project_code="SP-004",
-                title="IoT Edge Prototype",
+                project_code="SP-004B",
+                title="Quota Fail Innovation",
                 project_type=ResearchProjectType.INNOVATION,
                 initial_status=ResearchProjectStatus.PROPOSED,
                 innovation=InnovationProjectInput(
@@ -575,6 +633,8 @@ def test_m66_stage2a_bounded_researchops_adapter_a1_and_c1b() -> None:
                 actor_user_id=uid,
                 actor_membership_id=mid,
             )
+        mock_quota.side_effect = None
+        mock_quota.reset_mock()
 
         # Valid INNOVATION in DRAFT succeeds without consuming GOV-004 quota
         inn_summary = create_project_for_sponsorship(
@@ -920,6 +980,38 @@ def test_m66_stage2a_serializer_and_idempotency_validation() -> None:
         }
     )
     assert not ser_comp.is_valid()
+
+    # Disallowed inline initial_status values rejected cleanly by serializer
+    for bad_init_st in (
+        ResearchProjectStatus.UNDER_REVIEW,
+        ResearchProjectStatus.APPROVED,
+        ResearchProjectStatus.IN_PROGRESS,
+        ResearchProjectStatus.ON_HOLD,
+        ResearchProjectStatus.COMPLETED,
+        ResearchProjectStatus.CANCELLED,
+        ResearchProjectStatus.REJECTED,
+    ):
+        ser_bad_inline = SponsoredProjectCreateSerializer(
+            data={
+                "company_id": str(cid),
+                "title": f"Disallowed Inline {bad_init_st}",
+                "sponsorship_amount_paise": 1000,
+                "create_research_project": {
+                    "department_id": str(dept_id),
+                    "project_code": f"INN-{bad_init_st}",
+                    "title": "Inn Bad Status",
+                    "project_type": ResearchProjectType.INNOVATION,
+                    "initial_status": bad_init_st,
+                    "innovation": {
+                        "problem_statement": "Sensor fusion",
+                        "trl_level": 3,
+                        "incubation_stage": IncubationStage.IDEATION,
+                        "target_sector": "AgriTech",
+                    },
+                },
+            }
+        )
+        assert not ser_bad_inline.is_valid()
 
     # INNOVATION requires innovation block; FACULTY_RESEARCH requires PI
     ser_inn_missing = SponsoredProjectCreateSerializer(

@@ -577,7 +577,7 @@ describe("M6.6 Stage 2C — Sponsored Projects & Collaboration Outcomes UI", () 
     ).toBeInTheDocument();
   });
 
-  it("handles mandatory Idempotency-Key + 422 regeneration + inline INNOVATION DRAFT-only rules + permission-gated pickers on create", async () => {
+  it("handles mandatory Idempotency-Key + 403 QUOTA_EXCEEDED same-key retry + 422 rotation + unlocked inline INNOVATION + permission-gated pickers on create", async () => {
     stubBaselineApi();
     vi.spyOn(industryopsApi, "listSponsoredProjects").mockResolvedValue({
       count: 0,
@@ -612,13 +612,18 @@ describe("M6.6 Stage 2C — Sponsored Projects & Collaboration Outcomes UI", () 
     );
     expect(facultySpy).not.toHaveBeenCalled();
 
-    // Test GOV-004 toggle: INNOVATION locks Inline Initial Status to DRAFT & shows Incubation Stage;
-    // switching to FACULTY_RESEARCH unlocks status dropdown & hides Innovation metadata
+    // Verify GOV-004 unlock: INNOVATION allows DRAFT & PROPOSED selection and shows
+    // Incubation Stage; switching to FACULTY_RESEARCH hides Innovation metadata
     fireEvent.change(within(dialog).getByLabelText(/Project Type/i), {
       target: { value: "INNOVATION" },
     });
-    expect(within(dialog).getByLabelText(/Inline Initial Status/i)).toBeDisabled();
-    expect(within(dialog).getByLabelText(/Inline Initial Status/i)).toHaveValue("DRAFT");
+    expect(within(dialog).getByLabelText(/Inline Initial Status/i)).not.toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText(/Inline Initial Status/i), {
+      target: { value: "PROPOSED" },
+    });
+    expect(within(dialog).getByLabelText(/Inline Initial Status/i)).toHaveValue(
+      "PROPOSED"
+    );
     expect(within(dialog).getByLabelText(/Incubation Stage/i)).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText(/Project Type/i), {
       target: { value: "FACULTY_RESEARCH" },
@@ -626,7 +631,8 @@ describe("M6.6 Stage 2C — Sponsored Projects & Collaboration Outcomes UI", () 
     expect(within(dialog).getByLabelText(/Inline Initial Status/i)).not.toBeDisabled();
     expect(within(dialog).queryByLabelText(/Incubation Stage/i)).toBeNull();
 
-    // Switch back to existing link & submit, test 422 regenerates Idempotency-Key
+    // Switch back to existing link & submit: 403 QUOTA_EXCEEDED keeps the exact
+    // same Idempotency-Key for retry, whereas 422 rotates it cleanly
     const firstKeyText = within(dialog).getByText(/^Request Idempotency-Key:/i)
       .parentElement?.textContent;
     fireEvent.click(within(dialog).getByRole("button", { name: /^Link Existing$/i }));
@@ -648,8 +654,31 @@ describe("M6.6 Stage 2C — Sponsored Projects & Collaboration Outcomes UI", () 
 
     createSpy.mockRejectedValueOnce(
       new LabOpsClientError({
-        code: "VALIDATION_ERROR",
-        message: "Company sector validation failed.",
+        code: "QUOTA_EXCEEDED",
+        message: "Capacity limit reached for max_innovation_projects (1/1).",
+        status: 403,
+        request_id: "req-403-quota",
+        timestamp: "2026-06-01T00:00:00Z",
+        details: { entitlement_key: "max_innovation_projects", limit_value: 1 },
+        field_errors: {},
+      })
+    );
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /^Create Sponsored Project$/i })
+    );
+    await waitFor(() => {
+      expect(within(dialog).getByText(/req-403-quota/i)).toBeInTheDocument();
+    });
+    expect(
+      within(dialog).getByText(/^Request Idempotency-Key:/i).parentElement?.textContent
+    ).toBe(firstKeyText);
+
+    // Same-key retry on 403 QUOTA_EXCEEDED sends the identical key, then 422
+    // IDEMPOTENCY_KEY_MISMATCH rotates the key before the third retry succeeds
+    createSpy.mockRejectedValueOnce(
+      new LabOpsClientError({
+        code: "IDEMPOTENCY_KEY_MISMATCH",
+        message: "Payload conflicts with previous Idempotency-Key.",
         status: 422,
         request_id: "req-422-idemp",
         timestamp: "2026-06-01T00:00:00Z",
@@ -667,7 +696,7 @@ describe("M6.6 Stage 2C — Sponsored Projects & Collaboration Outcomes UI", () 
       .parentElement?.textContent;
     expect(regeneratedKeyText).not.toBe(firstKeyText);
 
-    // Retry succeeds with new key
+    // Retry succeeds with rotated key
     createSpy.mockResolvedValueOnce(SAMPLE_SPONSORED_PROJECT);
     fireEvent.click(
       within(dialog).getByRole("button", { name: /^Create Sponsored Project$/i })
@@ -675,8 +704,14 @@ describe("M6.6 Stage 2C — Sponsored Projects & Collaboration Outcomes UI", () 
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
-    expect(createSpy).toHaveBeenCalledTimes(2);
-    expect(createSpy.mock.calls[1]?.[0]).toMatchObject({
+    expect(createSpy).toHaveBeenCalledTimes(3);
+    expect(createSpy.mock.calls[1]?.[1]?.idempotencyKey).toBe(
+      createSpy.mock.calls[0]?.[1]?.idempotencyKey
+    );
+    expect(createSpy.mock.calls[2]?.[1]?.idempotencyKey).not.toBe(
+      createSpy.mock.calls[0]?.[1]?.idempotencyKey
+    );
+    expect(createSpy.mock.calls[2]?.[0]).toMatchObject({
       company_id: "comp-1",
       research_project_id: "rp-opt-1",
       sponsorship_amount_paise: 25000000,

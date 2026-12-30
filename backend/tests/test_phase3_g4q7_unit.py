@@ -26,8 +26,18 @@ from apps.billing.models import (
     PaymentVerificationStatus,
 )
 from apps.billing.services import verify_payment_transaction
-from apps.core.exceptions import PermissionDeniedDomainError, ValidationDomainError
+from apps.core.exceptions import (
+    PermissionDeniedDomainError,
+    QuotaExceededError,
+    ValidationDomainError,
+)
 from apps.core.models import generate_uuid7
+from apps.core.quotas import (
+    entitlement_usage_counters_scope,
+    quota_fail_closed_scope,
+    register_entitlement_usage_counter,
+)
+from apps.core.tenancy import _CURRENT_TENANT_ID
 from apps.organizations.models import Tenant, TenantStatus
 from apps.subscriptions.models import (
     ACTIVE_LIKE_SUBSCRIPTION_STATUSES,
@@ -40,6 +50,7 @@ from apps.subscriptions.models import (
     SubscriptionStatus,
 )
 from apps.subscriptions.services import (
+    DatabaseCommercialQuotaProvider,
     assert_subscription_has_valid_innovation_entitlement,
     provision_subscription_for_tenant,
     run_innovation_entitlement_remediation,
@@ -1139,3 +1150,168 @@ def test_pg16_harness_architecture_positive_fixture_id_and_audit_rollback() -> N
         )
     assert atomic_cm.__exit__.call_args[0][0] is RuntimeError
     mock_commit.assert_not_called()
+
+
+def test_check_and_reserve_quota_hardened_entitlement_validation() -> None:
+    """Validate complete entitlement provenance, key, bool & cap before unlimited."""
+    tid = generate_uuid7()
+    plan = _make_plan(
+        code="HARDENED",
+        default_limits={EntitlementKey.MAX_INNOVATION_PROJECTS: 2},
+    )
+    sub = _make_sub(tenant_id=tid, plan=plan, status=SubscriptionStatus.ACTIVE)
+    provider = DatabaseCommercialQuotaProvider()
+
+    def _run_check(ent_obj: Any, *, current_usage: int = 0) -> None:
+        qs_mock = MagicMock()
+        qs_mock.filter.return_value.first.return_value = ent_obj
+        tok = _CURRENT_TENANT_ID.set(tid)
+        try:
+            with (
+                quota_fail_closed_scope(True),
+                entitlement_usage_counters_scope(clear=True),
+                patch("apps.subscriptions.services._acquire_quota_lock"),
+                patch(
+                    "apps.subscriptions.services._compute_live_subscription_state",
+                    return_value=(None, None),
+                ),
+                patch(
+                    "apps.subscriptions.services._load_effective_subscription",
+                    return_value=sub,
+                ),
+                patch(
+                    "apps.subscriptions.services.SubscriptionEntitlement.objects.for_tenant",
+                    return_value=qs_mock,
+                ),
+            ):
+                register_entitlement_usage_counter(
+                    EntitlementKey.MAX_INNOVATION_PROJECTS,
+                    lambda *, tenant_id: current_usage,
+                )
+                provider.check_and_reserve_quota(
+                    tenant_id=tid,
+                    entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+                    requested_delta=1,
+                    lock_for_update=False,
+                )
+        finally:
+            _CURRENT_TENANT_ID.reset(tok)
+
+    # 1. Missing provenance / invalid provenance / wrong key / malformed bool / bad cap
+    #    / PLAN_DEFAULT + is_unlimited=True must ALL fail closed with QuotaExceededError
+    #    even when is_unlimited=True.
+    invalid_records: list[Any] = [
+        None,
+        SimpleNamespace(
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            limit_value=0,
+            is_unlimited=True,
+        ),  # missing .source
+        SimpleNamespace(
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            source="INVALID_SRC",
+            limit_value=5,
+            is_unlimited=False,
+        ),
+        SimpleNamespace(
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            source=None,
+            limit_value=0,
+            is_unlimited=True,
+        ),
+        SimpleNamespace(
+            entitlement_key=EntitlementKey.MAX_RESEARCH_PROJECTS,
+            source=EntitlementSource.TENANT_OVERRIDE,
+            limit_value=0,
+            is_unlimited=True,
+        ),  # wrong key
+        SimpleNamespace(
+            source=EntitlementSource.TENANT_OVERRIDE,
+            limit_value=5,
+            is_unlimited=False,
+        ),  # missing .entitlement_key
+        SimpleNamespace(
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            source=EntitlementSource.TENANT_OVERRIDE,
+            limit_value=5,
+            is_unlimited=1,
+        ),  # truthy non-bool is_unlimited
+        SimpleNamespace(
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            source=EntitlementSource.TENANT_OVERRIDE,
+            limit_value=5,
+            is_unlimited="true",
+        ),
+        SimpleNamespace(
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            source=EntitlementSource.PLAN_DEFAULT,
+            limit_value=5,
+            is_unlimited=0,
+        ),
+        SimpleNamespace(
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            source=EntitlementSource.TENANT_OVERRIDE,
+            limit_value=-1,
+            is_unlimited=True,
+        ),  # invalid negative limit_value even when is_unlimited=True
+        SimpleNamespace(
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            source=EntitlementSource.TENANT_OVERRIDE,
+            limit_value=True,
+            is_unlimited=True,
+        ),  # bool limit_value even when is_unlimited=True
+        SimpleNamespace(
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            source=EntitlementSource.PLAN_DEFAULT,
+            limit_value=0,
+            is_unlimited=True,
+        ),  # prohibited PLAN_DEFAULT + is_unlimited=True
+    ]
+    for bad_ent in invalid_records:
+        with pytest.raises(QuotaExceededError) as exc_info:
+            _run_check(bad_ent, current_usage=0)
+        assert exc_info.value.details["limit_value"] == 0
+
+    # 2. Authorized TENANT_OVERRIDE + is_unlimited=True & historical
+    #    LEGACY_UNKNOWN + is_unlimited=True are preserved cleanly.
+    for valid_src in (
+        EntitlementSource.TENANT_OVERRIDE,
+        EntitlementSource.LEGACY_UNKNOWN,
+    ):
+        _run_check(
+            SubscriptionEntitlement(
+                tenant_id=tid,
+                subscription=sub,
+                entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+                source=valid_src,
+                limit_value=0,
+                is_unlimited=True,
+            ),
+            current_usage=99,
+        )
+
+    # 3. Finite LEGACY_UNKNOWN and PLAN_DEFAULT enforce numeric limit cleanly.
+    _run_check(
+        SubscriptionEntitlement(
+            tenant_id=tid,
+            subscription=sub,
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            source=EntitlementSource.LEGACY_UNKNOWN,
+            limit_value=2,
+            is_unlimited=False,
+        ),
+        current_usage=1,
+    )
+    with pytest.raises(QuotaExceededError) as cap_exc:
+        _run_check(
+            SubscriptionEntitlement(
+                tenant_id=tid,
+                subscription=sub,
+                entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+                source=EntitlementSource.LEGACY_UNKNOWN,
+                limit_value=2,
+                is_unlimited=False,
+            ),
+            current_usage=2,
+        )
+    assert cap_exc.value.details["limit_value"] == 2

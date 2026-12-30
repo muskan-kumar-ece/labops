@@ -131,7 +131,7 @@ from apps.permissions.catalog import (
     PROPOSED_PERMISSIONS_GOV_015,
 )
 from apps.permissions.evaluator import EvaluatedRBAC, ScopeResolver
-from apps.subscriptions.models import SubscriptionStatus
+from apps.subscriptions.models import EntitlementSource, SubscriptionStatus
 from apps.subscriptions.services import DatabaseCommercialQuotaProvider
 
 pytestmark = pytest.mark.unit
@@ -453,7 +453,12 @@ def test_m62_quota_guards_and_status_branches() -> None:
             assert status_no_ent["is_write_restricted"] is True
 
         # Finite configured entitlement
-        finite_ent = SimpleNamespace(limit_value=10, is_unlimited=False)
+        finite_ent = SimpleNamespace(
+            entitlement_key=COMPANY_QUOTA_KEY,
+            source=EntitlementSource.PLAN_DEFAULT,
+            limit_value=10,
+            is_unlimited=False,
+        )
         with (
             patch(
                 "apps.industryops.quota_guards.count_billable_companies", return_value=4
@@ -477,7 +482,12 @@ def test_m62_quota_guards_and_status_branches() -> None:
             assert status_ok["is_configured"] is True
 
         # Unlimited entitlement
-        unlim_ent = SimpleNamespace(limit_value=0, is_unlimited=True)
+        unlim_ent = SimpleNamespace(
+            entitlement_key=COMPANY_QUOTA_KEY,
+            source=EntitlementSource.TENANT_OVERRIDE,
+            limit_value=0,
+            is_unlimited=True,
+        )
         with (
             patch(
                 "apps.industryops.quota_guards.count_billable_companies",
@@ -3671,8 +3681,44 @@ def test_m62_remediation_malformed_quota_entitlement_fails_closed() -> None:
         patch("apps.core.tenancy.transaction.atomic"),
         tenant_context(tid),
     ):
-        for bad_limit in (None, True, -1):
-            malformed_ent = SimpleNamespace(limit_value=bad_limit, is_unlimited=False)
+        for bad_ent in (
+            SimpleNamespace(
+                entitlement_key=COMPANY_QUOTA_KEY,
+                source=EntitlementSource.PLAN_DEFAULT,
+                limit_value=None,
+                is_unlimited=False,
+            ),
+            SimpleNamespace(
+                entitlement_key=COMPANY_QUOTA_KEY,
+                source=EntitlementSource.PLAN_DEFAULT,
+                limit_value=True,
+                is_unlimited=False,
+            ),
+            SimpleNamespace(
+                entitlement_key=COMPANY_QUOTA_KEY,
+                source=EntitlementSource.PLAN_DEFAULT,
+                limit_value=-1,
+                is_unlimited=False,
+            ),
+            SimpleNamespace(
+                entitlement_key=COMPANY_QUOTA_KEY,
+                source=EntitlementSource.PLAN_DEFAULT,
+                limit_value=0,
+                is_unlimited=True,
+            ),
+            SimpleNamespace(
+                entitlement_key=COMPANY_QUOTA_KEY,
+                source="CORRUPT",
+                limit_value=10,
+                is_unlimited=False,
+            ),
+            SimpleNamespace(
+                entitlement_key="max_research_projects",
+                source=EntitlementSource.TENANT_OVERRIDE,
+                limit_value=0,
+                is_unlimited=True,
+            ),
+        ):
             with (
                 patch(
                     "apps.industryops.quota_guards.count_billable_companies",
@@ -3690,9 +3736,7 @@ def test_m62_remediation_malformed_quota_entitlement_fails_closed() -> None:
                 ) as mock_ent,
             ):
                 mock_sub.objects.for_tenant.return_value = _make_fake_qs([fake_sub])
-                mock_ent.objects.for_tenant.return_value = _make_fake_qs(
-                    [malformed_ent]
-                )
+                mock_ent.objects.for_tenant.return_value = _make_fake_qs([bad_ent])
                 summary = get_company_quota_status(tenant_id=tid)
                 assert summary["is_configured"] is False
                 assert summary["is_unlimited"] is False
@@ -3723,9 +3767,7 @@ def test_m62_remediation_malformed_quota_entitlement_fails_closed() -> None:
                 patch("apps.core.quotas.quota_fail_closed_scope"),
                 pytest.raises(QuotaExceededError) as exc_info,
             ):
-                mock_ent.objects.for_tenant.return_value = _make_fake_qs(
-                    [malformed_ent]
-                )
+                mock_ent.objects.for_tenant.return_value = _make_fake_qs([bad_ent])
                 provider.check_and_reserve_quota(
                     tenant_id=tid,
                     entitlement_key=COMPANY_QUOTA_KEY,

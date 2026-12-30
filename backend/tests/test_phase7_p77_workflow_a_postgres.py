@@ -166,6 +166,7 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
         suffix: str,
         max_research_projects: int = 10,
         max_student_projects: int = 10,
+        max_innovation_projects: int = 10,
         max_staff_users: int = 25,
     ) -> dict[str, Any]:
         with platform_admin_db_context():
@@ -207,6 +208,7 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
                 EntitlementKey.MAX_COMPANIES: 50,
                 EntitlementKey.MAX_RESEARCH_PROJECTS: max_research_projects,
                 EntitlementKey.MAX_STUDENT_PROJECTS: max_student_projects,
+                EntitlementKey.MAX_INNOVATION_PROJECTS: max_innovation_projects,
             },
         )
 
@@ -896,11 +898,13 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
             suffix=f"qt1-{tag}",
             max_research_projects=1,
             max_student_projects=1,
+            max_innovation_projects=1,
         )
         s2 = self._seed_tenant(
             suffix=f"qt2-{tag}",
             max_research_projects=1,
             max_student_projects=1,
+            max_innovation_projects=1,
         )
         t1: Tenant = s1["tenant"]
         t2: Tenant = s2["tenant"]
@@ -930,7 +934,8 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
                 status=CompanyStatus.ACTIVE,
                 owner_membership_id=m_iro.id,
             )
-            # Exhaust FACULTY_RESEARCH (1/1) and STUDENT_PROJECT (1/1) in T1
+            # Exhaust FACULTY_RESEARCH (1/1), STUDENT_PROJECT (1/1),
+            # and INNOVATION (1/1) in T1
             ResearchProject.objects.create(
                 tenant_id=t1.id,
                 campus_id=d1.campus_id,
@@ -949,6 +954,16 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
                 project_code=f"QT-STU-{tag[:4]}",
                 title="Existing Student Project",
                 project_type=ResearchProjectType.STUDENT_PROJECT,
+                created_by_membership_id=m_fac.id,
+                status=ResearchProjectStatus.PROPOSED,
+            )
+            ResearchProject.objects.create(
+                tenant_id=t1.id,
+                campus_id=d1.campus_id,
+                department_id=d1.id,
+                project_code=f"QT-INN0-{tag[:3]}",
+                title="Existing Innovation Project",
+                project_type=ResearchProjectType.INNOVATION,
                 created_by_membership_id=m_fac.id,
                 status=ResearchProjectStatus.PROPOSED,
             )
@@ -1014,39 +1029,41 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
         assert r_stu_fail.status_code == 403, r_stu_fail.json()
         assert r_stu_fail.json()["error"]["code"] == "QUOTA_EXCEEDED"
 
-        # 3. INNOVATION non-DRAFT still enforces GOV-004 fail-closed (no bypass)
-        r_inn_fail = c_iro_t1.post(
-            "/api/v1/industryops/sponsored-projects/",
-            {
-                "company_id": str(comp1.id),
-                "campus_id": str(d1.campus_id),
+        # 3. INNOVATION non-DRAFT enforces max_innovation_projects (no bypass)
+        inn_idem_key = f"qt-inn-fail-{tag}"
+        inn_payload = {
+            "company_id": str(comp1.id),
+            "campus_id": str(d1.campus_id),
+            "department_id": str(d1.id),
+            "title": f"Quota Blocked Innovation Grant {tag}",
+            "sponsorship_amount_paise": 900_000,
+            "create_research_project": {
                 "department_id": str(d1.id),
-                "title": f"GOV-004 Blocked Innovation Grant {tag}",
-                "sponsorship_amount_paise": 900_000,
-                "create_research_project": {
-                    "department_id": str(d1.id),
-                    "project_code": f"QT-INN-{tag[:4]}",
-                    "title": "Blocked Innovation",
-                    "project_type": ResearchProjectType.INNOVATION,
-                    "initial_status": ResearchProjectStatus.PROPOSED,
-                    "innovation": {
-                        "problem_statement": "Grid fault detection",
-                        "trl_level": 3,
-                        "incubation_stage": IncubationStage.IDEATION,
-                        "target_sector": "Energy",
-                    },
+                "project_code": f"QT-INN-{tag[:4]}",
+                "title": "Over Quota Innovation",
+                "project_type": ResearchProjectType.INNOVATION,
+                "initial_status": ResearchProjectStatus.PROPOSED,
+                "innovation": {
+                    "problem_statement": "Grid fault detection",
+                    "trl_level": 3,
+                    "incubation_stage": IncubationStage.IDEATION,
+                    "target_sector": "Energy",
                 },
             },
+        }
+        r_inn_fail = c_iro_t1.post(
+            "/api/v1/industryops/sponsored-projects/",
+            inn_payload,
             format="json",
-            HTTP_IDEMPOTENCY_KEY=f"qt-inn-fail-{tag}",
+            HTTP_IDEMPOTENCY_KEY=inn_idem_key,
         )
         assert r_inn_fail.status_code == 403, r_inn_fail.json()
-        assert r_inn_fail.json()["error"]["code"] == "GOVERNANCE_POLICY_PENDING"
+        assert r_inn_fail.json()["error"]["code"] == "QUOTA_EXCEEDED"
 
         # Verify ZERO partial writes & ZERO poisoned IdempotencyRecord in T1
         with tenant_context(t1.id):
             assert SponsoredProject.objects.for_tenant(t1.id).count() == 0
-            assert ResearchProject.objects.for_tenant(t1.id).count() == 2
+            assert ResearchProject.objects.for_tenant(t1.id).count() == 3
             assert OutboxEvent.objects.for_tenant(t1.id).count() == outbox_before
             assert AuditLog.objects.for_tenant(t1.id).count() == audit_before
             assert (
@@ -1055,7 +1072,7 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
                     idempotency_key__in=(
                         fac_idem_key,
                         f"qt-stu-fail-{tag}",
-                        f"qt-inn-fail-{tag}",
+                        inn_idem_key,
                     )
                 )
                 .count()
@@ -1122,13 +1139,16 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
         assert r_promote_blocked.status_code == 403
         assert r_promote_blocked.json()["error"]["code"] == "QUOTA_EXCEEDED"
 
-        # 6. Raising T1 capacity allows exact same Idempotency-Key retry to succeed
+        # 6. Raising T1 capacity allows exact same Idempotency-Key retries to succeed
         with (
             platform_admin_db_context(),
             transaction.atomic(using="platform_admin"),
         ):
             SubscriptionEntitlement.objects.for_tenant(t1.id).filter(
-                entitlement_key=EntitlementKey.MAX_RESEARCH_PROJECTS
+                entitlement_key__in=(
+                    EntitlementKey.MAX_RESEARCH_PROJECTS,
+                    EntitlementKey.MAX_INNOVATION_PROJECTS,
+                )
             ).update(limit_value=2)
         cache.clear()
 
@@ -1139,11 +1159,23 @@ class TestPhase7P77WorkflowAPostgres(TransactionTestCase):
             HTTP_IDEMPOTENCY_KEY=fac_idem_key,
         )
         assert r_fac_retry.status_code == 201, r_fac_retry.json()
+        r_inn_retry = c_iro_t1.post(
+            "/api/v1/industryops/sponsored-projects/",
+            inn_payload,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY=inn_idem_key,
+        )
+        assert r_inn_retry.status_code == 201, r_inn_retry.json()
         with tenant_context(t1.id):
-            assert SponsoredProject.objects.for_tenant(t1.id).count() == 2
+            assert SponsoredProject.objects.for_tenant(t1.id).count() == 3
             assert (
                 ResearchProject.objects.for_tenant(t1.id)
                 .filter(id=r_fac_retry.json()["research_project_id"])
+                .exists()
+            )
+            assert (
+                ResearchProject.objects.for_tenant(t1.id)
+                .filter(id=r_inn_retry.json()["research_project_id"])
                 .exists()
             )
 

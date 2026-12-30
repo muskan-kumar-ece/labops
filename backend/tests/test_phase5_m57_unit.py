@@ -25,6 +25,7 @@ from apps.accounts.models import UserStatus
 from apps.core.exceptions import (
     LabOpsAPIError,
     PermissionDeniedDomainError,
+    QuotaExceededError,
     ResourceNotFoundDomainError,
     ValidationDomainError,
 )
@@ -56,7 +57,6 @@ from apps.researchops.enums import (
     StudentProfileStatus,
 )
 from apps.researchops.exceptions import (
-    GovernanceBlockerError,
     InvalidStateTransitionError,
 )
 from apps.researchops.models import (
@@ -2183,8 +2183,8 @@ def test_owned_only_project_create_placement_fail_closed_and_idempotency_unit() 
             filter_kwargs = mock_proj_qs.filter.call_args.args[0]
             assert "campus_id__in" not in str(filter_kwargs)
 
-        # H. GOV-004 Innovation regression: non-DRAFT Innovation remains blocked
-        # (GovernanceBlockerError in authorized placement; 403 in foreign placement)
+        # H. GOV-004 Innovation regression: non-DRAFT Innovation enforces
+        # max_innovation_projects in authorized placement; 403 in foreign placement
         with (
             patch(
                 "apps.researchops.services.projects.require_active_membership",
@@ -2194,9 +2194,17 @@ def test_owned_only_project_create_placement_fail_closed_and_idempotency_unit() 
                 "apps.researchops.services.projects.require_active_department",
                 return_value=dept_d1,
             ),
-            patch("apps.researchops.services.projects.transaction.atomic") as m_tx,
+            patch("apps.researchops.services.projects.transaction.atomic"),
+            patch(
+                "apps.researchops.services.projects.ResearchProject.objects"
+            ) as mock_rp_mgr,
+            patch(
+                "apps.researchops.services.projects.assert_research_project_quota",
+                side_effect=QuotaExceededError("Innovation quota reached."),
+            ) as m_quota,
         ):
-            with pytest.raises(GovernanceBlockerError):
+            mock_rp_mgr.for_tenant.return_value.select_for_update.return_value.filter.return_value.exists.return_value = False  # noqa: E501
+            with pytest.raises(QuotaExceededError):
                 create_research_project(
                     tenant_id=tid,
                     department_id=d1,
@@ -2210,7 +2218,13 @@ def test_owned_only_project_create_placement_fail_closed_and_idempotency_unit() 
                     actor_user_id=uid,
                     actor_membership_id=mid,
                 )
-            m_tx.assert_not_called()
+            m_quota.assert_called_once_with(
+                tenant_id=tid,
+                project_type=ResearchProjectType.INNOVATION,
+                target_status=ResearchProjectStatus.PROPOSED,
+                requested_delta=1,
+                lock_for_update=True,
+            )
 
         with (
             patch(

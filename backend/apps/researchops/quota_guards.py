@@ -13,7 +13,6 @@ from apps.researchops.enums import (
     ResearchProjectStatus,
     ResearchProjectType,
 )
-from apps.researchops.exceptions import GovernanceBlockerError
 from apps.researchops.models import ResearchProject
 
 # Canonical SubscriptionEntitlement keys (DATA_DICTIONARY.md §7.3, GOV-004).
@@ -30,6 +29,7 @@ __all__ = [
     "assert_research_project_quota",
     "consumes_project_quota",
     "count_faculty_research_projects",
+    "count_innovation_projects",
     "count_student_projects",
     "resolve_project_entitlement_key",
 ]
@@ -49,47 +49,49 @@ def consumes_project_quota(status: str) -> bool:
     return status not in NON_QUOTA_CONSUMING_PROJECT_STATUSES
 
 
-def count_faculty_research_projects(tenant_id: uuid.UUID) -> int:
-    """Count non-draft/non-cancelled/non-rejected FACULTY_RESEARCH projects."""
+def _count_quota_projects_by_type(*, tenant_id: uuid.UUID, project_type: str) -> int:
+    """Count non-draft/non-cancelled/non-rejected projects for one project_type."""
     validated_tenant = _require_tenant(tenant_id)
     return (
         ResearchProject.objects.for_tenant(validated_tenant)
-        .filter(project_type=ResearchProjectType.FACULTY_RESEARCH)
+        .filter(project_type=project_type)
         .exclude(status__in=NON_QUOTA_CONSUMING_PROJECT_STATUSES)
         .count()
+    )
+
+
+def count_faculty_research_projects(tenant_id: uuid.UUID) -> int:
+    """Count non-draft/non-cancelled/non-rejected FACULTY_RESEARCH projects."""
+    return _count_quota_projects_by_type(
+        tenant_id=tenant_id,
+        project_type=ResearchProjectType.FACULTY_RESEARCH,
     )
 
 
 def count_student_projects(tenant_id: uuid.UUID) -> int:
     """Count non-draft/non-cancelled/non-rejected STUDENT_PROJECT projects."""
-    validated_tenant = _require_tenant(tenant_id)
-    return (
-        ResearchProject.objects.for_tenant(validated_tenant)
-        .filter(project_type=ResearchProjectType.STUDENT_PROJECT)
-        .exclude(status__in=NON_QUOTA_CONSUMING_PROJECT_STATUSES)
-        .count()
+    return _count_quota_projects_by_type(
+        tenant_id=tenant_id,
+        project_type=ResearchProjectType.STUDENT_PROJECT,
+    )
+
+
+def count_innovation_projects(tenant_id: uuid.UUID) -> int:
+    """Count non-draft/non-cancelled/non-rejected INNOVATION projects (GOV-004)."""
+    return _count_quota_projects_by_type(
+        tenant_id=tenant_id,
+        project_type=ResearchProjectType.INNOVATION,
     )
 
 
 def resolve_project_entitlement_key(project_type: str) -> str:
-    """Resolve approved GOV-004 quota key or explicitly block unresolved INNOVATION."""
+    """Resolve dedicated GOV-004 quota key for each ResearchProjectType."""
     if project_type == ResearchProjectType.FACULTY_RESEARCH:
         return FACULTY_RESEARCH_QUOTA_KEY
     if project_type == ResearchProjectType.STUDENT_PROJECT:
         return STUDENT_PROJECT_QUOTA_KEY
     if project_type == ResearchProjectType.INNOVATION:
-        raise GovernanceBlockerError(
-            f"INNOVATION project quota policy ({INNOVATION_PROJECT_QUOTA_KEY}) is "
-            "PENDING Product Owner resolution under GOV-004 and must not fall "
-            f"back to {FACULTY_RESEARCH_QUOTA_KEY} or {STUDENT_PROJECT_QUOTA_KEY}.",
-            code="GOVERNANCE_POLICY_PENDING",
-            details={
-                "governance_id": "GOV-004",
-                "project_type": project_type,
-                "entitlement_key": INNOVATION_PROJECT_QUOTA_KEY,
-                "status": "PENDING",
-            },
-        )
+        return INNOVATION_PROJECT_QUOTA_KEY
     raise ValidationDomainError(f"Unsupported research project_type '{project_type}'.")
 
 

@@ -188,14 +188,6 @@ function ProjectCreateForm({
     <form onSubmit={handleSubmit} className="space-y-4">
       {error ? <ErrorState message={error.message} requestId={error.requestId} /> : null}
 
-      {projectType === "INNOVATION" && status !== "DRAFT" ? (
-        <div className="rounded-[var(--radius-md)] border border-[var(--warning)] bg-[var(--warning-subtle)] px-3 py-2 text-[12px] text-[var(--foreground)]">
-          Governance Notice (GOV-004): Non-draft Innovation project quota is fail-closed
-          until Product Owner approval. Create as <strong>DRAFT</strong> unless explicitly
-          enabled on your tenant plan.
-        </div>
-      ) : null}
-
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div>
           <label

@@ -173,6 +173,7 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
         suffix: str,
         max_research_projects: int = 10,
         max_student_projects: int = 10,
+        max_innovation_projects: int = 10,
         max_companies: int = 50,
     ) -> dict[str, Any]:
         with platform_admin_db_context():
@@ -213,6 +214,7 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
                 EntitlementKey.MAX_COMPANIES: max_companies,
                 EntitlementKey.MAX_RESEARCH_PROJECTS: max_research_projects,
                 EntitlementKey.MAX_STUDENT_PROJECTS: max_student_projects,
+                EntitlementKey.MAX_INNOVATION_PROJECTS: max_innovation_projects,
             },
         )
 
@@ -908,6 +910,7 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
         seed = self._seed_tenant(
             suffix=uuid.uuid4().hex[:8],
             max_research_projects=1,
+            max_innovation_projects=0,
         )
         t: Tenant = seed["tenant"]
         c_a, _ = seed["campuses"]
@@ -920,21 +923,22 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
             user=seed["users"]["iro"], tenant_id=t.id, membership=m_iro
         )
 
-        # Rollback 1: inline INNOVATION in PROPOSED hits GOV-004 (403) -> 0 RPs/0 SPs
+        # Rollback 1: inline INNOVATION in PROPOSED hits max_innovation_projects=0
+        # -> 403 QUOTA_EXCEEDED with 0 RPs and 0 SPs created
         r_gov = iro_client.post(
             "/api/v1/industryops/sponsored-projects/",
             {
                 "company_id": str(comp_active.id),
-                "title": "Rollback GOV-004",
+                "title": "Rollback Innovation Quota",
                 "sponsorship_amount_paise": 300_000,
                 "create_research_project": {
                     "department_id": str(d_a.id),
-                    "project_code": "RB-INN-GOV004",
-                    "title": "Bad Innovation Proposed",
+                    "project_code": "RB-INN-QUOTA0",
+                    "title": "Over Quota Innovation Proposed",
                     "project_type": ResearchProjectType.INNOVATION,
                     "initial_status": ResearchProjectStatus.PROPOSED,
                     "innovation": {
-                        "problem_statement": "Blocked",
+                        "problem_statement": "Quota Blocked",
                         "trl_level": 3,
                         "incubation_stage": IncubationStage.IDEATION,
                         "target_sector": "Agri",
@@ -942,9 +946,10 @@ class TestPhase6M66Stage2APostgresIntegration(TransactionTestCase):
                 },
             },
             format="json",
-            HTTP_IDEMPOTENCY_KEY="rb-gov004",
+            HTTP_IDEMPOTENCY_KEY="rb-inn-quota",
         )
         assert r_gov.status_code == 403
+        assert r_gov.json()["error"]["code"] == "QUOTA_EXCEEDED"
 
         # Rollback 2: inline RP succeeds BEFORE hitting INACTIVE company / bad MoU
         for idx, extra in enumerate(

@@ -7,7 +7,7 @@ import uuid
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Literal, cast
+from typing import Any, Final, Literal, TypeGuard, cast
 
 from django.conf import settings
 from django.core.cache import cache
@@ -107,31 +107,58 @@ def _require_audit_reason(reason: str) -> str:
     return clean
 
 
-def _is_valid_nonneg_int(value: Any) -> bool:
+_MISSING_ENTITLEMENT_ATTR: Final[Any] = object()
+
+
+def _is_valid_nonneg_int(value: Any) -> TypeGuard[int]:
     """Return True only when value is an integer >= 0 (excluding bool)."""
     return not isinstance(value, bool) and isinstance(value, int) and value >= 0
 
 
-def validate_entitlement_record(ent: SubscriptionEntitlement) -> None:
+def validate_entitlement_record_fields(
+    entitlement: Any, *, expected_key: str | None = None
+) -> tuple[bool, int]:
+    """Validate provenance, key match, boolean flag & integer cap fail-closed."""
+    raw_key = getattr(entitlement, "entitlement_key", _MISSING_ENTITLEMENT_ATTR)
+    display_key = (
+        raw_key
+        if isinstance(raw_key, str) and raw_key.strip()
+        else (expected_key or "unknown")
+    )
+    if expected_key is not None and (
+        not isinstance(raw_key, str) or raw_key != expected_key
+    ):
+        raise ValidationDomainError(
+            f"Entitlement record key mismatch: expected '{expected_key}'."
+        )
+    raw_source = getattr(entitlement, "source", _MISSING_ENTITLEMENT_ATTR)
+    if not isinstance(raw_source, str) or raw_source not in EntitlementSource.values:
+        seen_source = None if raw_source is _MISSING_ENTITLEMENT_ATTR else raw_source
+        raise ValidationDomainError(
+            f"Entitlement '{display_key}' has invalid provenance '{seen_source}'."
+        )
+    raw_unlimited = getattr(entitlement, "is_unlimited", _MISSING_ENTITLEMENT_ATTR)
+    if not isinstance(raw_unlimited, bool):
+        raise ValidationDomainError(
+            f"Entitlement '{display_key}' has invalid is_unlimited flag."
+        )
+    raw_limit = getattr(entitlement, "limit_value", _MISSING_ENTITLEMENT_ATTR)
+    if not _is_valid_nonneg_int(raw_limit):
+        raise ValidationDomainError(
+            f"Entitlement '{display_key}' limit_value must be a non-negative integer."
+        )
+    if raw_source == EntitlementSource.PLAN_DEFAULT and raw_unlimited:
+        raise ValidationDomainError(
+            f"PLAN_DEFAULT entitlement '{display_key}' cannot be unlimited."
+        )
+    return raw_unlimited, int(raw_limit)
+
+
+def validate_entitlement_record(
+    ent: SubscriptionEntitlement, *, expected_key: str | None = None
+) -> None:
     """Fail closed if a SubscriptionEntitlement violates value or provenance rules."""
-    if ent.source not in EntitlementSource.values:
-        raise ValidationDomainError(
-            f"Entitlement '{ent.entitlement_key}' has invalid provenance "
-            f"'{ent.source}'."
-        )
-    if not isinstance(ent.is_unlimited, bool):
-        raise ValidationDomainError(
-            f"Entitlement '{ent.entitlement_key}' has invalid is_unlimited flag."
-        )
-    if not _is_valid_nonneg_int(ent.limit_value):
-        raise ValidationDomainError(
-            f"Entitlement '{ent.entitlement_key}' limit_value must be a "
-            "non-negative integer."
-        )
-    if ent.source == EntitlementSource.PLAN_DEFAULT and ent.is_unlimited:
-        raise ValidationDomainError(
-            f"PLAN_DEFAULT entitlement '{ent.entitlement_key}' cannot be unlimited."
-        )
+    validate_entitlement_record_fields(ent, expected_key=expected_key)
 
 
 def assert_subscription_has_valid_innovation_entitlement(
@@ -155,7 +182,9 @@ def assert_subscription_has_valid_innovation_entitlement(
             "Subscription cannot be active without an explicit "
             "'max_innovation_projects' entitlement."
         )
-    validate_entitlement_record(ent)
+    validate_entitlement_record(
+        ent, expected_key=EntitlementKey.MAX_INNOVATION_PROJECTS
+    )
     return cast(SubscriptionEntitlement, ent)
 
 
@@ -465,15 +494,11 @@ class DatabaseCommercialQuotaProvider(CommercialQuotaProvider):
                     },
                 )
             return
-        if entitlement.is_unlimited:
-            return
-
-        raw_limit = entitlement.limit_value
-        if (
-            isinstance(raw_limit, bool)
-            or not isinstance(raw_limit, int)
-            or raw_limit < 0
-        ):
+        try:
+            is_unlimited, raw_limit = validate_entitlement_record_fields(
+                entitlement, expected_key=entitlement_key
+            )
+        except ValidationDomainError as exc:
             current_usage = compute_entitlement_usage(
                 tenant_id=tenant_id, entitlement_key=entitlement_key
             )
@@ -485,16 +510,19 @@ class DatabaseCommercialQuotaProvider(CommercialQuotaProvider):
                     "current_usage": current_usage,
                     "requested_delta": requested_delta,
                 },
-            )
+            ) from exc
+
+        if is_unlimited:
+            return
 
         current_usage = compute_entitlement_usage(
             tenant_id=tenant_id, entitlement_key=entitlement_key
         )
         projected = current_usage + requested_delta
         over_limit = (
-            projected > int(raw_limit)
+            projected > raw_limit
             if requested_delta > 0
-            else (verify_within_limit and current_usage > int(raw_limit))
+            else (verify_within_limit and current_usage > raw_limit)
         )
         if over_limit:
             raise QuotaExceededError(
@@ -503,7 +531,7 @@ class DatabaseCommercialQuotaProvider(CommercialQuotaProvider):
                 "Administrator to expand this entitlement.",
                 details={
                     "entitlement_key": entitlement_key,
-                    "limit_value": int(raw_limit),
+                    "limit_value": raw_limit,
                     "current_usage": current_usage,
                     "requested_delta": requested_delta,
                 },

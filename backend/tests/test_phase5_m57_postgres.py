@@ -20,6 +20,7 @@ from apps.accounts.models import User, UserSession
 from apps.audit.models import AuditLog
 from apps.core.exceptions import (
     PermissionDeniedDomainError,
+    QuotaExceededError,
     ValidationDomainError,
 )
 from apps.core.models import generate_uuid7
@@ -62,7 +63,6 @@ from apps.researchops.enums import (
     StudentProfileStatus,
     VerificationStatus,
 )
-from apps.researchops.exceptions import GovernanceBlockerError
 from apps.researchops.models import (
     FacultyProfile,
     InnovationProject,
@@ -206,6 +206,12 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
                 subscription=sub_a,
                 entitlement_key=EntitlementKey.MAX_STUDENT_PROJECTS,
                 defaults={"limit_value": 5, "is_unlimited": False},
+            )
+            SubscriptionEntitlement.objects.update_or_create(
+                tenant_id=tenant_a.id,
+                subscription=sub_a,
+                entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+                defaults={"limit_value": 2, "is_unlimited": False},
             )
 
         def _mk_user(prefix: str, full_name: str, *, mfa: bool = False) -> User:
@@ -671,8 +677,8 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
         # ------------------------------------------------------------------
         # Journey 4: Projects, Innovation Blocker, Gate #4 & Atomic PATCH
         # ------------------------------------------------------------------
-        # GOV-004: INNOVATION DRAFT succeeds (201) with 1:1 InnovationProject;
-        # non-DRAFT returns 403
+        # GOV-004 P7.2 Stage 2: INNOVATION DRAFT & PROPOSED succeed (201)
+        # against max_innovation_projects
         inn_draft = cl_fac1.post(
             "/api/v1/researchops/projects/",
             {
@@ -693,18 +699,24 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
         assert inn_draft.status_code == 201, inn_draft.content
         inn_id = inn_draft.data["id"]
 
-        inn_blocked = cl_owner.post(
+        inn_proposed = cl_owner.post(
             "/api/v1/researchops/projects/",
             {
                 "project_type": ResearchProjectType.INNOVATION,
                 "department_id": str(d1.id),
-                "project_code": "INN-57-BLK",
-                "title": "Blocked Innovation",
+                "project_code": "INN-57-02",
+                "title": "Proposed Innovation",
                 "status": ResearchProjectStatus.PROPOSED,
+                "innovation": {
+                    "problem_statement": "Grid edge relay",
+                    "trl_level": 4,
+                    "incubation_stage": IncubationStage.PROTOTYPING,
+                    "target_sector": "Energy",
+                },
             },
             format="json",
         )
-        assert inn_blocked.status_code == 403
+        assert inn_proposed.status_code == 201, inn_proposed.content
 
         # FACULTY_RESEARCH project created in DRAFT by Fac1
         fac_proj = cl_fac1.post(
@@ -2232,8 +2244,8 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
             }
             assert {ok_proj_id, peer_d1_proj.id}.issubset(visible_ids)
 
-        # 7. GOV-004 Innovation regression on PG16: DRAFT in (c2, d2) succeeds;
-        # PROPOSED in (c2, d2) fails closed (403); DRAFT in foreign (c1, d1) fails 403
+        # 7. GOV-004 P7.2 Stage 2 Innovation regression on PG16: DRAFT & PROPOSED
+        # in (c2, d2) succeed up to max_innovation_projects=2; 3rd hits quota
         r_inn_draft = cl_own.post(
             "/api/v1/researchops/projects/",
             {
@@ -2261,20 +2273,26 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
                 "campus_id": str(c2.id),
                 "department_id": str(d2.id),
                 "project_code": f"INN-OWN-PRP-{tag[:4]}",
-                "title": "Owned In-Scope Non-Draft Innovation Blocked",
+                "title": "Owned In-Scope Non-Draft Innovation Allowed",
                 "status": ResearchProjectStatus.PROPOSED,
+                "innovation": {
+                    "problem_statement": "Grid telemetry phase 2",
+                    "trl_level": 3,
+                    "incubation_stage": IncubationStage.PROTOTYPING,
+                    "target_sector": "Energy",
+                },
             },
             format="json",
         )
-        assert r_inn_prop.status_code == 403
+        assert r_inn_prop.status_code == 201, r_inn_prop.content
 
-        with tenant_context(tenant_a.id), pytest.raises(GovernanceBlockerError):
+        with tenant_context(tenant_a.id), pytest.raises(QuotaExceededError):
             create_research_project(
                 tenant_id=tenant_a.id,
                 campus_id=c2.id,
                 department_id=d2.id,
                 project_code=f"INN-SRV-PRP-{tag[:4]}",
-                title="Service Non-Draft Innovation Blocked",
+                title="Service Over-Quota Innovation Blocked",
                 project_type=ResearchProjectType.INNOVATION,
                 status=ResearchProjectStatus.PROPOSED,
                 scope=ScopeResolver(m_own),
