@@ -672,7 +672,7 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
                 tenant_id=tenant_a.id,
                 research_project_id=proj_inno.id,
                 membership_id=m_active_member.id,
-                member_role=ProjectMemberRole.CO_INVESTIGATOR,
+                member_role=ProjectMemberRole.CO_PI,
                 is_active=True,
             )
             ResearchProjectMember.objects.create(
