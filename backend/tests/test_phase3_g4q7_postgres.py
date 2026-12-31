@@ -455,16 +455,42 @@ class TestG4Q7EntitlementProvenancePostgres(TransactionTestCase):
                 decision="VERIFIED",
                 reason="must block activation cleanly",
             )
-        with platform_admin_db_context():
+        # Verify failed activation leaves payment/invoice/subscription untouched under
+        # tenant FORCE RLS and that foreign tenants cannot read t_pay records.
+        with tenant_context(t_pay.id):
             pay.refresh_from_db()
             inv.refresh_from_db()
             sub_pay.refresh_from_db()
+            pay_scoped = PaymentTransaction.objects.for_tenant(t_pay.id).get(id=pay.id)
+            inv_scoped = BillingInvoice.objects.for_tenant(t_pay.id).get(id=inv.id)
+            sub_scoped = Subscription.objects.for_tenant(t_pay.id).get(id=sub_pay.id)
             assert (
                 pay.verification_status
+                == pay_scoped.verification_status
                 == PaymentVerificationStatus.PENDING_VERIFICATION
             )
-            assert inv.status == InvoiceStatus.ISSUED
-            assert sub_pay.status == SubscriptionStatus.EXPIRED_RESTRICTED
+            assert inv.status == inv_scoped.status == InvoiceStatus.ISSUED
+            assert (
+                sub_pay.status
+                == sub_scoped.status
+                == SubscriptionStatus.EXPIRED_RESTRICTED
+            )
+
+        with tenant_context(generate_uuid7()):
+            assert not PaymentTransaction.objects.filter(id=pay.id).exists()
+            assert not BillingInvoice.objects.filter(id=inv.id).exists()
+            assert not Subscription.objects.filter(id=sub_pay.id).exists()
+            with pytest.raises(PaymentTransaction.DoesNotExist):
+                pay.refresh_from_db()
+            with pytest.raises(BillingInvoice.DoesNotExist):
+                inv.refresh_from_db()
+            with pytest.raises(Subscription.DoesNotExist):
+                sub_pay.refresh_from_db()
+
+        with platform_admin_db_context():
+            assert Tenant.objects.filter(id=t_pay.id).db == "platform_admin"
+            t_pay.refresh_from_db(using="platform_admin")
+            assert t_pay.status == TenantStatus.EXPIRED_RESTRICTED
 
         # Provision override via update_tenant_subscription -> payment verify succeeds
         update_tenant_subscription(
@@ -485,6 +511,22 @@ class TestG4Q7EntitlementProvenancePostgres(TransactionTestCase):
             reason="settle once entitlement is valid",
         )
         assert verified.verification_status == PaymentVerificationStatus.VERIFIED
+        with tenant_context(t_pay.id):
+            pay.refresh_from_db()
+            inv.refresh_from_db()
+            sub_pay.refresh_from_db()
+            assert pay.verification_status == PaymentVerificationStatus.VERIFIED
+            assert inv.status == InvoiceStatus.PAID
+            assert sub_pay.status == SubscriptionStatus.ACTIVE
+        with platform_admin_db_context():
+            t_pay.refresh_from_db(using="platform_admin")
+            assert t_pay.status == TenantStatus.ACTIVE
+            audit_qs = PlatformAuditLog.objects.filter(
+                target_tenant_id=t_pay.id,
+                action="payment.verified",
+            )
+            assert audit_qs.db == "platform_admin"
+            assert audit_qs.count() == 1
 
         # 3. Switching to full_plan preserves TENANT_OVERRIDE & syncs PLAN_DEFAULT
         update_tenant_subscription(
@@ -595,12 +637,40 @@ class TestG4Q7EntitlementProvenancePostgres(TransactionTestCase):
         # Clean up any prior test-suite fixtures left under --reuse-db
         self._retire_disposable_prior_fixture_subscriptions()
 
-        # Both non-fixture records MUST remain untouched and ACTIVE
+        # Both non-fixture records MUST remain untouched and ACTIVE: verify platform
+        # Tenant rows explicitly via platform_admin and tenant Subscriptions inside each
+        # tenant's own FORCE RLS context with cross-tenant isolation enforced.
         with platform_admin_db_context():
+            assert (
+                Tenant.objects.filter(id__in=[t_prod.id, t_hist_non_fixture.id]).db
+                == "platform_admin"
+            )
+            t_prod.refresh_from_db(using="platform_admin")
+            t_hist_non_fixture.refresh_from_db(using="platform_admin")
+            assert t_prod.status == TenantStatus.ACTIVE
+            assert t_hist_non_fixture.status == TenantStatus.TERMINATED
+
+        with tenant_context(t_prod.id):
             sub_prod.refresh_from_db()
+            prod_scoped = Subscription.objects.for_tenant(t_prod.id).get(id=sub_prod.id)
+            assert sub_prod.status == prod_scoped.status == SubscriptionStatus.ACTIVE
+            assert not Subscription.objects.filter(id=sub_hist_non_fixture.id).exists()
+            with pytest.raises(Subscription.DoesNotExist):
+                sub_hist_non_fixture.refresh_from_db()
+
+        with tenant_context(t_hist_non_fixture.id):
             sub_hist_non_fixture.refresh_from_db()
-            assert sub_prod.status == SubscriptionStatus.ACTIVE
-            assert sub_hist_non_fixture.status == SubscriptionStatus.ACTIVE
+            hist_scoped = Subscription.objects.for_tenant(t_hist_non_fixture.id).get(
+                id=sub_hist_non_fixture.id
+            )
+            assert (
+                sub_hist_non_fixture.status
+                == hist_scoped.status
+                == SubscriptionStatus.ACTIVE
+            )
+            assert not Subscription.objects.filter(id=sub_prod.id).exists()
+            with pytest.raises(Subscription.DoesNotExist):
+                sub_prod.refresh_from_db()
 
         # Create controlled Stage 1 remediation estate
         t_missing_plan_def = self._create_tenant(f"c1-{tag}")
@@ -809,20 +879,34 @@ class TestG4Q7EntitlementProvenancePostgres(TransactionTestCase):
                 subscription_id=sub_c5.id,
                 entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
             ).exists()
-            assert (
-                PlatformAuditLog.objects.filter(
-                    target_tenant_id=t_missing_plan_def.id,
-                    action="subscription.innovation_entitlement_provisioned",
-                ).count()
-                == 1
+            audit_c1 = PlatformAuditLog.objects.filter(
+                target_tenant_id=t_missing_plan_def.id,
+                action="subscription.innovation_entitlement_provisioned",
             )
-            assert (
-                PlatformAuditLog.objects.filter(
-                    target_tenant_id=t_needs_cli_def.id,
-                    action="subscription.innovation_entitlement_provisioned",
-                ).count()
-                == 1
+            assert audit_c1.db == "platform_admin"
+            assert audit_c1.count() == 1
+            audit_c4 = PlatformAuditLog.objects.filter(
+                target_tenant_id=t_needs_cli_def.id,
+                action="subscription.innovation_entitlement_provisioned",
             )
+            assert audit_c4.db == "platform_admin"
+            assert audit_c4.count() == 1
+
+        # Tenant-owned entitlement reads succeed under own tenant_context and remain
+        # strictly isolated across foreign tenants under FORCE RLS.
+        with tenant_context(t_missing_plan_def.id):
+            own_c1 = SubscriptionEntitlement.objects.for_tenant(
+                t_missing_plan_def.id
+            ).get(id=e_c1.id)
+            own_c1.refresh_from_db()
+            assert own_c1.limit_value == 14
+            assert own_c1.source == EntitlementSource.PLAN_DEFAULT
+            assert not SubscriptionEntitlement.objects.filter(id=e_prod.id).exists()
+
+        with tenant_context(t_prod.id):
+            assert not SubscriptionEntitlement.objects.filter(id=e_c1.id).exists()
+            with pytest.raises(SubscriptionEntitlement.DoesNotExist):
+                e_c1.refresh_from_db()
 
         # Final --verify-only exits cleanly even with LEGACY_UNKNOWN present
         ver_buf = io.StringIO()
