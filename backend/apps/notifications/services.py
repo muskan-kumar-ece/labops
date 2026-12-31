@@ -474,6 +474,28 @@ def _format_event_copy(event: OutboxEvent) -> tuple[str, str, str, str]:
             str(event.idempotency_key),
         )
     if ev == "labops.booking.impact_flagged":
+        impact_reason = str(data.get("impact_reason", "")).strip()
+        if impact_reason == "RESEARCH_PROJECT_CANCELLED":
+            project_code = str(
+                data.get("project_code", "") or data.get("resource_code", "")
+            ).strip()
+            project_title = str(
+                data.get("project_title", "") or data.get("resource_name", "")
+            ).strip()
+            affected_count = int(data.get("affected_count") or 1)
+            action_url = str(data.get("action_url", "") or "/labops/bookings").strip()
+            code_label = f" ({project_code})" if project_code else ""
+            proj_label = project_title or project_code or "Research Project"
+            return (
+                f"Booking Review Required{code_label}",
+                (
+                    f"{affected_count} upcoming approved booking(s) linked to "
+                    f"cancelled research project '{proj_label}'{code_label} require "
+                    "approver review. Original bookings remain APPROVED until reviewed."
+                ),
+                action_url,
+                str(event.idempotency_key),
+            )
         code = str(data.get("resource_code", "")).strip()
         name = str(data.get("resource_name", "")).strip()
         label = f"{name} ({code})" if name and code else (name or code or "resource")

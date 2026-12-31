@@ -29,6 +29,9 @@ from apps.labops.events import (
     flag_impacted_bookings_and_notify,
     reconcile_restored_bookings_for_resource,
 )
+from apps.labops.events import (
+    resolve_scoped_lab_recipients as resolve_scoped_lab_recipients,
+)
 from apps.labops.exceptions import DuplicateResourceError, InvalidStateTransitionError
 from apps.labops.locks import (
     lock_asset_hierarchy,
@@ -43,7 +46,6 @@ from apps.labops.models import (
     MaintenanceRecord,
     MaintenanceTicket,
 )
-from apps.labops.selectors import resolve_members_with_any_permission
 from apps.labops.services.documents import validate_labops_file_for_linking
 from apps.organizations.models import Membership, MembershipStatus, ScopeLevel
 from apps.outbox.services import OutboxService
@@ -174,58 +176,6 @@ def _next_ticket_number(*, tenant_id: uuid.UUID, year: int) -> str:
         if suffix.isdigit():
             max_seq = max(max_seq, int(suffix))
     return f"{prefix}{max_seq + 1:04d}"
-
-
-def resolve_scoped_lab_recipients(
-    *,
-    tenant_id: uuid.UUID,
-    campus_id: uuid.UUID,
-    department_id: uuid.UUID,
-    permission_codes: tuple[str, ...],
-    explicit_membership_ids: tuple[uuid.UUID | None, ...] = (),
-) -> list[uuid.UUID]:
-    """Resolve active tenant members whose RBAC and scope cover the target asset."""
-    active_members = list(
-        Membership.objects.filter(
-            tenant_id=tenant_id,
-            status=MembershipStatus.ACTIVE,
-            user__status=UserStatus.ACTIVE,
-        ).only(
-            "id",
-            "scope_level",
-            "primary_campus_id",
-            "primary_department_id",
-            "scoped_campus_ids",
-            "scoped_department_ids",
-        )
-    )
-    if not active_members:
-        return []
-    members_by_id = {m.id: m for m in active_members}
-    active_ids = set(members_by_id.keys())
-
-    candidates: set[uuid.UUID] = set()
-    for mid in explicit_membership_ids:
-        if mid is not None and mid in active_ids:
-            candidates.add(mid)
-
-    rbac_matched = resolve_members_with_any_permission(
-        tenant_id=tenant_id,
-        membership_ids=active_ids,
-        permission_codes=permission_codes,
-    )
-
-    for mid in rbac_matched:
-        member = members_by_id[mid]
-        if member.scope_level == ScopeLevel.OWNED_ONLY:
-            continue
-        if ScopeResolver(member).allows_location(
-            campus_id=campus_id,
-            department_id=department_id,
-        ):
-            candidates.add(mid)
-
-    return sorted(candidates, key=str)
 
 
 def _assert_ticket_scope(

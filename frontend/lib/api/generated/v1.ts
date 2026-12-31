@@ -1978,8 +1978,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Read-only selector exposing active linkable ResearchProjects for ISSUE. */
-        get: operations["api_v1_labops_inventory_linkable_projects_list"];
+        /** @description Read-only selector exposing active linkable ResearchProjects for LabOps. */
+        get: operations["api_v1_labops_inventory_linkable_projects_retrieve"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4207,6 +4207,8 @@ export interface components {
             laboratory_id?: string | null;
             /** Format: uuid */
             asset_id?: string | null;
+            /** Format: uuid */
+            research_project_id?: string | null;
             /** Format: date-time */
             starts_at: string;
             /** Format: date-time */
@@ -6058,7 +6060,7 @@ export interface components {
             /** @default true */
             is_active: boolean;
         };
-        /** @description Read-only projection of linkable ResearchProject rows for LabOps issues. */
+        /** @description Read-only projection of linkable ResearchProject rows for LabOps workflows. */
         LinkableResearchProject: {
             /** Format: uuid */
             id: string;
@@ -6070,6 +6072,10 @@ export interface components {
             campus_id: string;
             /** Format: uuid */
             department_id: string;
+        };
+        /** @description Non-paginated wrapper response for active linkable ResearchProjects. */
+        LinkableResearchProjectListResponse: {
+            results: components["schemas"]["LinkableResearchProject"][];
         };
         /** @description Email/password authentication request. */
         LoginRequestRequest: {
@@ -7165,21 +7171,6 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["LaboratoryType"][];
-        };
-        PaginatedLinkableResearchProjectList: {
-            /** @example 123 */
-            count: number;
-            /**
-             * Format: uri
-             * @example http://api.example.org/accounts/?page=4
-             */
-            next?: string | null;
-            /**
-             * Format: uri
-             * @example http://api.example.org/accounts/?page=2
-             */
-            previous?: string | null;
-            results: components["schemas"]["LinkableResearchProject"][];
         };
         PaginatedMaintenanceAttachmentList: {
             /** @example 123 */
@@ -14246,6 +14237,7 @@ export interface operations {
                 ends_at: string;
                 exclude_booking_id?: string;
                 laboratory_id?: string;
+                research_project_id?: string;
                 resource_type: string;
                 starts_at: string;
             };
@@ -15050,17 +15042,13 @@ export interface operations {
             };
         };
     };
-    api_v1_labops_inventory_linkable_projects_list: {
+    api_v1_labops_inventory_linkable_projects_retrieve: {
         parameters: {
             query?: {
                 /** @description Filter projects by campus UUID. */
                 campus_id?: string;
                 /** @description Filter projects by department UUID. */
                 department_id?: string;
-                /** @description A page number within the paginated result set. */
-                page?: number;
-                /** @description Number of results to return per page. */
-                page_size?: number;
             };
             header?: never;
             path?: never;
@@ -15073,7 +15061,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedLinkableResearchProjectList"];
+                    "application/json": components["schemas"]["LinkableResearchProjectListResponse"];
                 };
             };
         };

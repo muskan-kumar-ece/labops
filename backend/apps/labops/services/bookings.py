@@ -37,6 +37,7 @@ from apps.outbox.services import OutboxService
 from apps.permissions.evaluator import ScopeResolver
 from apps.researchops.selectors import (
     ResearchProjectSummary,
+    is_authorized_project_accessor,
     require_linkable_research_project,
 )
 
@@ -153,10 +154,12 @@ def _assert_resource_bookable_or_error(
 
 def _assert_request_scope(
     *,
+    tenant_id: uuid.UUID,
     scope: ScopeResolver | None,
     resource_type: str,
     lab: Laboratory,
     asset: Asset | None,
+    project_summary: ResearchProjectSummary | None = None,
 ) -> None:
     if scope is None:
         return
@@ -165,6 +168,20 @@ def _assert_request_scope(
     else:
         assert asset is not None
         allowed = scope.allows_object(asset)
+        if (
+            not allowed
+            and scope.scope_level == ScopeLevel.OWNED_ONLY
+            and project_summary is not None
+            and lab.campus_id == project_summary.campus_id
+            and bool(scope.campus_ids)
+            and str(lab.campus_id) in scope.campus_ids
+        ):
+            allowed = is_authorized_project_accessor(
+                tenant_id=tenant_id,
+                project_id=project_summary.id,
+                membership_id=scope.membership.id,
+                scope=scope,
+            )
     if not allowed:
         raise PermissionDeniedDomainError(
             "Requesting bookings for this resource lies outside your institutional "
@@ -402,6 +419,7 @@ def check_booking_availability(
     ends_at: datetime,
     scope: ScopeResolver | None,
     exclude_booking_id: uuid.UUID | None = None,
+    research_project_id: uuid.UUID | None = None,
 ) -> BookingAvailabilityResult:
     """Preview slot availability & FOLLOW_LAB_LOCK conflicts without mutating state."""
     validated_tenant = require_matching_tenant(tenant_id)
@@ -414,6 +432,9 @@ def check_booking_availability(
     end_dt = _ensure_utc_datetime(ends_at, field_name="ends_at")
     if end_dt <= start_dt:
         raise ValidationDomainError("Booking ends_at must be strictly after starts_at.")
+    research_project_uuid = (
+        coerce_uuid(research_project_id) if research_project_id is not None else None
+    )
 
     if r_type == BookingResourceType.LABORATORY:
         assert lab_uuid is not None
@@ -438,7 +459,23 @@ def check_booking_availability(
         if lab is None:
             raise ResourceNotFoundDomainError("Parent laboratory was not found.")
 
-    _assert_request_scope(scope=scope, resource_type=r_type, lab=lab, asset=asset)
+    project_summary: ResearchProjectSummary | None = None
+    if research_project_uuid is not None:
+        project_summary = require_linkable_research_project(
+            tenant_id=validated_tenant,
+            project_id=research_project_uuid,
+            scope=scope,
+            lock_for_update=False,
+        )
+
+    _assert_request_scope(
+        tenant_id=validated_tenant,
+        scope=scope,
+        resource_type=r_type,
+        lab=lab,
+        asset=asset,
+        project_summary=project_summary,
+    )
 
     bookable = True
     reason = ""
@@ -514,13 +551,9 @@ def request_booking(
             f"Booking purpose must be 1-{_MAX_PURPOSE_LEN} characters."
         )
 
-    project_summary: ResearchProjectSummary | None = None
-    if research_project_id is not None:
-        project_summary = require_linkable_research_project(
-            tenant_id=validated_tenant,
-            project_id=coerce_uuid(research_project_id),
-            scope=scope,
-        )
+    research_project_uuid = (
+        coerce_uuid(research_project_id) if research_project_id is not None else None
+    )
 
     with transaction.atomic():
         lab, asset, _ = _lock_booking_hierarchy_for_target(
@@ -529,7 +562,21 @@ def request_booking(
             laboratory_id=lab_uuid,
             asset_id=asset_uuid,
         )
-        _assert_request_scope(scope=scope, resource_type=r_type, lab=lab, asset=asset)
+        project_summary: ResearchProjectSummary | None = None
+        if research_project_uuid is not None:
+            project_summary = require_linkable_research_project(
+                tenant_id=validated_tenant,
+                project_id=research_project_uuid,
+                scope=scope,
+            )
+        _assert_request_scope(
+            tenant_id=validated_tenant,
+            scope=scope,
+            resource_type=r_type,
+            lab=lab,
+            asset=asset,
+            project_summary=project_summary,
+        )
         _assert_resource_bookable_or_error(resource_type=r_type, lab=lab, asset=asset)
 
         existing_conflicts = _find_overlapping_blocking_bookings(

@@ -13,6 +13,7 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from django.db import connections
 from django.db.models import Q, QuerySet, Subquery
 
 from apps.accounts.models import UserStatus
@@ -23,6 +24,7 @@ from apps.core.exceptions import (
 )
 from apps.core.tenancy import TenantContextMissingError, active_tenant_id, coerce_uuid
 from apps.organizations.models import Membership, MembershipStatus, ScopeLevel
+from apps.permissions.models import MembershipRole, Role
 from apps.researchops.enums import (
     ResearchProjectStatus,
     StudentProfileStatus,
@@ -31,10 +33,12 @@ from apps.researchops.enums import (
 from apps.researchops.exceptions import InvalidStateTransitionError
 from apps.researchops.models import (
     ACTIVE_RESEARCH_PROJECT_STATUSES,
+    FacultyProfile,
     Patent,
     ProjectGuide,
     Publication,
     ResearchProject,
+    ResearchProjectMember,
     StudentProfile,
 )
 
@@ -103,6 +107,237 @@ def _to_summary(project: ResearchProject) -> ResearchProjectSummary:
     )
 
 
+_CANONICAL_FACULTY_ROLE_SLUG: Final[str] = "faculty_member"
+
+
+def _in_active_default_transaction() -> bool:
+    try:
+        return bool(getattr(connections["default"], "in_atomic_block", False))
+    except Exception:
+        return False
+
+
+def _scope_member_passes_attr_checks(scope: ScopeResolver) -> bool:
+    member = scope.membership
+    status = getattr(member, "status", None)
+    if status is not None and status != MembershipStatus.ACTIVE:
+        return False
+    user = getattr(member, "user", None)
+    if user is not None:
+        user_status = getattr(user, "status", None)
+        if user_status is not None and user_status != UserStatus.ACTIVE:
+            return False
+    return True
+
+
+def _is_active_membership_in_db(
+    *, tenant_id: uuid.UUID, membership_id: uuid.UUID
+) -> bool:
+    return bool(
+        Membership.objects.filter(
+            tenant_id=tenant_id,
+            id=membership_id,
+            status=MembershipStatus.ACTIVE,
+            user__status=UserStatus.ACTIVE,
+        ).exists()
+    )
+
+
+def _membership_has_faculty_guide_credentials(
+    *, tenant_id: uuid.UUID, membership_id: uuid.UUID
+) -> bool:
+    if not (
+        FacultyProfile.objects.for_tenant(tenant_id)
+        .filter(membership_id=membership_id)
+        .exists()
+    ):
+        return False
+    faculty_role_ids = list(
+        Role.objects.filter(
+            tenant_id=tenant_id,
+            slug=_CANONICAL_FACULTY_ROLE_SLUG,
+            is_active=True,
+            is_portal_role=False,
+        ).values_list("id", flat=True)
+    )
+    if not faculty_role_ids:
+        return False
+    return bool(
+        MembershipRole.objects.filter(
+            tenant_id=tenant_id,
+            membership_id=membership_id,
+            role_id__in=faculty_role_ids,
+        ).exists()
+    )
+
+
+def _has_required_project_campus_scope(
+    *,
+    scope: ScopeResolver | None,
+    project_campus_id: uuid.UUID,
+    project_department_id: uuid.UUID | None = None,
+) -> bool:
+    if scope is None or scope.scope_level == ScopeLevel.TENANT:
+        return True
+    if scope.scope_level not in ScopeLevel.values:
+        return False
+    if not scope.campus_ids or str(project_campus_id) not in scope.campus_ids:
+        return False
+    if scope.scope_level != ScopeLevel.DEPARTMENT:
+        return True
+    return (
+        project_department_id is not None
+        and bool(scope.department_ids)
+        and str(project_department_id) in scope.department_ids
+    )
+
+
+def _has_active_guide_or_member_role(
+    *,
+    tenant_id: uuid.UUID,
+    project_id: uuid.UUID,
+    membership_id: uuid.UUID,
+) -> bool:
+    if (
+        ResearchProjectMember.objects.for_tenant(tenant_id)
+        .filter(
+            research_project_id=project_id,
+            membership_id=membership_id,
+            is_active=True,
+        )
+        .exists()
+    ):
+        return True
+    if (
+        ProjectGuide.objects.for_tenant(tenant_id)
+        .filter(
+            research_project_id=project_id,
+            guide_membership_id=membership_id,
+            is_active=True,
+        )
+        .exists()
+    ):
+        return _membership_has_faculty_guide_credentials(
+            tenant_id=tenant_id,
+            membership_id=membership_id,
+        )
+    return False
+
+
+def _project_authorized_for_member(
+    *,
+    tenant_id: uuid.UUID | str,
+    project_id: uuid.UUID | str,
+    membership_id: uuid.UUID | str,
+    scope: ScopeResolver | None = None,
+    allow_owner_or_pi: bool = False,
+) -> bool:
+    validated_tenant = _require_matching_tenant(tenant_id)
+    validated_project = coerce_uuid(project_id)
+    validated_member = coerce_uuid(membership_id)
+    if scope is not None and not _scope_member_passes_attr_checks(scope):
+        return False
+
+    query_fields = ["id", "campus_id", "department_id"]
+    if allow_owner_or_pi:
+        query_fields.extend(["principal_investigator_id", "created_by_membership_id"])
+    project = (
+        ResearchProject.objects.for_tenant(validated_tenant)
+        .filter(id=validated_project)
+        .only(*query_fields)
+        .first()
+    )
+    if project is None:
+        return False
+    if not _has_required_project_campus_scope(
+        scope=scope,
+        project_campus_id=project.campus_id,
+        project_department_id=getattr(project, "department_id", None),
+    ):
+        return False
+    if not _is_active_membership_in_db(
+        tenant_id=validated_tenant, membership_id=validated_member
+    ):
+        return False
+    if allow_owner_or_pi and (
+        project.principal_investigator_id == validated_member
+        or project.created_by_membership_id == validated_member
+    ):
+        return True
+    return _has_active_guide_or_member_role(
+        tenant_id=validated_tenant,
+        project_id=validated_project,
+        membership_id=validated_member,
+    )
+
+
+def is_authorized_project_guide_or_member(
+    *,
+    tenant_id: uuid.UUID | str,
+    project_id: uuid.UUID | str,
+    membership_id: uuid.UUID | str,
+    scope: ScopeResolver | None = None,
+) -> bool:
+    """Return True if an active member holds an active guide or team role on project."""
+    return _project_authorized_for_member(
+        tenant_id=tenant_id,
+        project_id=project_id,
+        membership_id=membership_id,
+        scope=scope,
+        allow_owner_or_pi=False,
+    )
+
+
+def is_authorized_project_accessor(
+    *,
+    tenant_id: uuid.UUID | str,
+    project_id: uuid.UUID | str,
+    membership_id: uuid.UUID | str,
+    scope: ScopeResolver | None = None,
+) -> bool:
+    """Return True for active project creator, PI, credentialed guide, or member."""
+    return _project_authorized_for_member(
+        tenant_id=tenant_id,
+        project_id=project_id,
+        membership_id=membership_id,
+        scope=scope,
+        allow_owner_or_pi=True,
+    )
+
+
+def _owned_only_allows_project_link(
+    *,
+    tenant_id: uuid.UUID,
+    project: ResearchProject,
+    scope: ScopeResolver,
+) -> bool:
+    if not _scope_member_passes_attr_checks(scope):
+        return False
+    if not _has_required_project_campus_scope(
+        scope=scope,
+        project_campus_id=project.campus_id,
+        project_department_id=getattr(project, "department_id", None),
+    ):
+        return False
+    if scope.allows_object(
+        project,
+        campus_attr="campus_id",
+        department_attr="department_id",
+        owner_attrs=("principal_investigator_id", "created_by_membership_id"),
+    ):
+        if isinstance(scope.membership, Membership):
+            return _is_active_membership_in_db(
+                tenant_id=tenant_id, membership_id=scope.membership.id
+            )
+        return True
+    return is_authorized_project_guide_or_member(
+        tenant_id=tenant_id,
+        project_id=project.id,
+        membership_id=scope.membership.id,
+        scope=scope,
+    )
+
+
 def get_research_project_summary(
     *,
     tenant_id: uuid.UUID | str,
@@ -137,16 +372,47 @@ def require_linkable_research_project(
     project_id: uuid.UUID | str,
     allowed_statuses: Collection[str] = ACTIVE_RESEARCH_PROJECT_STATUSES,
     scope: ScopeResolver | None = None,
+    lock_for_update: bool | None = None,
 ) -> ResearchProjectSummary:
     """Resolve an active tenant project for FK linking or raise 404/403/400."""
+    use_lock = (
+        lock_for_update
+        if lock_for_update is not None
+        else _in_active_default_transaction()
+    )
     if scope is None:
-        summary = get_research_project_summary(
-            tenant_id=tenant_id, project_id=project_id
-        )
-        if summary is None:
-            raise ResourceNotFoundDomainError(
-                "Referenced research project was not found."
+        if not use_lock:
+            summary = get_research_project_summary(
+                tenant_id=tenant_id, project_id=project_id
             )
+            if summary is None:
+                raise ResourceNotFoundDomainError(
+                    "Referenced research project was not found."
+                )
+        else:
+            validated_tenant = _require_matching_tenant(tenant_id)
+            validated_project = coerce_uuid(project_id)
+            locked_project = (
+                ResearchProject.objects.for_tenant(validated_tenant)
+                .select_for_update()
+                .filter(id=validated_project)
+                .only(
+                    "id",
+                    "tenant_id",
+                    "campus_id",
+                    "department_id",
+                    "project_code",
+                    "title",
+                    "project_type",
+                    "status",
+                )
+                .first()
+            )
+            if locked_project is None:
+                raise ResourceNotFoundDomainError(
+                    "Referenced research project was not found."
+                )
+            summary = _to_summary(locked_project)
         if summary.status not in allowed_statuses:
             raise ValidationDomainError(
                 f"Research project '{summary.project_code}' is in status "
@@ -156,9 +422,11 @@ def require_linkable_research_project(
 
     validated_tenant = _require_matching_tenant(tenant_id)
     validated_project = coerce_uuid(project_id)
+    project_qs = ResearchProject.objects.for_tenant(validated_tenant)
+    if use_lock:
+        project_qs = project_qs.select_for_update()
     project = (
-        ResearchProject.objects.for_tenant(validated_tenant)
-        .filter(id=validated_project)
+        project_qs.filter(id=validated_project)
         .only(
             "id",
             "tenant_id",
@@ -175,12 +443,22 @@ def require_linkable_research_project(
     )
     if project is None:
         raise ResourceNotFoundDomainError("Referenced research project was not found.")
-    if not scope.allows_object(
-        project,
-        campus_attr="campus_id",
-        department_attr="department_id",
-        owner_attrs=("principal_investigator_id", "created_by_membership_id"),
-    ):
+    if scope.scope_level == ScopeLevel.OWNED_ONLY:
+        allowed = _owned_only_allows_project_link(
+            tenant_id=validated_tenant, project=project, scope=scope
+        )
+    else:
+        allowed = _has_required_project_campus_scope(
+            scope=scope,
+            project_campus_id=project.campus_id,
+            project_department_id=getattr(project, "department_id", None),
+        ) and scope.allows_object(
+            project,
+            campus_attr="campus_id",
+            department_attr="department_id",
+            owner_attrs=("principal_investigator_id", "created_by_membership_id"),
+        )
+    if not allowed:
         raise PermissionDeniedDomainError(
             "Referenced research project lies outside your institutional scope."
         )
@@ -207,15 +485,57 @@ def list_linkable_research_projects(
         validated_tenant
     ).filter(status__in=list(allowed_statuses))
     if scope is not None:
-        qs = cast(
-            QuerySet[ResearchProject],
-            scope.filter_queryset(
-                qs,
-                campus_field="campus_id",
-                department_field="department_id",
-                owner_fields=("principal_investigator_id", "created_by_membership_id"),
-            ),
-        )
+        if scope.scope_level == ScopeLevel.OWNED_ONLY:
+            if (
+                not scope.campus_ids
+                or not _scope_member_passes_attr_checks(scope)
+                or not _is_active_membership_in_db(
+                    tenant_id=validated_tenant, membership_id=scope.membership.id
+                )
+            ):
+                return ()
+            qs = qs.filter(campus_id__in=scope.campus_ids)
+            member_ids = (
+                ResearchProjectMember.objects.for_tenant(validated_tenant)
+                .filter(membership_id=scope.membership.id, is_active=True)
+                .values("research_project_id")
+            )
+            owned_filter = (
+                Q(principal_investigator_id=scope.membership.id)
+                | Q(created_by_membership_id=scope.membership.id)
+                | Q(id__in=Subquery(member_ids))
+            )
+            if _membership_has_faculty_guide_credentials(
+                tenant_id=validated_tenant, membership_id=scope.membership.id
+            ):
+                guide_ids = (
+                    ProjectGuide.objects.for_tenant(validated_tenant)
+                    .filter(guide_membership_id=scope.membership.id, is_active=True)
+                    .values("research_project_id")
+                )
+                owned_filter |= Q(id__in=Subquery(guide_ids))
+            qs = qs.filter(owned_filter)
+        else:
+            if scope.scope_level != ScopeLevel.TENANT and (
+                not scope.campus_ids
+                or (
+                    scope.scope_level == ScopeLevel.DEPARTMENT
+                    and not scope.department_ids
+                )
+            ):
+                return ()
+            qs = cast(
+                QuerySet[ResearchProject],
+                scope.filter_queryset(
+                    qs,
+                    campus_field="campus_id",
+                    department_field="department_id",
+                    owner_fields=(
+                        "principal_investigator_id",
+                        "created_by_membership_id",
+                    ),
+                ),
+            )
     if campus_id is not None:
         qs = qs.filter(campus_id=coerce_uuid(campus_id))
     if department_id is not None:
