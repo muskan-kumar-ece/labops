@@ -1607,8 +1607,10 @@ jobs:
             DATABASE_NAME=subscriptions_mig0003_test python manage.py migrate subscriptions 0003_subscription_entitlement_provenance --noinput
             PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d subscriptions_mig0003_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_cnt INT; v_notnull BOOLEAN; v_hasdef BOOLEAN; BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'subscriptions' AND name = '0003_subscription_entitlement_provenance') THEN RAISE EXCEPTION 'REGRESSION: subscriptions/0003 missing after re-apply'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'subscription_entitlements' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing after 0003 re-apply'; END IF; SELECT COUNT(*) INTO v_cnt FROM pg_constraint WHERE conrelid = 'public.subscription_entitlements'::regclass AND conname = 'chk_entitlement_source'; IF v_cnt <> 1 THEN RAISE EXCEPTION 'REGRESSION: chk_entitlement_source missing after 0003 re-apply'; END IF; SELECT attnotnull, atthasdef INTO v_notnull, v_hasdef FROM pg_attribute WHERE attrelid = 'public.subscription_entitlements'::regclass AND attname = 'source' AND NOT attisdropped; IF NOT v_notnull OR v_hasdef THEN RAISE EXCEPTION 'REGRESSION: unexpected source column NOT NULL (%) or PG attrdef (%) after 0003 re-apply', v_notnull, v_hasdef; END IF; END \$\$;"
             DATABASE_NAME=subscriptions_mig0003_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import uuid
           import django
           django.setup()
+          from apps.core.tenancy import tenant_context
           from apps.organizations.models import Tenant
           from apps.subscriptions.models import EntitlementKey, EntitlementSource, Subscription, SubscriptionEntitlement
           from config.db_routers import platform_admin_db_context
@@ -1616,12 +1618,6 @@ jobs:
           with platform_admin_db_context():
               t = Tenant.objects.get(slug="subs0003-guard-tenant")
               sub = Subscription.objects.for_tenant(t.id).get()
-              e_innov = SubscriptionEntitlement.objects.for_tenant(t.id).get(entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS)
-              e_asset = SubscriptionEntitlement.objects.for_tenant(t.id).get(entitlement_key=EntitlementKey.MAX_ASSETS)
-              assert e_innov.source == EntitlementSource.LEGACY_UNKNOWN
-              assert e_innov.limit_value == 17 and e_innov.is_unlimited is False
-              assert e_asset.source == EntitlementSource.LEGACY_UNKNOWN
-              assert e_asset.limit_value == 0 and e_asset.is_unlimited is True
               post_reapply = SubscriptionEntitlement.objects.create(
                   tenant_id=t.id,
                   subscription=sub,
@@ -1629,12 +1625,30 @@ jobs:
                   limit_value=9,
               )
               assert post_reapply.source == EntitlementSource.TENANT_OVERRIDE
+          with tenant_context(t.id):
+              e_innov = SubscriptionEntitlement.objects.for_tenant(t.id).get(
+                  entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS
+              )
+              e_asset = SubscriptionEntitlement.objects.for_tenant(t.id).get(
+                  entitlement_key=EntitlementKey.MAX_ASSETS
+              )
               e_innov.refresh_from_db()
               e_asset.refresh_from_db()
               assert e_innov.source == EntitlementSource.LEGACY_UNKNOWN
               assert e_innov.limit_value == 17 and e_innov.is_unlimited is False
               assert e_asset.source == EntitlementSource.LEGACY_UNKNOWN
               assert e_asset.limit_value == 0 and e_asset.is_unlimited is True
+              scoped_by_key = {
+                  ent.entitlement_key: ent
+                  for ent in SubscriptionEntitlement.objects.for_tenant(t.id).filter(subscription_id=sub.id)
+              }
+              assert len(scoped_by_key) == 3
+              assert scoped_by_key[EntitlementKey.MAX_INNOVATION_PROJECTS].source == EntitlementSource.LEGACY_UNKNOWN
+              assert scoped_by_key[EntitlementKey.MAX_ASSETS].source == EntitlementSource.LEGACY_UNKNOWN
+              assert scoped_by_key[EntitlementKey.MAX_RESEARCH_PROJECTS].source == EntitlementSource.TENANT_OVERRIDE
+              assert scoped_by_key[EntitlementKey.MAX_RESEARCH_PROJECTS].limit_value == 9
+          with tenant_context(uuid.uuid4()):
+              assert SubscriptionEntitlement.objects.filter(id__in=[e_innov.id, e_asset.id, post_reapply.id]).count() == 0
           PY
           )
 
