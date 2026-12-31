@@ -558,8 +558,6 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
                 status=LaboratoryStatus.ACTIVE,
                 is_bookable=True,
                 lock_contained_assets=True,
-                created_by_membership_id=m_creator.id,
-                incharge_membership_id=m_creator.id,
             )
             asset_c1 = Asset.objects.create(
                 tenant_id=tenant_a.id,
@@ -599,8 +597,6 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
                 status=LaboratoryStatus.ACTIVE,
                 is_bookable=True,
                 lock_contained_assets=True,
-                created_by_membership_id=m_creator.id,
-                incharge_membership_id=m_creator.id,
             )
             asset_c2 = Asset.objects.create(
                 tenant_id=tenant_a.id,
@@ -1220,8 +1216,6 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
                 status=LaboratoryStatus.ACTIVE,
                 is_bookable=True,
                 lock_contained_assets=True,
-                created_by_membership_id=m_mgr.id,
-                incharge_membership_id=m_mgr.id,
             )
             asset = Asset.objects.create(
                 tenant_id=tenant.id,
@@ -1778,8 +1772,6 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
                 status=LaboratoryStatus.ACTIVE,
                 is_bookable=True,
                 lock_contained_assets=True,
-                created_by_membership_id=m_mgr.id,
-                incharge_membership_id=m_mgr.id,
             )
             asset = Asset.objects.create(
                 tenant_id=tenant.id,
