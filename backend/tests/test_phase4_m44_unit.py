@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.core.exceptions import ImproperlyConfigured
 from django.test import override_settings
 from freezegun import freeze_time
 from rest_framework.test import APIRequestFactory
@@ -32,7 +33,9 @@ from apps.documents.services import (
 )
 from apps.documents.views import DocumentUploadUrlView
 from apps.labops.enums import (
+    AssetBookingMode,
     AssetOperationalStatus,
+    BookingResourceType,
     BookingStatus,
     CalibrationResult,
     LaboratoryStatus,
@@ -42,12 +45,26 @@ from apps.labops.enums import (
 from apps.labops.events import (
     MAINTENANCE_IMPACTED_BOOKING_STATUSES,
     BookingImpactSummary,
+    BookingRestorationSummary,
+    _asset_is_unobstructed_for_restoration,
+    _collect_impact_recipients,
+    flag_approved_bookings_for_cancelled_project,
     flag_impacted_bookings_and_notify,
+    reconcile_restored_bookings_for_resource,
+)
+from apps.labops.events import (
+    resolve_scoped_lab_recipients as resolve_event_recipients,
 )
 from apps.labops.exceptions import (
     ConcurrentModificationError,
     DuplicateResourceError,
     InvalidStateTransitionError,
+)
+from apps.labops.locks import (
+    lock_asset_hierarchy,
+    lock_laboratories_in_order,
+    lock_laboratory_with_assets,
+    lock_maintenance_ticket_hierarchy,
 )
 from apps.labops.models import (
     Asset,
@@ -58,6 +75,12 @@ from apps.labops.models import (
     MaintenanceAttachment,
     MaintenanceRecord,
     MaintenanceTicket,
+)
+from apps.labops.qr import (
+    build_asset_qr_url,
+    extract_qr_lookup_code,
+    normalize_qr_base_url,
+    resolve_controlled_qr_base_url,
 )
 from apps.labops.selectors import (
     compute_calibration_due_status,
@@ -2757,3 +2780,781 @@ def test_m44_rbac_per_permission_deny_semantics_units() -> None:
                 actor_user_id=generate_uuid7(),
                 actor_membership_id=m_split.id,
             )
+
+
+def test_m44_qr_url_normalization_resolution_and_extraction() -> None:
+    """Cover controlled QR URL construction, validation, and code extraction."""
+    assert normalize_qr_base_url(None) is None
+    assert normalize_qr_base_url("   ") is None
+    assert normalize_qr_base_url("ftp://lab.example.com") is None
+    assert normalize_qr_base_url("/relative/path") is None
+    assert normalize_qr_base_url("https://user:pass@lab.example.com") is None
+    assert normalize_qr_base_url("https://user@lab.example.com") is None
+    assert normalize_qr_base_url("https://lab.example.com/app;param=1") is None
+    assert normalize_qr_base_url("https://lab.example.com/app?x=1") is None
+    assert normalize_qr_base_url("https://lab.example.com/app#frag") is None
+    with patch("apps.labops.qr.urlparse", side_effect=ValueError("invalid IPv6 URL")):
+        assert normalize_qr_base_url("http://[::1") is None
+    assert (
+        normalize_qr_base_url(" HTTPS://LabOps.Example.COM/portal/// ")
+        == "https://LabOps.Example.COM/portal"
+    )
+
+    with override_settings(
+        LABOPS_STRICT_ENV_VALIDATION=False,
+        LABOPS_PUBLIC_APP_URL="https://qr.example.com/",
+        FRONTEND_ORIGIN="https://fe.example.com",
+    ):
+        assert resolve_controlled_qr_base_url() == "https://qr.example.com"
+        assert build_asset_qr_url("") == ""
+        assert build_asset_qr_url("  ") == ""
+        assert build_asset_qr_url("LAB 01/A") == "https://qr.example.com/q/LAB%2001%2FA"
+
+    with override_settings(
+        LABOPS_STRICT_ENV_VALIDATION=False,
+        LABOPS_PUBLIC_APP_URL="https://user:secret@bad.example.com",
+        FRONTEND_ORIGIN="https://fe.example.com/sub/",
+    ):
+        assert resolve_controlled_qr_base_url() == "https://fe.example.com/sub"
+
+    with override_settings(
+        LABOPS_STRICT_ENV_VALIDATION=False,
+        LABOPS_PUBLIC_APP_URL="",
+        FRONTEND_ORIGIN="",
+    ):
+        assert resolve_controlled_qr_base_url() == "http://localhost:3000"
+
+    with (
+        override_settings(
+            LABOPS_STRICT_ENV_VALIDATION=True,
+            LABOPS_PUBLIC_APP_URL="https://bad.example.com?q=1",
+            FRONTEND_ORIGIN="https://fe.example.com",
+        ),
+        pytest.raises(ImproperlyConfigured, match="LABOPS_PUBLIC_APP_URL"),
+    ):
+        resolve_controlled_qr_base_url()
+
+    with (
+        override_settings(
+            LABOPS_STRICT_ENV_VALIDATION=True,
+            LABOPS_PUBLIC_APP_URL="",
+            FRONTEND_ORIGIN="",
+        ),
+        pytest.raises(ImproperlyConfigured, match="must be configured"),
+    ):
+        resolve_controlled_qr_base_url()
+
+    assert extract_qr_lookup_code("") == ""
+    assert extract_qr_lookup_code("   ") == ""
+    assert extract_qr_lookup_code("/q/AST-01/details?v=1") == "AST-01"
+    assert extract_qr_lookup_code("https://qr.example.com/q/AST%2002/") == "AST 02"
+    assert extract_qr_lookup_code("/tenant/q/AST-03") == "AST-03"
+    assert extract_qr_lookup_code("/assets/AST-04") == "/assets/AST-04"
+    assert extract_qr_lookup_code("RAW-ASSET-CODE") == "RAW-ASSET-CODE"
+
+
+def test_m44_lock_hierarchy_edge_and_concurrent_retry_paths() -> None:
+    """Cover lock helper ordering, empty inputs, missing rows, and retry bounds."""
+    tid = generate_uuid7()
+    lab_id = generate_uuid7()
+    lab2_id = generate_uuid7()
+    ast_id = generate_uuid7()
+    tkt_id = generate_uuid7()
+
+    assert lock_laboratories_in_order(tenant_id=tid, laboratory_ids=[]) == {}
+    assert lock_laboratories_in_order(tenant_id=tid, laboratory_ids=[None]) == {}
+
+    lab_obj = SimpleNamespace(id=lab_id)
+    ast_snap = SimpleNamespace(id=ast_id, laboratory_id=lab_id)
+    ast_moved = SimpleNamespace(id=ast_id, laboratory_id=lab2_id)
+    tkt_snap = SimpleNamespace(id=tkt_id, asset_id=ast_id, laboratory_id=lab_id)
+
+    m_lab_mgr = MagicMock()
+    m_ast_mgr = MagicMock()
+    m_tkt_mgr = MagicMock()
+
+    # lock_asset_hierarchy: missing snapshot -> 404
+    m_ast_mgr.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+        None
+    )
+    with pytest.raises(ResourceNotFoundDomainError, match="Asset was not found"):
+        lock_asset_hierarchy(
+            tenant_id=tid,
+            asset_id=ast_id,
+            asset_manager=m_ast_mgr,
+            laboratory_manager=m_lab_mgr,
+        )
+
+    # lock_asset_hierarchy: missing after FOR UPDATE lock -> 404
+    m_ast_mgr.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+        ast_snap
+    )
+    m_lab_mgr.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.return_value = [  # noqa: E501
+        lab_obj
+    ]
+    m_ast_mgr.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+        None
+    )
+    with pytest.raises(ResourceNotFoundDomainError, match="Asset was not found"):
+        lock_asset_hierarchy(
+            tenant_id=tid,
+            asset_id=ast_id,
+            asset_manager=m_ast_mgr,
+            laboratory_manager=m_lab_mgr,
+        )
+
+    # lock_asset_hierarchy: concurrent lab move exhausts retries
+    m_ast_mgr.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+        ast_moved
+    )
+    with pytest.raises(
+        ResourceNotFoundDomainError, match="laboratory assignment changed"
+    ):
+        lock_asset_hierarchy(
+            tenant_id=tid,
+            asset_id=ast_id,
+            asset_manager=m_ast_mgr,
+            laboratory_manager=m_lab_mgr,
+        )
+
+    # lock_laboratory_with_assets: missing lab -> 404; follow_lock_only & plain modes
+    m_lab_mgr.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+        None
+    )
+    with pytest.raises(ResourceNotFoundDomainError, match="Laboratory was not found"):
+        lock_laboratory_with_assets(
+            tenant_id=tid,
+            laboratory_id=lab_id,
+            laboratory_manager=m_lab_mgr,
+            asset_manager=m_ast_mgr,
+        )
+
+    m_lab_mgr.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+        lab_obj
+    )
+    m_ast_mgr.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.return_value = [  # noqa: E501
+        ast_snap
+    ]
+    got_lab, got_assets_follow = lock_laboratory_with_assets(
+        tenant_id=tid,
+        laboratory_id=lab_id,
+        follow_lock_only=True,
+        laboratory_manager=m_lab_mgr,
+        asset_manager=m_ast_mgr,
+    )
+    assert got_lab.id == lab_id
+    assert got_assets_follow == [ast_snap]
+    assert (
+        m_ast_mgr.for_tenant.return_value.select_for_update.return_value.filter.call_args.kwargs[
+            "booking_mode"
+        ]
+        == AssetBookingMode.FOLLOW_LAB_LOCK
+    )
+
+    got_lab_none, got_assets_none = lock_laboratory_with_assets(
+        tenant_id=tid,
+        laboratory_id=lab_id,
+        laboratory_manager=m_lab_mgr,
+        asset_manager=m_ast_mgr,
+    )
+    assert got_lab_none.id == lab_id
+    assert got_assets_none == []
+
+    # lock_maintenance_ticket_hierarchy: missing ticket/asset & retry exhaustion
+    m_tkt_mgr.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+        None
+    )
+    with pytest.raises(
+        ResourceNotFoundDomainError, match="Maintenance ticket was not found"
+    ):
+        lock_maintenance_ticket_hierarchy(
+            tenant_id=tid,
+            ticket_id=tkt_id,
+            ticket_manager=m_tkt_mgr,
+            asset_manager=m_ast_mgr,
+            laboratory_manager=m_lab_mgr,
+        )
+
+    m_tkt_mgr.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+        tkt_snap
+    )
+    m_ast_mgr.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+        None
+    )
+    with pytest.raises(ResourceNotFoundDomainError, match="Referenced equipment asset"):
+        lock_maintenance_ticket_hierarchy(
+            tenant_id=tid,
+            ticket_id=tkt_id,
+            ticket_manager=m_tkt_mgr,
+            asset_manager=m_ast_mgr,
+            laboratory_manager=m_lab_mgr,
+        )
+
+    m_ast_mgr.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+        ast_snap
+    )
+    m_ast_mgr.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+        None
+    )
+    with pytest.raises(ResourceNotFoundDomainError, match="Referenced equipment asset"):
+        lock_maintenance_ticket_hierarchy(
+            tenant_id=tid,
+            ticket_id=tkt_id,
+            ticket_manager=m_tkt_mgr,
+            asset_manager=m_ast_mgr,
+            laboratory_manager=m_lab_mgr,
+        )
+
+    ast_ok = SimpleNamespace(id=ast_id, laboratory_id=lab_id)
+    m_ast_mgr.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+        ast_ok
+    )
+    m_tkt_mgr.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+        None
+    )
+    with pytest.raises(
+        ResourceNotFoundDomainError, match="Maintenance ticket was not found"
+    ):
+        lock_maintenance_ticket_hierarchy(
+            tenant_id=tid,
+            ticket_id=tkt_id,
+            ticket_manager=m_tkt_mgr,
+            asset_manager=m_ast_mgr,
+            laboratory_manager=m_lab_mgr,
+        )
+
+    tkt_reassigned = SimpleNamespace(
+        id=tkt_id, asset_id=generate_uuid7(), laboratory_id=lab_id
+    )
+    m_tkt_mgr.for_tenant.return_value.select_for_update.return_value.filter.return_value.first.return_value = (  # noqa: E501
+        tkt_reassigned
+    )
+    with pytest.raises(
+        ResourceNotFoundDomainError, match="assignment changed concurrently"
+    ):
+        lock_maintenance_ticket_hierarchy(
+            tenant_id=tid,
+            ticket_id=tkt_id,
+            ticket_manager=m_tkt_mgr,
+            asset_manager=m_ast_mgr,
+            laboratory_manager=m_lab_mgr,
+        )
+
+
+def test_m44_events_impact_restoration_and_cancelled_project_unit() -> None:
+    """Cover recipient resolution, impact restoration, and project-cancel flagging."""
+    tid = generate_uuid7()
+    cid = generate_uuid7()
+    did = generate_uuid7()
+    other_cid = generate_uuid7()
+    uid = generate_uuid7()
+    mid_req = generate_uuid7()
+    mid_pi = generate_uuid7()
+    mid_guide = generate_uuid7()
+    mid_owned = generate_uuid7()
+    mid_campus = generate_uuid7()
+    mid_out = generate_uuid7()
+    lab_id = generate_uuid7()
+    asset_id = generate_uuid7()
+    proj_id = generate_uuid7()
+
+    # 1. resolve_scoped_lab_recipients: empty vs explicit + RBAC filtering
+    with patch("apps.labops.events.Membership.objects") as m_mem:
+        m_mem.filter.return_value.only.return_value = []
+        assert (
+            resolve_event_recipients(
+                tenant_id=tid,
+                campus_id=cid,
+                department_id=did,
+                permission_codes=("labops.bookings.approve",),
+            )
+            == []
+        )
+
+        mem_req = SimpleNamespace(
+            id=mid_req,
+            scope_level=ScopeLevel.DEPARTMENT,
+            primary_campus_id=cid,
+            primary_department_id=did,
+            scoped_campus_ids=[str(cid)],
+            scoped_department_ids=[str(did)],
+        )
+        mem_owned = SimpleNamespace(
+            id=mid_owned,
+            scope_level=ScopeLevel.OWNED_ONLY,
+            primary_campus_id=cid,
+            primary_department_id=did,
+            scoped_campus_ids=[str(cid)],
+            scoped_department_ids=[str(did)],
+        )
+        mem_campus = SimpleNamespace(
+            id=mid_campus,
+            scope_level=ScopeLevel.CAMPUS,
+            primary_campus_id=cid,
+            primary_department_id=None,
+            scoped_campus_ids=[str(cid)],
+            scoped_department_ids=[],
+        )
+        mem_out = SimpleNamespace(
+            id=mid_out,
+            scope_level=ScopeLevel.CAMPUS,
+            primary_campus_id=other_cid,
+            primary_department_id=None,
+            scoped_campus_ids=[str(other_cid)],
+            scoped_department_ids=[],
+        )
+        m_mem.filter.return_value.only.return_value = [
+            mem_req,
+            mem_owned,
+            mem_campus,
+            mem_out,
+        ]
+        with patch(
+            "apps.labops.events.resolve_members_with_any_permission",
+            return_value={mid_owned, mid_campus, mid_out},
+        ):
+            recips = resolve_event_recipients(
+                tenant_id=tid,
+                campus_id=cid,
+                department_id=did,
+                permission_codes=("labops.bookings.approve",),
+                explicit_membership_ids=(None, mid_req, generate_uuid7()),
+            )
+            assert set(recips) == {mid_req, mid_campus}
+
+    # 2. _collect_impact_recipients: stakeholder exception tolerance + dedup
+    bk_no_proj = SimpleNamespace(
+        requested_by_membership_id=mid_req, research_project_id=None
+    )
+    bk_with_proj = SimpleNamespace(
+        requested_by_membership_id=mid_req, research_project_id=proj_id
+    )
+    bk_missing_proj = SimpleNamespace(
+        requested_by_membership_id=mid_pi, research_project_id=generate_uuid7()
+    )
+    with patch(
+        "apps.labops.events.get_research_project_stakeholder_membership_ids",
+        side_effect=RuntimeError("db down"),
+    ):
+        assert _collect_impact_recipients(
+            tenant_id=tid,
+            bookings=[bk_with_proj],  # type: ignore[list-item]
+        ) == (mid_req,)
+
+    stakeholder_entry = SimpleNamespace(
+        principal_investigator_id=mid_pi,
+        guide_membership_ids=(mid_pi, mid_guide),
+    )
+    with patch(
+        "apps.labops.events.get_research_project_stakeholder_membership_ids",
+        return_value={proj_id: stakeholder_entry},
+    ):
+        assert _collect_impact_recipients(
+            tenant_id=tid,
+            bookings=[
+                bk_no_proj,  # type: ignore[list-item]
+                bk_with_proj,  # type: ignore[list-item]
+                bk_missing_proj,  # type: ignore[list-item]
+            ],
+        ) == (mid_req, mid_pi, mid_guide)
+
+    # 3. _asset_is_unobstructed_for_restoration edge matrix
+    active_lab = SimpleNamespace(
+        id=lab_id,
+        campus_id=cid,
+        department_id=did,
+        status=LaboratoryStatus.ACTIVE,
+        is_bookable=True,
+        lock_contained_assets=False,
+    )
+    locked_parent_lab = SimpleNamespace(
+        id=lab_id,
+        campus_id=cid,
+        department_id=did,
+        status=LaboratoryStatus.ACTIVE,
+        is_bookable=False,
+        lock_contained_assets=True,
+    )
+    inactive_lab = SimpleNamespace(
+        id=lab_id,
+        status=LaboratoryStatus.INACTIVE,
+        is_bookable=False,
+        lock_contained_assets=False,
+    )
+    active_asset = SimpleNamespace(
+        id=asset_id,
+        laboratory_id=lab_id,
+        campus_id=cid,
+        department_id=did,
+        operational_status=AssetOperationalStatus.ACTIVE,
+        is_bookable=True,
+        booking_mode=AssetBookingMode.FOLLOW_LAB_LOCK,
+    )
+    assert (
+        _asset_is_unobstructed_for_restoration(
+            asset=None,
+            laboratory=active_lab,  # type: ignore[arg-type]
+        )
+        is False
+    )
+    assert (
+        _asset_is_unobstructed_for_restoration(
+            asset=active_asset,  # type: ignore[arg-type]
+            laboratory=inactive_lab,  # type: ignore[arg-type]
+        )
+        is False
+    )
+    assert (
+        _asset_is_unobstructed_for_restoration(
+            asset=SimpleNamespace(
+                operational_status=AssetOperationalStatus.UNDER_MAINTENANCE,
+                is_bookable=True,
+                booking_mode=AssetBookingMode.EXCLUSIVE_INDEPENDENT,
+            ),  # type: ignore[arg-type]
+            laboratory=active_lab,  # type: ignore[arg-type]
+        )
+        is False
+    )
+    assert (
+        _asset_is_unobstructed_for_restoration(
+            asset=SimpleNamespace(
+                operational_status=AssetOperationalStatus.ACTIVE,
+                is_bookable=False,
+                booking_mode=AssetBookingMode.EXCLUSIVE_INDEPENDENT,
+            ),  # type: ignore[arg-type]
+            laboratory=active_lab,  # type: ignore[arg-type]
+        )
+        is False
+    )
+    assert (
+        _asset_is_unobstructed_for_restoration(
+            asset=active_asset,  # type: ignore[arg-type]
+            laboratory=locked_parent_lab,  # type: ignore[arg-type]
+        )
+        is False
+    )
+    assert (
+        _asset_is_unobstructed_for_restoration(
+            asset=active_asset,  # type: ignore[arg-type]
+            laboratory=active_lab,  # type: ignore[arg-type]
+        )
+        is True
+    )
+
+    # 4. flag_impacted_bookings_and_notify: empty statuses, no target, skip flagged
+    with _fake_tenant_ctx(tid):
+        empty_stat = flag_impacted_bookings_and_notify(
+            tenant_id=tid,
+            resource_type="laboratory",
+            resource_id=lab_id,
+            resource_code="LAB-1",
+            resource_name="Lab One",
+            impact_reason="LOCKED",
+            actor_user_id=uid,
+            actor_membership_id=mid_req,
+            laboratory_id=lab_id,
+            include_lab_bookings=True,
+            impacted_statuses=(),
+        )
+        assert empty_stat == BookingImpactSummary(0, (), ())
+
+        no_tgt = flag_impacted_bookings_and_notify(
+            tenant_id=tid,
+            resource_type="asset",
+            resource_id=asset_id,
+            resource_code="AST-1",
+            resource_name="Asset One",
+            impact_reason="MAINTENANCE",
+            actor_user_id=uid,
+            actor_membership_id=mid_req,
+            include_lab_bookings=False,
+            asset_ids=(None,),  # type: ignore[arg-type]
+        )
+        assert no_tgt == BookingImpactSummary(0, (), ())
+
+        already_flagged_bk = SimpleNamespace(
+            id=generate_uuid7(),
+            impact_flagged=True,
+            requested_by_membership_id=mid_req,
+            research_project_id=None,
+            save=MagicMock(),
+        )
+        with patch("apps.labops.events.Booking.objects") as m_bkg:
+            m_bkg.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.return_value = [  # noqa: E501
+                already_flagged_bk
+            ]
+            skipped_res = flag_impacted_bookings_and_notify(
+                tenant_id=tid,
+                resource_type="asset",
+                resource_id=asset_id,
+                resource_code="AST-1",
+                resource_name="Asset One",
+                impact_reason="MAINTENANCE",
+                actor_user_id=uid,
+                actor_membership_id=mid_req,
+                asset_ids=(asset_id,),
+                skip_already_flagged=True,
+            )
+            assert skipped_res == BookingImpactSummary(0, (), ())
+
+    # 5. reconcile_restored_bookings_for_resource: empty, blocked, and cleared branches
+    with _fake_tenant_ctx(tid):
+        assert reconcile_restored_bookings_for_resource(
+            tenant_id=tid,
+            resource_type="laboratory",
+            resource_id=lab_id,
+            resource_code="LAB-1",
+            resource_name="Lab One",
+            actor_user_id=uid,
+            actor_membership_id=mid_req,
+            include_lab_bookings=False,
+        ) == BookingRestorationSummary(0, (), ())
+
+        with patch("apps.labops.events.Booking.objects") as m_bkg:
+            m_bkg.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.return_value = (  # noqa: E501
+                []
+            )
+            assert reconcile_restored_bookings_for_resource(
+                tenant_id=tid,
+                resource_type="laboratory",
+                resource_id=lab_id,
+                resource_code="LAB-1",
+                resource_name="Lab One",
+                actor_user_id=uid,
+                actor_membership_id=mid_req,
+                laboratory=active_lab,  # type: ignore[arg-type]
+                include_lab_bookings=True,
+            ) == BookingRestorationSummary(0, (), ())
+
+        # Unclearable bookings -> returns 0 without outbox publish
+        cancelled_proj_id = generate_uuid7()
+        bk_skip_unflagged = SimpleNamespace(
+            id=generate_uuid7(),
+            impact_flagged=False,
+            status=BookingStatus.APPROVED,
+            resource_type=BookingResourceType.LABORATORY,
+            laboratory_id=lab_id,
+            asset_id=None,
+            research_project_id=None,
+            save=MagicMock(),
+        )
+        bk_skip_cancelled_proj = SimpleNamespace(
+            id=generate_uuid7(),
+            impact_flagged=True,
+            status=BookingStatus.APPROVED,
+            resource_type=BookingResourceType.LABORATORY,
+            laboratory_id=lab_id,
+            asset_id=None,
+            research_project_id=cancelled_proj_id,
+            save=MagicMock(),
+        )
+        with (
+            patch("apps.labops.events.Booking.objects") as m_bkg,
+            patch(
+                "apps.labops.events.get_research_project_summaries_by_ids",
+                return_value={cancelled_proj_id: SimpleNamespace(status="CANCELLED")},
+            ),
+            patch("apps.labops.events.OutboxService.publish") as m_pub,
+        ):
+            m_bkg.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.return_value = [  # noqa: E501
+                bk_skip_unflagged,
+                bk_skip_cancelled_proj,
+            ]
+            assert reconcile_restored_bookings_for_resource(
+                tenant_id=tid,
+                resource_type="laboratory",
+                resource_id=lab_id,
+                resource_code="LAB-1",
+                resource_name="Lab One",
+                actor_user_id=uid,
+                actor_membership_id=mid_req,
+                laboratory=active_lab,  # type: ignore[arg-type]
+                include_lab_bookings=True,
+            ) == BookingRestorationSummary(0, (), ())
+            m_pub.assert_not_called()
+
+        # Clearable LAB + ASSET bookings publish labops.booking.impact_cleared
+        bk_clear_lab = SimpleNamespace(
+            id=generate_uuid7(),
+            impact_flagged=True,
+            status=BookingStatus.APPROVED,
+            resource_type=BookingResourceType.LABORATORY,
+            laboratory_id=lab_id,
+            asset_id=None,
+            research_project_id=proj_id,
+            requested_by_membership_id=mid_req,
+            save=MagicMock(),
+        )
+        bk_clear_asset = SimpleNamespace(
+            id=generate_uuid7(),
+            impact_flagged=True,
+            status=BookingStatus.PENDING,
+            resource_type=BookingResourceType.ASSET,
+            laboratory_id=None,
+            asset_id=asset_id,
+            research_project_id=None,
+            requested_by_membership_id=mid_guide,
+            save=MagicMock(),
+        )
+        with (
+            patch("apps.labops.events.Booking.objects") as m_bkg,
+            patch(
+                "apps.labops.events.get_research_project_summaries_by_ids",
+                return_value={proj_id: SimpleNamespace(status="IN_PROGRESS")},
+            ),
+            patch(
+                "apps.labops.events.get_research_project_stakeholder_membership_ids",
+                return_value={
+                    proj_id: SimpleNamespace(
+                        principal_investigator_id=mid_pi,
+                        guide_membership_ids=(),
+                    )
+                },
+            ),
+            patch("apps.labops.events.AuditService.log_tenant_event") as m_aud,
+            patch("apps.labops.events.OutboxService.publish") as m_pub,
+        ):
+            m_bkg.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.return_value = [  # noqa: E501
+                bk_clear_lab,
+                bk_clear_asset,
+            ]
+            res_clear = reconcile_restored_bookings_for_resource(
+                tenant_id=tid,
+                resource_type="asset",
+                resource_id=asset_id,
+                resource_code="AST-1",
+                resource_name="Asset One",
+                actor_user_id=uid,
+                actor_membership_id=mid_req,
+                laboratory=active_lab,  # type: ignore[arg-type]
+                asset=active_asset,  # type: ignore[arg-type]
+                contained_assets=[active_asset],  # type: ignore[list-item]
+                include_lab_bookings=True,
+            )
+            assert res_clear.cleared_count == 2
+            assert bk_clear_lab.impact_flagged is False
+            assert bk_clear_asset.impact_flagged is False
+            assert m_aud.call_count == 2
+            m_pub.assert_called_once()
+            assert (
+                m_pub.call_args.kwargs["event_type"] == "labops.booking.impact_cleared"
+            )
+            assert m_pub.call_args.kwargs["data"]["action_url"] == (
+                f"/labops/assets/{asset_id}"
+            )
+
+    # 6. flag_approved_bookings_for_cancelled_project: empty, dedup, multi-resource
+    with (
+        _fake_tenant_ctx(tid),
+        patch("apps.labops.events.transaction.atomic", _noop_tx),
+        patch("apps.labops.events.Booking.objects") as m_bkg,
+        patch("apps.labops.events.AuditLog.objects") as m_log,
+        patch("apps.labops.events.Asset.objects") as m_ast,
+        patch("apps.labops.events.Laboratory.objects") as m_lab,
+        patch("apps.labops.events.AuditService.log_tenant_event") as m_aud,
+        patch("apps.labops.events.OutboxService.publish") as m_pub,
+    ):
+        m_bkg.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.return_value = (  # noqa: E501
+            []
+        )
+        assert flag_approved_bookings_for_cancelled_project(
+            tenant_id=tid,
+            project_id=proj_id,
+        ) == BookingImpactSummary(0, (), ())
+
+        bk_dup = SimpleNamespace(
+            id=generate_uuid7(),
+            status=BookingStatus.APPROVED,
+            impact_flagged=False,
+            save=MagicMock(),
+        )
+        m_bkg.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.return_value = [  # noqa: E501
+            bk_dup
+        ]
+        m_log.for_tenant.return_value.filter.return_value.only.return_value = [
+            SimpleNamespace(
+                resource_id=bk_dup.id,
+                changes={"project_cancel_history_id": "hist-1"},
+            )
+        ]
+        assert flag_approved_bookings_for_cancelled_project(
+            tenant_id=tid,
+            project_id=proj_id,
+            cancellation_ref="hist-1",
+        ) == BookingImpactSummary(0, (), ())
+        m_pub.assert_not_called()
+
+        # Single ASSET booking -> single booking action_url + Audit + Outbox
+        bk_ast = SimpleNamespace(
+            id=generate_uuid7(),
+            status=BookingStatus.APPROVED,
+            impact_flagged=False,
+            resource_type=BookingResourceType.ASSET,
+            asset_id=asset_id,
+            laboratory_id=None,
+            save=MagicMock(),
+        )
+        bk_lab = SimpleNamespace(
+            id=generate_uuid7(),
+            status=BookingStatus.APPROVED,
+            impact_flagged=True,
+            resource_type=BookingResourceType.LABORATORY,
+            asset_id=None,
+            laboratory_id=lab_id,
+            save=MagicMock(),
+        )
+        m_bkg.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.return_value = [  # noqa: E501
+            bk_ast
+        ]
+        m_log.for_tenant.return_value.filter.return_value.only.return_value = []
+        m_ast.for_tenant.return_value.filter.return_value.only.return_value = [
+            active_asset
+        ]
+        m_lab.for_tenant.return_value.filter.return_value.only.return_value = [
+            active_lab
+        ]
+        with patch(
+            "apps.labops.events.resolve_scoped_lab_recipients",
+            return_value=[mid_req, mid_campus],
+        ):
+            res_single = flag_approved_bookings_for_cancelled_project(
+                tenant_id=tid,
+                project_id=proj_id,
+                project_code="PRJ-01",
+                project_title="IoT Grid",
+                cancellation_ref="hist-2",
+                actor_user_id=uid,
+                actor_membership_id=mid_pi,
+            )
+        assert res_single.impacted_count == 1
+        assert bk_ast.impact_flagged is True
+        bk_ast.save.assert_called_once_with(
+            update_fields=["impact_flagged", "updated_at"]
+        )
+        assert m_aud.call_count == 1
+        assert m_pub.call_args.kwargs["data"]["action_url"] == (
+            f"/labops/bookings/{bk_ast.id}"
+        )
+
+        # Two bookings (ASSET + LAB) -> list action_url & dedup recipients
+        bk_ast.impact_flagged = False
+        m_bkg.for_tenant.return_value.select_for_update.return_value.filter.return_value.order_by.return_value = [  # noqa: E501
+            bk_ast,
+            bk_lab,
+        ]
+        m_pub.reset_mock()
+        with patch(
+            "apps.labops.events.resolve_scoped_lab_recipients",
+            return_value=[mid_req, mid_campus],
+        ):
+            res_multi = flag_approved_bookings_for_cancelled_project(
+                tenant_id=tid,
+                project_id=proj_id,
+                project_code="PRJ-01",
+                cancellation_ref="hist-3",
+            )
+        assert res_multi.impacted_count == 2
+        assert m_pub.call_args.kwargs["data"]["action_url"] == "/labops/bookings"
+        assert m_pub.call_args.kwargs["idempotency_key"] == (
+            f"prj-cancel-bk-review:{proj_id}:hist-3"
+        )
