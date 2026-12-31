@@ -44,11 +44,17 @@ from apps.researchops.enums import (
 )
 from apps.researchops.models import ResearchProject
 from apps.subscriptions.models import (
+    BillingInterval,
     EntitlementKey,
+    Subscription,
     SubscriptionEntitlement,
+    SubscriptionPlan,
     SubscriptionStatus,
 )
-from apps.subscriptions.services import provision_subscription_for_tenant
+from apps.subscriptions.services import (
+    invalidate_subscription_cache,
+    provision_subscription_for_tenant,
+)
 from config.db_routers import platform_admin_db_context
 from tests.db_safety import (
     assert_disposable_postgres_test_environment,
@@ -107,17 +113,25 @@ class TestPhase7P72Stage2PostgresIntegration(TransactionTestCase):
         assert_disposable_postgres_test_environment(check_live_db_name=True)
         user_ids = getattr(self, "_cleanup_users", [])
         tenant_ids = getattr(self, "_cleanup_tenants", [])
-        if user_ids:
-            with platform_admin_db_context():
+        now = timezone.now()
+        with platform_admin_db_context():
+            if user_ids:
                 UserSession.objects.filter(user_id__in=user_ids).delete()
-        if tenant_ids:
-            with platform_admin_db_context():
-                Tenant.objects.filter(id__in=tenant_ids).update(
+            if tenant_ids:
+                Subscription.objects.filter(tenant_id__in=tenant_ids).exclude(
+                    status=SubscriptionStatus.CANCELLED
+                ).update(
+                    status=SubscriptionStatus.CANCELLED,
+                    updated_at=now,
+                )
+                Tenant.objects.filter(id__in=tenant_ids).exclude(
                     status=TenantStatus.TERMINATED
+                ).update(
+                    status=TenantStatus.TERMINATED,
+                    updated_at=now,
                 )
         for conn in connections.all():
             conn.close()
-        super()._fixture_teardown()  # type: ignore[misc]
 
     def _seed_tenant(
         self,
@@ -573,20 +587,99 @@ class TestPhase7P72Stage2PostgresIntegration(TransactionTestCase):
             c_t2_hod.get(f"/api/v1/researchops/projects/{rp1_id}/").status_code == 404
         )
 
-        # 6. Missing MAX_INNOVATION_PROJECTS row in Tenant B -> 403 QUOTA_EXCEEDED
+        # 6. Missing MAX_INNOVATION_PROJECTS row -> 403 QUOTA_EXCEEDED
+        # (Use non-active explicit provisioning + status promotion instead of DELETE
+        # because subscription_entitlements intentionally revokes DELETE privileges.)
+        with platform_admin_db_context():
+            t_missing = Tenant.objects.create(
+                name=f"P72 Missing Ent Inst {tag}",
+                slug=f"p72s2-miss-{tag}",
+                institution_type=InstitutionType.MULTI_CAMPUS_UNIVERSITY,
+                legal_name=f"P72 Missing Ent Trust {tag}",
+                billing_email=f"billing-miss-{tag}@labops.internal",
+                timezone="Asia/Kolkata",
+                status=TenantStatus.ACTIVE,
+            )
+            u_missing = User.objects.create_user(
+                email=f"hod-miss-{tag}@labops.internal",
+                password="StrongPassword!123",
+                full_name=f"P72 HOD Missing {tag}",
+                status=UserStatus.ACTIVE,
+            )
+            self._cleanup_tenants.append(t_missing.id)
+            self._cleanup_users.append(u_missing.id)
+            incomplete_plan = SubscriptionPlan.objects.create(
+                code=f"INCOMP_S2_{tag.upper()}",
+                name="Incomplete Explicit Commercial Plan",
+                billing_interval=BillingInterval.ANNUAL,
+                base_price_paise=75_000,
+                default_limits={
+                    EntitlementKey.MAX_CAMPUSES: 3,
+                    EntitlementKey.MAX_STAFF_USERS: 25,
+                    EntitlementKey.MAX_RESEARCH_PROJECTS: 5,
+                    EntitlementKey.MAX_STUDENT_PROJECTS: 5,
+                },
+                includes_all_modules=True,
+                is_active=True,
+            )
+        sub_missing, ents_missing = provision_subscription_for_tenant(
+            tenant_id=t_missing.id,
+            initial_status=SubscriptionStatus.PENDING_ACTIVATION,
+            plan_id=incomplete_plan.id,
+            allow_plan_bootstrap=False,
+        )
+        assert not any(
+            e.entitlement_key == EntitlementKey.MAX_INNOVATION_PROJECTS
+            for e in ents_missing
+        )
         with (
             platform_admin_db_context(),
             transaction.atomic(using="platform_admin"),
         ):
-            SubscriptionEntitlement.objects.for_tenant(t2.id).filter(
-                entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS
-            ).delete()
+            Subscription.objects.filter(id=sub_missing.id).update(
+                status=SubscriptionStatus.ACTIVE,
+                starts_at=timezone.now() - timedelta(days=1),
+                expires_at=timezone.now() + timedelta(days=364),
+            )
+        invalidate_subscription_cache(t_missing.id)
         cache.clear()
-        r_missing_ent = c_t2_hod.post(
+        with tenant_context(t_missing.id):
+            roles_miss = seed_tenant_default_roles(tenant_id=t_missing.id).roles_by_slug
+            c_miss = Campus.objects.create(
+                tenant_id=t_missing.id,
+                name="Miss Campus",
+                code=f"CM{tag[:4].upper()}",
+                is_default=True,
+            )
+            d_miss = Department.objects.create(
+                tenant_id=t_missing.id,
+                campus_id=c_miss.id,
+                name="Miss Dept",
+                code=f"DM{tag[:4].upper()}",
+            )
+            m_miss_hod = Membership.objects.create(
+                tenant_id=t_missing.id,
+                user=u_missing,
+                employee_code=f"HODMS-{tag[:4]}",
+                primary_campus_id=c_miss.id,
+                primary_department_id=d_miss.id,
+                scope_level=ScopeLevel.DEPARTMENT,
+                scoped_campus_ids=[str(c_miss.id)],
+                scoped_department_ids=[str(d_miss.id)],
+            )
+            MembershipRole.objects.create(
+                tenant_id=t_missing.id,
+                membership_id=m_miss_hod.id,
+                role_id=roles_miss["department_head"].id,
+            )
+        c_miss_hod = _auth_client_for_member(
+            user=u_missing, tenant_id=t_missing.id, membership=m_miss_hod
+        )
+        r_missing_ent = c_miss_hod.post(
             "/api/v1/researchops/projects/",
             {
                 "project_type": ResearchProjectType.INNOVATION,
-                "department_id": str(s2["dept"].id),
+                "department_id": str(d_miss.id),
                 "project_code": f"IN-MISS-{tag[:4]}",
                 "title": "Missing Innovation Entitlement",
                 "status": ResearchProjectStatus.PROPOSED,

@@ -1100,7 +1100,7 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
                     {"analytics.dashboard.view", "researchops.projects.view"}
                 ),
             )
-            assert dash_svc.metrics.total_non_draft_projects == 2
+            assert dash_svc.metrics.total_non_draft_projects == 3
 
         with CaptureQueriesContext(connection) as qctx:
             dash_owner = cl_owner.get("/api/v1/researchops/dashboard/")
@@ -1108,14 +1108,14 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
         assert len(qctx) <= 32, f"HTTP dashboard exceeded query ceiling: {len(qctx)}"
 
         m = dash_owner.data["metrics"]
-        assert m["total_non_draft_projects"] == 2
+        assert m["total_non_draft_projects"] == 3
         assert m["active_projects_count"] == 1
         assert m["completed_projects_count"] == 1
         assert m["project_completion_rate_percent"] == "50.00"
         assert m["projects_by_type"] == {
             "faculty_research": 1,
             "student_project": 1,
-            "innovation": 0,
+            "innovation": 1,
         }
         assert m["overdue_milestones_count"] == 1
         assert m["open_pending_milestones_count"] == 1
@@ -1148,7 +1148,7 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
             f"&campus_id={c1.id}&department_id={d1.id}&currency=INR"
         )
         assert dash_win.status_code == 200, dash_win.content
-        assert dash_win.data["metrics"]["total_non_draft_projects"] == 2
+        assert dash_win.data["metrics"]["total_non_draft_projects"] == 3
         assert dash_win.data["metrics"]["funding"]["disbursed_paise"] == 55000
         assert dash_win.data["metrics"]["prototypes"]["demonstrated"] == 1
 
@@ -1793,6 +1793,12 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
                     entitlement_key=key,
                     defaults={"limit_value": 10, "is_unlimited": False},
                 )
+            SubscriptionEntitlement.objects.update_or_create(
+                tenant_id=tenant_a.id,
+                subscription=sub_a,
+                entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+                defaults={"limit_value": 1, "is_unlimited": False},
+            )
 
         def _mk_user(prefix: str, full_name: str, *, mfa: bool = False) -> User:
             u = User.objects.create_user(
@@ -2245,7 +2251,8 @@ class TestPhase5M57PostgresIntegration(TransactionTestCase):
             assert {ok_proj_id, peer_d1_proj.id}.issubset(visible_ids)
 
         # 7. GOV-004 P7.2 Stage 2 Innovation regression on PG16: DRAFT & PROPOSED
-        # in (c2, d2) succeed up to max_innovation_projects=2; 3rd hits quota
+        # in (c2, d2) succeed up to max_innovation_projects=1 (DRAFT exempt, 1st
+        # PROPOSED allowed, 2nd PROPOSED hits quota)
         r_inn_draft = cl_own.post(
             "/api/v1/researchops/projects/",
             {
