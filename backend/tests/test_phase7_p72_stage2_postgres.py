@@ -154,7 +154,7 @@ class TestPhase7P72Stage2PostgresIntegration(TransactionTestCase):
             users: dict[str, User] = {}
             for tag in ("iro", "hod", "fac"):
                 u = User.objects.create_user(
-                    email=f"{tag}-{suffix}@labops.internal",
+                    email=f"p72-{tag}-{suffix}@labops.internal",
                     password="StrongPassword!123",
                     full_name=f"P72 {tag.upper()} {suffix}",
                     status=UserStatus.ACTIVE,
@@ -281,7 +281,7 @@ class TestPhase7P72Stage2PostgresIntegration(TransactionTestCase):
 
     def test_p72_stage2_innovation_quota_lifecycle_and_booking_link_pg16(self) -> None:
         """Verify split Innovation quota, exemptions, COMPLETED retention & Booking."""
-        tag = generate_uuid7().hex[:8]
+        tag = generate_uuid7().hex[-8:]
         s1 = self._seed_tenant(
             suffix=f"lc1-{tag}",
             max_research_projects=0,
@@ -624,7 +624,7 @@ class TestPhase7P72Stage2PostgresIntegration(TransactionTestCase):
             )
         sub_missing, ents_missing = provision_subscription_for_tenant(
             tenant_id=t_missing.id,
-            initial_status=SubscriptionStatus.PENDING_ACTIVATION,
+            initial_status=SubscriptionStatus.EXPIRED_RESTRICTED,
             plan_id=incomplete_plan.id,
             allow_plan_bootstrap=False,
         )
@@ -704,7 +704,7 @@ class TestPhase7P72Stage2PostgresIntegration(TransactionTestCase):
 
     def test_p72_stage2_sponsored_inline_and_concurrent_quota_races_pg16(self) -> None:
         """Verify sponsored inline boundaries + PG16Barrier(2) quota races."""
-        tag = generate_uuid7().hex[:8]
+        tag = generate_uuid7().hex[-8:]
         seed = self._seed_tenant(
             suffix=f"rc-{tag}",
             max_research_projects=5,
