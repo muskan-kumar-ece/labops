@@ -1509,6 +1509,149 @@ jobs:
           PY
           )
 
+          # 10. Verify subscriptions/0003 PG16 populated-DB LEGACY_UNKNOWN assignment, rollback (0003 -> 0002), and re-apply (0002 -> 0003)
+          (
+            set -e -o pipefail
+            cleanup_subs_mig0003_test() {
+              local rc=$?
+              trap - EXIT INT TERM
+              set +e
+              PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS subscriptions_mig0003_test WITH (FORCE);"
+              local drop_rc=$?
+              if [ "$rc" -ne 0 ]; then
+                if [ "$drop_rc" -ne 0 ]; then
+                  echo "ERROR: cleanup of subscriptions_mig0003_test failed with exit code $drop_rc; preserving original exit code $rc" >&2
+                fi
+                exit "$rc"
+              fi
+              if [ "$drop_rc" -ne 0 ]; then
+                echo "ERROR: cleanup of subscriptions_mig0003_test failed with exit code $drop_rc" >&2
+                exit "$drop_rc"
+              fi
+              exit 0
+            }
+            trap 'exit 130' INT
+            trap 'exit 143' TERM
+            trap cleanup_subs_mig0003_test EXIT
+            PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS subscriptions_mig0003_test WITH (FORCE);" -c "CREATE DATABASE subscriptions_mig0003_test;"
+            PGPASSWORD=ci_superuser_password psql -h localhost -U postgres -d subscriptions_mig0003_test -v ON_ERROR_STOP=1 -f ../infra/postgres/init/01-init-roles-and-extensions.sql
+            DATABASE_NAME=subscriptions_mig0003_test python manage.py migrate --noinput
+            DATABASE_NAME=subscriptions_mig0003_test python manage.py migrate subscriptions 0002_subscriptions_constraints_and_rls --noinput
+            DATABASE_NAME=subscriptions_mig0003_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import django
+          django.setup()
+          from datetime import timedelta
+          from django.db import connections
+          from django.utils import timezone
+          from apps.core.models import generate_uuid7
+          from apps.organizations.models import InstitutionType, Tenant, TenantStatus
+          from apps.subscriptions.models import BillingInterval, EntitlementKey, Subscription, SubscriptionPlan, SubscriptionStatus
+          from config.db_routers import platform_admin_db_context
+
+          now = timezone.now()
+          with platform_admin_db_context():
+              t = Tenant.objects.create(
+                  name="Subs0003 Guard Tenant",
+                  slug="subs0003-guard-tenant",
+                  institution_type=InstitutionType.ENGINEERING_COLLEGE,
+                  legal_name="Subs0003 Trust",
+                  billing_email="subs0003@labops.internal",
+                  status=TenantStatus.ACTIVE,
+              )
+              plan = SubscriptionPlan.objects.create(
+                  code="SUBS0003_HIST",
+                  name="Historical Plan",
+                  billing_interval=BillingInterval.ANNUAL,
+                  base_price_paise=50000,
+                  default_limits={EntitlementKey.MAX_CAMPUSES: 3},
+                  includes_all_modules=True,
+                  is_active=True,
+              )
+              sub = Subscription.objects.create(
+                  tenant_id=t.id,
+                  plan=plan,
+                  status=SubscriptionStatus.ACTIVE,
+                  starts_at=now - timedelta(days=5),
+                  expires_at=now + timedelta(days=360),
+              )
+              with connections["platform_admin"].cursor() as cur:
+                  cur.execute(
+                      "INSERT INTO subscription_entitlements (id, tenant_id, subscription_id, entitlement_key, limit_value, is_unlimited, updated_at) VALUES "
+                      "(%s, %s, %s, %s, 17, false, now()), (%s, %s, %s, %s, 0, true, now());",
+                      [
+                          str(generate_uuid7()), str(t.id), str(sub.id), EntitlementKey.MAX_INNOVATION_PROJECTS,
+                          str(generate_uuid7()), str(t.id), str(sub.id), EntitlementKey.MAX_ASSETS,
+                      ],
+                  )
+          PY
+            DATABASE_NAME=subscriptions_mig0003_test python manage.py migrate subscriptions 0003_subscription_entitlement_provenance --noinput
+            PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d subscriptions_mig0003_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_cnt INT; BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'subscriptions' AND name = '0003_subscription_entitlement_provenance') THEN RAISE EXCEPTION 'REGRESSION: subscriptions/0003 missing after upgrade'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'subscription_entitlements' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing on subscription_entitlements'; END IF; SELECT COUNT(*) INTO v_cnt FROM pg_constraint WHERE conrelid = 'public.subscription_entitlements'::regclass AND conname = 'chk_entitlement_source'; IF v_cnt <> 1 THEN RAISE EXCEPTION 'REGRESSION: chk_entitlement_source missing after 0003'; END IF; END \$\$;"
+            DATABASE_NAME=subscriptions_mig0003_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import django
+          django.setup()
+          from apps.organizations.models import Tenant
+          from apps.subscriptions.models import EntitlementKey, EntitlementSource, SubscriptionEntitlement
+          from config.db_routers import platform_admin_db_context
+
+          with platform_admin_db_context():
+              t = Tenant.objects.get(slug="subs0003-guard-tenant")
+              e_innov = SubscriptionEntitlement.objects.for_tenant(t.id).get(entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS)
+              e_asset = SubscriptionEntitlement.objects.for_tenant(t.id).get(entitlement_key=EntitlementKey.MAX_ASSETS)
+              assert e_innov.source == EntitlementSource.LEGACY_UNKNOWN
+              assert e_innov.limit_value == 17 and e_innov.is_unlimited is False
+              assert e_asset.source == EntitlementSource.LEGACY_UNKNOWN
+              assert e_asset.limit_value == 0 and e_asset.is_unlimited is True
+          PY
+            DATABASE_NAME=subscriptions_mig0003_test python manage.py migrate subscriptions 0002_subscriptions_constraints_and_rls --noinput
+            PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d subscriptions_mig0003_test -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF EXISTS (SELECT 1 FROM django_migrations WHERE app = 'subscriptions' AND name = '0003_subscription_entitlement_provenance') THEN RAISE EXCEPTION 'REGRESSION: subscriptions/0003 still recorded after reverse'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'subscription_entitlements' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing after reverse to 0002'; END IF; END \$\$;"
+            DATABASE_NAME=subscriptions_mig0003_test python manage.py migrate subscriptions 0003_subscription_entitlement_provenance --noinput
+            PGPASSWORD=local_dev_migrator_change_me psql -h localhost -U labops_migrator -d subscriptions_mig0003_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE v_cnt INT; v_notnull BOOLEAN; v_hasdef BOOLEAN; BEGIN IF NOT EXISTS (SELECT 1 FROM django_migrations WHERE app = 'subscriptions' AND name = '0003_subscription_entitlement_provenance') THEN RAISE EXCEPTION 'REGRESSION: subscriptions/0003 missing after re-apply'; END IF; IF NOT EXISTS (SELECT 1 FROM pg_class WHERE relname = 'subscription_entitlements' AND relrowsecurity AND relforcerowsecurity) THEN RAISE EXCEPTION 'REGRESSION: FORCE RLS missing after 0003 re-apply'; END IF; SELECT COUNT(*) INTO v_cnt FROM pg_constraint WHERE conrelid = 'public.subscription_entitlements'::regclass AND conname = 'chk_entitlement_source'; IF v_cnt <> 1 THEN RAISE EXCEPTION 'REGRESSION: chk_entitlement_source missing after 0003 re-apply'; END IF; SELECT attnotnull, atthasdef INTO v_notnull, v_hasdef FROM pg_attribute WHERE attrelid = 'public.subscription_entitlements'::regclass AND attname = 'source' AND NOT attisdropped; IF NOT v_notnull OR v_hasdef THEN RAISE EXCEPTION 'REGRESSION: unexpected source column NOT NULL (%) or PG attrdef (%) after 0003 re-apply', v_notnull, v_hasdef; END IF; END \$\$;"
+            DATABASE_NAME=subscriptions_mig0003_test LABOPS_MIGRATION_JOB=false DATABASE_MIGRATOR_USER="" DATABASE_MIGRATOR_PASSWORD="" python - <<'PY'
+          import uuid
+          import django
+          django.setup()
+          from apps.core.tenancy import tenant_context
+          from apps.organizations.models import Tenant
+          from apps.subscriptions.models import EntitlementKey, EntitlementSource, Subscription, SubscriptionEntitlement
+          from config.db_routers import platform_admin_db_context
+
+          with platform_admin_db_context():
+              t = Tenant.objects.get(slug="subs0003-guard-tenant")
+              sub = Subscription.objects.for_tenant(t.id).get()
+              post_reapply = SubscriptionEntitlement.objects.create(
+                  tenant_id=t.id,
+                  subscription=sub,
+                  entitlement_key=EntitlementKey.MAX_RESEARCH_PROJECTS,
+                  limit_value=9,
+              )
+              assert post_reapply.source == EntitlementSource.TENANT_OVERRIDE
+          with tenant_context(t.id):
+              e_innov = SubscriptionEntitlement.objects.for_tenant(t.id).get(
+                  entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS
+              )
+              e_asset = SubscriptionEntitlement.objects.for_tenant(t.id).get(
+                  entitlement_key=EntitlementKey.MAX_ASSETS
+              )
+              e_innov.refresh_from_db()
+              e_asset.refresh_from_db()
+              assert e_innov.source == EntitlementSource.LEGACY_UNKNOWN
+              assert e_innov.limit_value == 17 and e_innov.is_unlimited is False
+              assert e_asset.source == EntitlementSource.LEGACY_UNKNOWN
+              assert e_asset.limit_value == 0 and e_asset.is_unlimited is True
+              scoped_by_key = {
+                  ent.entitlement_key: ent
+                  for ent in SubscriptionEntitlement.objects.for_tenant(t.id).filter(subscription_id=sub.id)
+              }
+              assert len(scoped_by_key) == 3
+              assert scoped_by_key[EntitlementKey.MAX_INNOVATION_PROJECTS].source == EntitlementSource.LEGACY_UNKNOWN
+              assert scoped_by_key[EntitlementKey.MAX_ASSETS].source == EntitlementSource.LEGACY_UNKNOWN
+              assert scoped_by_key[EntitlementKey.MAX_RESEARCH_PROJECTS].source == EntitlementSource.TENANT_OVERRIDE
+              assert scoped_by_key[EntitlementKey.MAX_RESEARCH_PROJECTS].limit_value == 9
+          with tenant_context(uuid.uuid4()):
+              assert SubscriptionEntitlement.objects.filter(id__in=[e_innov.id, e_asset.id, post_reapply.id]).count() == 0
+          PY
+          )
+
       - name: Stage 7b — Verify OpenAPI schema, semantic drift & live PG/Redis connectivity as labops_app
         working-directory: backend
         env:

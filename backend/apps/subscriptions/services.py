@@ -7,7 +7,7 @@ import uuid
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any, Final, Literal, TypeGuard, cast
 
 from django.conf import settings
 from django.core.cache import cache
@@ -51,6 +51,7 @@ from apps.subscriptions.models import (
     WRITE_RESTRICTED_SUBSCRIPTION_STATUSES,
     BillingInterval,
     EntitlementKey,
+    EntitlementSource,
     RenewalStatus,
     Subscription,
     SubscriptionEntitlement,
@@ -67,9 +68,9 @@ logger = logging.getLogger("labops.subscriptions")
 SUB_CACHE_TTL_SECONDS = 120
 RENEWAL_MILESTONE_DAYS: tuple[int, ...] = (45, 15, 7)
 
-# Fallback empty baseline for dev/CI bootstrapping ONLY when no commercial plan
-# exists yet; numeric commercial prices & limits remain strictly DB/config-driven
-# until GOV-001..GOV-005 close.
+# Fallback baseline for explicit bootstrap-only dev/CI environments when no
+# commercial plan exists yet; explicit non-bootstrap plans must never fall back
+# to injecting 25 for MAX_INNOVATION_PROJECTS (G4-Q7).
 _DEV_FALLBACK_LIMITS: dict[str, int] = {
     EntitlementKey.MAX_CAMPUSES: 3,
     EntitlementKey.MAX_LABORATORIES: 25,
@@ -104,6 +105,87 @@ def _require_audit_reason(reason: str) -> str:
             "An audit reason of at least 3 characters is required."
         )
     return clean
+
+
+_MISSING_ENTITLEMENT_ATTR: Final[Any] = object()
+
+
+def _is_valid_nonneg_int(value: Any) -> TypeGuard[int]:
+    """Return True only when value is an integer >= 0 (excluding bool)."""
+    return not isinstance(value, bool) and isinstance(value, int) and value >= 0
+
+
+def validate_entitlement_record_fields(
+    entitlement: Any, *, expected_key: str | None = None
+) -> tuple[bool, int]:
+    """Validate provenance, key match, boolean flag & integer cap fail-closed."""
+    raw_key = getattr(entitlement, "entitlement_key", _MISSING_ENTITLEMENT_ATTR)
+    display_key = (
+        raw_key
+        if isinstance(raw_key, str) and raw_key.strip()
+        else (expected_key or "unknown")
+    )
+    if expected_key is not None and (
+        not isinstance(raw_key, str) or raw_key != expected_key
+    ):
+        raise ValidationDomainError(
+            f"Entitlement record key mismatch: expected '{expected_key}'."
+        )
+    raw_source = getattr(entitlement, "source", _MISSING_ENTITLEMENT_ATTR)
+    if not isinstance(raw_source, str) or raw_source not in EntitlementSource.values:
+        seen_source = None if raw_source is _MISSING_ENTITLEMENT_ATTR else raw_source
+        raise ValidationDomainError(
+            f"Entitlement '{display_key}' has invalid provenance '{seen_source}'."
+        )
+    raw_unlimited = getattr(entitlement, "is_unlimited", _MISSING_ENTITLEMENT_ATTR)
+    if not isinstance(raw_unlimited, bool):
+        raise ValidationDomainError(
+            f"Entitlement '{display_key}' has invalid is_unlimited flag."
+        )
+    raw_limit = getattr(entitlement, "limit_value", _MISSING_ENTITLEMENT_ATTR)
+    if not _is_valid_nonneg_int(raw_limit):
+        raise ValidationDomainError(
+            f"Entitlement '{display_key}' limit_value must be a non-negative integer."
+        )
+    if raw_source == EntitlementSource.PLAN_DEFAULT and raw_unlimited:
+        raise ValidationDomainError(
+            f"PLAN_DEFAULT entitlement '{display_key}' cannot be unlimited."
+        )
+    return raw_unlimited, int(raw_limit)
+
+
+def validate_entitlement_record(
+    ent: SubscriptionEntitlement, *, expected_key: str | None = None
+) -> None:
+    """Fail closed if a SubscriptionEntitlement violates value or provenance rules."""
+    validate_entitlement_record_fields(ent, expected_key=expected_key)
+
+
+def assert_subscription_has_valid_innovation_entitlement(
+    *,
+    subscription_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+) -> SubscriptionEntitlement:
+    """Ensure active-like subscriptions hold a valid max_innovation_projects row."""
+    with platform_admin_db_context():
+        ent = (
+            SubscriptionEntitlement.objects.for_tenant(tenant_id)
+            .select_for_update()
+            .filter(
+                subscription_id=subscription_id,
+                entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            )
+            .first()
+        )
+    if ent is None:
+        raise ValidationDomainError(
+            "Subscription cannot be active without an explicit "
+            "'max_innovation_projects' entitlement."
+        )
+    validate_entitlement_record(
+        ent, expected_key=EntitlementKey.MAX_INNOVATION_PROJECTS
+    )
+    return cast(SubscriptionEntitlement, ent)
 
 
 def _validate_limits_dict(raw_limits: dict[str, Any] | None) -> dict[str, int]:
@@ -412,15 +494,11 @@ class DatabaseCommercialQuotaProvider(CommercialQuotaProvider):
                     },
                 )
             return
-        if entitlement.is_unlimited:
-            return
-
-        raw_limit = entitlement.limit_value
-        if (
-            isinstance(raw_limit, bool)
-            or not isinstance(raw_limit, int)
-            or raw_limit < 0
-        ):
+        try:
+            is_unlimited, raw_limit = validate_entitlement_record_fields(
+                entitlement, expected_key=entitlement_key
+            )
+        except ValidationDomainError as exc:
             current_usage = compute_entitlement_usage(
                 tenant_id=tenant_id, entitlement_key=entitlement_key
             )
@@ -432,16 +510,19 @@ class DatabaseCommercialQuotaProvider(CommercialQuotaProvider):
                     "current_usage": current_usage,
                     "requested_delta": requested_delta,
                 },
-            )
+            ) from exc
+
+        if is_unlimited:
+            return
 
         current_usage = compute_entitlement_usage(
             tenant_id=tenant_id, entitlement_key=entitlement_key
         )
         projected = current_usage + requested_delta
         over_limit = (
-            projected > int(raw_limit)
+            projected > raw_limit
             if requested_delta > 0
-            else (verify_within_limit and current_usage > int(raw_limit))
+            else (verify_within_limit and current_usage > raw_limit)
         )
         if over_limit:
             raise QuotaExceededError(
@@ -450,7 +531,7 @@ class DatabaseCommercialQuotaProvider(CommercialQuotaProvider):
                 "Administrator to expand this entitlement.",
                 details={
                     "entitlement_key": entitlement_key,
-                    "limit_value": int(raw_limit),
+                    "limit_value": raw_limit,
                     "current_usage": current_usage,
                     "requested_delta": requested_delta,
                 },
@@ -675,6 +756,7 @@ def provision_subscription_for_tenant(
         if initial_status in SubscriptionStatus.values
         else SubscriptionStatus.PENDING_ACTIVATION
     )
+    uses_bootstrap_defaults = plan_id is None and bool(bootstrap_ok)
     validated_override = _validate_limits_dict(limits_override)
     now = timezone.now()
     expires = now + timedelta(days=max(1, int(duration_days)))
@@ -685,6 +767,71 @@ def provision_subscription_for_tenant(
             plan_code=target_code,
             allow_bootstrap=bootstrap_ok,
         )
+        plan_limits = _validate_limits_dict(getattr(plan, "default_limits", None))
+
+        resolved_entries: list[tuple[str, int, str]] = []
+        for key in EntitlementKey.values:
+            if key == EntitlementKey.MAX_INNOVATION_PROJECTS:
+                if key in validated_override:
+                    resolved_entries.append(
+                        (
+                            key,
+                            int(validated_override[key]),
+                            EntitlementSource.TENANT_OVERRIDE,
+                        )
+                    )
+                elif key in plan_limits:
+                    resolved_entries.append(
+                        (
+                            key,
+                            int(plan_limits[key]),
+                            EntitlementSource.PLAN_DEFAULT,
+                        )
+                    )
+                elif uses_bootstrap_defaults:
+                    resolved_entries.append(
+                        (
+                            key,
+                            int(_DEV_FALLBACK_LIMITS[key]),
+                            EntitlementSource.PLAN_DEFAULT,
+                        )
+                    )
+                elif resolved_status in ACTIVE_LIKE_SUBSCRIPTION_STATUSES:
+                    raise ValidationDomainError(
+                        "Explicit commercial plan must define a valid "
+                        "'max_innovation_projects' default limit or explicit "
+                        "tenant override for active-like subscriptions."
+                    )
+                else:
+                    # Non-active explicit subscription: omit missing innovation
+                    # cap rather than fabricating the legacy fallback of 25.
+                    continue
+            else:
+                if key in validated_override:
+                    resolved_entries.append(
+                        (
+                            key,
+                            int(validated_override[key]),
+                            EntitlementSource.TENANT_OVERRIDE,
+                        )
+                    )
+                elif key in plan_limits:
+                    resolved_entries.append(
+                        (
+                            key,
+                            int(plan_limits[key]),
+                            EntitlementSource.PLAN_DEFAULT,
+                        )
+                    )
+                else:
+                    resolved_entries.append(
+                        (
+                            key,
+                            int(_DEV_FALLBACK_LIMITS.get(key, 0)),
+                            EntitlementSource.PLAN_DEFAULT,
+                        )
+                    )
+
         sub = Subscription.objects.create(
             tenant_id=tenant_id,
             plan=plan,
@@ -696,18 +843,16 @@ def provision_subscription_for_tenant(
             custom_annual_price_paise=custom_annual_price_paise,
             activated_by_user_id=activated_by_user_id,
         )
-        merged_limits: dict[str, int] = dict(_DEV_FALLBACK_LIMITS)
-        merged_limits.update(_validate_limits_dict(plan.default_limits))
-        merged_limits.update(validated_override)
 
         entitlements: list[SubscriptionEntitlement] = []
-        for key in EntitlementKey.values:
+        for key, limit_val, source in resolved_entries:
             ent = SubscriptionEntitlement.objects.create(
                 tenant_id=tenant_id,
                 subscription=sub,
                 entitlement_key=key,
-                limit_value=int(merged_limits.get(key, 0)),
+                limit_value=limit_val,
                 is_unlimited=False,
+                source=source,
             )
             entitlements.append(ent)
 
@@ -744,6 +889,26 @@ def update_tenant_subscription(
         raise ValidationDomainError("grace_period_days cannot be negative.")
     if custom_annual_price_paise is not None and custom_annual_price_paise < 0:
         raise ValidationDomainError("custom_annual_price_paise cannot be negative.")
+
+    normalized_patch: list[tuple[str, int, bool]] = []
+    patched_keys: set[str] = set()
+    if entitlements_patch:
+        valid_keys = frozenset(EntitlementKey.values)
+        for item in entitlements_patch:
+            key = str(item.get("entitlement_key") or "").strip()
+            if key not in valid_keys:
+                raise ValidationDomainError(f"Unsupported entitlement_key '{key}'.")
+            raw_limit = item.get("limit_value", 0)
+            if isinstance(raw_limit, bool):
+                raise ValidationDomainError(
+                    "limit_value must be a non-negative integer."
+                )
+            limit_val = int(raw_limit)
+            if limit_val < 0:
+                raise ValidationDomainError("limit_value cannot be negative.")
+            is_unlim = bool(item.get("is_unlimited", False))
+            normalized_patch.append((key, limit_val, is_unlim))
+            patched_keys.add(key)
 
     with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
         assert_platform_permission(
@@ -783,21 +948,59 @@ def update_tenant_subscription(
         )
         if should_sync_limits:
             plan_limits = _validate_limits_dict(getattr(sub.plan, "default_limits", {}))
+            existing_by_key: dict[str, SubscriptionEntitlement] = {
+                ent.entitlement_key: ent
+                for ent in SubscriptionEntitlement.objects.for_tenant(tenant_id)
+                .select_for_update()
+                .filter(subscription_id=sub.id)
+            }
+            synced_limits: dict[str, int] = {}
+            preserved_keys: list[str] = []
             for key, limit_val in plan_limits.items():
-                ent, created = SubscriptionEntitlement.objects.get_or_create(
-                    tenant_id=tenant_id,
-                    subscription=sub,
-                    entitlement_key=key,
-                    defaults={"limit_value": limit_val, "is_unlimited": False},
-                )
-                if not created:
-                    ent.limit_value = limit_val
-                    ent.is_unlimited = False
-                    ent.save(
+                existing_ent = existing_by_key.get(key)
+                if existing_ent is None:
+                    created_ent = SubscriptionEntitlement.objects.create(
+                        tenant_id=tenant_id,
+                        subscription=sub,
+                        entitlement_key=key,
+                        limit_value=limit_val,
+                        is_unlimited=False,
+                        source=EntitlementSource.PLAN_DEFAULT,
+                    )
+                    existing_by_key[key] = created_ent
+                    synced_limits[key] = limit_val
+                elif existing_ent.source == EntitlementSource.PLAN_DEFAULT:
+                    existing_ent.limit_value = limit_val
+                    existing_ent.is_unlimited = False
+                    existing_ent.save(
                         update_fields=["limit_value", "is_unlimited", "updated_at"]
                     )
-            if plan_limits:
-                changes["synced_plan_limits"] = plan_limits
+                    synced_limits[key] = limit_val
+                else:
+                    # Preserve TENANT_OVERRIDE and LEGACY_UNKNOWN across plan sync
+                    preserved_keys.append(key)
+
+            resulting_status = status if status is not None else sub.status
+            innovation_ent = existing_by_key.get(EntitlementKey.MAX_INNOVATION_PROJECTS)
+            if (
+                plan_changed
+                and EntitlementKey.MAX_INNOVATION_PROJECTS not in plan_limits
+                and EntitlementKey.MAX_INNOVATION_PROJECTS not in patched_keys
+                and resulting_status in ACTIVE_LIKE_SUBSCRIPTION_STATUSES
+                and (
+                    innovation_ent is None
+                    or innovation_ent.source == EntitlementSource.PLAN_DEFAULT
+                )
+            ):
+                raise ValidationDomainError(
+                    "Target subscription plan must define 'max_innovation_projects' "
+                    "unless the tenant holds an explicit override or patch."
+                )
+
+            if synced_limits:
+                changes["synced_plan_limits"] = synced_limits
+            if preserved_keys:
+                changes["preserved_entitlements"] = sorted(preserved_keys)
 
         if status is not None and status != sub.status:
             changes["status"] = {"from": sub.status, "to": status}
@@ -848,31 +1051,48 @@ def update_tenant_subscription(
             changes["custom_annual_price_paise"] = custom_annual_price_paise
         sub.save()
 
-        if entitlements_patch:
-            valid_keys = frozenset(EntitlementKey.values)
+        if normalized_patch:
             patched: dict[str, Any] = {}
-            for item in entitlements_patch:
-                key = str(item.get("entitlement_key") or "").strip()
-                if key not in valid_keys:
-                    raise ValidationDomainError(f"Unsupported entitlement_key '{key}'.")
-                limit_val = int(item.get("limit_value", 0))
-                if limit_val < 0:
-                    raise ValidationDomainError("limit_value cannot be negative.")
-                is_unlim = bool(item.get("is_unlimited", False))
-                ent, created = SubscriptionEntitlement.objects.get_or_create(
-                    tenant_id=tenant_id,
-                    subscription=sub,
-                    entitlement_key=key,
-                    defaults={"limit_value": limit_val, "is_unlimited": is_unlim},
+            for key, limit_val, is_unlim in normalized_patch:
+                ent = (
+                    SubscriptionEntitlement.objects.for_tenant(tenant_id)
+                    .select_for_update()
+                    .filter(subscription_id=sub.id, entitlement_key=key)
+                    .first()
                 )
-                if not created:
+                if ent is None:
+                    SubscriptionEntitlement.objects.create(
+                        tenant_id=tenant_id,
+                        subscription=sub,
+                        entitlement_key=key,
+                        limit_value=limit_val,
+                        is_unlimited=is_unlim,
+                        source=EntitlementSource.TENANT_OVERRIDE,
+                    )
+                else:
                     ent.limit_value = limit_val
                     ent.is_unlimited = is_unlim
+                    ent.source = EntitlementSource.TENANT_OVERRIDE
                     ent.save(
-                        update_fields=["limit_value", "is_unlimited", "updated_at"]
+                        update_fields=[
+                            "limit_value",
+                            "is_unlimited",
+                            "source",
+                            "updated_at",
+                        ]
                     )
-                patched[key] = {"limit_value": limit_val, "is_unlimited": is_unlim}
+                patched[key] = {
+                    "limit_value": limit_val,
+                    "is_unlimited": is_unlim,
+                    "source": EntitlementSource.TENANT_OVERRIDE,
+                }
             changes["entitlements"] = patched
+
+        if sub.status in ACTIVE_LIKE_SUBSCRIPTION_STATUSES:
+            assert_subscription_has_valid_innovation_entitlement(
+                subscription_id=sub.id,
+                tenant_id=tenant_id,
+            )
 
         AuditService.log_platform_event(
             actor_user_id=actor_user_id,
@@ -1122,3 +1342,364 @@ def run_daily_subscription_sweep(*, now: datetime | None = None) -> dict[str, in
         "entered_grace": entered_grace,
         "entered_expired": entered_expired,
     }
+
+
+@dataclass(frozen=True, slots=True)
+class InnovationProvisionItem:
+    """Per-subscription evaluation or remediation outcome (PII-free)."""
+
+    subscription_id: uuid.UUID
+    tenant_id: uuid.UUID
+    plan_code: str
+    subscription_status: str
+    action: str
+    source: str | None
+    limit_value: int | None
+    is_unlimited: bool | None
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class InnovationProvisionSummary:
+    """Aggregate G4-Q7 dry-run, provision, or verification summary."""
+
+    mode: str
+    actor_user_id: uuid.UUID
+    inspected_count: int
+    provisioned_count: int
+    would_provision_count: int
+    already_valid_count: int
+    legacy_unknown_count: int
+    excluded_non_active_count: int
+    unresolved_count: int
+    invalid_count: int
+    items: tuple[InnovationProvisionItem, ...]
+
+    @property
+    def is_verified(self) -> bool:
+        return self.unresolved_count == 0 and self.invalid_count == 0
+
+
+def validate_innovation_provisioning_actor(
+    *, actor_user_id: uuid.UUID | str
+) -> uuid.UUID:
+    """Validate that remediation actor is an active, authorized platform admin."""
+    if isinstance(actor_user_id, uuid.UUID):
+        actor_uid = actor_user_id
+    else:
+        raw = str(actor_user_id or "").strip()
+        if not raw:
+            raise ValidationDomainError("--actor-user-id is required.")
+        try:
+            actor_uid = uuid.UUID(raw)
+        except ValueError as exc:
+            raise ValidationDomainError(
+                f"Invalid --actor-user-id UUID '{raw}'."
+            ) from exc
+
+    assert_platform_permission(
+        actor_user_id=actor_uid,
+        permission_code="platform.subscriptions.manage",
+    )
+    return actor_uid
+
+
+def _resolve_missing_innovation_default(
+    *, plan: SubscriptionPlan | None, default_limit: int | None
+) -> tuple[int | None, str | None, str | None, str | None]:
+    """Resolve missing max_innovation_projects without guessing commercial caps.
+
+    Returns ``(limit_value, source, failure_action, failure_detail)``.
+    """
+    raw_limits = getattr(plan, "default_limits", None)
+    if not isinstance(raw_limits, dict):
+        return (
+            None,
+            None,
+            "INVALID_PLAN_DEFAULT",
+            "Plan default_limits is not a valid JSON object.",
+        )
+
+    if EntitlementKey.MAX_INNOVATION_PROJECTS in raw_limits:
+        raw_val = raw_limits[EntitlementKey.MAX_INNOVATION_PROJECTS]
+        if not _is_valid_nonneg_int(raw_val):
+            return (
+                None,
+                None,
+                "INVALID_PLAN_DEFAULT",
+                "Plan default_limits['max_innovation_projects'] must be a "
+                "non-negative integer.",
+            )
+        return int(raw_val), EntitlementSource.PLAN_DEFAULT, None, None
+
+    if default_limit is not None:
+        # Operator explicitly supplied a CLI fallback value; record it as
+        # TENANT_OVERRIDE because it did not originate from plan.default_limits.
+        return int(default_limit), EntitlementSource.TENANT_OVERRIDE, None, None
+
+    return (
+        None,
+        None,
+        "UNRESOLVED_MISSING_DEFAULT",
+        "Missing plan default_limits['max_innovation_projects'] and no "
+        "--default-limit was supplied.",
+    )
+
+
+def _invalidate_caches_for_tenants(tenant_ids: tuple[uuid.UUID, ...]) -> None:
+    """Invalidate subscription state Redis cache entries after transaction commit."""
+    for tenant_id in tenant_ids:
+        invalidate_subscription_cache(tenant_id)
+
+
+def run_innovation_entitlement_remediation(
+    *,
+    actor_user_id: uuid.UUID | str,
+    mode: Literal["dry-run", "provision", "verify-only"],
+    reason: str = "",
+    default_limit: int | None = None,
+    ip_address: str | None = None,
+    request_id: str = "",
+) -> InnovationProvisionSummary:
+    """Inspect, verify, or atomically provision active-like innovation caps."""
+    if mode not in {"dry-run", "provision", "verify-only"}:
+        raise ValidationDomainError(f"Unsupported remediation mode '{mode}'.")
+    if default_limit is not None and not _is_valid_nonneg_int(default_limit):
+        raise ValidationDomainError("--default-limit must be a non-negative integer.")
+    clean_reason = _require_audit_reason(reason) if mode == "provision" else ""
+    actor_uid = validate_innovation_provisioning_actor(actor_user_id=actor_user_id)
+
+    ctx_cm: Any = (
+        transaction.atomic(using="platform_admin")
+        if mode == "provision"
+        else nullcontext()
+    )
+    with platform_admin_db_context(), ctx_cm:
+        excluded_non_active_count = int(
+            Subscription.objects.exclude(
+                status__in=ACTIVE_LIKE_SUBSCRIPTION_STATUSES
+            ).count()
+        )
+        # Lock subscriptions deterministically before reading entitlements to
+        # preserve lock order (Subscription -> SubscriptionEntitlement) and avoid
+        # phantom races during concurrent invocations.
+        sub_qs = Subscription.objects.filter(
+            status__in=ACTIVE_LIKE_SUBSCRIPTION_STATUSES
+        ).order_by("tenant_id", "id")
+        if mode == "provision":
+            sub_qs = sub_qs.select_for_update()
+        subs = list(sub_qs)
+
+        plan_ids = {sub.plan_id for sub in subs}
+        plans_by_id: dict[uuid.UUID, SubscriptionPlan] = {
+            plan.id: plan for plan in SubscriptionPlan.objects.filter(id__in=plan_ids)
+        }
+        sub_ids = [sub.id for sub in subs]
+        ent_qs = SubscriptionEntitlement.objects.filter(
+            subscription_id__in=sub_ids,
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+        )
+        if mode == "provision" and sub_ids:
+            ent_qs = ent_qs.select_for_update()
+        ent_by_sub_id: dict[uuid.UUID, SubscriptionEntitlement] = {
+            ent.subscription_id: ent for ent in ent_qs
+        }
+
+        items: list[InnovationProvisionItem] = []
+        provisioned_tenant_ids: list[uuid.UUID] = []
+        provisioned_count = 0
+        would_provision_count = 0
+        already_valid_count = 0
+        legacy_unknown_count = 0
+        unresolved_count = 0
+        invalid_count = 0
+
+        for sub in subs:
+            plan = plans_by_id.get(sub.plan_id)
+            plan_code = str(getattr(plan, "code", "UNKNOWN"))
+            existing = ent_by_sub_id.get(sub.id)
+
+            if existing is not None:
+                try:
+                    validate_entitlement_record(existing)
+                except ValidationDomainError as exc:
+                    invalid_count += 1
+                    items.append(
+                        InnovationProvisionItem(
+                            subscription_id=sub.id,
+                            tenant_id=sub.tenant_id,
+                            plan_code=plan_code,
+                            subscription_status=sub.status,
+                            action="INVALID_EXISTING",
+                            source=existing.source,
+                            limit_value=existing.limit_value,
+                            is_unlimited=bool(existing.is_unlimited),
+                            detail=str(exc),
+                        )
+                    )
+                    continue
+
+                already_valid_count += 1
+                if existing.source == EntitlementSource.LEGACY_UNKNOWN:
+                    legacy_unknown_count += 1
+                    action = "PRESERVED_LEGACY_UNKNOWN"
+                    detail = (
+                        "Existing historical LEGACY_UNKNOWN entitlement preserved "
+                        "without reclassification."
+                    )
+                elif existing.source == EntitlementSource.TENANT_OVERRIDE:
+                    action = "PRESERVED_OVERRIDE"
+                    detail = "Existing TENANT_OVERRIDE entitlement preserved."
+                else:
+                    action = "PRESERVED_PLAN_DEFAULT"
+                    detail = "Existing PLAN_DEFAULT entitlement preserved."
+
+                items.append(
+                    InnovationProvisionItem(
+                        subscription_id=sub.id,
+                        tenant_id=sub.tenant_id,
+                        plan_code=plan_code,
+                        subscription_status=sub.status,
+                        action=action,
+                        source=existing.source,
+                        limit_value=int(existing.limit_value),
+                        is_unlimited=bool(existing.is_unlimited),
+                        detail=detail,
+                    )
+                )
+                continue
+
+            resolved_val, resolved_src, fail_action, fail_detail = (
+                _resolve_missing_innovation_default(
+                    plan=plan,
+                    default_limit=default_limit,
+                )
+            )
+            if resolved_val is None or resolved_src is None:
+                if fail_action == "INVALID_PLAN_DEFAULT":
+                    invalid_count += 1
+                else:
+                    unresolved_count += 1
+                items.append(
+                    InnovationProvisionItem(
+                        subscription_id=sub.id,
+                        tenant_id=sub.tenant_id,
+                        plan_code=plan_code,
+                        subscription_status=sub.status,
+                        action=fail_action or "UNRESOLVED_MISSING_DEFAULT",
+                        source=None,
+                        limit_value=None,
+                        is_unlimited=None,
+                        detail=fail_detail or "Missing default entitlement value.",
+                    )
+                )
+                continue
+
+            if mode == "dry-run":
+                would_provision_count += 1
+                items.append(
+                    InnovationProvisionItem(
+                        subscription_id=sub.id,
+                        tenant_id=sub.tenant_id,
+                        plan_code=plan_code,
+                        subscription_status=sub.status,
+                        action="WOULD_PROVISION",
+                        source=resolved_src,
+                        limit_value=resolved_val,
+                        is_unlimited=False,
+                        detail=(
+                            f"Would provision {EntitlementKey.MAX_INNOVATION_PROJECTS}"
+                            f"={resolved_val} ({resolved_src})."
+                        ),
+                    )
+                )
+                continue
+
+            if mode == "verify-only":
+                unresolved_count += 1
+                items.append(
+                    InnovationProvisionItem(
+                        subscription_id=sub.id,
+                        tenant_id=sub.tenant_id,
+                        plan_code=plan_code,
+                        subscription_status=sub.status,
+                        action="UNRESOLVED_MISSING_DEFAULT",
+                        source=None,
+                        limit_value=None,
+                        is_unlimited=None,
+                        detail=(
+                            "Missing max_innovation_projects entitlement on "
+                            "active-like subscription."
+                        ),
+                    )
+                )
+                continue
+
+            SubscriptionEntitlement.objects.create(
+                tenant_id=sub.tenant_id,
+                subscription=sub,
+                entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+                limit_value=resolved_val,
+                is_unlimited=False,
+                source=resolved_src,
+            )
+            AuditService.log_platform_event(
+                actor_user_id=actor_uid,
+                target_tenant_id=sub.tenant_id,
+                action="subscription.innovation_entitlement_provisioned",
+                reason=clean_reason,
+                metadata={
+                    "subscription_id": str(sub.id),
+                    "plan_code": plan_code,
+                    "entitlement_key": EntitlementKey.MAX_INNOVATION_PROJECTS,
+                    "limit_value": resolved_val,
+                    "source": resolved_src,
+                },
+                ip_address=ip_address,
+                request_id=request_id or None,
+            )
+            provisioned_count += 1
+            provisioned_tenant_ids.append(sub.tenant_id)
+            items.append(
+                InnovationProvisionItem(
+                    subscription_id=sub.id,
+                    tenant_id=sub.tenant_id,
+                    plan_code=plan_code,
+                    subscription_status=sub.status,
+                    action="PROVISIONED",
+                    source=resolved_src,
+                    limit_value=resolved_val,
+                    is_unlimited=False,
+                    detail=(
+                        f"Provisioned {EntitlementKey.MAX_INNOVATION_PROJECTS}"
+                        f"={resolved_val} ({resolved_src})."
+                    ),
+                )
+            )
+
+        if mode == "provision" and (unresolved_count > 0 or invalid_count > 0):
+            raise ValidationDomainError(
+                "Aborted innovation entitlement provisioning and rolled back "
+                f"transaction: unresolved={unresolved_count}, invalid={invalid_count}."
+            )
+
+        if mode == "provision" and provisioned_tenant_ids:
+            unique_tids = tuple(dict.fromkeys(provisioned_tenant_ids))
+            transaction.on_commit(
+                lambda tids=unique_tids: _invalidate_caches_for_tenants(tids),  # type: ignore[misc]
+                using="platform_admin",
+            )
+
+    return InnovationProvisionSummary(
+        mode=mode,
+        actor_user_id=actor_uid,
+        inspected_count=len(subs),
+        provisioned_count=provisioned_count,
+        would_provision_count=would_provision_count,
+        already_valid_count=already_valid_count,
+        legacy_unknown_count=legacy_unknown_count,
+        excluded_non_active_count=excluded_non_active_count,
+        unresolved_count=unresolved_count,
+        invalid_count=invalid_count,
+        items=tuple(items),
+    )

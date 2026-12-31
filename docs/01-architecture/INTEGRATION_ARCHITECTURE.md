@@ -223,7 +223,7 @@ All future external providers sit behind clean adapters inside `apps/integration
 ## 16. End-to-End Example Event Flows (Sync vs. Async)
 
 ### Flow 1 — Research Project Creation
-- **Synchronous (`transaction.atomic`):** Validate caller permission (`researchops.projects.create`), department/campus FK, `GOV-004` project-type quota (`max_research_projects` / `max_student_projects` / dedicated `max_innovation_projects` per `2026-12-29` `G4-Q1`–`Q3`/`Q7`, with `{DRAFT, CANCELLED, REJECTED}` exempt and runtime `INNOVATION` unlock pending `P7.2`/`P7.4`), and guide/member memberships → insert `research_projects`, initial `project_status_history`, `research_project_members`, `project_guides` → insert `outbox_events` (`researchops.project.created`).
+- **Synchronous (`transaction.atomic`):** Validate caller permission (`researchops.projects.create`), department/campus FK, `GOV-004` project-type quota (`max_research_projects` / `max_student_projects` / dedicated `max_innovation_projects` per `2026-12-29` `G4-Q1`–`Q3`/`Q7`, with `{DRAFT, CANCELLED, REJECTED}` exempt; `P7.2 Stage 1 + Stage 2` implemented on feature branch pending PG16 CI & `G4-Q7` backfill), and guide/member memberships → insert `research_projects`, initial `project_status_history`, `research_project_members`, `project_guides` → insert `outbox_events` (`researchops.project.created`).
 - **Asynchronous (`Outbox -> Celery`):** Notify assigned Faculty Guide and HOD (`notifications`), record secondary activity feed, invalidate `analytics` research KPI cache.
 
 ### Flow 2 — Industry-Sponsored Project Creation (`M6-PO-05` & `M6-PO-10`)

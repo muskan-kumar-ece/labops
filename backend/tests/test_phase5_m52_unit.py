@@ -21,6 +21,7 @@ from apps.accounts.models import UserStatus
 from apps.core.exceptions import (
     LabOpsAPIError,
     PermissionDeniedDomainError,
+    QuotaExceededError,
     ResourceNotFoundDomainError,
     SubscriptionExpiredError,
     ValidationDomainError,
@@ -51,7 +52,6 @@ from apps.researchops.enums import (
 )
 from apps.researchops.exceptions import (
     DuplicateResourceError,
-    GovernanceBlockerError,
     InvalidStateTransitionError,
 )
 from apps.researchops.models import (
@@ -1223,7 +1223,8 @@ def test_unified_project_creation_innovation_and_quota_unit() -> None:
             )
             mock_tx.assert_not_called()
 
-        # Non-DRAFT INNOVATION blocked cleanly by GOV-004 BEFORE any DB writes
+        # Non-DRAFT INNOVATION enforces max_innovation_projects & rolls back cleanly
+        # when QuotaExceededError is raised BEFORE any DB/history/audit/outbox writes
         for non_draft, call_perms in (
             (ResearchProjectStatus.PROPOSED, perms),
             (
@@ -1241,6 +1242,10 @@ def test_unified_project_creation_innovation_and_quota_unit() -> None:
                     return_value=dept,
                 ),
                 patch("apps.researchops.services.projects.transaction.atomic"),
+                patch(
+                    "apps.researchops.services.projects.assert_research_project_quota",
+                    side_effect=QuotaExceededError("Innovation quota exhausted."),
+                ) as mock_inn_quota,
                 patch("apps.researchops.services.projects.ResearchProject") as mock_rp,
                 patch(
                     "apps.researchops.services.projects.InnovationProject"
@@ -1251,12 +1256,13 @@ def test_unified_project_creation_innovation_and_quota_unit() -> None:
                 patch("apps.researchops.services.projects.AuditService") as mock_aud,
                 patch("apps.researchops.services.projects.OutboxService") as mock_obx,
             ):
-                with pytest.raises(GovernanceBlockerError):
+                mock_rp.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.exists.return_value = False  # noqa: E501
+                with pytest.raises(QuotaExceededError):
                     create_research_project(
                         tenant_id=tid,
                         department_id=did,
                         project_code="IN-BLOCK",
-                        title="Unapproved Innovation",
+                        title="Quota Blocked Innovation",
                         project_type=ResearchProjectType.INNOVATION,
                         status=non_draft,
                         scope=scope,
@@ -1264,11 +1270,105 @@ def test_unified_project_creation_innovation_and_quota_unit() -> None:
                         actor_user_id=uid,
                         actor_membership_id=mid,
                     )
+                mock_inn_quota.assert_called_once_with(
+                    tenant_id=tid,
+                    project_type=ResearchProjectType.INNOVATION,
+                    target_status=non_draft,
+                    requested_delta=1,
+                    lock_for_update=True,
+                )
                 mock_rp.return_value.save.assert_not_called()
                 mock_inn.assert_not_called()
                 mock_hist.assert_not_called()
                 mock_aud.log_tenant_event.assert_not_called()
                 mock_obx.publish.assert_not_called()
+
+        # Unlocked non-DRAFT INNOVATION succeeds when max_innovation_projects allows
+        prop_inn_proj = ResearchProject(
+            id=uuid.uuid4(),
+            tenant_id=tid,
+            campus_id=cid,
+            department_id=did,
+            project_code="IN-PROP-01",
+            title="Autonomous Grid Sensor",
+            project_type=ResearchProjectType.INNOVATION,
+            created_by_membership_id=mid,
+            status=ResearchProjectStatus.PROPOSED,
+        )
+        prop_inn_ext = InnovationProject(
+            id=uuid.uuid4(),
+            tenant_id=tid,
+            research_project_id=prop_inn_proj.id,
+            problem_statement="Grid latency",
+            trl_level=5,
+            incubation_stage=IncubationStage.PROTOTYPING,
+            target_sector="Energy",
+        )
+        prop_hist_entry = ProjectStatusHistory(
+            id=uuid.uuid4(),
+            tenant_id=tid,
+            research_project_id=prop_inn_proj.id,
+            from_status=None,
+            to_status=ResearchProjectStatus.PROPOSED,
+            changed_by_membership_id=mid,
+        )
+        prop_inn_proj.clean_fields = MagicMock()  # type: ignore[method-assign]
+        prop_inn_proj.clean = MagicMock()  # type: ignore[method-assign]
+        prop_inn_proj.save = MagicMock()  # type: ignore[method-assign]
+        prop_inn_ext.clean_fields = MagicMock()  # type: ignore[method-assign]
+        prop_inn_ext.clean = MagicMock()  # type: ignore[method-assign]
+        prop_inn_ext.save = MagicMock()  # type: ignore[method-assign]
+        with (
+            patch(
+                "apps.researchops.services.projects.require_active_membership",
+                return_value=actor,
+            ),
+            patch(
+                "apps.researchops.services.projects.require_active_department",
+                return_value=dept,
+            ),
+            patch("apps.researchops.services.projects.transaction.atomic"),
+            patch(
+                "apps.researchops.services.projects.assert_research_project_quota",
+            ) as mock_inn_quota_ok,
+            patch("apps.researchops.services.projects.ResearchProject") as mock_rp,
+            patch("apps.researchops.services.projects.InnovationProject") as mock_inn,
+            patch(
+                "apps.researchops.services.projects.append_initial_project_history",
+                return_value=prop_hist_entry,
+            ),
+            patch("apps.researchops.services.projects.AuditService") as mock_aud,
+            patch("apps.researchops.services.projects.OutboxService") as mock_obx,
+            patch(
+                "apps.researchops.services.projects.resolve_project_notification_recipients",
+                return_value=[mid],
+            ),
+        ):
+            mock_rp.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.exists.return_value = False  # noqa: E501
+            mock_rp.return_value = prop_inn_proj
+            mock_inn.return_value = prop_inn_ext
+            res_prop = create_research_project(
+                tenant_id=tid,
+                department_id=did,
+                project_code="IN-PROP-01",
+                title="Autonomous Grid Sensor",
+                project_type=ResearchProjectType.INNOVATION,
+                status=ResearchProjectStatus.PROPOSED,
+                scope=scope,
+                caller_permissions=perms,
+                actor_user_id=uid,
+                actor_membership_id=mid,
+            )
+            assert res_prop.project is prop_inn_proj
+            mock_inn_quota_ok.assert_called_once_with(
+                tenant_id=tid,
+                project_type=ResearchProjectType.INNOVATION,
+                target_status=ResearchProjectStatus.PROPOSED,
+                requested_delta=1,
+                lock_for_update=True,
+            )
+            mock_aud.log_tenant_event.assert_called_once()
+            mock_obx.publish.assert_called_once()
 
         # Valid INNOVATION DRAFT writes 1:1 InnovationProject + history + audit + outbox
         draft_inn_proj = ResearchProject(
@@ -1323,6 +1423,10 @@ def test_unified_project_creation_innovation_and_quota_unit() -> None:
             ) as mock_hist,
             patch("apps.researchops.services.projects.AuditService") as mock_aud,
             patch("apps.researchops.services.projects.OutboxService") as mock_obx,
+            patch(
+                "apps.researchops.services.projects.resolve_project_notification_recipients",
+                return_value=[mid],
+            ),
         ):
             mock_rp.objects.for_tenant.return_value.select_for_update.return_value.filter.return_value.exists.return_value = False  # noqa: E501
             mock_rp.return_value = draft_inn_proj

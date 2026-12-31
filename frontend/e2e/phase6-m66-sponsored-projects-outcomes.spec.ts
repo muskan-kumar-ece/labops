@@ -218,8 +218,9 @@ test.describe("M6.6 IndustryOps Sponsored Projects & Collaboration Outcomes E2E 
       await spDialog.locator("#sp-create-rp-department").selectOption(firstDept.id);
       await spDialog.locator("#sp-create-rp-title").fill(`E2E Cryo Bench ${tag}`);
       await spDialog.locator("#sp-create-rp-type").selectOption("INNOVATION");
-      await expect(spDialog.locator("#sp-create-rp-status")).toBeDisabled();
-      await expect(spDialog.locator("#sp-create-rp-status")).toHaveValue("DRAFT");
+      await expect(spDialog.locator("#sp-create-rp-status")).toBeEnabled();
+      await spDialog.locator("#sp-create-rp-status").selectOption("PROPOSED");
+      await expect(spDialog.locator("#sp-create-rp-status")).toHaveValue("PROPOSED");
       await expect(
         spDialog.locator(`#sp-create-rp-pi option[value="${directorCreds.membershipId}"]`)
       ).toBeAttached({ timeout: 15_000 });

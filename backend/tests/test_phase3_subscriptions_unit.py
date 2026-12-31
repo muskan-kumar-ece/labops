@@ -39,6 +39,7 @@ from apps.subscriptions.guards import SubscriptionActiveWriteRequired
 from apps.subscriptions.models import (
     BillingInterval,
     EntitlementKey,
+    EntitlementSource,
     RenewalStatus,
     Subscription,
     SubscriptionEntitlement,
@@ -462,6 +463,8 @@ def test_provider_registration_usage_overview_and_platform_views() -> None:
         t_first = mock_t_upd.select_for_update.return_value.filter.return_value.first
         t_first.return_value = tenant_mock
         for_t = mock_s_upd.for_tenant.return_value
+        s_filter = for_t.select_for_update.return_value.filter
+        s_filter.return_value.order_by.return_value.first.return_value = sub_obj
         s_first = for_t.select_for_update.return_value.order_by.return_value.first
         s_first.return_value = sub_obj
         mock_p_upd.filter.return_value.first.return_value = plan
@@ -472,7 +475,20 @@ def test_provider_registration_usage_overview_and_platform_views() -> None:
             entitlement_key=EntitlementKey.MAX_CAMPUSES,
             limit_value=3,
         )
-        mock_e_upd.get_or_create.return_value = (ent_inst, False)
+        innov_inst = SubscriptionEntitlement(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            subscription=sub_obj,
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            limit_value=10,
+        )
+        e_filter = (
+            mock_e_upd.for_tenant.return_value.select_for_update.return_value.filter
+        )
+        e_filter.return_value.first.side_effect = [
+            ent_inst,
+            innov_inst,
+        ]
         with patch.object(ent_inst, "save"):
             upd = update_tenant_subscription(
                 actor_user_id=generate_uuid7(),
@@ -1018,7 +1034,10 @@ def test_subscription_eligibility_cache_resilience_and_quota_boundaries() -> Non
     qs_none.filter.return_value.first.return_value = None
     qs_unlim = MagicMock()
     qs_unlim.filter.return_value.first.return_value = SimpleNamespace(
-        is_unlimited=True, limit_value=0
+        entitlement_key=EntitlementKey.MAX_COMPANIES,
+        source=EntitlementSource.TENANT_OVERRIDE,
+        is_unlimited=True,
+        limit_value=0,
     )
     with (
         patch("apps.subscriptions.services._acquire_quota_lock"),
@@ -1211,7 +1230,10 @@ def test_subscription_plan_tenant_lifecycle_addons_and_sweep_branches() -> None:
         billing_interval=BillingInterval.ANNUAL,
         base_price_paise=100000,
         default_grace_period_days=30,
-        default_limits={EntitlementKey.MAX_LABORATORIES: 50},
+        default_limits={
+            EntitlementKey.MAX_LABORATORIES: 50,
+            EntitlementKey.MAX_INNOVATION_PROJECTS: 20,
+        },
         includes_all_modules=True,
         is_active=True,
     )
@@ -1305,8 +1327,17 @@ def test_subscription_plan_tenant_lifecycle_addons_and_sweep_branches() -> None:
             )
 
         # Full upgrade: sync plan limit + transition to GRACE_PERIOD + add-on creation
-        new_ent = MagicMock(save=MagicMock())
-        mock_em3.get_or_create.return_value = (new_ent, True)
+        innov_synced = SubscriptionEntitlement(
+            id=generate_uuid7(),
+            tenant_id=tid,
+            subscription=sub_obj,
+            entitlement_key=EntitlementKey.MAX_INNOVATION_PROJECTS,
+            limit_value=20,
+        )
+        e_sel = mock_em3.for_tenant.return_value.select_for_update.return_value
+        e_sel.filter.return_value.__iter__.return_value = []
+        e_sel.filter.return_value.first.side_effect = [None, innov_synced]
+        mock_em3.create.side_effect = lambda **kw: SubscriptionEntitlement(**kw)
         update_tenant_subscription(
             actor_user_id=uid,
             tenant_id=tid,

@@ -48,7 +48,11 @@ from apps.researchops.selectors import (
     list_linkable_research_projects,
     require_linkable_research_project,
 )
-from apps.subscriptions.models import EntitlementKey, SubscriptionStatus
+from apps.subscriptions.models import (
+    EntitlementKey,
+    EntitlementSource,
+    SubscriptionStatus,
+)
 from apps.subscriptions.services import (
     DatabaseCommercialQuotaProvider,
     compute_entitlement_usage,
@@ -166,7 +170,12 @@ def test_layer0_usage_counter_registry_fail_closed_and_subscriptions_wiring() ->
         # DatabaseCommercialQuotaProvider enforces limits using registered counters
         provider = DatabaseCommercialQuotaProvider()
         sub = SimpleNamespace(id=generate_uuid7(), status=SubscriptionStatus.ACTIVE)
-        ent = SimpleNamespace(is_unlimited=False, limit_value=7)
+        ent = SimpleNamespace(
+            entitlement_key=EntitlementKey.MAX_ASSETS,
+            source=EntitlementSource.PLAN_DEFAULT,
+            is_unlimited=False,
+            limit_value=7,
+        )
         qs_mock = MagicMock()
         qs_mock.filter.return_value.first.return_value = ent
         with (

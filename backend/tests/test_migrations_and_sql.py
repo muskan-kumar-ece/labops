@@ -335,6 +335,13 @@ def test_phase3_migrations_sql_grammar_rls_and_privilege_hardening() -> None:
     ):
         leaves = loader.graph.leaf_nodes(app_label)
         assert len(leaves) == 1, f"{app_label} leaf mismatch: {leaves}"
+    assert loader.graph.leaf_nodes("subscriptions") == [
+        ("subscriptions", "0003_subscription_entitlement_provenance")
+    ]
+    sub3_mod = importlib.import_module(
+        "apps.subscriptions.migrations.0003_subscription_entitlement_provenance"
+    )
+    assert all(op.reversible for op in sub3_mod.Migration.operations)
 
     # Verify permissions/0006 grants & trigger
     perm6_sql = _collect_sql(

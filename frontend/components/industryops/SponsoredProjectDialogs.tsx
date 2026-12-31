@@ -316,8 +316,6 @@ function SponsoredProjectCreateFormBody({
           "Sponsorship department must match the inline ResearchProject department."
         );
       }
-      const enforcedInlineStatus: ResearchProjectStatus =
-        inlineType === "INNOVATION" ? "DRAFT" : inlineStatus;
 
       let innovationPayload: {
         problem_statement: string;
@@ -358,7 +356,7 @@ function SponsoredProjectCreateFormBody({
             description: inlineDescription.trim(),
             project_type: inlineType,
             principal_investigator_id: inlinePiId.trim() || null,
-            initial_status: enforcedInlineStatus,
+            initial_status: inlineStatus,
             start_date: inlineStartDate || null,
             expected_end_date: inlineExpectedEndDate || null,
             innovation: innovationPayload,
@@ -372,7 +370,12 @@ function SponsoredProjectCreateFormBody({
     },
     onError: (err) => {
       const parsed = toIndustryOpsFormError(err, "Unable to create sponsored project.");
-      if (parsed.status && parsed.status >= 400 && parsed.status < 500) {
+      const isQuotaExceeded = parsed.status === 403 && parsed.code === "QUOTA_EXCEEDED";
+      if (
+        !isQuotaExceeded &&
+        (parsed.code === "IDEMPOTENCY_KEY_MISMATCH" ||
+          (parsed.status && parsed.status >= 400 && parsed.status < 500))
+      ) {
         setIdempotencyKey(createIndustryOpsIdempotencyKey());
       }
       setFormError(parsed);
@@ -898,25 +901,16 @@ function SponsoredProjectCreateFormBody({
               </label>
               <Select
                 id="sp-create-rp-status"
-                value={inlineType === "INNOVATION" ? "DRAFT" : inlineStatus}
+                value={inlineStatus}
                 onChange={(e) =>
                   setInlineStatus(
                     e.target.value as Extract<ResearchProjectStatus, "DRAFT" | "PROPOSED">
                   )
                 }
-                disabled={inlineType === "INNOVATION"}
               >
                 <option value="DRAFT">DRAFT (No project quota consumed)</option>
-                <option value="PROPOSED">
-                  PROPOSED (Enforces GOV-004 project quota)
-                </option>
+                <option value="PROPOSED">PROPOSED (Enforces project quota)</option>
               </Select>
-              {inlineType === "INNOVATION" ? (
-                <p className="text-[11px] text-[var(--warning)]">
-                  INNOVATION projects start strictly in DRAFT while GOV-004 quota policy
-                  remains pending.
-                </p>
-              ) : null}
             </div>
 
             <div className="sm:col-span-2">

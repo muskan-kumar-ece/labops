@@ -62,7 +62,7 @@ from apps.researchops.enums import (
     StudentProfileStatus,
     VerificationStatus,
 )
-from apps.researchops.exceptions import DuplicateResourceError, GovernanceBlockerError
+from apps.researchops.exceptions import DuplicateResourceError
 from apps.researchops.models import (
     FacultyProfile,
     FundingTransaction,
@@ -695,11 +695,12 @@ class TestPhase5M51PostgresIntegration(TransactionTestCase):
             tenant_id=tenant.id,
             initial_status=SubscriptionStatus.ACTIVE,
         )
-        # Override quotas to exact 1 Faculty & 1 Student project limit
+        # Override quotas to exact 1 Faculty, 1 Student & 1 Innovation project limit
         with platform_admin_db_context(), transaction.atomic(using="platform_admin"):
             for ent_key in (
                 EntitlementKey.MAX_RESEARCH_PROJECTS,
                 EntitlementKey.MAX_STUDENT_PROJECTS,
+                EntitlementKey.MAX_INNOVATION_PROJECTS,
             ):
                 SubscriptionEntitlement.objects.update_or_create(
                     tenant_id=tenant.id,
@@ -876,22 +877,23 @@ class TestPhase5M51PostgresIntegration(TransactionTestCase):
             )
             assert res_stu.project.status == ResearchProjectStatus.PROPOSED
 
-            # INNOVATION blocked under GOV-004 PENDING policy
-            with pytest.raises(GovernanceBlockerError):
+            # INNOVATION unlocks non-DRAFT transitions against max_innovation_projects=1
+            res_inn_sub = transition_research_project_status(
+                tenant_id=tenant.id,
+                project_id=inn_p1.id,
+                to_status=ResearchProjectStatus.PROPOSED,
+                remarks="Submitting innovation proposal",
+                scope=scope_pi,
+                caller_permissions={"researchops.projects.update"},
+                actor_user_id=u_pi.id,
+                actor_membership_id=m_pi.id,
+            )
+            assert res_inn_sub.project.status == ResearchProjectStatus.PROPOSED
+            with pytest.raises(QuotaExceededError):
                 assert_research_project_quota(
                     tenant_id=tenant.id,
                     project_type=ResearchProjectType.INNOVATION,
                     target_status=ResearchProjectStatus.PROPOSED,
-                )
-            with pytest.raises(GovernanceBlockerError):
-                transition_research_project_status(
-                    tenant_id=tenant.id,
-                    project_id=inn_p1.id,
-                    to_status=ResearchProjectStatus.PROPOSED,
-                    scope=scope_pi,
-                    caller_permissions={"researchops.projects.update"},
-                    actor_user_id=u_pi.id,
-                    actor_membership_id=m_pi.id,
                 )
 
             # Approval uses existing slot (no double-count)

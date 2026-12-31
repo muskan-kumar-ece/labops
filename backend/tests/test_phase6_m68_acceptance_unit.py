@@ -17,7 +17,7 @@ from django.db.migrations.loader import MigrationLoader
 from freezegun import freeze_time
 
 from apps.accounts.models import UserStatus
-from apps.core.exceptions import ValidationDomainError
+from apps.core.exceptions import QuotaExceededError, ValidationDomainError
 from apps.core.models import generate_uuid7
 from apps.core.quotas import SubscriptionAccessState
 from apps.core.tenancy import tenant_context
@@ -79,9 +79,7 @@ from apps.researchops.enums import (
     ResearchProjectType,
     VerificationStatus,
 )
-from apps.researchops.exceptions import (
-    GovernanceBlockerError as ResearchOpsGovernanceBlockerError,
-)
+from apps.researchops.quota_guards import resolve_project_entitlement_key
 from apps.researchops.selectors import (
     PatentSummary,
     PublicationSummary,
@@ -280,7 +278,12 @@ def test_m68_gov024_gov004_and_a4_telemetry_confidentiality_gates() -> None:
         }
         assert CompanyStatus.INACTIVE not in filter_kwargs["status__in"]
 
-    # 4. GOV-004 blocks quota-consuming PROPOSED inline INNOVATION in SponsoredProject
+    # 4. GOV-004 P7.2 Stage 2: PROPOSED inline INNOVATION enforces dedicated
+    #    max_innovation_projects (fails closed via QuotaExceededError; zero fallback)
+    assert (
+        resolve_project_entitlement_key(ResearchProjectType.INNOVATION)
+        == "max_innovation_projects"
+    )
     with ExitStack() as stack:
         _patch_offline_db(stack)
         stack.enter_context(tenant_context(tid))
@@ -343,7 +346,13 @@ def test_m68_gov024_gov004_and_a4_telemetry_confidentiality_gates() -> None:
                 ),
             )
         )
-        with pytest.raises(ResearchOpsGovernanceBlockerError) as gov4_exc:
+        mock_quota = stack.enter_context(
+            patch(
+                "apps.researchops.services.projects.assert_research_project_quota",
+                side_effect=QuotaExceededError("Innovation quota exhausted."),
+            )
+        )
+        with pytest.raises(QuotaExceededError) as gov4_exc:
             create_sponsored_project(
                 tenant_id=tid,
                 company_id=generate_uuid7(),
@@ -372,6 +381,13 @@ def test_m68_gov024_gov004_and_a4_telemetry_confidentiality_gates() -> None:
                 ),
             )
         assert gov4_exc.value.status_code == 403
+        mock_quota.assert_called_once_with(
+            tenant_id=tid,
+            project_type=ResearchProjectType.INNOVATION,
+            target_status=ResearchProjectStatus.PROPOSED,
+            requested_delta=1,
+            lock_for_update=True,
+        )
 
     # 5. M6-PO-10-F3 telemetry-only outbox events omit financials/PII & emit zero alerts
     sp_obj = SponsoredProject(

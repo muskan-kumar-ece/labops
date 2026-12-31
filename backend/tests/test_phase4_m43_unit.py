@@ -155,7 +155,7 @@ from apps.notifications.services import (
 from apps.organizations.models import MembershipStatus, OrgUnitStatus, ScopeLevel
 from apps.outbox.registry import outbox_registry
 from apps.permissions.evaluator import EvaluatedRBAC, ScopeResolver
-from apps.subscriptions.models import SubscriptionStatus
+from apps.subscriptions.models import EntitlementSource, SubscriptionStatus
 from apps.subscriptions.services import (
     DatabaseCommercialQuotaProvider,
     compute_entitlement_usage,
@@ -2171,7 +2171,10 @@ def test_quota_registry_isolation_prevents_503_after_prior_clear() -> None:
     )
     ent_qs = MagicMock()
     ent_qs.filter.return_value.first.return_value = SimpleNamespace(
-        limit_value=10, is_unlimited=False
+        entitlement_key=LABORATORY_QUOTA_KEY,
+        source=EntitlementSource.PLAN_DEFAULT,
+        limit_value=10,
+        is_unlimited=False,
     )
     sub_obj = SimpleNamespace(id=generate_uuid7(), status=SubscriptionStatus.ACTIVE)
 

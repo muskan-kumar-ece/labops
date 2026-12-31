@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from typing import Any, Final
 
-from apps.core.exceptions import ServiceUnavailableDomainError
+from apps.core.exceptions import ServiceUnavailableDomainError, ValidationDomainError
 from apps.core.quotas import (
     assert_entitlement_quota,
     get_commercial_quota_provider,
@@ -20,6 +20,7 @@ from apps.subscriptions.models import (
     Subscription,
     SubscriptionEntitlement,
 )
+from apps.subscriptions.services import validate_entitlement_record_fields
 
 # Canonical SubscriptionEntitlement key (DATA_DICTIONARY.md §7.3, M6-PO-04).
 COMPANY_QUOTA_KEY: Final[str] = "max_companies"
@@ -120,11 +121,11 @@ def get_company_quota_status(*, tenant_id: uuid.UUID) -> dict[str, Any]:
             "is_write_restricted": is_write_restricted,
         }
 
-    is_unlimited = bool(entitlement.is_unlimited)
-    raw_limit = entitlement.limit_value
-    if not is_unlimited and (
-        isinstance(raw_limit, bool) or not isinstance(raw_limit, int) or raw_limit < 0
-    ):
+    try:
+        is_unlimited, validated_limit = validate_entitlement_record_fields(
+            entitlement, expected_key=COMPANY_QUOTA_KEY
+        )
+    except ValidationDomainError:
         return {
             "entitlement_key": COMPANY_QUOTA_KEY,
             "current_usage": current_usage,
@@ -134,8 +135,8 @@ def get_company_quota_status(*, tenant_id: uuid.UUID) -> dict[str, Any]:
             "is_configured": False,
             "is_write_restricted": is_write_restricted,
         }
-    limit_value = None if is_unlimited else int(raw_limit)
-    remaining = None if is_unlimited else max(0, int(raw_limit) - current_usage)
+    limit_value = None if is_unlimited else validated_limit
+    remaining = None if is_unlimited else max(0, validated_limit - current_usage)
     return {
         "entitlement_key": COMPANY_QUOTA_KEY,
         "current_usage": current_usage,

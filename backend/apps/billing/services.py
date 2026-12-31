@@ -51,7 +51,10 @@ from apps.organizations.models import Tenant, TenantStatus
 from apps.outbox.services import OutboxService
 from apps.permissions.evaluator import assert_platform_permission
 from apps.subscriptions.models import RenewalStatus, Subscription, SubscriptionStatus
-from apps.subscriptions.services import invalidate_subscription_cache
+from apps.subscriptions.services import (
+    assert_subscription_has_valid_innovation_entitlement,
+    invalidate_subscription_cache,
+)
 from config.db_routers import platform_admin_db_context
 
 logger = logging.getLogger("labops.billing")
@@ -752,6 +755,11 @@ def verify_payment_transaction(
                 code="INVALID_STATE_TRANSITION",
                 status_code=409,
             )
+
+        assert_subscription_has_valid_innovation_entitlement(
+            subscription_id=sub.id,
+            tenant_id=payment.tenant_id,
+        )
 
         payment.verification_status = clean_decision
         payment.verified_by_user_id = actor_user_id

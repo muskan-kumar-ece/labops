@@ -48,7 +48,6 @@ from apps.researchops.models import (
 from apps.researchops.quota_guards import (
     assert_research_project_quota,
     consumes_project_quota,
-    resolve_project_entitlement_key,
 )
 from apps.researchops.selectors import ResearchProjectSummary
 from apps.researchops.services.access import (
@@ -435,7 +434,7 @@ def _validate_research_project_create_access(
     actor_membership_id: uuid.UUID,
     trusted_internal: bool,
 ) -> tuple[Membership, uuid.UUID | None, Department]:
-    """Enforce actor, PI, location, OWNED_ONLY placement, direct-start & GOV-004."""
+    """Enforce actor, PI, location, OWNED_ONLY placement & direct-start auth."""
     if scope is None and not trusted_internal:
         raise PermissionDeniedDomainError(
             "Institutional workspace scope is required for Creating a research project."
@@ -528,10 +527,6 @@ def _validate_research_project_create_access(
                 "researchops.projects.approve permission or active PI ownership."
             ),
         )
-    if project_type == ResearchProjectType.INNOVATION and consumes_project_quota(
-        status
-    ):
-        resolve_project_entitlement_key(ResearchProjectType.INNOVATION)
     return actor, pi_uuid, dept
 
 
@@ -864,7 +859,8 @@ def create_project_for_sponsorship(
     Enforces `industryops.sponsored_projects.manage` (without granting general
     `researchops.projects.create`), denies `OWNED_ONLY`, restricts initial status to
     `DRAFT` or `PROPOSED`, enforces `(campus_id, department_id)` scope and `GOV-004`
-    quotas (blocking non-DRAFT `INNOVATION`), with zero `trusted_internal` bypasses.
+    per-type quotas (enforcing `max_innovation_projects` when `PROPOSED`), with zero
+    `trusted_internal` bypasses.
     """
     validated_tenant = require_matching_tenant(tenant_id)
     assert_has_any_permission(
@@ -896,11 +892,6 @@ def create_project_for_sponsorship(
             "Linked research projects created via sponsorship must start in "
             "DRAFT or PROPOSED status."
         )
-    if project_type == ResearchProjectType.INNOVATION and consumes_project_quota(
-        initial_status
-    ):
-        # Enforce GOV-004 fail-closed before mutating anything (INNOVATION DRAFT only).
-        resolve_project_entitlement_key(ResearchProjectType.INNOVATION)
 
     clean_code = _validate_project_code(project_code)
     clean_title = _validate_project_title(title)

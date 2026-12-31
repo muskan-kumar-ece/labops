@@ -65,7 +65,6 @@ from apps.researchops.enums import (
 )
 from apps.researchops.exceptions import (
     DuplicateResourceError,
-    GovernanceBlockerError,
     InvalidStateTransitionError,
 )
 from apps.researchops.models import (
@@ -92,6 +91,7 @@ from apps.researchops.quota_guards import (
     assert_research_project_quota,
     consumes_project_quota,
     count_faculty_research_projects,
+    count_innovation_projects,
     count_student_projects,
     resolve_project_entitlement_key,
 )
@@ -837,6 +837,8 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
     app_cfg = apps.get_app_config("researchops")
     assert isinstance(app_cfg, ResearchOpsConfig)
     app_cfg.ready()
+    # Calling ready() again stays idempotent without errors or lost bindings.
+    app_cfg.ready()
 
     assert (
         get_entitlement_usage_counter(FACULTY_RESEARCH_QUOTA_KEY)
@@ -846,8 +848,10 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
         get_entitlement_usage_counter(STUDENT_PROJECT_QUOTA_KEY)
         is count_student_projects
     )
-    # GOV-004: INNOVATION quota stays unbound until PO rules
-    assert get_entitlement_usage_counter(INNOVATION_PROJECT_QUOTA_KEY) is None
+    assert (
+        get_entitlement_usage_counter(INNOVATION_PROJECT_QUOTA_KEY)
+        is count_innovation_projects
+    )
     assert (
         get_module_document_authorizer(DocumentModule.RESEARCHOPS)
         is authorize_researchops_document_access
@@ -873,16 +877,27 @@ def test_app_config_startup_registrations_and_governance_boundaries() -> None:
     assert any("dashboard" in pat for pat in ro_patterns)
 
 
-def test_gov004_quota_guards_split_and_innovation_blocker() -> None:
-    """Verify GOV-004 FACULTY vs STUDENT split & explicit INNOVATION blocker."""
+def test_gov004_quota_guards_split_and_innovation_counter() -> None:
+    """Verify GOV-004 FACULTY/STUDENT/INNOVATION split & status exemptions."""
     tid = uuid.uuid4()
     provider = _FakeQuotaProvider(limit=2)
     register_commercial_quota_provider(provider)
 
-    assert consumes_project_quota(ResearchProjectStatus.DRAFT) is False
-    assert consumes_project_quota(ResearchProjectStatus.CANCELLED) is False
-    assert consumes_project_quota(ResearchProjectStatus.REJECTED) is False
-    assert consumes_project_quota(ResearchProjectStatus.PROPOSED) is True
+    for non_quota_st in (
+        ResearchProjectStatus.DRAFT,
+        ResearchProjectStatus.CANCELLED,
+        ResearchProjectStatus.REJECTED,
+    ):
+        assert consumes_project_quota(non_quota_st) is False
+    for quota_st in (
+        ResearchProjectStatus.PROPOSED,
+        ResearchProjectStatus.UNDER_REVIEW,
+        ResearchProjectStatus.APPROVED,
+        ResearchProjectStatus.IN_PROGRESS,
+        ResearchProjectStatus.ON_HOLD,
+        ResearchProjectStatus.COMPLETED,
+    ):
+        assert consumes_project_quota(quota_st) is True
 
     assert (
         resolve_project_entitlement_key(ResearchProjectType.FACULTY_RESEARCH)
@@ -892,16 +907,18 @@ def test_gov004_quota_guards_split_and_innovation_blocker() -> None:
         resolve_project_entitlement_key(ResearchProjectType.STUDENT_PROJECT)
         == STUDENT_PROJECT_QUOTA_KEY
     )
-    with pytest.raises(GovernanceBlockerError) as blocker_exc:
+    assert (
         resolve_project_entitlement_key(ResearchProjectType.INNOVATION)
-    assert blocker_exc.value.default_code == "GOVERNANCE_POLICY_PENDING"
-    assert blocker_exc.value.details["governance_id"] == "GOV-004"
+        == INNOVATION_PROJECT_QUOTA_KEY
+    )
 
     with pytest.raises(ValidationDomainError):
         resolve_project_entitlement_key("UNKNOWN")
 
     with pytest.raises(ValidationDomainError):
         count_faculty_research_projects(tid)
+    with pytest.raises(ValidationDomainError):
+        count_innovation_projects(tid)
 
     c1, c2, ctx = _offline_tenant(tid)
     with c1, c2, ctx:
@@ -911,24 +928,27 @@ def test_gov004_quota_guards_split_and_innovation_blocker() -> None:
             rp_cnt.return_value = 2
             assert count_faculty_research_projects(tid) == 2
             assert count_student_projects(tid) == 2
+            assert count_innovation_projects(tid) == 2
 
-        # DRAFT or 0 delta bypasses quota
-        assert (
-            assert_research_project_quota(
-                tenant_id=tid,
-                project_type=ResearchProjectType.FACULTY_RESEARCH,
-                target_status=ResearchProjectStatus.DRAFT,
-            )
-            is None
-        )
-        assert (
-            assert_research_project_quota(
-                tenant_id=tid,
-                project_type=ResearchProjectType.INNOVATION,
-                target_status=ResearchProjectStatus.DRAFT,
-            )
-            is None
-        )
+        # DRAFT/CANCELLED/REJECTED or 0 delta bypass quota across all 3 types
+        for pt in (
+            ResearchProjectType.FACULTY_RESEARCH,
+            ResearchProjectType.STUDENT_PROJECT,
+            ResearchProjectType.INNOVATION,
+        ):
+            for non_quota_st in (
+                ResearchProjectStatus.DRAFT,
+                ResearchProjectStatus.CANCELLED,
+                ResearchProjectStatus.REJECTED,
+            ):
+                assert (
+                    assert_research_project_quota(
+                        tenant_id=tid,
+                        project_type=pt,
+                        target_status=non_quota_st,
+                    )
+                    is None
+                )
         assert (
             assert_research_project_quota(
                 tenant_id=tid,
@@ -971,6 +991,20 @@ def test_gov004_quota_guards_split_and_innovation_blocker() -> None:
                 project_type=ResearchProjectType.STUDENT_PROJECT,
                 target_status=ResearchProjectStatus.APPROVED,
             )
+            used_innovation = assert_research_project_quota(
+                tenant_id=tid,
+                project_type=ResearchProjectType.INNOVATION,
+                target_status=ResearchProjectStatus.PROPOSED,
+            )
+            # COMPLETED consumes quota under G4-Q2 across all 3 types
+            assert (
+                assert_research_project_quota(
+                    tenant_id=tid,
+                    project_type=ResearchProjectType.INNOVATION,
+                    target_status=ResearchProjectStatus.COMPLETED,
+                )
+                == INNOVATION_PROJECT_QUOTA_KEY
+            )
             rp_count.return_value = 2
             with pytest.raises(QuotaExceededError):
                 assert_research_project_quota(
@@ -978,17 +1012,18 @@ def test_gov004_quota_guards_split_and_innovation_blocker() -> None:
                     project_type=ResearchProjectType.FACULTY_RESEARCH,
                     target_status=ResearchProjectStatus.PROPOSED,
                 )
+            with pytest.raises(QuotaExceededError):
+                assert_research_project_quota(
+                    tenant_id=tid,
+                    project_type=ResearchProjectType.INNOVATION,
+                    target_status=ResearchProjectStatus.PROPOSED,
+                )
         assert used_faculty == FACULTY_RESEARCH_QUOTA_KEY
         assert used_student == STUDENT_PROJECT_QUOTA_KEY
+        assert used_innovation == INNOVATION_PROJECT_QUOTA_KEY
         assert (tid, FACULTY_RESEARCH_QUOTA_KEY) in provider.calls
         assert (tid, STUDENT_PROJECT_QUOTA_KEY) in provider.calls
-
-        with pytest.raises(GovernanceBlockerError):
-            assert_research_project_quota(
-                tenant_id=tid,
-                project_type=ResearchProjectType.INNOVATION,
-                target_status=ResearchProjectStatus.PROPOSED,
-            )
+        assert (tid, INNOVATION_PROJECT_QUOTA_KEY) in provider.calls
 
 
 def test_access_and_scope_contracts_unit() -> None:

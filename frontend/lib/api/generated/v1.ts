@@ -12441,7 +12441,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description RBAC, OWNED_ONLY, GOV-004, quota, or subscription error */
+            /** @description RBAC, OWNED_ONLY, quota, or subscription error */
             403: {
                 headers: {
                     [name: string]: unknown;
