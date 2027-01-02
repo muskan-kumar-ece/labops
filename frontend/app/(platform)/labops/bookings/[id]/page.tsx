@@ -204,52 +204,102 @@ export default function BookingDetailPage() {
       ) : null}
 
       {booking?.impact_flagged ? (
-        <div
-          role="alert"
-          className="flex items-start gap-3 rounded-[var(--radius-md)] border border-[var(--warning)] bg-[var(--warning-subtle)] px-4 py-3 text-[13px] text-[var(--foreground)]"
-        >
-          <AlertTriangle
-            className="mt-0.5 size-4 shrink-0 text-[var(--warning)]"
-            aria-hidden="true"
-          />
-          <div className="space-y-2">
-            <div>
-              <p className="font-semibold">Resource Outage or Status Impact Flagged</p>
-              <p className="mt-0.5 text-[var(--muted-foreground)]">
-                Your reservation has NOT been cancelled and remains {booking.status}. The
-                underlying laboratory or equipment entered maintenance, transfer, or
-                availability restriction after submission, and approvals remain paused
-                until restoration.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {booking.asset_id ? (
-                <>
+        booking.impact_reason === "RESEARCH_PROJECT_CANCELLED" ? (
+          <div
+            role="alert"
+            className="flex items-start gap-3 rounded-[var(--radius-md)] border border-[var(--destructive)] bg-[var(--destructive-subtle)] px-4 py-3 text-[13px] text-[var(--foreground)]"
+          >
+            <AlertTriangle
+              className="mt-0.5 size-4 shrink-0 text-[var(--destructive)]"
+              aria-hidden="true"
+            />
+            <div className="space-y-2">
+              <div>
+                <p className="font-semibold">
+                  Project Cancelled Review — Reservation Requires Attention
+                </p>
+                <p className="mt-0.5 text-[var(--muted-foreground)]">
+                  The linked Research Project was cancelled or rejected, while this
+                  reservation remains {booking.status} rather than being auto-cancelled.
+                  Review project cancellation details or cancel the reservation if no
+                  longer needed.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {booking.research_project_id ? (
+                  <Link
+                    href={`/researchops/projects/${booking.research_project_id}`}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+                  >
+                    <span>Inspect Linked Research Project</span>
+                  </Link>
+                ) : null}
+                {booking.asset_id ? (
                   <Link
                     href={`/labops/assets/${booking.asset_id}`}
                     className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
                   >
                     <span>View Equipment Asset</span>
                   </Link>
+                ) : booking.laboratory_id ? (
                   <Link
-                    href={`/labops/maintenance?asset_id=${booking.asset_id}`}
+                    href={`/labops/laboratories/${booking.laboratory_id}`}
                     className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
                   >
-                    <Wrench className="size-3.5" aria-hidden="true" />
-                    <span>Inspect Maintenance Status</span>
+                    <span>View Laboratory Status</span>
                   </Link>
-                </>
-              ) : booking.laboratory_id ? (
-                <Link
-                  href={`/labops/laboratories/${booking.laboratory_id}`}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
-                >
-                  <span>View Laboratory Status</span>
-                </Link>
-              ) : null}
+                ) : null}
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div
+            role="alert"
+            className="flex items-start gap-3 rounded-[var(--radius-md)] border border-[var(--warning)] bg-[var(--warning-subtle)] px-4 py-3 text-[13px] text-[var(--foreground)]"
+          >
+            <AlertTriangle
+              className="mt-0.5 size-4 shrink-0 text-[var(--warning)]"
+              aria-hidden="true"
+            />
+            <div className="space-y-2">
+              <div>
+                <p className="font-semibold">Resource Outage or Status Impact Flagged</p>
+                <p className="mt-0.5 text-[var(--muted-foreground)]">
+                  Your reservation has NOT been cancelled and remains {booking.status}.
+                  The underlying laboratory or equipment entered maintenance, transfer, or
+                  availability restriction after submission, and approvals remain paused
+                  until restoration.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {booking.asset_id ? (
+                  <>
+                    <Link
+                      href={`/labops/assets/${booking.asset_id}`}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+                    >
+                      <span>View Equipment Asset</span>
+                    </Link>
+                    <Link
+                      href={`/labops/maintenance?asset_id=${booking.asset_id}`}
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+                    >
+                      <Wrench className="size-3.5" aria-hidden="true" />
+                      <span>Inspect Maintenance Status</span>
+                    </Link>
+                  </>
+                ) : booking.laboratory_id ? (
+                  <Link
+                    href={`/labops/laboratories/${booking.laboratory_id}`}
+                    className="inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--card)] px-3 text-[12px] font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+                  >
+                    <span>View Laboratory Status</span>
+                  </Link>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        )
       ) : booking &&
         (booking.status === "PENDING" || booking.status === "APPROVED") &&
         booking.timeline.some((evt) => evt.event_type === "IMPACT_CLEARED") ? (
@@ -420,6 +470,9 @@ export default function BookingDetailPage() {
         onSuccess={(updated, kind) => {
           setActiveAction(null);
           setNotice(`Booking updated (${kind}). Current status: ${updated.status}.`);
+          if (!tenantId) {
+            return;
+          }
           void queryClient.invalidateQueries({
             queryKey: tenantQueryKey(tenantId, "labops-booking-detail", bookingId),
           });

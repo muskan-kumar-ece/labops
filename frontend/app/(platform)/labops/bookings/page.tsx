@@ -21,7 +21,10 @@ import {
   BookingActionDialog,
   BookingActionKind,
 } from "@/components/labops/BookingActionDialog";
-import { BookingRequestDialog } from "@/components/labops/BookingRequestDialog";
+import {
+  BookingPrefillIssues,
+  BookingRequestDialog,
+} from "@/components/labops/BookingRequestDialog";
 import {
   BookingStatusBadge,
   formatLabopsTimestamp,
@@ -37,6 +40,7 @@ import { LabOpsClientError } from "@/lib/api/errors";
 import { listBookings } from "@/lib/api/labops";
 import { useAuth } from "@/lib/auth/context";
 import { BookingRecord, BookingResourceType, BookingStatus } from "@/lib/types/labops";
+import { parseUuidQueryParam } from "@/lib/utils";
 
 function BookingsWorkspaceContent() {
   const { auth, can, canAny } = useAuth();
@@ -52,6 +56,10 @@ function BookingsWorkspaceContent() {
     "labops.assets.view"
   );
   const canRequest = can("labops.bookings.request");
+  const canViewLaboratories = can("labops.laboratories.view");
+  const defaultResourceTypeFallback: BookingResourceType = canViewLaboratories
+    ? "LABORATORY"
+    : "ASSET";
   const canApprove =
     can("labops.bookings.approve") && auth?.membership?.scope_level !== "OWNED_ONLY";
 
@@ -66,15 +74,29 @@ function BookingsWorkspaceContent() {
 
   const qNew = searchParams.get("new") === "1";
   const qType = searchParams.get("resource_type");
+  const parsedLabParam = parseUuidQueryParam(searchParams.get("laboratory_id"));
+  const parsedAssetParam = parseUuidQueryParam(searchParams.get("asset_id"));
+  const parsedProjectParam = parseUuidQueryParam(searchParams.get("research_project_id"));
   const initialPrefillType: BookingResourceType =
-    qType === "ASSET" || qType === "LABORATORY" ? qType : "LABORATORY";
-  const initialPrefillLabId = searchParams.get("laboratory_id") ?? "";
-  const initialPrefillAssetId = searchParams.get("asset_id") ?? "";
+    qType === "ASSET" || qType === "LABORATORY"
+      ? qType
+      : parsedAssetParam.value
+        ? "ASSET"
+        : defaultResourceTypeFallback;
+  const initialPrefillLabId = parsedLabParam.value;
+  const initialPrefillAssetId = parsedAssetParam.value;
+  const initialPrefillProjectId = parsedProjectParam.value;
 
   const [requestOpen, setRequestOpen] = useState(() => qNew && canRequest);
   const [prefillType, setPrefillType] = useState<BookingResourceType>(initialPrefillType);
   const [prefillLabId, setPrefillLabId] = useState(initialPrefillLabId);
   const [prefillAssetId, setPrefillAssetId] = useState(initialPrefillAssetId);
+  const [prefillProjectId, setPrefillProjectId] = useState(initialPrefillProjectId);
+  const [prefillIssues, setPrefillIssues] = useState<BookingPrefillIssues>(() => ({
+    invalidResearchProjectId: parsedProjectParam.isInvalid,
+    invalidLaboratoryId: parsedLabParam.isInvalid,
+    invalidAssetId: parsedAssetParam.isInvalid,
+  }));
 
   const [activeBooking, setActiveBooking] = useState<BookingRecord | null>(null);
   const [activeAction, setActiveAction] = useState<BookingActionKind | null>(null);
@@ -130,6 +152,9 @@ function BookingsWorkspaceContent() {
 
   function refreshBookings(msg: string) {
     setNotice(msg);
+    if (!tenantId) {
+      return;
+    }
     void queryClient.invalidateQueries({
       queryKey: tenantQueryKey(tenantId, "labops-bookings"),
     });
@@ -194,15 +219,24 @@ function BookingsWorkspaceContent() {
           !row.impact_flagged &&
           (row.status === "PENDING" || row.status === "APPROVED") &&
           (row.timeline ?? []).some((evt) => evt.event_type === "IMPACT_CLEARED");
+        const isProjectCancelled =
+          row.impact_flagged && row.impact_reason === "RESEARCH_PROJECT_CANCELLED";
         return (
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <BookingStatusBadge status={row.status} />
               {row.impact_flagged ? (
-                <Badge variant="warning" className="gap-1">
-                  <AlertTriangle className="size-3" aria-hidden="true" />
-                  <span>Outage Impact</span>
-                </Badge>
+                isProjectCancelled ? (
+                  <Badge variant="destructive" className="gap-1">
+                    <AlertTriangle className="size-3" aria-hidden="true" />
+                    <span>Project Cancelled Review</span>
+                  </Badge>
+                ) : (
+                  <Badge variant="warning" className="gap-1">
+                    <AlertTriangle className="size-3" aria-hidden="true" />
+                    <span>Outage Impact</span>
+                  </Badge>
+                )
               ) : null}
               {hasClearedHistory ? (
                 <Badge variant="success" className="gap-1">
@@ -214,16 +248,25 @@ function BookingsWorkspaceContent() {
             {row.impact_flagged ? (
               <p className="text-[11px] text-[var(--muted-foreground)]">
                 Active (not cancelled) ·{" "}
-                <Link
-                  href={
-                    row.asset_id
-                      ? `/labops/maintenance?asset_id=${row.asset_id}`
-                      : `/labops/laboratories/${row.laboratory_id}`
-                  }
-                  className="font-medium text-[var(--primary)] hover:underline"
-                >
-                  {row.asset_id ? "Inspect maintenance" : "View laboratory"}
-                </Link>
+                {isProjectCancelled && row.research_project_id ? (
+                  <Link
+                    href={`/researchops/projects/${row.research_project_id}`}
+                    className="font-medium text-[var(--primary)] hover:underline"
+                  >
+                    Inspect project cancellation
+                  </Link>
+                ) : (
+                  <Link
+                    href={
+                      row.asset_id
+                        ? `/labops/maintenance?asset_id=${row.asset_id}`
+                        : `/labops/laboratories/${row.laboratory_id}`
+                    }
+                    className="font-medium text-[var(--primary)] hover:underline"
+                  >
+                    {row.asset_id ? "Inspect maintenance" : "View laboratory"}
+                  </Link>
+                )}
               </p>
             ) : hasClearedHistory ? (
               <p className="text-[11px] text-[var(--success)]">
@@ -326,9 +369,15 @@ function BookingsWorkspaceContent() {
             type="button"
             className="min-h-11"
             onClick={() => {
-              setPrefillType("LABORATORY");
+              setPrefillType(defaultResourceTypeFallback);
               setPrefillLabId("");
               setPrefillAssetId("");
+              setPrefillProjectId("");
+              setPrefillIssues({
+                invalidResearchProjectId: false,
+                invalidLaboratoryId: false,
+                invalidAssetId: false,
+              });
               setRequestOpen(true);
             }}
           >
@@ -515,6 +564,8 @@ function BookingsWorkspaceContent() {
           defaultResourceType={prefillType}
           defaultLaboratoryId={prefillLabId}
           defaultAssetId={prefillAssetId}
+          defaultResearchProjectId={prefillProjectId}
+          prefillIssues={prefillIssues}
           onSuccess={(created) => {
             setRequestOpen(false);
             refreshBookings(

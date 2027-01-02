@@ -12,6 +12,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db.models import Q
 from django.test import override_settings
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -43,14 +44,25 @@ from apps.labops.enums import (
 from apps.labops.events import (
     flag_approved_bookings_for_cancelled_project,
     reconcile_restored_bookings_for_resource,
+    resolve_effective_booking_impact_reason,
 )
+from apps.labops.models import Asset, Booking, Laboratory
+from apps.labops.selectors import (
+    build_bookable_asset_context,
+    list_bookable_assets_for_booking_selector,
+)
+from apps.labops.serializers import BookingSerializer
 from apps.labops.services.bookings import (
     _assert_request_scope,
     check_booking_availability,
     request_booking,
 )
 from apps.labops.services.inventory import record_stock_movement
-from apps.labops.views import BookingAvailabilityView, LinkableResearchProjectListView
+from apps.labops.views import (
+    BookableAssetListView,
+    BookingAvailabilityView,
+    LinkableResearchProjectListView,
+)
 from apps.notifications.services import _format_event_copy
 from apps.organizations.models import MembershipStatus, ScopeLevel
 from apps.outbox.models import OutboxEvent
@@ -2171,3 +2183,993 @@ def test_flag_approved_bookings_keeps_approved_status_and_maintenance_isolated()
     title_maint, body_maint, _, _ = _format_event_copy(maint_ev)
     assert "Oscilloscope" in title_maint
     assert "flagged" in body_maint.lower()
+
+
+# ---------------------------------------------------------------------------
+# G. Stage B — BookableAssetListView 11-row RBAC/DENY matrix & selector
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("permissions", "flag_enabled", "expected_status"),
+    [
+        (frozenset({"labops.bookings.request"}), False, 200),
+        (frozenset({"labops.bookings.approve"}), False, 200),
+        (frozenset({"labops.assets.view"}), False, 200),
+        (frozenset({"labops.bookings.view"}), False, 403),
+        (frozenset({"labops.bookings.view"}), True, 200),
+        (frozenset({"labops.laboratories.view"}), False, 403),
+        (frozenset({"labops.inventory.view"}), False, 403),
+        (frozenset(), False, 403),
+    ],
+)
+def test_bookable_assets_view_permission_matrix(
+    permissions: frozenset[str],
+    flag_enabled: bool,
+    expected_status: int,
+) -> None:
+    tid = generate_uuid7()
+    cid = generate_uuid7()
+    did = generate_uuid7()
+    mid = generate_uuid7()
+    lab = Laboratory(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        laboratory_type_id=generate_uuid7(),
+        code="LAB-B01",
+        name="Robotics Arena",
+        status=LaboratoryStatus.ACTIVE,
+        is_bookable=True,
+        lock_contained_assets=True,
+    )
+    asset = Asset(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        laboratory_id=lab.id,
+        category_id=generate_uuid7(),
+        asset_code="AST-B01",
+        name="Lidar Rig",
+        operational_status=AssetOperationalStatus.ACTIVE,
+        is_bookable=True,
+        booking_mode=AssetBookingMode.FOLLOW_LAB_LOCK,
+    )
+
+    factory = APIRequestFactory()
+    req, rbac = _bind_request(
+        factory.get("/api/v1/labops/bookings/bookable-assets/"),
+        tenant_id=tid,
+        member_id=mid,
+        permissions=permissions,
+        scope_level=ScopeLevel.TENANT,
+    )
+
+    with (
+        override_settings(LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS=flag_enabled),
+        patch("apps.permissions.org_views.tenant_context", _fake_tenant_ctx),
+        patch("apps.permissions.evaluator.evaluate_membership_rbac", return_value=rbac),
+        patch(
+            "apps.labops.views.list_bookable_assets_for_booking_selector",
+            return_value=[asset],
+        ) as m_list,
+        patch(
+            "apps.labops.views.build_bookable_asset_context",
+            return_value={"labs_by_id": {lab.id: lab}},
+        ),
+    ):
+        resp = BookableAssetListView.as_view()(req)
+
+    assert resp.status_code == expected_status
+    if expected_status == 200:
+        assert resp.data["count"] == 1
+        row = resp.data["results"][0]
+        assert row["id"] == str(asset.id)
+        assert row["asset_code"] == "AST-B01"
+        assert row["laboratory_code"] == "LAB-B01"
+        assert row["laboratory_name"] == "Robotics Arena"
+        assert row["effective_is_bookable"] is True
+        assert "purchase_cost_paise" not in row
+        assert "qr_svg" not in row
+        assert "created_by_membership_id" not in row
+        m_list.assert_called_once()
+    else:
+        m_list.assert_not_called()
+
+
+def test_bookable_assets_view_deny_and_grant_override_scenarios() -> None:
+    """C-01 OR+DENY matrix: partial DENY, sole DENY, full DENY, and GRANT."""
+    tid = generate_uuid7()
+    mid = generate_uuid7()
+    role_id = generate_uuid7()
+    factory = APIRequestFactory()
+
+    def _eval_with_overrides(
+        *,
+        role_perms: list[str],
+        deny_codes: tuple[str, ...] = (),
+        grant_codes: tuple[str, ...] = (),
+    ) -> Any:
+        membership = SimpleNamespace(
+            id=mid,
+            tenant_id=tid,
+            permission_version=1,
+            status=MembershipStatus.ACTIVE,
+        )
+        overrides = [
+            SimpleNamespace(
+                permission=SimpleNamespace(code=code),
+                effect=PermissionOverrideEffect.DENY,
+            )
+            for code in deny_codes
+        ] + [
+            SimpleNamespace(
+                permission=SimpleNamespace(code=code),
+                effect=PermissionOverrideEffect.GRANT,
+            )
+            for code in grant_codes
+        ]
+        with (
+            patch("apps.permissions.evaluator.cache.get", return_value=None),
+            patch("apps.permissions.evaluator.cache.set"),
+            patch(
+                "apps.permissions.evaluator.MembershipRole.objects.filter",
+                return_value=_ChainQS(values_list_items=[role_id]),
+            ),
+            patch(
+                "apps.permissions.evaluator.Role.objects.filter",
+                return_value=_ChainQS(
+                    items=[SimpleNamespace(id=role_id, slug="faculty_member")]
+                ),
+            ),
+            patch(
+                "apps.permissions.models.RolePermission.objects.filter",
+                return_value=_ChainQS(values_list_items=role_perms),
+            ),
+            patch(
+                "apps.permissions.evaluator.MembershipPermission.objects.filter",
+                return_value=_ChainQS(items=overrides),
+            ),
+        ):
+            return evaluate_membership_rbac(cast(Any, membership))
+
+    # Row 9 (C-01 #1): request + assets.view, DENY assets.view -> 200 via request
+    eval_partial_deny = _eval_with_overrides(
+        role_perms=["labops.bookings.request", "labops.assets.view"],
+        deny_codes=("labops.assets.view",),
+    )
+    assert "labops.assets.view" not in eval_partial_deny.permissions
+    assert "labops.bookings.request" in eval_partial_deny.permissions
+    req_ok, rbac_partial = _bind_request(
+        factory.get("/api/v1/labops/bookings/bookable-assets/"),
+        tenant_id=tid,
+        member_id=mid,
+        permissions=eval_partial_deny.permissions,
+    )
+    with (
+        patch("apps.permissions.org_views.tenant_context", _fake_tenant_ctx),
+        patch(
+            "apps.permissions.evaluator.evaluate_membership_rbac",
+            return_value=rbac_partial,
+        ),
+        patch(
+            "apps.labops.views.list_bookable_assets_for_booking_selector",
+            return_value=[],
+        ),
+        patch(
+            "apps.labops.views.build_bookable_asset_context",
+            return_value={"labs_by_id": {}},
+        ),
+    ):
+        assert BookableAssetListView.as_view()(req_ok).status_code == 200
+
+    # Row 10 (C-01 #2): request only, DENY request -> 403
+    eval_sole_deny = _eval_with_overrides(
+        role_perms=["labops.bookings.request"],
+        deny_codes=("labops.bookings.request",),
+    )
+    req_deny1, rbac_deny1 = _bind_request(
+        factory.get("/api/v1/labops/bookings/bookable-assets/"),
+        tenant_id=tid,
+        member_id=mid,
+        permissions=eval_sole_deny.permissions,
+    )
+    with (
+        patch("apps.permissions.org_views.tenant_context", _fake_tenant_ctx),
+        patch(
+            "apps.permissions.evaluator.evaluate_membership_rbac",
+            return_value=rbac_deny1,
+        ),
+    ):
+        assert BookableAssetListView.as_view()(req_deny1).status_code == 403
+
+    # Row 11 (C-01 #3 + GRANT): DENY both -> 403; GRANT request -> 200
+    eval_all_deny = _eval_with_overrides(
+        role_perms=["labops.bookings.request", "labops.assets.view"],
+        deny_codes=("labops.bookings.request", "labops.assets.view"),
+    )
+    req_deny2, rbac_deny2 = _bind_request(
+        factory.get("/api/v1/labops/bookings/bookable-assets/"),
+        tenant_id=tid,
+        member_id=mid,
+        permissions=eval_all_deny.permissions,
+    )
+    with (
+        patch("apps.permissions.org_views.tenant_context", _fake_tenant_ctx),
+        patch(
+            "apps.permissions.evaluator.evaluate_membership_rbac",
+            return_value=rbac_deny2,
+        ),
+    ):
+        assert BookableAssetListView.as_view()(req_deny2).status_code == 403
+
+    eval_grant = _eval_with_overrides(
+        role_perms=["labops.laboratories.view"],
+        grant_codes=("labops.bookings.request",),
+    )
+    req_grant, rbac_grant = _bind_request(
+        factory.get("/api/v1/labops/bookings/bookable-assets/"),
+        tenant_id=tid,
+        member_id=mid,
+        permissions=eval_grant.permissions,
+    )
+    with (
+        patch("apps.permissions.org_views.tenant_context", _fake_tenant_ctx),
+        patch(
+            "apps.permissions.evaluator.evaluate_membership_rbac",
+            return_value=rbac_grant,
+        ),
+        patch(
+            "apps.labops.views.list_bookable_assets_for_booking_selector",
+            return_value=[],
+        ),
+        patch(
+            "apps.labops.views.build_bookable_asset_context",
+            return_value={"labs_by_id": {}},
+        ),
+    ):
+        assert BookableAssetListView.as_view()(req_grant).status_code == 200
+
+
+def test_bookable_assets_view_query_params_and_selector_scope_filters() -> None:
+    tid = generate_uuid7()
+    cid = generate_uuid7()
+    lid = generate_uuid7()
+    pid = generate_uuid7()
+    mid = generate_uuid7()
+    factory = APIRequestFactory()
+
+    req_ok, rbac = _bind_request(
+        factory.get(
+            "/api/v1/labops/bookings/bookable-assets/",
+            {
+                "search": "Spectro",
+                "campus_id": str(cid),
+                "laboratory_id": str(lid),
+                "research_project_id": str(pid),
+                "page": "1",
+                "page_size": "10",
+            },
+        ),
+        tenant_id=tid,
+        member_id=mid,
+        permissions=frozenset({"labops.bookings.request"}),
+    )
+    with (
+        patch("apps.permissions.org_views.tenant_context", _fake_tenant_ctx),
+        patch("apps.permissions.evaluator.evaluate_membership_rbac", return_value=rbac),
+        patch(
+            "apps.labops.views.list_bookable_assets_for_booking_selector",
+            return_value=[],
+        ) as m_sel,
+        patch(
+            "apps.labops.views.build_bookable_asset_context",
+            return_value={"labs_by_id": {}},
+        ),
+    ):
+        resp_ok = BookableAssetListView.as_view()(req_ok)
+    assert resp_ok.status_code == 200
+    assert m_sel.call_args.kwargs == {
+        "tenant_id": tid,
+        "scope": m_sel.call_args.kwargs["scope"],
+        "campus_id": cid,
+        "laboratory_id": lid,
+        "research_project_id": pid,
+        "search": "Spectro",
+    }
+
+    req_bad, rbac_bad = _bind_request(
+        factory.get("/api/v1/labops/bookings/bookable-assets/?unknown=1"),
+        tenant_id=tid,
+        member_id=mid,
+        permissions=frozenset({"labops.bookings.request"}),
+    )
+    with (
+        patch("apps.permissions.org_views.tenant_context", _fake_tenant_ctx),
+        patch(
+            "apps.permissions.evaluator.evaluate_membership_rbac",
+            return_value=rbac_bad,
+        ),
+    ):
+        assert BookableAssetListView.as_view()(req_bad).status_code == 400
+
+    # Direct selector OWNED_ONLY logic (w/ & w/o project + empty campus)
+    class _SelectorQS(_ChainQS):
+        def __init__(self) -> None:
+            super().__init__()
+            self.none_called = False
+
+        def none(self) -> _SelectorQS:
+            self.none_called = True
+            return self
+
+    asset_qs_empty = _SelectorQS()
+    lab_qs = _SelectorQS()
+    scope_empty_campus = _scope(ScopeLevel.OWNED_ONLY, campus_ids=[], member_id=mid)
+    with (
+        patch(
+            "apps.labops.selectors.require_matching_tenant", return_value=tid
+        ),
+        patch(
+            "apps.labops.selectors.Asset.objects.for_tenant",
+            return_value=asset_qs_empty,
+        ),
+        patch(
+            "apps.labops.selectors.Laboratory.objects.for_tenant",
+            return_value=lab_qs,
+        ),
+        patch("apps.labops.selectors.Exists", side_effect=lambda _q: Q()),
+    ):
+        list_bookable_assets_for_booking_selector(
+            tenant_id=tid,
+            scope=scope_empty_campus,
+        )
+    assert asset_qs_empty.none_called is True
+
+    # OWNED_ONLY without project filters created_by_membership_id + campus_ids
+    asset_qs_own = _SelectorQS()
+    scope_own = _scope(ScopeLevel.OWNED_ONLY, campus_ids=[str(cid)], member_id=mid)
+    with (
+        patch("apps.labops.selectors.require_matching_tenant", return_value=tid),
+        patch(
+            "apps.labops.selectors.Asset.objects.for_tenant",
+            return_value=asset_qs_own,
+        ),
+        patch(
+            "apps.labops.selectors.Laboratory.objects.for_tenant",
+            return_value=lab_qs,
+        ),
+        patch("apps.labops.selectors.Exists", side_effect=lambda _q: Q()),
+    ):
+        list_bookable_assets_for_booking_selector(tenant_id=tid, scope=scope_own)
+    assert any(
+        kw.get("created_by_membership_id") == mid
+        and kw.get("campus_id__in") == (str(cid),)
+        for _, kw in asset_qs_own.filter_calls
+    )
+
+    # OWNED_ONLY with project on same campus filters campus_id=project.campus_id
+    proj = _project_summary(tenant_id=tid, project_id=pid, campus_id=cid)
+    asset_qs_proj = _SelectorQS()
+    with (
+        patch("apps.labops.selectors.require_matching_tenant", return_value=tid),
+        patch(
+            "apps.labops.selectors.Asset.objects.for_tenant",
+            return_value=asset_qs_proj,
+        ),
+        patch(
+            "apps.labops.selectors.Laboratory.objects.for_tenant",
+            return_value=lab_qs,
+        ),
+        patch("apps.labops.selectors.Exists", side_effect=lambda _q: Q()),
+        patch(
+            "apps.labops.selectors.require_linkable_research_project",
+            return_value=proj,
+        ) as m_req_proj,
+    ):
+        list_bookable_assets_for_booking_selector(
+            tenant_id=tid,
+            scope=scope_own,
+            research_project_id=pid,
+            campus_id=cid,
+            laboratory_id=lid,
+            search="Lidar",
+        )
+    m_req_proj.assert_called_once_with(
+        tenant_id=tid, project_id=pid, scope=scope_own, lock_for_update=False
+    )
+    assert any(
+        kw.get("campus_id") == cid for _, kw in asset_qs_proj.filter_calls
+    )
+    assert not any(
+        "created_by_membership_id" in kw for _, kw in asset_qs_proj.filter_calls
+    )
+
+    # Empty context helper avoids DB calls; non-empty hydrates labs_by_id
+    sample_lab = _b_lab(tid, cid, generate_uuid7())
+    sample_asset = _b_asset(tid, sample_lab)
+    with patch("apps.labops.selectors.require_matching_tenant", return_value=tid):
+        assert build_bookable_asset_context(tenant_id=tid, assets=[]) == {
+            "labs_by_id": {}
+        }
+
+    class _LabContextQS:
+        def filter(self, *_a: Any, **_k: Any) -> _LabContextQS:
+            return self
+
+        def only(self, *_a: Any) -> list[Laboratory]:
+            return [sample_lab]
+
+    with (
+        patch("apps.labops.selectors.require_matching_tenant", return_value=tid),
+        patch(
+            "apps.labops.selectors.Laboratory.objects.for_tenant",
+            return_value=_LabContextQS(),
+        ),
+    ):
+        assert build_bookable_asset_context(
+            tenant_id=tid, assets=[sample_asset]
+        ) == {"labs_by_id": {sample_lab.id: sample_lab}}
+
+    # OWNED_ONLY fails closed if project campus_id is outside membership campus_ids
+    other_cid = generate_uuid7()
+    asset_qs_out_campus = _SelectorQS()
+    with (
+        patch("apps.labops.selectors.require_matching_tenant", return_value=tid),
+        patch(
+            "apps.labops.selectors.require_linkable_research_project",
+            return_value=SimpleNamespace(id=pid, campus_id=other_cid),
+        ),
+        patch(
+            "apps.labops.selectors.Asset.objects.for_tenant",
+            return_value=asset_qs_out_campus,
+        ),
+        patch("apps.labops.selectors.Exists", side_effect=lambda _q: Q()),
+        patch(
+            "apps.labops.selectors.Laboratory.objects.for_tenant",
+            return_value=_SelectorQS(),
+        ),
+    ):
+        list_bookable_assets_for_booking_selector(
+            tenant_id=tid, scope=scope_own, research_project_id=pid
+        )
+    assert asset_qs_out_campus.none_called is True
+
+    # AUD-M74SB-04: non-OWNED_ONLY narrow to project campus & reject mismatch
+    did = sample_lab.department_id
+    for lvl, c_ids, d_ids in [
+        (ScopeLevel.TENANT, [str(cid), str(other_cid)], [str(did)]),
+        (ScopeLevel.CAMPUS, [str(cid), str(other_cid)], [str(did)]),
+        (ScopeLevel.DEPARTMENT, [str(cid)], [str(did)]),
+    ]:
+        scope_non_own = _scope(lvl, campus_ids=c_ids, dept_ids=d_ids, member_id=mid)
+        scoped_qs = _SelectorQS()
+        with (
+            patch("apps.labops.selectors.require_matching_tenant", return_value=tid),
+            patch(
+                "apps.labops.selectors.require_linkable_research_project",
+                return_value=proj,
+            ),
+            patch(
+                "apps.labops.selectors.Asset.objects.for_tenant",
+                return_value=scoped_qs,
+            ),
+            patch(
+                "apps.labops.selectors.Laboratory.objects.for_tenant",
+                return_value=lab_qs,
+            ),
+            patch("apps.labops.selectors.Exists", side_effect=lambda _q: Q()),
+            patch.object(
+                scope_non_own, "filter_queryset", return_value=scoped_qs
+            ) as m_fq,
+        ):
+            list_bookable_assets_for_booking_selector(
+                tenant_id=tid, scope=scope_non_own, research_project_id=pid
+            )
+        m_fq.assert_called_once()
+        assert any(
+            kw.get("campus_id") == proj.campus_id for _, kw in scoped_qs.filter_calls
+        )
+
+    # Conflicting client-supplied campus_id cannot override project campus
+    for conflict_scope in (_scope(ScopeLevel.TENANT, member_id=mid), scope_own):
+        conflict_qs = _SelectorQS()
+        with (
+            patch("apps.labops.selectors.require_matching_tenant", return_value=tid),
+            patch(
+                "apps.labops.selectors.require_linkable_research_project",
+                return_value=proj,
+            ),
+            patch(
+                "apps.labops.selectors.Asset.objects.for_tenant",
+                return_value=conflict_qs,
+            ),
+            patch(
+                "apps.labops.selectors.Laboratory.objects.for_tenant",
+                return_value=lab_qs,
+            ),
+            patch("apps.labops.selectors.Exists", side_effect=lambda _q: Q()),
+        ):
+            list_bookable_assets_for_booking_selector(
+                tenant_id=tid,
+                scope=conflict_scope,
+                campus_id=other_cid,
+                research_project_id=pid,
+            )
+        assert conflict_qs.none_called is True
+
+
+# ---------------------------------------------------------------------------
+# H. Stage B — 12-scenario effective BookingSerializer.impact_reason matrix
+# ---------------------------------------------------------------------------
+
+
+def _b_lab(
+    tid: uuid.UUID,
+    cid: uuid.UUID,
+    did: uuid.UUID,
+    *,
+    status: str = LaboratoryStatus.ACTIVE,
+    is_bookable: bool = True,
+    lock_contained_assets: bool = True,
+) -> Laboratory:
+    return Laboratory(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        laboratory_type_id=generate_uuid7(),
+        code="LAB-EFF",
+        name="Effective Lab",
+        status=status,
+        is_bookable=is_bookable,
+        lock_contained_assets=lock_contained_assets,
+    )
+
+
+def _b_asset(
+    tid: uuid.UUID,
+    lab: Laboratory,
+    *,
+    operational_status: str = AssetOperationalStatus.ACTIVE,
+    is_bookable: bool = True,
+    booking_mode: str = AssetBookingMode.FOLLOW_LAB_LOCK,
+) -> Asset:
+    return Asset(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=lab.campus_id,
+        department_id=lab.department_id,
+        laboratory_id=lab.id,
+        category_id=generate_uuid7(),
+        asset_code="AST-EFF",
+        name="Effective Rig",
+        operational_status=operational_status,
+        is_bookable=is_bookable,
+        booking_mode=booking_mode,
+    )
+
+
+def _b_booking(
+    tid: uuid.UUID,
+    *,
+    resource_type: str = BookingResourceType.ASSET,
+    lab: Laboratory | None = None,
+    asset: Asset | None = None,
+    project_id: uuid.UUID | None = None,
+    impact_flagged: bool = True,
+) -> Booking:
+    now = datetime(2027, 2, 1, 10, 0, tzinfo=UTC)
+    is_lab = resource_type == BookingResourceType.LABORATORY
+    is_asset = resource_type == BookingResourceType.ASSET
+    return Booking(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        resource_type=resource_type,
+        laboratory_id=lab.id if is_lab and lab else None,
+        asset_id=asset.id if is_asset and asset else None,
+        research_project_id=project_id,
+        requested_by_membership_id=generate_uuid7(),
+        starts_at=now + timedelta(days=1),
+        ends_at=now + timedelta(days=1, hours=2),
+        purpose="Stage B impact serialization verification",
+        status=BookingStatus.APPROVED,
+        impact_flagged=impact_flagged,
+        created_at=now,
+        updated_at=now,
+    )
+
+
+def _audit_evt(action: str, impact_reason: str = "") -> SimpleNamespace:
+    return SimpleNamespace(
+        action=action,
+        created_at=datetime(2027, 2, 1, 12, 0, tzinfo=UTC),
+        actor_membership_id=None,
+        changes={"impact_reason": impact_reason} if impact_reason else {},
+    )
+
+
+def test_booking_serializer_effective_impact_reason_all_12_scenarios() -> None:
+    tid = generate_uuid7()
+    cid = generate_uuid7()
+    did = generate_uuid7()
+    active_lab = _b_lab(tid, cid, did)
+    active_asset = _b_asset(tid, active_lab)
+    active_proj = _project_summary(
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        status=ResearchProjectStatus.IN_PROGRESS,
+    )
+    cancelled_proj = _project_summary(
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        status=ResearchProjectStatus.CANCELLED,
+    )
+    rejected_proj = _project_summary(
+        tenant_id=tid,
+        campus_id=cid,
+        department_id=did,
+        status=ResearchProjectStatus.REJECTED,
+    )
+
+    def _serialize(
+        bk: Booking,
+        *,
+        lab: Laboratory | None,
+        asset: Asset | None = None,
+        proj: ResearchProjectSummary | None = None,
+        events: list[Any] | None = None,
+    ) -> Any:
+        ctx = {
+            "laboratories": {lab.id: lab} if lab else {},
+            "assets": {asset.id: asset} if asset else {},
+            "memberships": {},
+            "approvals": {bk.id: []},
+            "audit_events": {bk.id: events or []},
+            "research_projects": {proj.id: proj} if proj else {},
+        }
+        return BookingSerializer(bk, context=ctx).data["impact_reason"]
+
+    # 1. impact_flagged=False always returns None (even w/ stale events)
+    b1 = _b_booking(
+        tid, asset=active_asset, project_id=cancelled_proj.id, impact_flagged=False
+    )
+    assert (
+        _serialize(
+            b1,
+            lab=active_lab,
+            asset=active_asset,
+            proj=cancelled_proj,
+            events=[
+                _audit_evt(
+                    "labops.booking.impact_flagged", "RESEARCH_PROJECT_CANCELLED"
+                )
+            ],
+        )
+        is None
+    )
+
+    # 2. CANCELLED / REJECTED project keeps RESEARCH_PROJECT_CANCELLED on active asset
+    b2_cancel = _b_booking(tid, asset=active_asset, project_id=cancelled_proj.id)
+    b2_reject = _b_booking(tid, asset=active_asset, project_id=rejected_proj.id)
+    assert (
+        _serialize(b2_cancel, lab=active_lab, asset=active_asset, proj=cancelled_proj)
+        == "RESEARCH_PROJECT_CANCELLED"
+    )
+    assert (
+        _serialize(b2_reject, lab=active_lab, asset=active_asset, proj=rejected_proj)
+        == "RESEARCH_PROJECT_CANCELLED"
+    )
+
+    # 3. Cancelled project takes priority even when asset is also under maintenance
+    maint_asset = _b_asset(
+        tid, active_lab, operational_status=AssetOperationalStatus.UNDER_MAINTENANCE
+    )
+    b3 = _b_booking(tid, asset=maint_asset, project_id=cancelled_proj.id)
+    assert (
+        _serialize(
+            b3,
+            lab=active_lab,
+            asset=maint_asset,
+            proj=cancelled_proj,
+            events=[
+                _audit_evt(
+                    "labops.booking.impact_flagged", "ASSET_UNDER_MAINTENANCE"
+                )
+            ],
+        )
+        == "RESEARCH_PROJECT_CANCELLED"
+    )
+
+    # 4. Active asset outage UNDER_MAINTENANCE
+    b4 = _b_booking(tid, asset=maint_asset, project_id=active_proj.id)
+    assert (
+        _serialize(
+            b4,
+            lab=active_lab,
+            asset=maint_asset,
+            proj=active_proj,
+            events=[
+                _audit_evt(
+                    "labops.booking.impact_flagged", "ASSET_UNDER_MAINTENANCE"
+                )
+            ],
+        )
+        == "ASSET_UNDER_MAINTENANCE"
+    )
+
+    # 5. Active CALIBRATION_FAILED outage (sets asset UNDER_MAINTENANCE)
+    b5 = _b_booking(tid, asset=maint_asset)
+    assert (
+        _serialize(
+            b5,
+            lab=active_lab,
+            asset=maint_asset,
+            events=[_audit_evt("labops.booking.impact_flagged", "CALIBRATION_FAILED")],
+        )
+        == "CALIBRATION_FAILED"
+    )
+
+    # 6. Asset BOOKABILITY_DISABLED (is_bookable=False while ACTIVE)
+    unbookable_asset = _b_asset(tid, active_lab, is_bookable=False)
+    b6 = _b_booking(tid, asset=unbookable_asset)
+    assert (
+        _serialize(
+            b6,
+            lab=active_lab,
+            asset=unbookable_asset,
+            events=[
+                _audit_evt("labops.booking.impact_flagged", "BOOKABILITY_DISABLED")
+            ],
+        )
+        == "BOOKABILITY_DISABLED"
+    )
+
+    # 7. Decommissioned asset overrides older maintenance/calibration reasons
+    decomm_asset = _b_asset(
+        tid, active_lab, operational_status=AssetOperationalStatus.DECOMMISSIONED
+    )
+    b7 = _b_booking(tid, asset=decomm_asset)
+    assert (
+        _serialize(
+            b7,
+            lab=active_lab,
+            asset=decomm_asset,
+            events=[
+                _audit_evt("labops.booking.impact_flagged", "CALIBRATION_FAILED"),
+                _audit_evt("labops.booking.impact_flagged", "ASSET_DECOMMISSIONED"),
+            ],
+        )
+        == "ASSET_DECOMMISSIONED"
+    )
+
+    # 8. Parent LABORATORY_LOCKED (asset FOLLOW_LAB_LOCK) & lab status changed
+    locked_lab = _b_lab(
+        tid, cid, did, status=LaboratoryStatus.ACTIVE, is_bookable=False
+    )
+    follow_asset = _b_asset(
+        tid, locked_lab, booking_mode=AssetBookingMode.FOLLOW_LAB_LOCK
+    )
+    b8_asset = _b_booking(tid, asset=follow_asset)
+    assert (
+        _serialize(
+            b8_asset,
+            lab=locked_lab,
+            asset=follow_asset,
+            events=[_audit_evt("labops.booking.impact_flagged", "LABORATORY_LOCKED")],
+        )
+        == "LABORATORY_LOCKED"
+    )
+    maint_lab = _b_lab(tid, cid, did, status=LaboratoryStatus.UNDER_MAINTENANCE)
+    b8_lab = _b_booking(
+        tid, resource_type=BookingResourceType.LABORATORY, lab=maint_lab
+    )
+    assert (
+        _serialize(
+            b8_lab,
+            lab=maint_lab,
+            events=[
+                _audit_evt(
+                    "labops.booking.impact_flagged", "LABORATORY_STATUS_CHANGED"
+                )
+            ],
+        )
+        == "LABORATORY_STATUS_CHANGED"
+    )
+
+    # 9. Pure TRANSFERRED event onto active unlocked lab returns None
+    b9 = _b_booking(tid, asset=active_asset)
+    assert (
+        _serialize(
+            b9,
+            lab=active_lab,
+            asset=active_asset,
+            events=[_audit_evt("labops.booking.impact_flagged", "TRANSFERRED")],
+        )
+        is None
+    )
+
+    # 10. Obstructed asset with subsequent TRANSFERRED surfaces active outage reason
+    b10 = _b_booking(tid, asset=maint_asset)
+    assert (
+        _serialize(
+            b10,
+            lab=active_lab,
+            asset=maint_asset,
+            events=[
+                _audit_evt("labops.booking.impact_flagged", "ASSET_UNDER_MAINTENANCE"),
+                _audit_evt("labops.booking.impact_flagged", "TRANSFERRED"),
+            ],
+        )
+        == "ASSET_UNDER_MAINTENANCE"
+    )
+
+    # 11. Restored unobstructed resource without impact_cleared returns None
+    b11 = _b_booking(tid, asset=active_asset, project_id=active_proj.id)
+    assert (
+        _serialize(
+            b11,
+            lab=active_lab,
+            asset=active_asset,
+            proj=active_proj,
+            events=[
+                _audit_evt(
+                    "labops.booking.impact_flagged", "RESEARCH_PROJECT_CANCELLED"
+                ),
+                _audit_evt("labops.booking.impact_flagged", "CALIBRATION_FAILED"),
+            ],
+        )
+        is None
+    )
+
+    # 12. Post-impact_cleared new obstruction falls back cleanly, ignoring stale history
+    b12 = _b_booking(tid, asset=unbookable_asset, project_id=active_proj.id)
+    assert (
+        _serialize(
+            b12,
+            lab=active_lab,
+            asset=unbookable_asset,
+            proj=active_proj,
+            events=[
+                _audit_evt("labops.booking.impact_flagged", "ASSET_UNDER_MAINTENANCE"),
+                _audit_evt("labops.booking.impact_cleared"),
+            ],
+        )
+        == "BOOKABILITY_DISABLED"
+    )
+
+    # Extra unit coverage on missing lab fallback and remaining live-match branches
+    assert (
+        resolve_effective_booking_impact_reason(
+            booking=b8_lab,
+            laboratory=None,
+            asset=None,
+            project_summary=None,
+            audit_events=[],
+        )
+        == "LABORATORY_STATUS_CHANGED"
+    )
+    assert (
+        resolve_effective_booking_impact_reason(
+            booking=b8_lab,
+            laboratory=_b_lab(tid, cid, did, is_bookable=False),
+            asset=None,
+            project_summary=None,
+            audit_events=[
+                _audit_evt("labops.booking.impact_flagged", "UNKNOWN_REASON"),
+                _audit_evt("labops.booking.impact_flagged", "LABORATORY_LOCKED"),
+            ],
+        )
+        == "LABORATORY_LOCKED"
+    )
+    assert (
+        resolve_effective_booking_impact_reason(
+            booking=b8_lab,
+            laboratory=maint_lab,
+            asset=None,
+            project_summary=None,
+            audit_events=[
+                _audit_evt("labops.booking.impact_flagged", "UNKNOWN_REASON"),
+            ],
+        )
+        == "LABORATORY_STATUS_CHANGED"
+    )
+    inact_lab = _b_lab(tid, cid, did, status=LaboratoryStatus.INACTIVE)
+    inact_lab_asset = _b_asset(tid, inact_lab)
+    b_inact_lab_asset = _b_booking(tid, asset=inact_lab_asset)
+    assert (
+        resolve_effective_booking_impact_reason(
+            booking=b_inact_lab_asset,
+            laboratory=inact_lab,
+            asset=inact_lab_asset,
+            project_summary=None,
+            audit_events=[
+                _audit_evt("labops.booking.impact_flagged", "LABORATORY_STATUS_CHANGED")
+            ],
+        )
+        == "LABORATORY_STATUS_CHANGED"
+    )
+    assert (
+        resolve_effective_booking_impact_reason(
+            booking=b_inact_lab_asset,
+            laboratory=None,
+            asset=inact_lab_asset,
+            project_summary=None,
+            audit_events=[
+                _audit_evt("labops.booking.impact_flagged", "LABORATORY_STATUS_CHANGED")
+            ],
+        )
+        == "LABORATORY_STATUS_CHANGED"
+    )
+    assert (
+        resolve_effective_booking_impact_reason(
+            booking=b_inact_lab_asset,
+            laboratory=_b_lab(
+                tid,
+                cid,
+                did,
+                status=LaboratoryStatus.UNDER_MAINTENANCE,
+                lock_contained_assets=True,
+            ),
+            asset=inact_lab_asset,
+            project_summary=None,
+            audit_events=[
+                _audit_evt("labops.booking.impact_flagged", "LABORATORY_STATUS_CHANGED")
+            ],
+        )
+        == "LABORATORY_STATUS_CHANGED"
+    )
+    assert (
+        resolve_effective_booking_impact_reason(
+            booking=_b_booking(tid, asset=maint_asset),
+            laboratory=active_lab,
+            asset=None,
+            project_summary=None,
+            audit_events=[],
+        )
+        == "ASSET_INACTIVE"
+    )
+    assert (
+        resolve_effective_booking_impact_reason(
+            booking=_b_booking(tid, asset=maint_asset),
+            laboratory=active_lab,
+            asset=maint_asset,
+            project_summary=None,
+            audit_events=[
+                _audit_evt("labops.booking.approved"),
+                SimpleNamespace(
+                    action="labops.booking.impact_flagged",
+                    changes="not-a-dict",
+                    created_at=datetime(2027, 2, 1, 12, 0, tzinfo=UTC),
+                ),
+                _audit_evt("labops.booking.impact_flagged", "UNKNOWN_ASSET_REASON"),
+            ],
+        )
+        == "ASSET_UNDER_MAINTENANCE"
+    )
+    assert (
+        resolve_effective_booking_impact_reason(
+            booking=_b_booking(tid, asset=inact_lab_asset),
+            laboratory=inact_lab,
+            asset=inact_lab_asset,
+            project_summary=None,
+            audit_events=[],
+        )
+        == "LABORATORY_STATUS_CHANGED"
+    )
+    locked_lab = _b_lab(tid, cid, did, is_bookable=False, lock_contained_assets=True)
+    locked_lab_asset = _b_asset(tid, locked_lab)
+    assert (
+        resolve_effective_booking_impact_reason(
+            booking=_b_booking(tid, asset=locked_lab_asset),
+            laboratory=locked_lab,
+            asset=locked_lab_asset,
+            project_summary=None,
+            audit_events=[],
+        )
+        == "LABORATORY_LOCKED"
+    )

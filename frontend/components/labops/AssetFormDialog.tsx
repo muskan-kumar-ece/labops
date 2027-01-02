@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 
 import { ErrorState } from "@/components/shared/ErrorState";
+import { tenantQueryKey } from "@/components/providers/QueryProvider";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -72,19 +73,25 @@ export function AssetFormDialog({
   } | null>(null);
 
   const labsQuery = useQuery({
-    queryKey: ["labops-asset-form-labs", tenantId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-asset-form-labs")
+      : ["idle", "asset-form-labs"],
     queryFn: () => listLaboratories({ page_size: 100 }),
     enabled: open && Boolean(tenantId) && !editing,
   });
 
   const categoriesQuery = useQuery({
-    queryKey: ["labops-asset-form-categories", tenantId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-asset-form-categories")
+      : ["idle", "asset-form-categories"],
     queryFn: () => listAssetCategories({ page_size: 100, is_active: true }),
     enabled: open && Boolean(tenantId),
   });
 
   const suppliersQuery = useQuery({
-    queryKey: ["labops-asset-form-suppliers", tenantId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-asset-form-suppliers")
+      : ["idle", "asset-form-suppliers"],
     queryFn: () => listSuppliersSelector(),
     enabled: open && Boolean(tenantId),
   });

@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 
 import { ErrorState } from "@/components/shared/ErrorState";
+import { tenantQueryKey } from "@/components/providers/QueryProvider";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -70,14 +71,18 @@ export function LaboratoryFormDialog({
   } | null>(null);
 
   const campusesQuery = useQuery({
-    queryKey: ["labops-form-campuses", tenantId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-form-campuses")
+      : ["idle", "form-campuses"],
     queryFn: () =>
       apiFetch<PaginatedResponse<CampusRecord>>("/organization/campuses/?page_size=100"),
     enabled: open && Boolean(tenantId) && !editing,
   });
 
   const departmentsQuery = useQuery({
-    queryKey: ["labops-form-departments", tenantId, campusId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-form-departments", campusId)
+      : ["idle", "form-departments", campusId],
     queryFn: () =>
       apiFetch<PaginatedResponse<DepartmentRecord>>(
         `/organization/departments/?page_size=100${campusId ? `&campus_id=${encodeURIComponent(campusId)}` : ""}`
@@ -86,13 +91,17 @@ export function LaboratoryFormDialog({
   });
 
   const labTypesQuery = useQuery({
-    queryKey: ["labops-form-lab-types", tenantId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-form-lab-types")
+      : ["idle", "form-lab-types"],
     queryFn: () => listLaboratoryTypes({ page_size: 100, is_active: true }),
     enabled: open && Boolean(tenantId),
   });
 
   const membersQuery = useQuery({
-    queryKey: ["labops-form-members", tenantId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-form-members")
+      : ["idle", "form-members"],
     queryFn: () =>
       apiFetch<PaginatedResponse<MemberRecord>>(
         "/organization/memberships/?page_size=100"

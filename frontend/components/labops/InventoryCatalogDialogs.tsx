@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 
 import { ErrorState } from "@/components/shared/ErrorState";
+import { tenantQueryKey } from "@/components/providers/QueryProvider";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -478,14 +479,18 @@ function InventoryLocationForm({
   );
 
   const campusesQuery = useQuery({
-    queryKey: ["labops-inv-loc-campuses", tenantId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-loc-campuses")
+      : ["idle", "inv-loc-campuses"],
     queryFn: () =>
       apiFetch<PaginatedResponse<CampusRecord>>("/organization/campuses/?page_size=100"),
     enabled: Boolean(tenantId) && !isEdit,
   });
 
   const departmentsQuery = useQuery({
-    queryKey: ["labops-inv-loc-depts", tenantId, campusId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-loc-depts", campusId)
+      : ["idle", "inv-loc-depts", campusId],
     queryFn: () =>
       apiFetch<PaginatedResponse<DepartmentRecord>>(
         `/organization/departments/?page_size=100${campusId ? `&campus_id=${encodeURIComponent(campusId)}` : ""}`
@@ -494,7 +499,9 @@ function InventoryLocationForm({
   });
 
   const labsQuery = useQuery({
-    queryKey: ["labops-inv-loc-labs", tenantId, campusId, departmentId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-loc-labs", campusId, departmentId)
+      : ["idle", "inv-loc-labs", campusId, departmentId],
     queryFn: () =>
       listLaboratories({
         page_size: 100,

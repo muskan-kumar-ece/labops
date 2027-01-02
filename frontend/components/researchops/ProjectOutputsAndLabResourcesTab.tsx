@@ -255,11 +255,23 @@ export function ProjectOutputsTab({ projectId }: { projectId: string }) {
   );
 }
 
-export function ProjectLabResourcesTab({ projectId }: { projectId: string }) {
+export function ProjectLabResourcesTab({
+  projectId,
+  projectStatus,
+}: {
+  projectId: string;
+  projectStatus?: string;
+}) {
   const { auth, can } = useAuth();
   const tenantId = auth?.active_tenant?.id ?? "";
 
   const allowBookings = canViewLabOpsBookings(can);
+  const canRequestBooking =
+    can("labops.bookings.request") &&
+    (!projectStatus ||
+      projectStatus === "APPROVED" ||
+      projectStatus === "IN_PROGRESS" ||
+      projectStatus === "ON_HOLD");
   const allowInventory = canViewLabOpsInventory(can);
   const [bookingsPage, setBookingsPage] = useState(1);
   const [stockPage, setStockPage] = useState(1);
@@ -402,12 +414,24 @@ export function ProjectLabResourcesTab({ projectId }: { projectId: string }) {
                 Read-only LabOps reservations referencing this ResearchProject.
               </CardDescription>
             </div>
-            <Link href="/labops/bookings">
-              <Button variant="outline" size="sm">
-                <CalendarClock className="size-3.5" aria-hidden="true" />
-                <span>Open Lab Bookings</span>
-              </Button>
-            </Link>
+            <div className="flex flex-wrap items-center gap-2">
+              {canRequestBooking ? (
+                <Link
+                  href={`/labops/bookings?new=1&resource_type=ASSET&research_project_id=${projectId}`}
+                >
+                  <Button variant="primary" size="sm">
+                    <CalendarClock className="size-3.5" aria-hidden="true" />
+                    <span>Request Asset Booking</span>
+                  </Button>
+                </Link>
+              ) : null}
+              <Link href="/labops/bookings">
+                <Button variant="outline" size="sm">
+                  <CalendarClock className="size-3.5" aria-hidden="true" />
+                  <span>Open Lab Bookings</span>
+                </Button>
+              </Link>
+            </div>
           </CardHeader>
           <CardContent>
             <DataTable

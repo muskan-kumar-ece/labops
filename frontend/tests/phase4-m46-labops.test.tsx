@@ -282,7 +282,7 @@ describe("M4.6 Bookings & Bulk Asset Imports Frontend", () => {
       previous: null,
       results: [SAMPLE_LAB],
     });
-    vi.spyOn(labopsApi, "listAssets").mockResolvedValue({
+    vi.spyOn(labopsApi, "listBookableAssets").mockResolvedValue({
       count: 1,
       next: null,
       previous: null,
@@ -356,12 +356,12 @@ describe("M4.6 Bookings & Bulk Asset Imports Frontend", () => {
     });
     expect(screen.getByText("Outage Impact")).toBeInTheDocument();
 
-    // Open Request dialog -> assetsQuery stays lazy until Resource Type switches to ASSET
+    // Open Request dialog -> bookable-assets stays lazy until Resource Type switches to ASSET
     fireEvent.click(screen.getByRole("button", { name: /Request Booking/i }));
     await waitFor(() => {
       expect(screen.getByLabelText("Resource Type")).toBeInTheDocument();
     });
-    expect(labopsApi.listAssets).not.toHaveBeenCalled();
+    expect(labopsApi.listBookableAssets).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("Resource Type"), {
       target: { value: "ASSET" },

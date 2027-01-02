@@ -224,7 +224,9 @@ function InventoryContent() {
     activeTab === "adjustments";
 
   const allCategoriesQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-categories-all"),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-categories-all")
+      : ["idle", "inv-categories-all"],
     queryFn: () => listInventoryCategories({ page: 1, page_size: 100 }),
     enabled:
       Boolean(tenantId) &&
@@ -233,64 +235,82 @@ function InventoryContent() {
   });
 
   const allLocationsQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-locations-all"),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-locations-all")
+      : ["idle", "inv-locations-all"],
     queryFn: () => listInventoryLocations({ page: 1, page_size: 100 }),
     enabled: Boolean(tenantId) && canView && needsLocationDropdown,
   });
 
   const allConsumablesQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-consumables-all"),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-consumables-all")
+      : ["idle", "inv-consumables-all"],
     queryFn: () => listConsumables({ page: 1, page_size: 100 }),
     enabled: Boolean(tenantId) && canView && needsConsumableDropdown,
   });
 
   // Lightweight KPI summary count queries (page_size=1 avoids full catalog scans)
   const activeConsumablesCountQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-active-consumables-summary"),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-active-consumables-summary")
+      : ["idle", "inv-active-consumables-summary"],
     queryFn: () => listConsumables({ page: 1, page_size: 1, is_active: true }),
     enabled: Boolean(tenantId) && canView,
   });
 
   const totalConsumablesCountQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-total-consumables-summary"),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-total-consumables-summary")
+      : ["idle", "inv-total-consumables-summary"],
     queryFn: () => listConsumables({ page: 1, page_size: 1 }),
     enabled: Boolean(tenantId) && canView,
   });
 
   const activeLocationsCountQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-active-locations-summary"),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-active-locations-summary")
+      : ["idle", "inv-active-locations-summary"],
     queryFn: () => listInventoryLocations({ page: 1, page_size: 1, is_active: true }),
     enabled: Boolean(tenantId) && canView,
   });
 
   const totalLocationsCountQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-total-locations-summary"),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-total-locations-summary")
+      : ["idle", "inv-total-locations-summary"],
     queryFn: () => listInventoryLocations({ page: 1, page_size: 1 }),
     enabled: Boolean(tenantId) && canView,
   });
 
   const lowStockCountQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-low-stock-summary"),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-low-stock-summary")
+      : ["idle", "inv-low-stock-summary"],
     queryFn: () => listConsumables({ page: 1, page_size: 1, low_stock: true }),
     enabled: Boolean(tenantId) && canView,
   });
 
   const pendingAdjustmentsCountQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-pending-adjustments-summary"),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-pending-adjustments-summary")
+      : ["idle", "inv-pending-adjustments-summary"],
     queryFn: () => listStockAdjustments({ page: 1, page_size: 1, status: "PENDING" }),
     enabled: Boolean(tenantId) && canView,
   });
 
   // Tab data queries
   const consumablesQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-consumables", {
-      search: consumableSearch,
-      category: consumableCategoryFilter,
-      lowStockOnly,
-      includeInactiveConsumables,
-      page: consumablePage,
-      pageSize: consumablePageSize,
-    }),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-consumables", {
+          search: consumableSearch,
+          category: consumableCategoryFilter,
+          lowStockOnly,
+          includeInactiveConsumables,
+          page: consumablePage,
+          pageSize: consumablePageSize,
+        })
+      : ["idle", "inv-consumables"],
     queryFn: () =>
       listConsumables({
         page: consumablePage,
@@ -304,14 +324,16 @@ function InventoryContent() {
   });
 
   const balancesQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-balances", {
-      search: balanceSearch,
-      consumableId: paramConsumableId,
-      locationId: balanceLocationFilter,
-      nonZeroOnly,
-      page: balancePage,
-      pageSize: balancePageSize,
-    }),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-balances", {
+          search: balanceSearch,
+          consumableId: paramConsumableId,
+          locationId: balanceLocationFilter,
+          nonZeroOnly,
+          page: balancePage,
+          pageSize: balancePageSize,
+        })
+      : ["idle", "inv-balances"],
     queryFn: () =>
       listInventoryBalances({
         page: balancePage,
@@ -325,14 +347,16 @@ function InventoryContent() {
   });
 
   const ledgerQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-ledger", {
-      search: ledgerSearch,
-      consumableId: paramConsumableId,
-      type: ledgerTypeFilter,
-      locationId: ledgerLocationFilter,
-      page: ledgerPage,
-      pageSize: ledgerPageSize,
-    }),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-ledger", {
+          search: ledgerSearch,
+          consumableId: paramConsumableId,
+          type: ledgerTypeFilter,
+          locationId: ledgerLocationFilter,
+          page: ledgerPage,
+          pageSize: ledgerPageSize,
+        })
+      : ["idle", "inv-ledger"],
     queryFn: () =>
       listStockTransactions({
         page: ledgerPage,
@@ -346,14 +370,16 @@ function InventoryContent() {
   });
 
   const adjustmentsQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-adjustments", {
-      search: adjustmentSearch,
-      consumableId: paramConsumableId,
-      status: adjustmentStatusFilter,
-      locationId: adjustmentLocationFilter,
-      page: adjustmentPage,
-      pageSize: adjustmentPageSize,
-    }),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-adjustments", {
+          search: adjustmentSearch,
+          consumableId: paramConsumableId,
+          status: adjustmentStatusFilter,
+          locationId: adjustmentLocationFilter,
+          page: adjustmentPage,
+          pageSize: adjustmentPageSize,
+        })
+      : ["idle", "inv-adjustments"],
     queryFn: () =>
       listStockAdjustments({
         page: adjustmentPage,
@@ -367,12 +393,14 @@ function InventoryContent() {
   });
 
   const locationsQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-locations", {
-      search: locationSearch,
-      isActive: locationActiveFilter,
-      page: locationPage,
-      pageSize: locationPageSize,
-    }),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-locations", {
+          search: locationSearch,
+          isActive: locationActiveFilter,
+          page: locationPage,
+          pageSize: locationPageSize,
+        })
+      : ["idle", "inv-locations"],
     queryFn: () =>
       listInventoryLocations({
         page: locationPage,
@@ -385,12 +413,14 @@ function InventoryContent() {
   });
 
   const categoriesQuery = useQuery({
-    queryKey: tenantQueryKey(tenantId, "labops-inv-categories", {
-      search: categorySearch,
-      isActive: categoryActiveFilter,
-      page: categoryPage,
-      pageSize: categoryPageSize,
-    }),
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-categories", {
+          search: categorySearch,
+          isActive: categoryActiveFilter,
+          page: categoryPage,
+          pageSize: categoryPageSize,
+        })
+      : ["idle", "inv-categories"],
     queryFn: () =>
       listInventoryCategories({
         page: categoryPage,
@@ -424,6 +454,9 @@ function InventoryContent() {
       "labops-inv-ledger",
       "labops-inv-adjustments",
     ];
+    if (!tenantId) {
+      return;
+    }
     for (const k of keys) {
       void queryClient.invalidateQueries({
         queryKey: tenantQueryKey(tenantId, k),

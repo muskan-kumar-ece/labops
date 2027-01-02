@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -693,3 +693,152 @@ def flag_approved_bookings_for_cancelled_project(
             booking_ids=tuple(flagged_ids),
             recipient_membership_ids=tuple(recipient_ids),
         )
+
+
+def _reason_matches_live_obstruction(
+    *,
+    reason: str,
+    resource_type: str,
+    asset: Asset | None,
+    laboratory: Laboratory | None,
+) -> bool:
+    """Validate whether a historical audit impact_reason still matches live state."""
+    if not reason or reason in {"RESEARCH_PROJECT_CANCELLED", "TRANSFERRED"}:
+        return False
+
+    if resource_type == BookingResourceType.LABORATORY:
+        if reason == "LABORATORY_STATUS_CHANGED":
+            return laboratory is None or laboratory.status != LaboratoryStatus.ACTIVE
+        if reason == "LABORATORY_LOCKED":
+            return laboratory is not None and (
+                laboratory.status == LaboratoryStatus.ACTIVE
+                and not bool(laboratory.is_bookable)
+            )
+        return False
+
+    # BookingResourceType.ASSET
+    if reason == "CALIBRATION_FAILED":
+        return (
+            asset is not None
+            and asset.operational_status == AssetOperationalStatus.UNDER_MAINTENANCE
+        )
+    if reason == "BOOKABILITY_DISABLED":
+        return (
+            asset is not None
+            and asset.operational_status == AssetOperationalStatus.ACTIVE
+            and not bool(asset.is_bookable)
+        )
+    if reason.startswith("ASSET_"):
+        return asset is not None and reason == f"ASSET_{asset.operational_status}"
+    if reason == "LABORATORY_STATUS_CHANGED":
+        if laboratory is None:
+            return True
+        if laboratory.status == LaboratoryStatus.INACTIVE:
+            return True
+        return (
+            asset is not None
+            and asset.booking_mode == AssetBookingMode.FOLLOW_LAB_LOCK
+            and bool(laboratory.lock_contained_assets)
+            and laboratory.status != LaboratoryStatus.ACTIVE
+        )
+    if reason == "LABORATORY_LOCKED":
+        return (
+            laboratory is not None
+            and asset is not None
+            and asset.booking_mode == AssetBookingMode.FOLLOW_LAB_LOCK
+            and bool(laboratory.lock_contained_assets)
+            and laboratory.status == LaboratoryStatus.ACTIVE
+            and not bool(laboratory.is_bookable)
+        )
+    return False
+
+
+def _infer_live_obstruction_reason(
+    *,
+    resource_type: str,
+    asset: Asset | None,
+    laboratory: Laboratory | None,
+) -> str:
+    """Fallback obstruction reason inferred strictly from live resource state."""
+    if resource_type == BookingResourceType.LABORATORY:
+        if laboratory is None or laboratory.status != LaboratoryStatus.ACTIVE:
+            return "LABORATORY_STATUS_CHANGED"
+        return "LABORATORY_LOCKED"
+
+    if asset is None:
+        return "ASSET_INACTIVE"
+    if asset.operational_status != AssetOperationalStatus.ACTIVE:
+        return f"ASSET_{asset.operational_status}"
+    if not bool(asset.is_bookable):
+        return "BOOKABILITY_DISABLED"
+    if laboratory is None or laboratory.status != LaboratoryStatus.ACTIVE:
+        return "LABORATORY_STATUS_CHANGED"
+    return "LABORATORY_LOCKED"
+
+
+def resolve_effective_booking_impact_reason(
+    *,
+    booking: Booking,
+    laboratory: Laboratory | None,
+    asset: Asset | None,
+    project_summary: Any | None,
+    audit_events: Sequence[Any],
+) -> str | None:
+    """Resolve active booking impact_reason without surfacing stale history."""
+    # Rule 1: Unflagged bookings never carry an active impact reason.
+    if not bool(booking.impact_flagged):
+        return None
+
+    # Rule 2: Cancelled/rejected linked project keeps project-cancellation priority.
+    if (
+        project_summary is not None
+        and getattr(project_summary, "status", None)
+        in OUTCOME_EXCLUDED_RESEARCH_PROJECT_STATUSES
+    ):
+        return "RESEARCH_PROJECT_CANCELLED"
+
+    # Rule 3: Evaluate live resource obstruction (ignoring non-blocking transfers).
+    if booking.resource_type == BookingResourceType.LABORATORY:
+        resource_obstructed = (
+            laboratory is None
+            or laboratory.status != LaboratoryStatus.ACTIVE
+            or not bool(laboratory.is_bookable)
+        )
+    else:
+        resource_obstructed = not _asset_is_unobstructed_for_restoration(
+            asset=asset,
+            laboratory=laboratory,
+        )
+
+    # Rule 4: Restored/unobstructed resource returns None (even w/o impact_cleared).
+    if not resource_obstructed:
+        return None
+
+    # Rules 5-7: Reverse scan audit events since last impact_cleared for live match.
+    last_cleared_idx = -1
+    for idx, evt in enumerate(audit_events):
+        if getattr(evt, "action", None) == "labops.booking.impact_cleared":
+            last_cleared_idx = idx
+
+    recent_events = audit_events[last_cleared_idx + 1 :]
+    for evt in reversed(recent_events):
+        if getattr(evt, "action", None) != "labops.booking.impact_flagged":
+            continue
+        changes = getattr(evt, "changes", None)
+        if not isinstance(changes, dict):
+            continue
+        raw_reason = str(changes.get("impact_reason") or "").strip()
+        if _reason_matches_live_obstruction(
+            reason=raw_reason,
+            resource_type=booking.resource_type,
+            asset=asset,
+            laboratory=laboratory,
+        ):
+            return raw_reason
+
+    # Rule 8: Fallback to live resource state when no matching recent event exists.
+    return _infer_live_obstruction_reason(
+        resource_type=booking.resource_type,
+        asset=asset,
+        laboratory=laboratory,
+    )
