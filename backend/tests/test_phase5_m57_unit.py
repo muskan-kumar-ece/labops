@@ -65,6 +65,14 @@ from apps.researchops.models import (
     ResearchProject,
     StudentProfile,
 )
+from apps.researchops.selectors import (
+    get_research_project_stakeholder_membership_ids,
+    get_research_project_summary,
+    is_authorized_project_accessor,
+    is_authorized_project_guide_or_member,
+    list_linkable_research_projects,
+    require_linkable_research_project,
+)
 from apps.researchops.serializers import (
     FacultyProfileCreateSerializer,
     FacultyProfileUpdateSerializer,
@@ -2250,3 +2258,414 @@ def test_owned_only_project_create_placement_fail_closed_and_idempotency_unit() 
                 actor_membership_id=mid,
             )
             mock_dept_lookup.assert_not_called()
+
+
+def test_m57_researchops_selectors_access_linkable_and_stakeholders_unit() -> None:
+    """Cover P7.4 ResearchOps selector helpers, scope gates, and stakeholder queries."""
+    tid = generate_uuid7()
+    c1 = generate_uuid7()
+    c2 = generate_uuid7()
+    d1 = generate_uuid7()
+    d2 = generate_uuid7()
+    pi_id = generate_uuid7()
+    creator_id = generate_uuid7()
+    guide_id = generate_uuid7()
+    member_id = generate_uuid7()
+    other_id = generate_uuid7()
+    proj_id = generate_uuid7()
+
+    proj_active = SimpleNamespace(
+        id=proj_id,
+        tenant_id=tid,
+        campus_id=c1,
+        department_id=d1,
+        principal_investigator_id=pi_id,
+        created_by_membership_id=creator_id,
+        project_code="PRJ-SEL-1",
+        title="Selector Covered Project",
+        project_type=ResearchProjectType.INNOVATION,
+        status=ResearchProjectStatus.APPROVED,
+    )
+    proj_draft = SimpleNamespace(
+        id=generate_uuid7(),
+        tenant_id=tid,
+        campus_id=c1,
+        department_id=d1,
+        principal_investigator_id=pi_id,
+        created_by_membership_id=creator_id,
+        project_code="PRJ-SEL-DRAFT",
+        title="Draft Project",
+        project_type=ResearchProjectType.INNOVATION,
+        status=ResearchProjectStatus.DRAFT,
+    )
+
+    mock_conn = MagicMock()
+    mock_conn.in_atomic_block = False
+    mock_conn.needs_rollback = False
+    mock_conn.cursor.return_value.__enter__.return_value = MagicMock()
+
+    with (
+        patch("apps.core.tenancy.connection", mock_conn),
+        patch("apps.core.tenancy.transaction.atomic"),
+        tenant_context(tid),
+    ):
+        # 1. is_authorized_project_guide_or_member vs is_authorized_project_accessor
+        suspended_scope = ScopeResolver(
+            SimpleNamespace(
+                id=member_id,
+                status=MembershipStatus.SUSPENDED,
+                scope_level=ScopeLevel.OWNED_ONLY,
+                scoped_campus_ids=[str(c1)],
+                scoped_department_ids=[str(d1)],
+                primary_campus_id=c1,
+                primary_department_id=d1,
+            )  # type: ignore[arg-type]
+        )
+        assert (
+            is_authorized_project_accessor(
+                tenant_id=tid,
+                project_id=proj_id,
+                membership_id=member_id,
+                scope=suspended_scope,
+            )
+            is False
+        )
+
+        inactive_user_scope = ScopeResolver(
+            SimpleNamespace(
+                id=member_id,
+                status=MembershipStatus.ACTIVE,
+                user=SimpleNamespace(status=UserStatus.DISABLED),
+                scope_level=ScopeLevel.OWNED_ONLY,
+                scoped_campus_ids=[str(c1)],
+                scoped_department_ids=[str(d1)],
+                primary_campus_id=c1,
+                primary_department_id=d1,
+            )  # type: ignore[arg-type]
+        )
+        assert (
+            is_authorized_project_guide_or_member(
+                tenant_id=tid,
+                project_id=proj_id,
+                membership_id=member_id,
+                scope=inactive_user_scope,
+            )
+            is False
+        )
+
+        scope_c1 = _make_scope(
+            scope_level=ScopeLevel.OWNED_ONLY,
+            tenant_id=tid,
+            membership_id=pi_id,
+            campus_ids=[str(c1)],
+            department_ids=[str(d1)],
+        )
+        scope_empty_campus = _make_scope(
+            scope_level=ScopeLevel.OWNED_ONLY,
+            tenant_id=tid,
+            membership_id=pi_id,
+            campus_ids=[],
+            department_ids=[str(d1)],
+        )
+        scope_bad_level = _make_scope(
+            scope_level="UNKNOWN_SCOPE",
+            tenant_id=tid,
+            membership_id=pi_id,
+            campus_ids=[str(c1)],
+            department_ids=[str(d1)],
+        )
+
+        with (
+            patch("apps.researchops.selectors.ResearchProject.objects") as m_rp,
+            patch("apps.researchops.selectors.Membership.objects") as m_mem,
+            patch("apps.researchops.selectors.ResearchProjectMember.objects") as m_rpm,
+            patch("apps.researchops.selectors.ProjectGuide.objects") as m_pg,
+            patch("apps.researchops.selectors.FacultyProfile.objects") as m_fp,
+            patch("apps.researchops.selectors.Role.objects") as m_role,
+            patch("apps.researchops.selectors.MembershipRole.objects") as m_mrole,
+        ):
+            m_rp.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+                None
+            )
+            assert (
+                is_authorized_project_accessor(
+                    tenant_id=tid, project_id=proj_id, membership_id=pi_id
+                )
+                is False
+            )
+
+            m_rp.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+                proj_active
+            )
+            assert (
+                is_authorized_project_accessor(
+                    tenant_id=tid,
+                    project_id=proj_id,
+                    membership_id=pi_id,
+                    scope=scope_empty_campus,
+                )
+                is False
+            )
+            assert (
+                is_authorized_project_accessor(
+                    tenant_id=tid,
+                    project_id=proj_id,
+                    membership_id=pi_id,
+                    scope=scope_bad_level,
+                )
+                is False
+            )
+
+            m_mem.filter.return_value.exists.return_value = False
+            assert (
+                is_authorized_project_accessor(
+                    tenant_id=tid,
+                    project_id=proj_id,
+                    membership_id=pi_id,
+                    scope=scope_c1,
+                )
+                is False
+            )
+
+            m_mem.filter.return_value.exists.return_value = True
+            # Accessor allows PI/creator; guide_or_member requires guide or member row
+            assert (
+                is_authorized_project_accessor(
+                    tenant_id=tid,
+                    project_id=proj_id,
+                    membership_id=pi_id,
+                    scope=scope_c1,
+                )
+                is True
+            )
+            m_rpm.for_tenant.return_value.filter.return_value.exists.return_value = (  # noqa: E501
+                False
+            )
+            m_pg.for_tenant.return_value.filter.return_value.exists.return_value = (  # noqa: E501
+                False
+            )
+            assert (
+                is_authorized_project_guide_or_member(
+                    tenant_id=tid,
+                    project_id=proj_id,
+                    membership_id=pi_id,
+                    scope=scope_c1,
+                )
+                is False
+            )
+
+            # Active member -> True
+            m_rpm.for_tenant.return_value.filter.return_value.exists.return_value = (  # noqa: E501
+                True
+            )
+            assert (
+                is_authorized_project_guide_or_member(
+                    tenant_id=tid,
+                    project_id=proj_id,
+                    membership_id=member_id,
+                )
+                is True
+            )
+
+            # Active guide requires faculty profile + active canonical faculty role
+            m_rpm.for_tenant.return_value.filter.return_value.exists.return_value = (  # noqa: E501
+                False
+            )
+            m_pg.for_tenant.return_value.filter.return_value.exists.return_value = (  # noqa: E501
+                True
+            )
+            m_fp.for_tenant.return_value.filter.return_value.exists.return_value = (  # noqa: E501
+                False
+            )
+            assert (
+                is_authorized_project_guide_or_member(
+                    tenant_id=tid, project_id=proj_id, membership_id=guide_id
+                )
+                is False
+            )
+
+            m_fp.for_tenant.return_value.filter.return_value.exists.return_value = (  # noqa: E501
+                True
+            )
+            m_role.filter.return_value.values_list.return_value = []
+            assert (
+                is_authorized_project_guide_or_member(
+                    tenant_id=tid, project_id=proj_id, membership_id=guide_id
+                )
+                is False
+            )
+
+            m_role.filter.return_value.values_list.return_value = [generate_uuid7()]
+            m_mrole.filter.return_value.exists.return_value = True
+            assert (
+                is_authorized_project_guide_or_member(
+                    tenant_id=tid, project_id=proj_id, membership_id=guide_id
+                )
+                is True
+            )
+
+        # 2. get_research_project_summary & require_linkable_research_project
+        with patch("apps.researchops.selectors.ResearchProject.objects") as m_rp:
+            m_rp.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+                None
+            )
+            assert (
+                get_research_project_summary(tenant_id=tid, project_id=proj_id) is None
+            )
+            with pytest.raises(ResourceNotFoundDomainError):
+                require_linkable_research_project(
+                    tenant_id=tid, project_id=proj_id, lock_for_update=False
+                )
+
+            m_rp.for_tenant.return_value.select_for_update.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+                None
+            )
+            with pytest.raises(ResourceNotFoundDomainError):
+                require_linkable_research_project(
+                    tenant_id=tid, project_id=proj_id, lock_for_update=True
+                )
+
+            m_rp.for_tenant.return_value.select_for_update.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+                proj_draft
+            )
+            with pytest.raises(ValidationDomainError, match="cannot be linked"):
+                require_linkable_research_project(
+                    tenant_id=tid, project_id=proj_draft.id, lock_for_update=True
+                )
+
+            m_rp.for_tenant.return_value.select_for_update.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+                proj_active
+            )
+            summary = require_linkable_research_project(
+                tenant_id=tid, project_id=proj_id, lock_for_update=True
+            )
+            assert summary.is_active_linkable is True
+
+            # Scoped require_linkable_research_project: DEPT/OWNED_ONLY 403 vs ok
+            scope_c2 = _make_scope(
+                scope_level=ScopeLevel.DEPARTMENT,
+                tenant_id=tid,
+                membership_id=other_id,
+                campus_ids=[str(c2)],
+                department_ids=[str(d2)],
+            )
+            m_rp.for_tenant.return_value.filter.return_value.only.return_value.first.return_value = (  # noqa: E501
+                proj_active
+            )
+            with pytest.raises(PermissionDeniedDomainError):
+                require_linkable_research_project(
+                    tenant_id=tid,
+                    project_id=proj_id,
+                    scope=scope_c2,
+                    lock_for_update=False,
+                )
+
+            with (
+                patch("apps.researchops.selectors.Membership.objects") as m_mem,
+                patch(
+                    "apps.researchops.selectors.ResearchProjectMember.objects"
+                ) as m_rpm,
+                patch("apps.researchops.selectors.ProjectGuide.objects") as m_pg,
+            ):
+                m_mem.filter.return_value.exists.return_value = True
+                m_rpm.for_tenant.return_value.filter.return_value.exists.return_value = (  # noqa: E501
+                    False
+                )
+                m_pg.for_tenant.return_value.filter.return_value.exists.return_value = (  # noqa: E501
+                    False
+                )
+                scoped_res = require_linkable_research_project(
+                    tenant_id=tid,
+                    project_id=proj_id,
+                    scope=scope_c1,
+                    lock_for_update=False,
+                )
+                assert scoped_res.project_code == "PRJ-SEL-1"
+
+        # 3. list_linkable_research_projects fail-closed empty scopes & filters
+        with patch("apps.researchops.selectors.ResearchProject.objects") as m_rp:
+            empty_dept_scope = _make_scope(
+                scope_level=ScopeLevel.DEPARTMENT,
+                tenant_id=tid,
+                membership_id=other_id,
+                campus_ids=[str(c1)],
+                department_ids=[],
+            )
+            assert (
+                list_linkable_research_projects(tenant_id=tid, scope=empty_dept_scope)
+                == ()
+            )
+            assert (
+                list_linkable_research_projects(tenant_id=tid, scope=scope_empty_campus)
+                == ()
+            )
+
+            qs_mock = MagicMock()
+            qs_mock.filter.return_value = qs_mock
+            qs_mock.only.return_value.order_by.return_value = [proj_active]
+            m_rp.for_tenant.return_value.filter.return_value = qs_mock
+            with (
+                patch("apps.researchops.selectors.Membership.objects") as m_mem,
+                patch("apps.researchops.selectors.ResearchProjectMember.objects"),
+                patch("apps.researchops.selectors.ProjectGuide.objects"),
+                patch("apps.researchops.selectors.FacultyProfile.objects") as m_fp,
+                patch("apps.researchops.selectors.Role.objects") as m_role,
+                patch("apps.researchops.selectors.MembershipRole.objects") as m_mrole,
+            ):
+                m_mem.filter.return_value.exists.return_value = True
+                m_fp.for_tenant.return_value.filter.return_value.exists.return_value = (  # noqa: E501
+                    True
+                )
+                m_role.filter.return_value.values_list.return_value = [generate_uuid7()]
+                m_mrole.filter.return_value.exists.return_value = True
+                items = list_linkable_research_projects(
+                    tenant_id=tid,
+                    scope=scope_c1,
+                    campus_id=c1,
+                    department_id=d1,
+                )
+                assert len(items) == 1
+                assert items[0].id == proj_id
+
+        # 4. get_research_project_stakeholder_membership_ids fail-closed + dedup
+        assert (
+            get_research_project_stakeholder_membership_ids(
+                tenant_id=tid, project_ids=["", "not-a-uuid"]
+            )
+            == {}
+        )
+        with (
+            patch("apps.researchops.selectors.ResearchProject.objects") as m_rp,
+            patch("apps.researchops.selectors.ProjectGuide.objects") as m_pg,
+            patch("apps.researchops.selectors.Membership.objects") as m_mem,
+        ):
+            m_rp.for_tenant.return_value.filter.return_value.only.return_value = []
+            assert (
+                get_research_project_stakeholder_membership_ids(
+                    tenant_id=tid, project_ids=[proj_id]
+                )
+                == {}
+            )
+
+            m_rp.for_tenant.return_value.filter.return_value.only.return_value = [
+                SimpleNamespace(id=proj_id, principal_investigator_id=pi_id)
+            ]
+            m_pg.for_tenant.return_value.filter.return_value.order_by.return_value.only.return_value = [  # noqa: E501
+                SimpleNamespace(
+                    research_project_id=proj_id, guide_membership_id=guide_id
+                ),
+                SimpleNamespace(
+                    research_project_id=proj_id, guide_membership_id=guide_id
+                ),
+                SimpleNamespace(
+                    research_project_id=proj_id, guide_membership_id=other_id
+                ),
+            ]
+            # Only pi_id and guide_id are ACTIVE; other_id is inactive and excluded
+            m_mem.filter.return_value.values_list.return_value = [pi_id, guide_id]
+            stakeholders = get_research_project_stakeholder_membership_ids(
+                tenant_id=tid, project_ids=[str(proj_id), proj_id]
+            )
+            assert list(stakeholders.keys()) == [proj_id]
+            assert stakeholders[proj_id].principal_investigator_id == pi_id
+            assert stakeholders[proj_id].guide_membership_ids == (guide_id,)

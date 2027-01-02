@@ -11,6 +11,10 @@ class IntegrationsConfig(AppConfig):
     verbose_name = "Cross-Module Workflows and Outbox Dispatcher"
 
     def ready(self) -> None:
-        from apps.integrations.consumers import register_default_consumers
+        from apps.integrations.consumers import (
+            register_default_consumers,
+            register_workflow_consumers,
+        )
 
         register_default_consumers()
+        register_workflow_consumers()

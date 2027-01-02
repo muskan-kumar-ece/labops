@@ -1237,16 +1237,9 @@ def record_stock_movement(
             f"Transaction type '{tx_type}' requires a negative delta_quantity."
         )
 
-    if research_project_id is not None:
-        if tx_type != StockTransactionType.ISSUE:
-            raise ValidationDomainError(
-                "research_project_id attribution is only supported on "
-                "ISSUE transactions."
-            )
-        require_linkable_research_project(
-            tenant_id=validated_tenant,
-            project_id=research_project_id,
-            scope=scope,
+    if research_project_id is not None and tx_type != StockTransactionType.ISSUE:
+        raise ValidationDomainError(
+            "research_project_id attribution is only supported on ISSUE transactions."
         )
 
     if purchase_record_id is not None:
@@ -1266,7 +1259,15 @@ def record_stock_movement(
 
     with transaction.atomic():
         # Deterministic lock ordering prevents cross-table deadlocks:
-        # Consumable -> PurchaseRecord (opt) -> InventoryLocation -> InventoryBalance.
+        # ResearchProject (opt) -> Consumable -> PurchaseRecord (opt) ->
+        # InventoryLocation -> InventoryBalance.
+        if research_project_id is not None:
+            require_linkable_research_project(
+                tenant_id=validated_tenant,
+                project_id=research_project_id,
+                scope=scope,
+            )
+
         consumable = (
             Consumable.objects.for_tenant(validated_tenant)
             .select_for_update()

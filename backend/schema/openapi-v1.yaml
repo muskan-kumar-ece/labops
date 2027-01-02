@@ -4445,6 +4445,10 @@ paths:
         schema:
           type: string
       - in: query
+        name: research_project_id
+        schema:
+          type: string
+      - in: query
         name: resource_type
         schema:
           type: string
@@ -5348,9 +5352,9 @@ paths:
           description: Location has stock balances, ledger entries, or adjustments
   /api/v1/labops/inventory/linkable-projects/:
     get:
-      operationId: api_v1_labops_inventory_linkable_projects_list
+      operationId: api_v1_labops_inventory_linkable_projects_retrieve
       description: Read-only selector exposing active linkable ResearchProjects for
-        ISSUE.
+        LabOps.
       parameters:
       - in: query
         name: campus_id
@@ -5364,18 +5368,6 @@ paths:
           type: string
           format: uuid
         description: Filter projects by department UUID.
-      - name: page
-        required: false
-        in: query
-        description: A page number within the paginated result set.
-        schema:
-          type: integer
-      - name: page_size
-        required: false
-        in: query
-        description: Number of results to return per page.
-        schema:
-          type: integer
       tags:
       - api
       security:
@@ -5385,7 +5377,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PaginatedLinkableResearchProjectList'
+                $ref: '#/components/schemas/LinkableResearchProjectListResponse'
           description: ''
   /api/v1/labops/laboratories/:
     get:
@@ -11827,6 +11819,10 @@ components:
           type: string
           format: uuid
           nullable: true
+        research_project_id:
+          type: string
+          format: uuid
+          nullable: true
         starts_at:
           type: string
           format: date-time
@@ -16668,7 +16664,7 @@ components:
     LinkableResearchProject:
       type: object
       description: Read-only projection of linkable ResearchProject rows for LabOps
-        issues.
+        workflows.
       properties:
         id:
           type: string
@@ -16695,6 +16691,16 @@ components:
       - project_type
       - status
       - title
+    LinkableResearchProjectListResponse:
+      type: object
+      description: Non-paginated wrapper response for active linkable ResearchProjects.
+      properties:
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/LinkableResearchProject'
+      required:
+      - results
     LoginRequestRequest:
       type: object
       description: Email/password authentication request.
@@ -18959,29 +18965,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LaboratoryType'
-    PaginatedLinkableResearchProjectList:
-      type: object
-      required:
-      - count
-      - results
-      properties:
-        count:
-          type: integer
-          example: 123
-        next:
-          type: string
-          nullable: true
-          format: uri
-          example: http://api.example.org/accounts/?page=4
-        previous:
-          type: string
-          nullable: true
-          format: uri
-          example: http://api.example.org/accounts/?page=2
-        results:
-          type: array
-          items:
-            $ref: '#/components/schemas/LinkableResearchProject'
     PaginatedMaintenanceAttachmentList:
       type: object
       required:

@@ -1475,6 +1475,7 @@ export function checkBookingAvailability(body: {
   resource_type: BookingResourceType;
   laboratory_id?: string | null;
   asset_id?: string | null;
+  research_project_id?: string | null;
   starts_at: string;
   ends_at: string;
   exclude_booking_id?: string | null;

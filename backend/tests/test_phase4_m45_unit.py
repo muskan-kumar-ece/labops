@@ -1454,7 +1454,12 @@ def test_research_project_scope_on_selector_view_and_stock_issue() -> None:
     dept1_scope = _scope(
         ScopeLevel.DEPARTMENT, campus_ids=[str(c1)], dept_ids=[str(d1)]
     )
-    owned_scope = _scope(ScopeLevel.OWNED_ONLY, member_id=owner_mid)
+    owned_scope = _scope(
+        ScopeLevel.OWNED_ONLY,
+        campus_ids=[str(c1)],
+        dept_ids=[str(d1)],
+        member_id=owner_mid,
+    )
 
     proj_d2 = SimpleNamespace(
         id=generate_uuid7(),
@@ -1483,6 +1488,7 @@ def test_research_project_scope_on_selector_view_and_stock_issue() -> None:
 
     with (
         _fake_tenant_ctx(tid),
+        patch("apps.labops.services.inventory.transaction.atomic", _noop_tx),
         patch("apps.researchops.selectors.ResearchProject.objects") as m_rp,
     ):
         qs = m_rp.for_tenant.return_value.filter.return_value

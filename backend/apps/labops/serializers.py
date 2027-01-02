@@ -1661,7 +1661,7 @@ class InventoryBalanceSerializer(serializers.ModelSerializer[InventoryBalance]):
 
 
 class LinkableResearchProjectSerializer(serializers.Serializer[Any]):
-    """Read-only projection of linkable ResearchProject rows for LabOps issues."""
+    """Read-only projection of linkable ResearchProject rows for LabOps workflows."""
 
     id = serializers.UUIDField()
     project_code = serializers.CharField()
@@ -1670,6 +1670,14 @@ class LinkableResearchProjectSerializer(serializers.Serializer[Any]):
     status = serializers.CharField()
     campus_id = serializers.UUIDField()
     department_id = serializers.UUIDField()
+
+
+class LinkableResearchProjectListResponseSerializer(
+    serializers.Serializer[dict[str, Any]]
+):
+    """Non-paginated wrapper response for active linkable ResearchProjects."""
+
+    results = LinkableResearchProjectSerializer(many=True)
 
 
 class StockTransactionSerializer(serializers.ModelSerializer[StockTransaction]):
@@ -2521,6 +2529,7 @@ class BookingAvailabilityRequestSerializer(serializers.Serializer[dict[str, Any]
     resource_type = serializers.ChoiceField(choices=BookingResourceType.choices)
     laboratory_id = serializers.UUIDField(required=False, allow_null=True)
     asset_id = serializers.UUIDField(required=False, allow_null=True)
+    research_project_id = serializers.UUIDField(required=False, allow_null=True)
     starts_at = serializers.DateTimeField()
     ends_at = serializers.DateTimeField()
     exclude_booking_id = serializers.UUIDField(required=False, allow_null=True)

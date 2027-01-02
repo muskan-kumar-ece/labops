@@ -149,6 +149,7 @@ from apps.labops.serializers import (
     LaboratoryTypeSerializer,
     LaboratoryTypeWriteSerializer,
     LaboratoryUpdateSerializer,
+    LinkableResearchProjectListResponseSerializer,
     LinkableResearchProjectSerializer,
     MaintenanceAssignmentSerializer,
     MaintenanceAttachmentAttachSerializer,
@@ -3526,15 +3527,21 @@ class InventoryBalanceListView(TenantBoundAPIView):
 
 
 class LinkableResearchProjectListView(TenantBoundAPIView):
-    """Read-only selector exposing active linkable ResearchProjects for ISSUE."""
+    """Read-only selector exposing active linkable ResearchProjects for LabOps."""
 
+    pagination_class = None
     permission_classes = [
         SubscriptionActiveWriteRequired,
         require_tenant_permissions(
-            read=("labops.inventory.view", "labops.inventory.transact")
+            read=(
+                "labops.inventory.view",
+                "labops.inventory.transact",
+                "labops.bookings.request",
+                "labops.bookings.approve",
+            )
         ),
     ]
-    serializer_class = LinkableResearchProjectSerializer
+    serializer_class = LinkableResearchProjectListResponseSerializer
 
     @extend_schema(
         parameters=[
@@ -3543,7 +3550,7 @@ class LinkableResearchProjectListView(TenantBoundAPIView):
                 "department_id", uuid.UUID, "Filter projects by department UUID."
             ),
         ],
-        responses={200: LinkableResearchProjectSerializer(many=True)},
+        responses={200: LinkableResearchProjectListResponseSerializer},
     )
     def get(self, request: Request) -> Response:
         _assert_supported_query_params(request, allowed={"campus_id", "department_id"})
@@ -4585,6 +4592,7 @@ class BookingAvailabilityView(TenantBoundAPIView):
             ends_at=data["ends_at"],
             scope=_scope_obj(request),
             exclude_booking_id=data.get("exclude_booking_id"),
+            research_project_id=data.get("research_project_id"),
         )
         out = {
             "available": result.available,
@@ -4619,6 +4627,7 @@ class BookingAvailabilityView(TenantBoundAPIView):
             OpenApiParameter(name="resource_type", required=True, type=str),
             OpenApiParameter(name="laboratory_id", required=False, type=str),
             OpenApiParameter(name="asset_id", required=False, type=str),
+            OpenApiParameter(name="research_project_id", required=False, type=str),
             OpenApiParameter(name="starts_at", required=True, type=str),
             OpenApiParameter(name="ends_at", required=True, type=str),
             OpenApiParameter(name="exclude_booking_id", required=False, type=str),
@@ -4626,6 +4635,18 @@ class BookingAvailabilityView(TenantBoundAPIView):
         responses={200: BookingAvailabilityResponseSerializer},
     )
     def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "resource_type",
+                "laboratory_id",
+                "asset_id",
+                "research_project_id",
+                "starts_at",
+                "ends_at",
+                "exclude_booking_id",
+            },
+        )
         params: dict[str, Any] = {
             "resource_type": request.query_params.get("resource_type"),
             "starts_at": request.query_params.get("starts_at"),
@@ -4635,6 +4656,10 @@ class BookingAvailabilityView(TenantBoundAPIView):
             params["laboratory_id"] = request.query_params.get("laboratory_id")
         if request.query_params.get("asset_id"):
             params["asset_id"] = request.query_params.get("asset_id")
+        if request.query_params.get("research_project_id"):
+            params["research_project_id"] = request.query_params.get(
+                "research_project_id"
+            )
         if request.query_params.get("exclude_booking_id"):
             params["exclude_booking_id"] = request.query_params.get(
                 "exclude_booking_id"
