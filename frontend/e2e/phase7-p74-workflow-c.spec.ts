@@ -139,7 +139,7 @@ test.describe("P7.4 Workflow C Stage B Booking Experience & Accessibility", () =
           innovation: {
             problem_statement: "Autonomous bay telemetry verification",
             trl_level: 4,
-            incubation_stage: "PROTOTYPE",
+            incubation_stage: "PROTOTYPING",
             target_sector: "Robotics",
           },
         },
@@ -185,10 +185,10 @@ test.describe("P7.4 Workflow C Stage B Booking Experience & Accessibility", () =
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
 
+    await dialog.getByLabel("Search bookable equipment").fill(assetCode);
     await expect(dialog.locator(`option[value="${assetId}"]`)).toBeAttached({
       timeout: 15_000,
     });
-    await dialog.getByLabel("Search bookable equipment").fill(assetCode);
     await dialog.getByLabel("Equipment Asset").selectOption(assetId);
 
     const startWin = futureIsoOffset(72);
@@ -228,7 +228,10 @@ test.describe("P7.4 Workflow C Stage B Booking Experience & Accessibility", () =
       const appRes = await admPage2.request.post(
         `/api/v1/labops/bookings/${bookingId}/approve/`,
         {
-          headers: { "X-CSRFToken": admCsrf2 },
+          headers: {
+            "X-CSRFToken": admCsrf2,
+            "Idempotency-Key": randomUUID(),
+          },
           data: { remarks: "Approved for Workflow C test" },
         }
       );
@@ -258,6 +261,7 @@ test.describe("P7.4 Workflow C Stage B Booking Experience & Accessibility", () =
 
     // 4. Reload Bookings list & detail to assert Project Cancelled Review badge, link & Axe accessibility
     await page.goto("/labops/bookings");
+    await page.getByLabel("Search bookings").fill(`P74 Workflow C Flight ${tag}`);
     const row = page.locator("tr", { hasText: `P74 Workflow C Flight ${tag}` });
     await expect(row).toBeVisible();
     await expect(row.getByText("Project Cancelled Review")).toBeVisible();
