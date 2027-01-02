@@ -2098,7 +2098,8 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
 
     def test_p74_stage_b_bookable_assets_and_booking_impact_reason_pg16(self) -> None:
         """Verify Stage B bookable-assets/ RLS/OWNED_ONLY/DENY and impact_reason E2E."""
-        env = self._seed_tenant(tag="p74sb")
+        tag = generate_uuid7().hex[:8]
+        env = self._seed_tenant(tag=f"sb{tag}")
         tenant = env["tenant"]
         roles = env["roles"]
         c1 = env["campus1"]
@@ -2106,15 +2107,19 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
         d1 = env["dept1"]
         dc2 = env["dept_c2"]
 
-        u_mgr = self._create_user(email="p74sb-mgr@univ.edu", full_name="Mgr")
-        u_own = self._create_user(email="p74sb-own@univ.edu", full_name="Guide Own")
-        u_out = self._create_user(email="p74sb-out@univ.edu", full_name="Unrelated")
-        u_iro = self._create_user(email="p74sb-iro@univ.edu", full_name="IRO")
+        u_mgr = self._create_user(email=f"p74sb-mgr-{tag}@univ.edu", full_name="Mgr")
+        u_own = self._create_user(
+            email=f"p74sb-own-{tag}@univ.edu", full_name="Guide Own"
+        )
+        u_out = self._create_user(
+            email=f"p74sb-out-{tag}@univ.edu", full_name="Unrelated"
+        )
+        u_iro = self._create_user(email=f"p74sb-iro-{tag}@univ.edu", full_name="IRO")
         u_deny_part = self._create_user(
-            email="p74sb-dpart@univ.edu", full_name="Partial Deny"
+            email=f"p74sb-dpart-{tag}@univ.edu", full_name="Partial Deny"
         )
         u_deny_sole = self._create_user(
-            email="p74sb-dsole@univ.edu", full_name="Sole Deny"
+            email=f"p74sb-dsole-{tag}@univ.edu", full_name="Sole Deny"
         )
 
         m_mgr = self._create_member(
@@ -2193,7 +2198,7 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
         )
         # C-01 DENY scenario 3: faculty_member + DENY both request & assets.view -> 403
         u_deny_all = self._create_user(
-            email="p74sb-dall@univ.edu", full_name="All Deny"
+            email=f"p74sb-dall-{tag}@univ.edu", full_name="All Deny"
         )
         m_deny_all = self._create_member(
             tenant_id=tenant.id,
@@ -2251,7 +2256,7 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
                 category_id=env["asset_cat"].id,
                 asset_code="SB-MGR-01",
                 name="Mgr Thermal Chamber",
-                qr_identifier="QR-SBMGR01",
+                qr_identifier=f"QR-SBMGR01-{tag}",
                 operational_status=AssetOperationalStatus.ACTIVE,
                 is_bookable=True,
                 created_by_membership_id=m_mgr.id,
@@ -2264,7 +2269,7 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
                 category_id=env["asset_cat"].id,
                 asset_code="SB-OWN-01",
                 name="Own Edge Oscilloscope",
-                qr_identifier="QR-SBOWN01",
+                qr_identifier=f"QR-SBOWN01-{tag}",
                 operational_status=AssetOperationalStatus.ACTIVE,
                 is_bookable=True,
                 created_by_membership_id=m_own.id,
@@ -2277,7 +2282,7 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
                 category_id=env["asset_cat"].id,
                 asset_code="SB-MAINT-01",
                 name="Under Maint Asset",
-                qr_identifier="QR-SBMAINT01",
+                qr_identifier=f"QR-SBMAINT01-{tag}",
                 operational_status=AssetOperationalStatus.UNDER_MAINTENANCE,
                 is_bookable=True,
                 created_by_membership_id=m_mgr.id,
@@ -2290,7 +2295,7 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
                 category_id=env["asset_cat"].id,
                 asset_code="SB-LOCKED-01",
                 name="Locked Lab Asset",
-                qr_identifier="QR-SBLOCK01",
+                qr_identifier=f"QR-SBLOCK01-{tag}",
                 operational_status=AssetOperationalStatus.ACTIVE,
                 is_bookable=True,
                 booking_mode=AssetBookingMode.FOLLOW_LAB_LOCK,
@@ -2304,7 +2309,7 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
                 category_id=env["asset_cat"].id,
                 asset_code="SB-C2-01",
                 name="Campus2 Asset",
-                qr_identifier="QR-SBC201",
+                qr_identifier=f"QR-SBC201-{tag}",
                 operational_status=AssetOperationalStatus.ACTIVE,
                 is_bookable=True,
                 created_by_membership_id=m_mgr.id,
@@ -2473,7 +2478,7 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
                 project_id=proj_c1.id,
                 project_code=proj_c1.project_code,
                 project_title=proj_c1.title,
-                cancellation_ref="pg16-cancel-sb",
+                cancellation_ref=f"pg16-cancel-sb-{tag}",
                 actor_user_id=u_mgr.id,
                 actor_membership_id=m_mgr.id,
             )
