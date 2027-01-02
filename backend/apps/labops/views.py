@@ -4753,9 +4753,7 @@ class BookableAssetListView(TenantBoundAPIView):
         page = self.paginate_queryset(qs)
         items = list(page) if page is not None else list(qs)
         ctx = build_bookable_asset_context(tenant_id=tenant_id, assets=items)
-        serialized = BookableAssetOptionSerializer(
-            items, many=True, context=ctx
-        ).data
+        serialized = BookableAssetOptionSerializer(items, many=True, context=ctx).data
         if page is not None:
             return self.get_paginated_response(serialized)
         return Response({"results": serialized}, status=200)

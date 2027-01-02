@@ -2362,15 +2362,11 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
         )
 
         # RBAC + DENY verification
-        assert (
-            c_iro.get("/api/v1/labops/bookings/bookable-assets/").status_code == 403
-        )
+        assert c_iro.get("/api/v1/labops/bookings/bookable-assets/").status_code == 403
         assert (
             c_dsole.get("/api/v1/labops/bookings/bookable-assets/").status_code == 403
         )
-        assert (
-            c_dall.get("/api/v1/labops/bookings/bookable-assets/").status_code == 403
-        )
+        assert c_dall.get("/api/v1/labops/bookings/bookable-assets/").status_code == 403
         assert (
             c_dpart.get("/api/v1/labops/bookings/bookable-assets/").status_code == 200
         )

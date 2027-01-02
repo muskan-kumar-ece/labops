@@ -2509,9 +2509,7 @@ def test_bookable_assets_view_query_params_and_selector_scope_filters() -> None:
     lab_qs = _SelectorQS()
     scope_empty_campus = _scope(ScopeLevel.OWNED_ONLY, campus_ids=[], member_id=mid)
     with (
-        patch(
-            "apps.labops.selectors.require_matching_tenant", return_value=tid
-        ),
+        patch("apps.labops.selectors.require_matching_tenant", return_value=tid),
         patch(
             "apps.labops.selectors.Asset.objects.for_tenant",
             return_value=asset_qs_empty,
@@ -2580,9 +2578,7 @@ def test_bookable_assets_view_query_params_and_selector_scope_filters() -> None:
     m_req_proj.assert_called_once_with(
         tenant_id=tid, project_id=pid, scope=scope_own, lock_for_update=False
     )
-    assert any(
-        kw.get("campus_id") == cid for _, kw in asset_qs_proj.filter_calls
-    )
+    assert any(kw.get("campus_id") == cid for _, kw in asset_qs_proj.filter_calls)
     assert not any(
         "created_by_membership_id" in kw for _, kw in asset_qs_proj.filter_calls
     )
@@ -2609,9 +2605,9 @@ def test_bookable_assets_view_query_params_and_selector_scope_filters() -> None:
             return_value=_LabContextQS(),
         ),
     ):
-        assert build_bookable_asset_context(
-            tenant_id=tid, assets=[sample_asset]
-        ) == {"labs_by_id": {sample_lab.id: sample_lab}}
+        assert build_bookable_asset_context(tenant_id=tid, assets=[sample_asset]) == {
+            "labs_by_id": {sample_lab.id: sample_lab}
+        }
 
     # OWNED_ONLY fails closed if project campus_id is outside membership campus_ids
     other_cid = generate_uuid7()
@@ -2877,9 +2873,7 @@ def test_booking_serializer_effective_impact_reason_all_12_scenarios() -> None:
             asset=maint_asset,
             proj=cancelled_proj,
             events=[
-                _audit_evt(
-                    "labops.booking.impact_flagged", "ASSET_UNDER_MAINTENANCE"
-                )
+                _audit_evt("labops.booking.impact_flagged", "ASSET_UNDER_MAINTENANCE")
             ],
         )
         == "RESEARCH_PROJECT_CANCELLED"
@@ -2894,9 +2888,7 @@ def test_booking_serializer_effective_impact_reason_all_12_scenarios() -> None:
             asset=maint_asset,
             proj=active_proj,
             events=[
-                _audit_evt(
-                    "labops.booking.impact_flagged", "ASSET_UNDER_MAINTENANCE"
-                )
+                _audit_evt("labops.booking.impact_flagged", "ASSET_UNDER_MAINTENANCE")
             ],
         )
         == "ASSET_UNDER_MAINTENANCE"
@@ -2973,9 +2965,7 @@ def test_booking_serializer_effective_impact_reason_all_12_scenarios() -> None:
             b8_lab,
             lab=maint_lab,
             events=[
-                _audit_evt(
-                    "labops.booking.impact_flagged", "LABORATORY_STATUS_CHANGED"
-                )
+                _audit_evt("labops.booking.impact_flagged", "LABORATORY_STATUS_CHANGED")
             ],
         )
         == "LABORATORY_STATUS_CHANGED"

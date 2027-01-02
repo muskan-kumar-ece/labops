@@ -380,8 +380,7 @@ def list_bookable_assets_for_booking_selector(
         | (Q(status=LaboratoryStatus.ACTIVE) & Q(is_bookable=True))
     )
     qs = qs.filter(Exists(bookable_lab)).filter(
-        ~Q(booking_mode=AssetBookingMode.FOLLOW_LAB_LOCK)
-        | Exists(unblocked_follow_lab)
+        ~Q(booking_mode=AssetBookingMode.FOLLOW_LAB_LOCK) | Exists(unblocked_follow_lab)
     )
 
     project_summary: ResearchProjectSummary | None = None

@@ -2924,9 +2924,7 @@ def test_m46_stage_b_bookable_assets_view_serializer_and_impact_reason() -> None
         )
     )
     req = factory.get("/api/v1/labops/bookings/bookable-assets/")
-    _bind_api_request(
-        req, tenant_id=tid, user_id=uid, member_id=mid, scope=scope
-    )
+    _bind_api_request(req, tenant_id=tid, user_id=uid, member_id=mid, scope=scope)
     rbac = EvaluatedRBAC(
         roles=("faculty_member",),
         permissions=frozenset({"labops.bookings.request"}),
@@ -2949,9 +2947,7 @@ def test_m46_stage_b_bookable_assets_view_serializer_and_impact_reason() -> None
     assert resp.data["results"][0]["id"] == str(asset.id)
 
     req_bad = factory.get("/api/v1/labops/bookings/bookable-assets/?bad=1")
-    _bind_api_request(
-        req_bad, tenant_id=tid, user_id=uid, member_id=mid, scope=scope
-    )
+    _bind_api_request(req_bad, tenant_id=tid, user_id=uid, member_id=mid, scope=scope)
     with (
         patch("apps.permissions.org_views.tenant_context", _fake_tenant_ctx),
         patch("apps.permissions.evaluator.evaluate_membership_rbac", return_value=rbac),
@@ -3085,9 +3081,7 @@ def test_m46_stage_b_bookable_assets_view_serializer_and_impact_reason() -> None
         asset_code="EQP-MAINT",
         operational_status=AssetOperationalStatus.UNDER_MAINTENANCE,
     )
-    unbookable_asset = _make_asset(
-        tid, lab, asset_code="EQP-NOBOOK", is_bookable=False
-    )
+    unbookable_asset = _make_asset(tid, lab, asset_code="EQP-NOBOOK", is_bookable=False)
     inact_lab = _make_lab(tid, cid, did, status=LaboratoryStatus.INACTIVE)
     inact_lab_asset = _make_asset(tid, inact_lab, asset_code="EQP-ILAB")
     now = datetime.now(UTC)
