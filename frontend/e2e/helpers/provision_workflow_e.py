@@ -24,7 +24,9 @@ def _bootstrap_django() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Provision P7.6 Workflow E E2E fixture")
+    parser = argparse.ArgumentParser(
+        description="Provision P7.6 Workflow E E2E fixture"
+    )
     parser.add_argument("--prefix", default="wf-e")
     args = parser.parse_args()
 
@@ -63,8 +65,9 @@ def main() -> int:
 
     tag = uuid.uuid4().hex[:8]
     clean_prefix = (
-        "".join(ch if ch.isalnum() or ch == "-" else "-" for ch in args.prefix.lower())
-        .strip("-")[:20]
+        "".join(
+            ch if ch.isalnum() or ch == "-" else "-" for ch in args.prefix.lower()
+        ).strip("-")[:20]
         or "wf-e"
     )
     password = f"E2E-WfE-{secrets.token_urlsafe(10)}!9"
@@ -317,6 +320,7 @@ def main() -> int:
             {
                 "password": password,
                 "univ_id": str(univ.id),
+                "univ_slug": univ.slug,
                 "univ_name": univ.name,
                 "college_id": str(college.id),
                 "college_name": college.name,
@@ -324,9 +328,13 @@ def main() -> int:
                 "campus1_name": campus_1.name,
                 "campus2_id": str(campus_2.id),
                 "campus2_name": campus_2.name,
+                "dept1_id": str(dept_1.id),
                 "dept1_name": dept_1.name,
+                "dept2_id": str(dept_2.id),
                 "dept2_name": dept_2.name,
+                "college_campus_id": str(campus_b.id),
                 "college_campus_name": campus_b.name,
+                "college_dept_id": str(dept_b.id),
                 "univ_admin": {"email": u_univ.email, "secret": sec_univ},
                 "campus1_admin": {"email": u_c1.email, "secret": sec_c1},
                 "college_admin": {"email": u_col.email, "secret": sec_col},

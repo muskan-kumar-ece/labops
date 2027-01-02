@@ -53,6 +53,11 @@ def main() -> int:
     parser.add_argument("--prefix", default="e2e-iso")
     parser.add_argument("--tenant-slug", default="e2e-ci-workspace")
     parser.add_argument("--role-slug", default=None)
+    parser.add_argument(
+        "--scope-level",
+        default=None,
+        choices=("TENANT", "CAMPUS", "DEPARTMENT", "OWNED_ONLY"),
+    )
     parser.add_argument("--email", default=None)
     parser.add_argument("--password", default=None)
     parser.add_argument("--full-name", default=None)
@@ -152,7 +157,9 @@ def main() -> int:
         if role is None:
             role = seed_tenant_default_roles(tenant.id).roles_by_slug[role_slug]
 
-        if role_slug == "campus_admin":
+        if args.scope_level:
+            scope_level = args.scope_level
+        elif role_slug == "campus_admin":
             scope_level = ScopeLevel.CAMPUS
         elif role_slug in {
             "lab_technician",
@@ -175,7 +182,7 @@ def main() -> int:
             if scope_level != ScopeLevel.TENANT
             else [],
             scoped_department_ids=[str(department.id)]
-            if scope_level == ScopeLevel.DEPARTMENT
+            if scope_level in {ScopeLevel.DEPARTMENT, ScopeLevel.OWNED_ONLY}
             else [],
         )
         MembershipRole.objects.create(
@@ -193,6 +200,7 @@ def main() -> int:
                 "membership_id": str(membership.id),
                 "role": role_slug,
                 "tenant_id": str(tenant.id),
+                "scope_level": membership.scope_level,
             }
         )
     )

@@ -36,6 +36,7 @@ export interface E2ECredentials {
   membershipId?: string;
   role?: E2ERoleSlug;
   tenantId?: string;
+  scopeLevel?: string;
 }
 
 export interface E2EAdminCredentials {
@@ -147,6 +148,8 @@ export function provisionIsolatedUser(options: {
   role?: E2ERoleSlug;
   mfaEnrolled?: boolean;
   prefix?: string;
+  tenantSlug?: string;
+  scopeLevel?: "TENANT" | "CAMPUS" | "DEPARTMENT" | "OWNED_ONLY";
 }): E2ECredentials {
   const scriptPath = path.resolve(
     findFrontendRoot(),
@@ -156,22 +159,25 @@ export function provisionIsolatedUser(options: {
   );
   const pythonBin =
     process.env.PLAYWRIGHT_PYTHON_BIN || process.env.LABOPS_PYTHON_BIN || "python";
-  const stdout = execFileSync(
-    pythonBin,
-    [
-      scriptPath,
-      "--role",
-      options.role ?? "institution_admin",
-      "--mode",
-      options.mfaEnrolled === false ? "unenrolled" : "enrolled",
-      "--prefix",
-      options.prefix ?? "e2e-iso",
-    ],
-    {
-      encoding: "utf-8",
-      env: process.env,
-    }
-  );
+  const args = [
+    scriptPath,
+    "--role",
+    options.role ?? "institution_admin",
+    "--mode",
+    options.mfaEnrolled === false ? "unenrolled" : "enrolled",
+    "--prefix",
+    options.prefix ?? "e2e-iso",
+  ];
+  if (options.tenantSlug) {
+    args.push("--tenant-slug", options.tenantSlug);
+  }
+  if (options.scopeLevel) {
+    args.push("--scope-level", options.scopeLevel);
+  }
+  const stdout = execFileSync(pythonBin, args, {
+    encoding: "utf-8",
+    env: process.env,
+  });
   const parsed = JSON.parse(stdout) as {
     email: string;
     password: string;
@@ -179,6 +185,7 @@ export function provisionIsolatedUser(options: {
     membership_id: string;
     role: E2ERoleSlug;
     tenant_id: string;
+    scope_level?: string;
   };
   emitCiSecretMasks([parsed.password, parsed.secret]);
   return {
@@ -188,6 +195,7 @@ export function provisionIsolatedUser(options: {
     membershipId: parsed.membership_id,
     role: parsed.role,
     tenantId: parsed.tenant_id,
+    scopeLevel: parsed.scope_level,
   };
 }
 
