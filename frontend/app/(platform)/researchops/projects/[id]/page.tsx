@@ -292,7 +292,10 @@ export default function ResearchOpsProjectWorkspacePage() {
               <ProjectOutputsTab projectId={project.id} />
             ) : null}
             {resolvedTab === "lab" ? (
-              <ProjectLabResourcesTab projectId={project.id} />
+              <ProjectLabResourcesTab
+                projectId={project.id}
+                projectStatus={project.status}
+              />
             ) : null}
           </section>
         </>

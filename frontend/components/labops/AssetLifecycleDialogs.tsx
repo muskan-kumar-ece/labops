@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 
 import { ErrorState } from "@/components/shared/ErrorState";
+import { tenantQueryKey } from "@/components/providers/QueryProvider";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -367,7 +368,9 @@ export function AssetTransferDialog({
   const [error, setError] = useState<ReturnType<typeof formatErr> | null>(null);
 
   const labsQuery = useQuery({
-    queryKey: ["labops-transfer-labs", tenantId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-transfer-labs")
+      : ["idle", "transfer-labs"],
     queryFn: () => listLaboratories({ page_size: 100 }),
     enabled: open && Boolean(tenantId),
   });
@@ -485,7 +488,9 @@ export function AssetCustodianDialog({
   const [error, setError] = useState<ReturnType<typeof formatErr> | null>(null);
 
   const membersQuery = useQuery({
-    queryKey: ["labops-custodian-members", tenantId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-custodian-members")
+      : ["idle", "custodian-members"],
     queryFn: () =>
       apiFetch<PaginatedResponse<MemberRecord>>(
         "/organization/memberships/?page_size=100"

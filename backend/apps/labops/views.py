@@ -38,6 +38,7 @@ from apps.labops.models import (
 )
 from apps.labops.qr import build_asset_qr_url
 from apps.labops.selectors import (
+    build_bookable_asset_context,
     build_booking_context,
     build_calibration_record_context,
     build_consumable_context,
@@ -68,6 +69,7 @@ from apps.labops.selectors import (
     list_active_suppliers,
     list_asset_categories,
     list_assets,
+    list_bookable_assets_for_booking_selector,
     list_bookings,
     list_calibration_alerts,
     list_calibration_providers,
@@ -113,6 +115,7 @@ from apps.labops.serializers import (
     AssetTransitionStatusSerializer,
     AssetUnassignSerializer,
     AssetUpdateSerializer,
+    BookableAssetOptionSerializer,
     BookingAvailabilityRequestSerializer,
     BookingAvailabilityResponseSerializer,
     BookingCancelSerializer,
@@ -4375,6 +4378,17 @@ def _booking_read_perms() -> tuple[str, ...]:
     return base
 
 
+def _bookable_asset_read_perms() -> tuple[str, ...]:
+    base = (
+        "labops.bookings.request",
+        "labops.bookings.approve",
+        "labops.assets.view",
+    )
+    if bool(getattr(settings, "LABOPS_ENABLE_PROPOSED_RBAC_VIEW_PERMS", False)):
+        return ("labops.bookings.view", *base)
+    return base
+
+
 def _booking_work_perms() -> tuple[str, ...]:
     return ("labops.bookings.approve", "labops.bookings.request")
 
@@ -4672,6 +4686,77 @@ class BookingAvailabilityView(TenantBoundAPIView):
     )
     def post(self, request: Request) -> Response:
         return self._run_check(request, request.data)
+
+
+class BookableAssetListView(TenantBoundAPIView):
+    """Paginated selector returning bookable assets for booking dialogs."""
+
+    pagination_class = LabOpsPagination
+    serializer_class = BookableAssetOptionSerializer
+
+    def get_permissions(self) -> list[Any]:
+        return [
+            SubscriptionActiveWriteRequired(),
+            require_tenant_permissions(read=_bookable_asset_read_perms())(),
+        ]
+
+    @extend_schema(
+        parameters=[
+            _query_param(
+                "search",
+                str,
+                "Search assets by asset_code, name, serial_number, or model_number.",
+            ),
+            _query_param("campus_id", uuid.UUID, "Filter assets by campus UUID."),
+            _query_param(
+                "laboratory_id", uuid.UUID, "Filter assets by laboratory UUID."
+            ),
+            _query_param(
+                "research_project_id",
+                uuid.UUID,
+                (
+                    "Optional active ResearchProject UUID authorizing campus-scoped "
+                    "bookable asset selection."
+                ),
+            ),
+        ],
+        responses={200: BookableAssetOptionSerializer(many=True)},
+    )
+    def get(self, request: Request) -> Response:
+        _assert_supported_query_params(
+            request,
+            allowed={
+                "search",
+                "campus_id",
+                "laboratory_id",
+                "research_project_id",
+                "page",
+                "page_size",
+            },
+        )
+        tenant_id, _, _ = _ctx_ids(request)
+        qs = list_bookable_assets_for_booking_selector(
+            tenant_id=tenant_id,
+            scope=_scope_obj(request),
+            campus_id=_coerce_optional_uuid(
+                request.query_params.get("campus_id"), param_name="campus_id"
+            ),
+            laboratory_id=_coerce_optional_uuid(
+                request.query_params.get("laboratory_id"), param_name="laboratory_id"
+            ),
+            research_project_id=_coerce_optional_uuid(
+                request.query_params.get("research_project_id"),
+                param_name="research_project_id",
+            ),
+            search=str(request.query_params.get("search") or ""),
+        )
+        page = self.paginate_queryset(qs)
+        items = list(page) if page is not None else list(qs)
+        ctx = build_bookable_asset_context(tenant_id=tenant_id, assets=items)
+        serialized = BookableAssetOptionSerializer(items, many=True, context=ctx).data
+        if page is not None:
+            return self.get_paginated_response(serialized)
+        return Response({"results": serialized}, status=200)
 
 
 class BookingDetailView(TenantBoundAPIView):

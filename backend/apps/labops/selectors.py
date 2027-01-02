@@ -32,6 +32,7 @@ from apps.core.exceptions import (
 from apps.documents.models import FileRecord
 from apps.labops.concurrency import require_matching_tenant
 from apps.labops.enums import (
+    RETIRED_ASSET_STATUSES,
     AssetBookingMode,
     AssetOperationalStatus,
     BookingResourceType,
@@ -90,6 +91,7 @@ from apps.permissions.models import (
 from apps.researchops.selectors import (
     ResearchProjectSummary,
     get_research_project_summaries_by_ids,
+    require_linkable_research_project,
 )
 
 
@@ -346,6 +348,108 @@ def compute_effective_asset_bookable(
         and laboratory.lock_contained_assets
         and (laboratory.status != LaboratoryStatus.ACTIVE or not laboratory.is_bookable)
     )
+
+
+def list_bookable_assets_for_booking_selector(
+    *,
+    tenant_id: uuid.UUID,
+    scope: ScopeResolver | None,
+    campus_id: uuid.UUID | None = None,
+    laboratory_id: uuid.UUID | None = None,
+    research_project_id: uuid.UUID | None = None,
+    search: str = "",
+) -> QuerySet[Asset]:
+    """List currently bookable assets for booking dialogs with Stage B scope rules."""
+    validated = require_matching_tenant(tenant_id)
+    qs: QuerySet[Asset] = (
+        Asset.objects.for_tenant(validated)
+        .exclude(operational_status__in=RETIRED_ASSET_STATUSES)
+        .filter(
+            operational_status=AssetOperationalStatus.ACTIVE,
+            is_bookable=True,
+        )
+        .order_by("asset_code", "name", "id")
+    )
+    bookable_lab = (
+        Laboratory.objects.for_tenant(validated)
+        .filter(id=OuterRef("laboratory_id"))
+        .exclude(status=LaboratoryStatus.INACTIVE)
+    )
+    unblocked_follow_lab = bookable_lab.filter(
+        Q(lock_contained_assets=False)
+        | (Q(status=LaboratoryStatus.ACTIVE) & Q(is_bookable=True))
+    )
+    qs = qs.filter(Exists(bookable_lab)).filter(
+        ~Q(booking_mode=AssetBookingMode.FOLLOW_LAB_LOCK) | Exists(unblocked_follow_lab)
+    )
+
+    project_summary: ResearchProjectSummary | None = None
+    if research_project_id is not None:
+        project_summary = require_linkable_research_project(
+            tenant_id=validated,
+            project_id=research_project_id,
+            scope=scope,
+            lock_for_update=False,
+        )
+
+    if scope is not None:
+        if scope.scope_level == ScopeLevel.OWNED_ONLY:
+            if not scope.campus_ids:
+                return qs.none()
+            if project_summary is not None:
+                if str(project_summary.campus_id) not in scope.campus_ids:
+                    return qs.none()
+            else:
+                qs = qs.filter(
+                    created_by_membership_id=scope.membership.id,
+                    campus_id__in=scope.campus_ids,
+                )
+        else:
+            qs = cast(QuerySet[Asset], scope.filter_queryset(qs))
+
+    if project_summary is not None:
+        if campus_id is not None and campus_id != project_summary.campus_id:
+            return qs.none()
+        qs = qs.filter(campus_id=project_summary.campus_id)
+    elif campus_id is not None:
+        qs = qs.filter(campus_id=campus_id)
+    if laboratory_id is not None:
+        qs = qs.filter(laboratory_id=laboratory_id)
+    clean_search = search.strip()
+    if clean_search:
+        qs = qs.filter(
+            Q(name__icontains=clean_search)
+            | Q(asset_code__icontains=clean_search)
+            | Q(serial_number__icontains=clean_search)
+            | Q(model_number__icontains=clean_search)
+        )
+    return qs
+
+
+def build_bookable_asset_context(
+    *,
+    tenant_id: uuid.UUID,
+    assets: list[Asset] | tuple[Asset, ...],
+) -> dict[str, Any]:
+    """Hydrate minimal parent laboratory metadata for BookableAssetOptionSerializer."""
+    validated = require_matching_tenant(tenant_id)
+    if not assets:
+        return {"labs_by_id": {}}
+    lab_ids = {asset.laboratory_id for asset in assets}
+    labs_by_id = {
+        row.id: row
+        for row in Laboratory.objects.for_tenant(validated)
+        .filter(id__in=lab_ids)
+        .only(
+            "id",
+            "code",
+            "name",
+            "status",
+            "is_bookable",
+            "lock_contained_assets",
+        )
+    }
+    return {"labs_by_id": labs_by_id}
 
 
 def list_active_suppliers(

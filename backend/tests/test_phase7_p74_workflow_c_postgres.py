@@ -77,6 +77,8 @@ from apps.permissions.models import (
     MembershipRole,
     Permission,
     PermissionOverrideEffect,
+    Role,
+    RolePermission,
 )
 from apps.permissions.role_services import seed_tenant_default_roles
 from apps.researchops.enums import (
@@ -2093,3 +2095,394 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
             assert bk_other_proj.impact_flagged is False
             assert bk_upcoming_app.impact_flagged is True
             assert bk_upcoming_app.status == BookingStatus.APPROVED
+
+    def test_p74_stage_b_bookable_assets_and_booking_impact_reason_pg16(self) -> None:
+        """Verify Stage B bookable-assets/ RLS/OWNED_ONLY/DENY and impact_reason E2E."""
+        tag = generate_uuid7().hex[:8]
+        env = self._seed_tenant(tag=f"sb{tag}")
+        tenant = env["tenant"]
+        roles = env["roles"]
+        c1 = env["campus1"]
+        c2 = env["campus2"]
+        d1 = env["dept1"]
+        dc2 = env["dept_c2"]
+
+        u_mgr = self._create_user(email=f"p74sb-mgr-{tag}@univ.edu", full_name="Mgr")
+        u_own = self._create_user(
+            email=f"p74sb-own-{tag}@univ.edu", full_name="Guide Own"
+        )
+        u_out = self._create_user(
+            email=f"p74sb-out-{tag}@univ.edu", full_name="Unrelated"
+        )
+        u_iro = self._create_user(email=f"p74sb-iro-{tag}@univ.edu", full_name="IRO")
+        u_deny_part = self._create_user(
+            email=f"p74sb-dpart-{tag}@univ.edu", full_name="Partial Deny"
+        )
+        u_deny_sole = self._create_user(
+            email=f"p74sb-dsole-{tag}@univ.edu", full_name="Sole Deny"
+        )
+
+        m_mgr = self._create_member(
+            tenant_id=tenant.id,
+            user=u_mgr,
+            role_id=roles["lab_manager"].id,
+            campus=c1,
+            dept=d1,
+            scope_level=ScopeLevel.TENANT,
+            emp_code="SB-MGR",
+            with_faculty_profile=True,
+        )
+        m_own = self._create_member(
+            tenant_id=tenant.id,
+            user=u_own,
+            role_id=roles["faculty_member"].id,
+            campus=c1,
+            dept=d1,
+            scope_level=ScopeLevel.OWNED_ONLY,
+            emp_code="SB-OWN",
+            with_faculty_profile=True,
+        )
+        m_out = self._create_member(
+            tenant_id=tenant.id,
+            user=u_out,
+            role_id=roles["faculty_member"].id,
+            campus=c1,
+            dept=d1,
+            scope_level=ScopeLevel.OWNED_ONLY,
+            emp_code="SB-OUT",
+            with_faculty_profile=True,
+        )
+        m_iro = self._create_member(
+            tenant_id=tenant.id,
+            user=u_iro,
+            role_id=roles["industry_relations_officer"].id,
+            campus=c1,
+            dept=d1,
+            scope_level=ScopeLevel.TENANT,
+            emp_code="SB-IRO",
+        )
+        # C-01 DENY scenario 1: faculty_member (bookings.request + assets.view),
+        # DENY assets.view -> 200 because bookings.request remains effective
+        m_deny_part = self._create_member(
+            tenant_id=tenant.id,
+            user=u_deny_part,
+            role_id=roles["faculty_member"].id,
+            campus=c1,
+            dept=d1,
+            scope_level=ScopeLevel.TENANT,
+            emp_code="SB-DPART",
+            deny_codes=("labops.assets.view",),
+        )
+        # C-01 DENY scenario 2: custom role with bookings.request only + DENY -> 403
+        with tenant_context(tenant.id):
+            req_only_role = Role.objects.create(
+                tenant_id=tenant.id,
+                name="Booking Request Only",
+                slug="sb_booking_req_only",
+                default_scope=ScopeLevel.TENANT,
+            )
+            RolePermission.objects.create(
+                tenant_id=tenant.id,
+                role_id=req_only_role.id,
+                permission=Permission.objects.get(code="labops.bookings.request"),
+            )
+        m_deny_sole = self._create_member(
+            tenant_id=tenant.id,
+            user=u_deny_sole,
+            role_id=req_only_role.id,
+            campus=c1,
+            dept=d1,
+            scope_level=ScopeLevel.TENANT,
+            emp_code="SB-DSOLE",
+            deny_codes=("labops.bookings.request",),
+        )
+        # C-01 DENY scenario 3: faculty_member + DENY both request & assets.view -> 403
+        u_deny_all = self._create_user(
+            email=f"p74sb-dall-{tag}@univ.edu", full_name="All Deny"
+        )
+        m_deny_all = self._create_member(
+            tenant_id=tenant.id,
+            user=u_deny_all,
+            role_id=roles["faculty_member"].id,
+            campus=c1,
+            dept=d1,
+            scope_level=ScopeLevel.TENANT,
+            emp_code="SB-DALL",
+            deny_codes=("labops.bookings.request", "labops.assets.view"),
+        )
+
+        with tenant_context(tenant.id):
+            lab_c1 = Laboratory.objects.create(
+                tenant_id=tenant.id,
+                campus_id=c1.id,
+                department_id=d1.id,
+                laboratory_type_id=env["lab_type"].id,
+                code="SB-LAB1",
+                name="Active C1 Lab",
+                status=LaboratoryStatus.ACTIVE,
+                is_bookable=True,
+                lock_contained_assets=True,
+                incharge_membership_id=m_mgr.id,
+            )
+            lab_c1_locked = Laboratory.objects.create(
+                tenant_id=tenant.id,
+                campus_id=c1.id,
+                department_id=d1.id,
+                laboratory_type_id=env["lab_type"].id,
+                code="SB-LAB1L",
+                name="Locked C1 Lab",
+                status=LaboratoryStatus.ACTIVE,
+                is_bookable=False,
+                lock_contained_assets=True,
+                incharge_membership_id=m_mgr.id,
+            )
+            lab_c2 = Laboratory.objects.create(
+                tenant_id=tenant.id,
+                campus_id=c2.id,
+                department_id=dc2.id,
+                laboratory_type_id=env["lab_type"].id,
+                code="SB-LAB2",
+                name="Active C2 Lab",
+                status=LaboratoryStatus.ACTIVE,
+                is_bookable=True,
+                lock_contained_assets=True,
+                incharge_membership_id=m_mgr.id,
+            )
+            a_c1_mgr = Asset.objects.create(
+                tenant_id=tenant.id,
+                campus_id=c1.id,
+                department_id=d1.id,
+                laboratory_id=lab_c1.id,
+                category_id=env["asset_cat"].id,
+                asset_code="SB-MGR-01",
+                name="Mgr Thermal Chamber",
+                qr_identifier=f"QR-SBMGR01-{tag}",
+                operational_status=AssetOperationalStatus.ACTIVE,
+                is_bookable=True,
+                created_by_membership_id=m_mgr.id,
+            )
+            a_c1_own = Asset.objects.create(
+                tenant_id=tenant.id,
+                campus_id=c1.id,
+                department_id=d1.id,
+                laboratory_id=lab_c1.id,
+                category_id=env["asset_cat"].id,
+                asset_code="SB-OWN-01",
+                name="Own Edge Oscilloscope",
+                qr_identifier=f"QR-SBOWN01-{tag}",
+                operational_status=AssetOperationalStatus.ACTIVE,
+                is_bookable=True,
+                created_by_membership_id=m_own.id,
+            )
+            Asset.objects.create(
+                tenant_id=tenant.id,
+                campus_id=c1.id,
+                department_id=d1.id,
+                laboratory_id=lab_c1.id,
+                category_id=env["asset_cat"].id,
+                asset_code="SB-MAINT-01",
+                name="Under Maint Asset",
+                qr_identifier=f"QR-SBMAINT01-{tag}",
+                operational_status=AssetOperationalStatus.UNDER_MAINTENANCE,
+                is_bookable=True,
+                created_by_membership_id=m_mgr.id,
+            )
+            Asset.objects.create(
+                tenant_id=tenant.id,
+                campus_id=c1.id,
+                department_id=d1.id,
+                laboratory_id=lab_c1_locked.id,
+                category_id=env["asset_cat"].id,
+                asset_code="SB-LOCKED-01",
+                name="Locked Lab Asset",
+                qr_identifier=f"QR-SBLOCK01-{tag}",
+                operational_status=AssetOperationalStatus.ACTIVE,
+                is_bookable=True,
+                booking_mode=AssetBookingMode.FOLLOW_LAB_LOCK,
+                created_by_membership_id=m_mgr.id,
+            )
+            Asset.objects.create(
+                tenant_id=tenant.id,
+                campus_id=c2.id,
+                department_id=dc2.id,
+                laboratory_id=lab_c2.id,
+                category_id=env["asset_cat"].id,
+                asset_code="SB-C2-01",
+                name="Campus2 Asset",
+                qr_identifier=f"QR-SBC201-{tag}",
+                operational_status=AssetOperationalStatus.ACTIVE,
+                is_bookable=True,
+                created_by_membership_id=m_mgr.id,
+            )
+            proj_c1 = ResearchProject.objects.create(
+                tenant_id=tenant.id,
+                campus_id=c1.id,
+                department_id=d1.id,
+                project_type=ResearchProjectType.INNOVATION,
+                project_code="SB-INNO-01",
+                title="Stage B PG Innovation",
+                status=ResearchProjectStatus.IN_PROGRESS,
+                principal_investigator_id=m_mgr.id,
+                created_by_membership_id=m_mgr.id,
+            )
+            ProjectGuide.objects.create(
+                tenant_id=tenant.id,
+                research_project_id=proj_c1.id,
+                guide_membership_id=m_own.id,
+                guide_role=GuideRole.PRIMARY_GUIDE,
+                assigned_by_membership_id=m_mgr.id,
+                is_active=True,
+            )
+            proj_draft = ResearchProject.objects.create(
+                tenant_id=tenant.id,
+                campus_id=c1.id,
+                department_id=d1.id,
+                project_type=ResearchProjectType.INNOVATION,
+                project_code="SB-DRAFT-01",
+                title="Draft Project",
+                status=ResearchProjectStatus.DRAFT,
+                principal_investigator_id=m_mgr.id,
+                created_by_membership_id=m_mgr.id,
+            )
+
+        c_own = _auth_client_for_member(
+            user=u_own, tenant_id=tenant.id, membership=m_own
+        )
+        c_out = _auth_client_for_member(
+            user=u_out, tenant_id=tenant.id, membership=m_out
+        )
+        c_iro = _auth_client_for_member(
+            user=u_iro, tenant_id=tenant.id, membership=m_iro
+        )
+        c_dpart = _auth_client_for_member(
+            user=u_deny_part, tenant_id=tenant.id, membership=m_deny_part
+        )
+        c_dsole = _auth_client_for_member(
+            user=u_deny_sole, tenant_id=tenant.id, membership=m_deny_sole
+        )
+        c_dall = _auth_client_for_member(
+            user=u_deny_all, tenant_id=tenant.id, membership=m_deny_all
+        )
+        c_mgr = _auth_client_for_member(
+            user=u_mgr, tenant_id=tenant.id, membership=m_mgr
+        )
+
+        # RBAC + DENY verification
+        assert c_iro.get("/api/v1/labops/bookings/bookable-assets/").status_code == 403
+        assert (
+            c_dsole.get("/api/v1/labops/bookings/bookable-assets/").status_code == 403
+        )
+        assert c_dall.get("/api/v1/labops/bookings/bookable-assets/").status_code == 403
+        assert (
+            c_dpart.get("/api/v1/labops/bookings/bookable-assets/").status_code == 200
+        )
+
+        # OWNED_ONLY without project -> own created bookable asset only
+        r_own_no_proj = c_own.get("/api/v1/labops/bookings/bookable-assets/")
+        assert r_own_no_proj.status_code == 200
+        assert [r["id"] for r in r_own_no_proj.json()["results"]] == [str(a_c1_own.id)]
+
+        # OWNED_ONLY with authorized active project -> C1 bookable assets unlocked
+        r_own_proj = c_own.get(
+            f"/api/v1/labops/bookings/bookable-assets/?research_project_id={proj_c1.id}"
+        )
+        assert r_own_proj.status_code == 200
+        ids_proj = {r["id"] for r in r_own_proj.json()["results"]}
+        assert ids_proj == {str(a_c1_mgr.id), str(a_c1_own.id)}
+
+        # Search + pagination
+        r_search = c_own.get(
+            f"/api/v1/labops/bookings/bookable-assets/?research_project_id={proj_c1.id}&search=Chamber&page_size=1"
+        )
+        assert r_search.status_code == 200
+        assert r_search.json()["count"] == 1
+        assert r_search.json()["results"][0]["id"] == str(a_c1_mgr.id)
+
+        # AUD-M74SB-04: TENANT caller without project sees C1+C2; with proj_c1
+        # sees C1 only; conflicting campus_id cannot override project scope
+        r_mgr_all = c_mgr.get("/api/v1/labops/bookings/bookable-assets/")
+        assert r_mgr_all.status_code == 200
+        assert any(r["campus_id"] == str(c2.id) for r in r_mgr_all.json()["results"])
+
+        r_mgr_proj = c_mgr.get(
+            f"/api/v1/labops/bookings/bookable-assets/?research_project_id={proj_c1.id}"
+        )
+        assert r_mgr_proj.status_code == 200
+        mgr_proj_results = r_mgr_proj.json()["results"]
+        assert mgr_proj_results
+        assert {r["campus_id"] for r in mgr_proj_results} == {str(c1.id)}
+
+        r_mgr_conflict = c_mgr.get(
+            f"/api/v1/labops/bookings/bookable-assets/?research_project_id={proj_c1.id}&campus_id={c2.id}"
+        )
+        assert r_mgr_conflict.status_code == 200
+        assert r_mgr_conflict.json()["results"] == []
+
+        r_own_conflict = c_own.get(
+            f"/api/v1/labops/bookings/bookable-assets/?research_project_id={proj_c1.id}&campus_id={c2.id}"
+        )
+        assert r_own_conflict.status_code == 200
+        assert r_own_conflict.json()["results"] == []
+
+        # Unrelated OWNED_ONLY caller or non-linkable project fails closed
+        assert (
+            c_out.get(
+                f"/api/v1/labops/bookings/bookable-assets/?research_project_id={proj_c1.id}"
+            ).status_code
+            == 403
+        )
+        assert (
+            c_mgr.get(
+                f"/api/v1/labops/bookings/bookable-assets/?research_project_id={proj_draft.id}"
+            ).status_code
+            == 400
+        )
+
+        # BookingSerializer.impact_reason live DB check (cancelled project vs maint)
+        start = (timezone.now() + timedelta(days=5)).replace(microsecond=0)
+        end = start + timedelta(hours=2)
+        with tenant_context(tenant.id):
+            bk_maint = Booking.objects.create(
+                tenant_id=tenant.id,
+                resource_type=BookingResourceType.ASSET,
+                asset_id=a_c1_mgr.id,
+                research_project_id=proj_c1.id,
+                requested_by_membership_id=m_own.id,
+                starts_at=start,
+                ends_at=end,
+                purpose="PG16 impact reason maint check",
+                status=BookingStatus.APPROVED,
+                impact_flagged=True,
+            )
+            a_c1_mgr.operational_status = AssetOperationalStatus.UNDER_MAINTENANCE
+            a_c1_mgr.save(update_fields=["operational_status", "updated_at"])
+
+        r_bk_maint = c_mgr.get(f"/api/v1/labops/bookings/{bk_maint.id}/")
+        assert r_bk_maint.status_code == 200
+        assert r_bk_maint.json()["impact_reason"] == "ASSET_UNDER_MAINTENANCE"
+
+        # Restore asset to ACTIVE -> live impact_reason clears without impact_cleared
+        with tenant_context(tenant.id):
+            a_c1_mgr.operational_status = AssetOperationalStatus.ACTIVE
+            a_c1_mgr.save(update_fields=["operational_status", "updated_at"])
+        r_bk_clear = c_mgr.get(f"/api/v1/labops/bookings/{bk_maint.id}/")
+        assert r_bk_clear.status_code == 200
+        assert r_bk_clear.json()["impact_reason"] is None
+
+        # Cancel linked project -> impact_reason surfaces RESEARCH_PROJECT_CANCELLED
+        with tenant_context(tenant.id):
+            proj_c1.status = ResearchProjectStatus.CANCELLED
+            proj_c1.save(update_fields=["status", "updated_at"])
+            flag_approved_bookings_for_cancelled_project(
+                tenant_id=tenant.id,
+                project_id=proj_c1.id,
+                project_code=proj_c1.project_code,
+                project_title=proj_c1.title,
+                cancellation_ref=f"pg16-cancel-sb-{tag}",
+                actor_user_id=u_mgr.id,
+                actor_membership_id=m_mgr.id,
+            )
+        r_bk_cancel = c_mgr.get(f"/api/v1/labops/bookings/{bk_maint.id}/")
+        assert r_bk_cancel.status_code == 200
+        assert r_bk_cancel.json()["impact_flagged"] is True
+        assert r_bk_cancel.json()["impact_reason"] == "RESEARCH_PROJECT_CANCELLED"

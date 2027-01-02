@@ -17,6 +17,7 @@ import {
   AssetQrRegenerateResponse,
   AssetRecord,
   AssetTransferResponse,
+  BookableAssetOptionRecord,
   BookingAvailabilityResponse,
   BookingRecord,
   BookingResourceType,
@@ -227,6 +228,19 @@ export function updateLaboratory(
     method: "PATCH",
     body,
   });
+}
+
+export function listBookableAssets(params?: {
+  page?: number;
+  page_size?: number;
+  search?: string;
+  campus_id?: string;
+  laboratory_id?: string;
+  research_project_id?: string;
+}) {
+  return apiFetch<PaginatedResponse<BookableAssetOptionRecord>>(
+    `/labops/bookings/bookable-assets/${buildQuery(params ?? {})}`
+  );
 }
 
 export function listAssets(params?: {

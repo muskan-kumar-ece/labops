@@ -671,6 +671,21 @@ export interface BookingTimelineEvent {
   remarks: string;
 }
 
+export interface BookableAssetOptionRecord {
+  id: string;
+  asset_code: string;
+  name: string;
+  laboratory_id: string;
+  laboratory_code: string;
+  laboratory_name: string;
+  campus_id: string;
+  department_id: string;
+  operational_status: AssetOperationalStatus;
+  is_bookable: boolean;
+  booking_mode: AssetBookingMode;
+  effective_is_bookable: boolean;
+}
+
 export interface BookingRecord {
   id: string;
   tenant_id: string;
@@ -694,6 +709,7 @@ export interface BookingRecord {
   purpose: string;
   status: BookingStatus;
   impact_flagged: boolean;
+  impact_reason?: string | null;
   created_at: string;
   updated_at: string;
   approvals: BookingApprovalEntry[];

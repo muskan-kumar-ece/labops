@@ -4496,6 +4496,58 @@ paths:
               schema:
                 $ref: '#/components/schemas/BookingAvailabilityResponse'
           description: ''
+  /api/v1/labops/bookings/bookable-assets/:
+    get:
+      operationId: api_v1_labops_bookings_bookable_assets_list
+      description: Paginated selector returning bookable assets for booking dialogs.
+      parameters:
+      - in: query
+        name: campus_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter assets by campus UUID.
+      - in: query
+        name: laboratory_id
+        schema:
+          type: string
+          format: uuid
+        description: Filter assets by laboratory UUID.
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - in: query
+        name: research_project_id
+        schema:
+          type: string
+          format: uuid
+        description: Optional active ResearchProject UUID authorizing campus-scoped
+          bookable asset selection.
+      - in: query
+        name: search
+        schema:
+          type: string
+        description: Search assets by asset_code, name, serial_number, or model_number.
+      tags:
+      - api
+      security:
+      - labopsCookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedBookableAssetOptionList'
+          description: ''
   /api/v1/labops/calibration/:
     get:
       operationId: api_v1_labops_calibration_list
@@ -11640,6 +11692,65 @@ components:
       - tax_inclusive
       - tenant_id
       - total_paise
+    BookableAssetOption:
+      type: object
+      description: Compact scoped read projection for booking equipment asset selectors.
+      properties:
+        id:
+          type: string
+          format: uuid
+          readOnly: true
+        asset_code:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        laboratory_id:
+          type: string
+          format: uuid
+          readOnly: true
+        laboratory_code:
+          type: string
+          readOnly: true
+        laboratory_name:
+          type: string
+          readOnly: true
+        campus_id:
+          type: string
+          format: uuid
+          readOnly: true
+        department_id:
+          type: string
+          format: uuid
+          readOnly: true
+        operational_status:
+          allOf:
+          - $ref: '#/components/schemas/AssetOperationalStatusEnum'
+          readOnly: true
+        is_bookable:
+          type: boolean
+          readOnly: true
+        booking_mode:
+          allOf:
+          - $ref: '#/components/schemas/AssetBookingModeEnum'
+          readOnly: true
+        effective_is_bookable:
+          type: boolean
+          readOnly: true
+      required:
+      - asset_code
+      - booking_mode
+      - campus_id
+      - department_id
+      - effective_is_bookable
+      - id
+      - is_bookable
+      - laboratory_code
+      - laboratory_id
+      - laboratory_name
+      - name
+      - operational_status
     Booking:
       type: object
       description: Hydrated Booking response with resource, project, requester & timeline.
@@ -11727,6 +11838,10 @@ components:
         impact_flagged:
           type: boolean
           readOnly: true
+        impact_reason:
+          type: string
+          nullable: true
+          readOnly: true
         created_at:
           type: string
           format: date-time
@@ -11760,6 +11875,7 @@ components:
       - existing_conflict_count
       - id
       - impact_flagged
+      - impact_reason
       - laboratory_code
       - laboratory_id
       - laboratory_name
@@ -18298,6 +18414,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BillingInvoice'
+    PaginatedBookableAssetOptionList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/BookableAssetOption'
     PaginatedBookingList:
       type: object
       required:

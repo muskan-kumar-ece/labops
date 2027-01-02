@@ -26,6 +26,7 @@ from apps.labops.enums import (
     StockAdjustmentStatus,
     StockTransactionType,
 )
+from apps.labops.events import resolve_effective_booking_impact_reason
 from apps.labops.models import (
     Asset,
     AssetAssignment,
@@ -362,6 +363,49 @@ class AssetSerializer(serializers.ModelSerializer[Asset]):
         if not bool(self.context.get("include_qr_svg", False)):
             return ""
         return render_qr_svg(obj.qr_identifier)
+
+
+class BookableAssetOptionSerializer(serializers.ModelSerializer[Asset]):
+    """Compact scoped read projection for booking equipment asset selectors."""
+
+    laboratory_code = serializers.SerializerMethodField()
+    laboratory_name = serializers.SerializerMethodField()
+    effective_is_bookable = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Asset
+        fields = (
+            "id",
+            "asset_code",
+            "name",
+            "laboratory_id",
+            "laboratory_code",
+            "laboratory_name",
+            "campus_id",
+            "department_id",
+            "operational_status",
+            "is_bookable",
+            "booking_mode",
+            "effective_is_bookable",
+        )
+        read_only_fields = fields
+
+    def _get_lab(self, obj: Asset) -> Laboratory | None:
+        labs_by_id: dict[uuid.UUID, Laboratory] = self.context.get("labs_by_id", {})
+        return labs_by_id.get(obj.laboratory_id)
+
+    def get_laboratory_code(self, obj: Asset) -> str:
+        lab = self._get_lab(obj)
+        return lab.code if lab else ""
+
+    def get_laboratory_name(self, obj: Asset) -> str:
+        lab = self._get_lab(obj)
+        return lab.name if lab else ""
+
+    def get_effective_is_bookable(self, obj: Asset) -> bool:
+        return compute_effective_asset_bookable(
+            asset=obj, laboratory=self._get_lab(obj)
+        )
 
 
 class AssetCreateSerializer(serializers.Serializer[dict[str, Any]]):
@@ -2310,6 +2354,7 @@ class BookingSerializer(serializers.ModelSerializer[Booking]):
     approvals = serializers.SerializerMethodField()
     timeline = serializers.SerializerMethodField()
     existing_conflict_count = serializers.SerializerMethodField()
+    impact_reason = serializers.SerializerMethodField()
 
     class Meta:
         model = Booking
@@ -2336,6 +2381,7 @@ class BookingSerializer(serializers.ModelSerializer[Booking]):
             "purpose",
             "status",
             "impact_flagged",
+            "impact_reason",
             "created_at",
             "updated_at",
             "approvals",
@@ -2487,6 +2533,28 @@ class BookingSerializer(serializers.ModelSerializer[Booking]):
     def get_existing_conflict_count(self, obj: Booking) -> int:
         counts = self.context.get("existing_conflict_counts", {})
         return int(counts.get(obj.id, 0) or 0)
+
+    @extend_schema_field(serializers.CharField(allow_null=True))
+    def get_impact_reason(self, obj: Booking) -> str | None:
+        asset = (
+            self.context.get("assets", {}).get(obj.asset_id)
+            if obj.asset_id is not None
+            else None
+        )
+        lab = self._resolve_lab(obj)
+        proj = (
+            self.context.get("research_projects", {}).get(obj.research_project_id)
+            if obj.research_project_id is not None
+            else None
+        )
+        audit_events = self.context.get("audit_events", {}).get(obj.id, [])
+        return resolve_effective_booking_impact_reason(
+            booking=obj,
+            laboratory=lab,
+            asset=asset,
+            project_summary=proj,
+            audit_events=audit_events,
+        )
 
 
 class BookingRequestCreateSerializer(serializers.Serializer[dict[str, Any]]):

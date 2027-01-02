@@ -1,11 +1,22 @@
 "use client";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import {
+  InfiniteData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { AlertTriangle, CalendarCheck2, CheckCircle2, Lock } from "lucide-react";
 import { FormEvent, useId, useMemo, useState } from "react";
 
 import { formatLabopsTimestamp } from "@/components/labops/StatusBadges";
 import { tenantQueryKey } from "@/components/providers/QueryProvider";
+import {
+  PaginatedResult,
+  PaginatedSearchOption,
+  PaginatedSearchSelect,
+} from "@/components/shared/PaginatedSearchSelect";
+import { SearchableSelect } from "@/components/shared/SearchableSelect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -15,17 +26,28 @@ import { LabOpsClientError } from "@/lib/api/errors";
 import {
   checkBookingAvailability,
   createSubmissionIdempotencyKey,
-  listAssets,
+  getAsset,
+  listBookableAssets,
   listLaboratories,
   listLinkableResearchProjects,
   requestBooking,
 } from "@/lib/api/labops";
 import { useAuth } from "@/lib/auth/context";
 import {
+  BookableAssetOptionRecord,
   BookingAvailabilityResponse,
   BookingRecord,
   BookingResourceType,
+  LaboratoryRecord,
+  LinkableResearchProjectRecord,
 } from "@/lib/types/labops";
+import { isValidUuid } from "@/lib/utils";
+
+export interface BookingPrefillIssues {
+  invalidResearchProjectId?: boolean;
+  invalidLaboratoryId?: boolean;
+  invalidAssetId?: boolean;
+}
 
 export interface BookingRequestDialogProps {
   open: boolean;
@@ -34,6 +56,8 @@ export interface BookingRequestDialogProps {
   defaultResourceType?: BookingResourceType;
   defaultLaboratoryId?: string;
   defaultAssetId?: string;
+  defaultResearchProjectId?: string;
+  prefillIssues?: BookingPrefillIssues;
 }
 
 function toLocalInputValue(date: Date): string {
@@ -56,7 +80,15 @@ export function BookingRequestDialog(props: BookingRequestDialogProps) {
   if (!props.open) {
     return null;
   }
-  const key = `${props.defaultResourceType ?? "LABORATORY"}-${props.defaultLaboratoryId ?? ""}-${props.defaultAssetId ?? ""}`;
+  const key = [
+    props.defaultResourceType ?? "AUTO",
+    props.defaultLaboratoryId ?? "",
+    props.defaultAssetId ?? "",
+    props.defaultResearchProjectId ?? "",
+    props.prefillIssues?.invalidResearchProjectId ? "1" : "0",
+    props.prefillIssues?.invalidLaboratoryId ? "1" : "0",
+    props.prefillIssues?.invalidAssetId ? "1" : "0",
+  ].join("-");
   return <BookingRequestDialogContent key={key} {...props} />;
 }
 
@@ -64,20 +96,58 @@ function BookingRequestDialogContent({
   open,
   onClose,
   onSuccess,
-  defaultResourceType = "LABORATORY",
+  defaultResourceType,
   defaultLaboratoryId = "",
   defaultAssetId = "",
+  defaultResearchProjectId = "",
+  prefillIssues,
 }: BookingRequestDialogProps) {
-  const { auth } = useAuth();
+  const { auth, can } = useAuth();
+  const queryClient = useQueryClient();
   const tenantId = auth?.active_tenant?.id ?? "";
+  const isOwnedOnly = auth?.membership?.scope_level === "OWNED_ONLY";
+  const isMultiCampus =
+    auth?.membership?.scope_level === "TENANT" ||
+    (auth?.membership?.scoped_campus_ids?.length ?? 0) > 1;
+  const canViewLaboratories = can("labops.laboratories.view");
+  const canViewAssets = can("labops.assets.view");
   const formId = useId();
   const initialWindow = useMemo(() => buildDefaultWindow(), []);
 
-  const [resourceType, setResourceType] =
-    useState<BookingResourceType>(defaultResourceType);
-  const [laboratoryId, setLaboratoryId] = useState(defaultLaboratoryId);
-  const [assetId, setAssetId] = useState(defaultAssetId);
-  const [researchProjectId, setResearchProjectId] = useState("");
+  const propProjectInvalid = Boolean(
+    prefillIssues?.invalidResearchProjectId ||
+    (defaultResearchProjectId.trim() !== "" && !isValidUuid(defaultResearchProjectId))
+  );
+  const propLabInvalid = Boolean(
+    prefillIssues?.invalidLaboratoryId ||
+    (defaultLaboratoryId.trim() !== "" && !isValidUuid(defaultLaboratoryId))
+  );
+  const propAssetInvalid = Boolean(
+    prefillIssues?.invalidAssetId ||
+    (defaultAssetId.trim() !== "" && !isValidUuid(defaultAssetId))
+  );
+
+  const validDefaultProjectId = !propProjectInvalid
+    ? defaultResearchProjectId.trim()
+    : "";
+  const validDefaultLabId = !propLabInvalid ? defaultLaboratoryId.trim() : "";
+  const validDefaultAssetId = !propAssetInvalid ? defaultAssetId.trim() : "";
+
+  const resolvedDefaultResourceType: BookingResourceType =
+    defaultResourceType ??
+    (validDefaultAssetId ? "ASSET" : canViewLaboratories ? "LABORATORY" : "ASSET");
+
+  const [resourceType, setResourceType] = useState<BookingResourceType>(
+    resolvedDefaultResourceType
+  );
+  const [laboratoryId, setLaboratoryId] = useState(validDefaultLabId);
+  const [assetId, setAssetId] = useState(validDefaultAssetId);
+  const [selectedAssetCampusId, setSelectedAssetCampusId] = useState<string | null>(null);
+  const [researchProjectId, setResearchProjectId] = useState(validDefaultProjectId);
+  const [userChangedProject, setUserChangedProject] = useState(false);
+  const [projectPrefillAcknowledged, setProjectPrefillAcknowledged] =
+    useState(!propProjectInvalid);
+  const [targetPrefillDismissed, setTargetPrefillDismissed] = useState(false);
   const [startsLocal, setStartsLocal] = useState(initialWindow.starts);
   const [endsLocal, setEndsLocal] = useState(initialWindow.ends);
   const [purpose, setPurpose] = useState("");
@@ -87,22 +157,6 @@ function BookingRequestDialogContent({
   const [formError, setFormError] = useState<string | null>(null);
   const [idemKey, setIdemKey] = useState(() => createSubmissionIdempotencyKey());
 
-  const labsQuery = useQuery({
-    queryKey: tenantId
-      ? tenantQueryKey(tenantId, "labops-booking-labs")
-      : ["idle", "booking-labs"],
-    queryFn: () => listLaboratories({ page_size: 100 }),
-    enabled: open && Boolean(tenantId) && resourceType === "LABORATORY",
-  });
-
-  const assetsQuery = useQuery({
-    queryKey: tenantId
-      ? tenantQueryKey(tenantId, "labops-booking-assets")
-      : ["idle", "booking-assets"],
-    queryFn: () => listAssets({ page_size: 100 }),
-    enabled: open && Boolean(tenantId) && resourceType === "ASSET",
-  });
-
   const projectsQuery = useQuery({
     queryKey: tenantId
       ? tenantQueryKey(tenantId, "labops-linkable-projects")
@@ -110,6 +164,103 @@ function BookingRequestDialogContent({
     queryFn: () => listLinkableResearchProjects(),
     enabled: open && Boolean(tenantId),
   });
+
+  const prefilledAssetQuery = useQuery({
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-prefilled-asset", validDefaultAssetId)
+      : ["idle", "booking-prefilled-asset", validDefaultAssetId],
+    queryFn: () => getAsset(validDefaultAssetId),
+    enabled:
+      open &&
+      Boolean(tenantId) &&
+      resourceType === "ASSET" &&
+      Boolean(validDefaultAssetId) &&
+      assetId === validDefaultAssetId &&
+      canViewAssets &&
+      !selectedAssetCampusId,
+  });
+
+  const projects = projectsQuery.data?.results ?? [];
+  const hasProjectPrefillUuid = Boolean(validDefaultProjectId);
+  const isPrefillProjectLoading =
+    hasProjectPrefillUuid && !userChangedProject && projectsQuery.isLoading;
+  const isPrefillProjectMatched =
+    hasProjectPrefillUuid && projects.some((p) => p.id === validDefaultProjectId);
+  const isStaleProjectPrefill =
+    hasProjectPrefillUuid &&
+    !userChangedProject &&
+    projectsQuery.isSuccess &&
+    !isPrefillProjectMatched;
+  const isPrefillProjectError =
+    hasProjectPrefillUuid && !userChangedProject && projectsQuery.isError;
+
+  const effectiveResearchProjectId = userChangedProject
+    ? researchProjectId
+    : isStaleProjectPrefill
+      ? ""
+      : validDefaultProjectId;
+
+  const isProjectPrefillBlocked =
+    !userChangedProject &&
+    ((propProjectInvalid && !projectPrefillAcknowledged) ||
+      isStaleProjectPrefill ||
+      isPrefillProjectError);
+
+  const projectPrefillAlertMessage =
+    propProjectInvalid && !userChangedProject && !projectPrefillAcknowledged
+      ? "The deep-linked research project identifier is not a valid UUID and was not applied. Select an active research project or choose General Academic Use explicitly before booking."
+      : isStaleProjectPrefill
+        ? "The deep-linked research project is unavailable, non-linkable, or outside your institutional scope. Select an active research project or explicitly continue without linking a project."
+        : null;
+
+  const targetPrefillAlertMessage =
+    !targetPrefillDismissed && (propLabInvalid || propAssetInvalid)
+      ? propLabInvalid && propAssetInvalid
+        ? "The deep-linked laboratory and asset identifiers are not valid UUIDs and were ignored. Please select a target manually."
+        : propLabInvalid
+          ? "The deep-linked laboratory identifier is not a valid UUID and was ignored. Please select a laboratory manually."
+          : "The deep-linked equipment asset identifier is not a valid UUID and was ignored. Please select an equipment asset manually."
+      : null;
+
+  const resolvedPrefilledAssetOption: PaginatedSearchOption | null =
+    validDefaultAssetId && assetId === validDefaultAssetId && prefilledAssetQuery.data
+      ? {
+          id: prefilledAssetQuery.data.id,
+          label: `${prefilledAssetQuery.data.asset_code} — ${prefilledAssetQuery.data.name} (${prefilledAssetQuery.data.laboratory_code})`,
+        }
+      : null;
+
+  const effectiveAssetCampusId =
+    selectedAssetCampusId ??
+    (validDefaultAssetId && assetId === validDefaultAssetId
+      ? (prefilledAssetQuery.data?.campus_id ?? null)
+      : null);
+
+  function resolveCachedAssetCampusId(targetAssetId: string): string | null {
+    if (!targetAssetId) {
+      return null;
+    }
+    if (effectiveAssetCampusId) {
+      return effectiveAssetCampusId;
+    }
+    if (!tenantId) {
+      return null;
+    }
+    const cachedPages = queryClient.getQueriesData<
+      InfiniteData<PaginatedResult<BookableAssetOptionRecord>>
+    >({
+      queryKey: tenantQueryKey(tenantId, "labops-booking-bookable-assets"),
+    });
+    for (const [, data] of cachedPages) {
+      for (const page of data?.pages ?? []) {
+        const hit = page.results.find((item) => item.id === targetAssetId);
+        if (hit) {
+          return hit.campus_id;
+        }
+      }
+    }
+    return null;
+  }
 
   const availabilityMutation = useMutation({
     mutationFn: async () => {
@@ -119,6 +270,7 @@ function BookingRequestDialogContent({
         resource_type: resourceType,
         laboratory_id: resourceType === "LABORATORY" ? laboratoryId : null,
         asset_id: resourceType === "ASSET" ? assetId : null,
+        research_project_id: effectiveResearchProjectId || null,
         starts_at: startsIso,
         ends_at: endsIso,
       });
@@ -146,7 +298,7 @@ function BookingRequestDialogContent({
           resource_type: resourceType,
           laboratory_id: resourceType === "LABORATORY" ? laboratoryId : null,
           asset_id: resourceType === "ASSET" ? assetId : null,
-          research_project_id: researchProjectId || null,
+          research_project_id: effectiveResearchProjectId || null,
           starts_at: startsIso,
           ends_at: endsIso,
           purpose: purpose.trim(),
@@ -172,6 +324,12 @@ function BookingRequestDialogContent({
   const targetMissing = resourceType === "LABORATORY" ? !laboratoryId : !assetId;
 
   function validateWindow(): boolean {
+    if (isPrefillProjectLoading || isProjectPrefillBlocked) {
+      setFormError(
+        "Resolve the deep-linked research project or continue explicitly with general academic use before booking."
+      );
+      return false;
+    }
     if (targetMissing) {
       setFormError(
         resourceType === "LABORATORY"
@@ -210,12 +368,50 @@ function BookingRequestDialogContent({
     submitMutation.mutate();
   }
 
-  const labs = labsQuery.data?.results ?? [];
-  const assets = (assetsQuery.data?.results ?? []).filter(
-    (a) =>
-      a.operational_status !== "DECOMMISSIONED" && a.operational_status !== "DISPOSED"
-  );
-  const projects = projectsQuery.data?.results ?? [];
+  function handleContinueWithoutProject() {
+    setUserChangedProject(true);
+    setResearchProjectId("");
+    setProjectPrefillAcknowledged(true);
+    setAvailability(null);
+    setFormError(null);
+    setIdemKey(createSubmissionIdempotencyKey());
+    if (isOwnedOnly) {
+      setAssetId("");
+      setSelectedAssetCampusId(null);
+    }
+  }
+
+  function handleProjectChange(nextProjId: string) {
+    setUserChangedProject(true);
+    setResearchProjectId(nextProjId);
+    setProjectPrefillAcknowledged(true);
+    setAvailability(null);
+    setFormError(null);
+    setIdemKey(createSubmissionIdempotencyKey());
+
+    if (!nextProjId) {
+      if (isOwnedOnly) {
+        setAssetId("");
+        setSelectedAssetCampusId(null);
+      }
+      return;
+    }
+    const nextProj = projects.find((p) => p.id === nextProjId) ?? null;
+    const knownCampusId = resolveCachedAssetCampusId(assetId);
+    if (
+      assetId &&
+      (!knownCampusId || !nextProj || nextProj.campus_id !== knownCampusId)
+    ) {
+      setAssetId("");
+      setSelectedAssetCampusId(null);
+    }
+  }
+
+  const assetEmptyMessage = effectiveResearchProjectId
+    ? "No bookable equipment available on this project's campus within your scope."
+    : isMultiCampus
+      ? "No bookable equipment available across your permitted campuses."
+      : "No bookable equipment available in your scope.";
 
   return (
     <Dialog
@@ -235,80 +431,173 @@ function BookingRequestDialogContent({
           </div>
         ) : null}
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label
-              htmlFor={`${formId}-rtype`}
-              className="mb-1.5 block text-[13px] font-medium text-[var(--foreground)]"
+        {targetPrefillAlertMessage ? (
+          <div
+            role="alert"
+            className="rounded-[var(--radius-md)] border border-[var(--warning)] bg-[var(--warning-subtle)] px-3.5 py-2.5 text-[12px] text-[var(--foreground)]"
+          >
+            <p className="font-medium">{targetPrefillAlertMessage}</p>
+          </div>
+        ) : null}
+
+        {projectPrefillAlertMessage ? (
+          <div
+            role="alert"
+            className="space-y-2 rounded-[var(--radius-md)] border border-[var(--destructive)] bg-[var(--destructive-subtle)] px-3.5 py-2.5 text-[12px] text-[var(--foreground)]"
+          >
+            <p className="font-medium text-[var(--destructive)]">
+              {projectPrefillAlertMessage}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleContinueWithoutProject}
             >
-              Resource Type
-            </label>
-            <Select
-              id={`${formId}-rtype`}
-              value={resourceType}
-              onChange={(e) => {
-                setResourceType(e.target.value as BookingResourceType);
+              Continue without linked project
+            </Button>
+          </div>
+        ) : null}
+
+        <div>
+          <label
+            htmlFor={`${formId}-rtype`}
+            className="mb-1.5 block text-[13px] font-medium text-[var(--foreground)]"
+          >
+            Resource Type
+          </label>
+          <Select
+            id={`${formId}-rtype`}
+            value={resourceType}
+            onChange={(e) => {
+              setResourceType(e.target.value as BookingResourceType);
+              setAvailability(null);
+              setFormError(null);
+              setIdemKey(createSubmissionIdempotencyKey());
+            }}
+          >
+            <option value="LABORATORY">Laboratory Space</option>
+            <option value="ASSET">Equipment Asset</option>
+          </Select>
+        </div>
+
+        <SearchableSelect<LinkableResearchProjectRecord>
+          id={`${formId}-project`}
+          items={projects}
+          value={effectiveResearchProjectId}
+          onChange={handleProjectChange}
+          enabled={open && Boolean(tenantId)}
+          isLoading={projectsQuery.isLoading}
+          isError={projectsQuery.isError}
+          errorMessage={
+            projectsQuery.error instanceof Error ? projectsQuery.error.message : null
+          }
+          onRetry={() => void projectsQuery.refetch()}
+          label="Linked Research Project (Optional)"
+          placeholderOption="None / General Academic Use"
+          searchLabel="Search research projects"
+          searchPlaceholder="Search by code, title, or type..."
+          emptyMessage="No active linkable research projects available."
+          emptySearchMessage="No matching research projects"
+          errorTitle="Unable to load linkable research projects"
+          getOptionId={(p) => p.id}
+          getOptionLabel={(p) => `${p.project_code} — ${p.title}`}
+          matchesSearch={(p, q) =>
+            `${p.project_code} ${p.title} ${p.project_type} ${p.status}`
+              .toLowerCase()
+              .includes(q)
+          }
+        />
+
+        {resourceType === "LABORATORY" ? (
+          canViewLaboratories ? (
+            <PaginatedSearchSelect<LaboratoryRecord>
+              id={`${formId}-lab`}
+              tenantId={tenantId}
+              queryKeyScope="labops-booking-labs"
+              enabled={open && Boolean(tenantId) && resourceType === "LABORATORY"}
+              value={laboratoryId}
+              onChange={(nextLabId) => {
+                setLaboratoryId(nextLabId);
+                setTargetPrefillDismissed(true);
                 setAvailability(null);
+                setFormError(null);
                 setIdemKey(createSubmissionIdempotencyKey());
               }}
-            >
-              <option value="LABORATORY">Laboratory Space</option>
-              <option value="ASSET">Equipment Asset</option>
-            </Select>
-          </div>
-
-          {resourceType === "LABORATORY" ? (
-            <div>
-              <label
-                htmlFor={`${formId}-lab`}
-                className="mb-1.5 block text-[13px] font-medium text-[var(--foreground)]"
-              >
-                Laboratory
-              </label>
-              <Select
-                id={`${formId}-lab`}
-                value={laboratoryId}
-                onChange={(e) => {
-                  setLaboratoryId(e.target.value);
-                  setAvailability(null);
-                  setIdemKey(createSubmissionIdempotencyKey());
-                }}
-              >
-                <option value="">Select laboratory...</option>
-                {labs.map((lab) => (
-                  <option key={lab.id} value={lab.id}>
-                    {lab.code} — {lab.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
+              label="Laboratory"
+              placeholderOption="Select laboratory..."
+              searchLabel="Search laboratories"
+              searchPlaceholder="Search by lab code or name..."
+              emptyMessage="No laboratories available in your scope."
+              emptySearchMessage="No matching laboratories"
+              errorTitle="Unable to load laboratories"
+              fetchPage={({ search, page, pageSize }) =>
+                listLaboratories({
+                  search,
+                  page,
+                  page_size: pageSize,
+                })
+              }
+              getOptionId={(lab) => lab.id}
+              getOptionLabel={(lab) => `${lab.code} — ${lab.name}`}
+            />
           ) : (
-            <div>
-              <label
-                htmlFor={`${formId}-asset`}
-                className="mb-1.5 block text-[13px] font-medium text-[var(--foreground)]"
-              >
-                Equipment Asset
-              </label>
-              <Select
-                id={`${formId}-asset`}
-                value={assetId}
-                onChange={(e) => {
-                  setAssetId(e.target.value);
-                  setAvailability(null);
-                  setIdemKey(createSubmissionIdempotencyKey());
-                }}
-              >
-                <option value="">Select equipment...</option>
-                {assets.map((asset) => (
-                  <option key={asset.id} value={asset.id}>
-                    {asset.asset_code} — {asset.name} ({asset.laboratory_code})
-                  </option>
-                ))}
-              </Select>
+            <div
+              role="status"
+              className="rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--muted)]/50 px-3.5 py-2.5 text-[12px] text-[var(--muted-foreground)]"
+            >
+              Browsing laboratories requires the{" "}
+              <code className="font-mono text-[11px]">labops.laboratories.view</code>{" "}
+              permission. Switch Resource Type to <strong>Equipment Asset</strong> to book
+              project-authorized equipment.
             </div>
-          )}
-        </div>
+          )
+        ) : (
+          <PaginatedSearchSelect<BookableAssetOptionRecord>
+            id={`${formId}-asset`}
+            tenantId={tenantId}
+            queryKeyScope="labops-booking-bookable-assets"
+            queryKeyParams={[effectiveResearchProjectId || "none"]}
+            enabled={
+              open &&
+              Boolean(tenantId) &&
+              resourceType === "ASSET" &&
+              !isPrefillProjectLoading &&
+              !isProjectPrefillBlocked
+            }
+            value={assetId}
+            preservedOption={resolvedPrefilledAssetOption}
+            onChange={(nextAssetId) => {
+              setAssetId(nextAssetId);
+              setTargetPrefillDismissed(true);
+              setAvailability(null);
+              setFormError(null);
+              setIdemKey(createSubmissionIdempotencyKey());
+            }}
+            onSelectItem={(item) =>
+              setSelectedAssetCampusId(item ? item.campus_id : null)
+            }
+            label="Equipment Asset"
+            placeholderOption="Select equipment..."
+            searchLabel="Search bookable equipment"
+            searchPlaceholder="Search by asset code, name, serial, or model..."
+            emptyMessage={assetEmptyMessage}
+            emptySearchMessage="No matching bookable equipment"
+            errorTitle="Unable to load bookable equipment"
+            fetchPage={({ search, page, pageSize }) =>
+              listBookableAssets({
+                search,
+                page,
+                page_size: pageSize,
+                research_project_id: effectiveResearchProjectId || undefined,
+              })
+            }
+            getOptionId={(asset) => asset.id}
+            getOptionLabel={(asset) =>
+              `${asset.asset_code} — ${asset.name} (${asset.laboratory_code})`
+            }
+          />
+        )}
 
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
@@ -325,6 +614,7 @@ function BookingRequestDialogContent({
               onChange={(e) => {
                 setStartsLocal(e.target.value);
                 setAvailability(null);
+                setFormError(null);
                 setIdemKey(createSubmissionIdempotencyKey());
               }}
               required
@@ -344,35 +634,12 @@ function BookingRequestDialogContent({
               onChange={(e) => {
                 setEndsLocal(e.target.value);
                 setAvailability(null);
+                setFormError(null);
                 setIdemKey(createSubmissionIdempotencyKey());
               }}
               required
             />
           </div>
-        </div>
-
-        <div>
-          <label
-            htmlFor={`${formId}-project`}
-            className="mb-1.5 block text-[13px] font-medium text-[var(--foreground)]"
-          >
-            Linked Research Project (Optional)
-          </label>
-          <Select
-            id={`${formId}-project`}
-            value={researchProjectId}
-            onChange={(e) => {
-              setResearchProjectId(e.target.value);
-              setIdemKey(createSubmissionIdempotencyKey());
-            }}
-          >
-            <option value="">None / General Academic Use</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.project_code} — {p.title}
-              </option>
-            ))}
-          </Select>
         </div>
 
         <div>
@@ -389,6 +656,7 @@ function BookingRequestDialogContent({
             value={purpose}
             onChange={(e) => {
               setPurpose(e.target.value);
+              setFormError(null);
               setIdemKey(createSubmissionIdempotencyKey());
             }}
             required
@@ -405,7 +673,11 @@ function BookingRequestDialogContent({
             variant="outline"
             size="sm"
             onClick={handleCheckAvailability}
-            disabled={availabilityMutation.isPending}
+            disabled={
+              availabilityMutation.isPending ||
+              isPrefillProjectLoading ||
+              isProjectPrefillBlocked
+            }
           >
             {availabilityMutation.isPending ? "Checking..." : "Check Availability"}
           </Button>
@@ -469,6 +741,8 @@ function BookingRequestDialogContent({
             type="submit"
             disabled={
               submitMutation.isPending ||
+              isPrefillProjectLoading ||
+              isProjectPrefillBlocked ||
               (availability !== null && !availability.resource_bookable)
             }
           >

@@ -30,6 +30,7 @@ from apps.labops.views import (
     AssetTransferView,
     AssetTransitionStatusView,
     AssetUnassignView,
+    BookableAssetListView,
     BookingApproveView,
     BookingAvailabilityView,
     BookingCancelView,
@@ -400,6 +401,11 @@ urlpatterns = [
         "bookings/availability/",
         BookingAvailabilityView.as_view(),
         name="labops-booking-availability",
+    ),
+    path(
+        "bookings/bookable-assets/",
+        BookableAssetListView.as_view(),
+        name="labops-booking-bookable-assets",
     ),
     path(
         "bookings/<uuid:booking_id>/",

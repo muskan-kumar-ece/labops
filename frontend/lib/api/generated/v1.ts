@@ -1704,6 +1704,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/labops/bookings/bookable-assets/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Paginated selector returning bookable assets for booking dialogs. */
+        get: operations["api_v1_labops_bookings_bookable_assets_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/labops/calibration/": {
         parameters: {
             query?: never;
@@ -4145,6 +4162,25 @@ export interface components {
             readonly created_at: string;
             readonly payments: components["schemas"]["PaymentTransaction"][];
         };
+        /** @description Compact scoped read projection for booking equipment asset selectors. */
+        BookableAssetOption: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly asset_code: string;
+            readonly name: string;
+            /** Format: uuid */
+            readonly laboratory_id: string;
+            readonly laboratory_code: string;
+            readonly laboratory_name: string;
+            /** Format: uuid */
+            readonly campus_id: string;
+            /** Format: uuid */
+            readonly department_id: string;
+            readonly operational_status: components["schemas"]["AssetOperationalStatusEnum"];
+            readonly is_bookable: boolean;
+            readonly booking_mode: components["schemas"]["AssetBookingModeEnum"];
+            readonly effective_is_bookable: boolean;
+        };
         /** @description Hydrated Booking response with resource, project, requester & timeline. */
         Booking: {
             /** Format: uuid */
@@ -4179,6 +4215,7 @@ export interface components {
             readonly purpose: string;
             readonly status: components["schemas"]["BookingStatusEnum"];
             readonly impact_flagged: boolean;
+            readonly impact_reason: string | null;
             /** Format: date-time */
             readonly created_at: string;
             /** Format: date-time */
@@ -6736,6 +6773,21 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["BillingInvoice"][];
+        };
+        PaginatedBookableAssetOptionList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["BookableAssetOption"][];
         };
         PaginatedBookingList: {
             /** @example 123 */
@@ -14278,6 +14330,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookingAvailabilityResponse"];
+                };
+            };
+        };
+    };
+    api_v1_labops_bookings_bookable_assets_list: {
+        parameters: {
+            query?: {
+                /** @description Filter assets by campus UUID. */
+                campus_id?: string;
+                /** @description Filter assets by laboratory UUID. */
+                laboratory_id?: string;
+                /** @description A page number within the paginated result set. */
+                page?: number;
+                /** @description Number of results to return per page. */
+                page_size?: number;
+                /** @description Optional active ResearchProject UUID authorizing campus-scoped bookable asset selection. */
+                research_project_id?: string;
+                /** @description Search assets by asset_code, name, serial_number, or model_number. */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedBookableAssetOptionList"];
                 };
             };
         };

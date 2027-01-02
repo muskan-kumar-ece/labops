@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
 
 import { ErrorState } from "@/components/shared/ErrorState";
+import { tenantQueryKey } from "@/components/providers/QueryProvider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -89,13 +90,17 @@ function StockMovementForm({
   );
 
   const projectsQuery = useQuery({
-    queryKey: ["labops-inv-linkable-projects", tenantId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-linkable-projects")
+      : ["idle", "inv-linkable-projects"],
     queryFn: () => listLinkableResearchProjects(),
     enabled: Boolean(tenantId) && txType === "ISSUE",
   });
 
   const purchasesQuery = useQuery({
-    queryKey: ["labops-inv-unlinked-purchases", tenantId, effectiveConsumableId],
+    queryKey: tenantId
+      ? tenantQueryKey(tenantId, "labops-inv-unlinked-purchases", effectiveConsumableId)
+      : ["idle", "inv-unlinked-purchases", effectiveConsumableId],
     queryFn: () =>
       listPurchaseRecords({
         page_size: 100,
@@ -156,9 +161,11 @@ function StockMovementForm({
       );
     },
     onSuccess: (saved) => {
-      void queryClient.invalidateQueries({
-        queryKey: ["labops-inv-unlinked-purchases"],
-      });
+      if (tenantId) {
+        void queryClient.invalidateQueries({
+          queryKey: tenantQueryKey(tenantId, "labops-inv-unlinked-purchases"),
+        });
+      }
       onSuccess(saved);
       onClose();
     },
