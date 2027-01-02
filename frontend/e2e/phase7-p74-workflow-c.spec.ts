@@ -1,4 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { expect, test } from "@playwright/test";
 
 import { assertAccessible } from "./helpers/accessibility";
@@ -8,6 +11,31 @@ import {
   provisionIsolatedUser,
   readCsrfCookie,
 } from "./helpers/auth";
+
+function drainOutboxForProject(projectId: string): void {
+  const fromCwd = path.resolve(process.cwd(), "e2e", "helpers", "drain_outbox.py");
+  const fromRepo = path.resolve(
+    process.cwd(),
+    "frontend",
+    "e2e",
+    "helpers",
+    "drain_outbox.py"
+  );
+  const scriptPath = fs.existsSync(fromCwd) ? fromCwd : fromRepo;
+  const pythonBin =
+    process.env.PLAYWRIGHT_PYTHON_BIN || process.env.LABOPS_PYTHON_BIN || "python";
+  execFileSync(
+    pythonBin,
+    [
+      scriptPath,
+      "--aggregate-id",
+      projectId,
+      "--event-type",
+      "researchops.project.status_changed",
+    ],
+    { encoding: "utf-8", env: process.env }
+  );
+}
 
 function futureIsoOffset(hoursFromNow: number): { localInput: string } {
   const target = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
@@ -64,6 +92,7 @@ test.describe("P7.4 Workflow C Stage B Booking Experience & Accessibility", () =
     let assetId = "";
     let assetCode = "";
     let projectId = "";
+    let bookingId = "";
     const projectCode = `WFC-${tag}`;
 
     const admCtx = await browser.newContext();
@@ -169,54 +198,43 @@ test.describe("P7.4 Workflow C Stage B Booking Experience & Accessibility", () =
         }
       );
       expect(guideRes.status()).toBe(201);
-    } finally {
-      await admCtx.close();
-    }
 
-    // 2. Faculty opens ResearchProject Lab tab, navigates to BookingRequestDialog via prefill link, submits asset booking
-    await completePasswordAndMfaSignIn(page, facCreds, {
-      startPath: `/researchops/projects/${projectId}?tab=lab`,
-      expectedMfaUrl: new RegExp(`/mfa\\?next=%2Fresearchops%2Fprojects%2F${projectId}`),
-      expectedUrl: new RegExp(`/researchops/projects/${projectId}\\?tab=lab`),
-    });
-
-    await page.getByRole("link", { name: /Request Asset Booking/i }).click();
-    await page.waitForURL(/\/labops\/bookings\?new=1&resource_type=ASSET/);
-    const dialog = page.getByRole("dialog");
-    await expect(dialog).toBeVisible();
-
-    await dialog.getByLabel("Search bookable equipment").fill(assetCode);
-    await expect(dialog.locator(`option[value="${assetId}"]`)).toBeAttached({
-      timeout: 15_000,
-    });
-    await dialog.getByLabel("Equipment Asset").selectOption(assetId);
-
-    const startWin = futureIsoOffset(72);
-    const endWin = futureIsoOffset(74);
-    await dialog.getByLabel(/Start Time/i).fill(startWin.localInput);
-    await dialog.getByLabel(/End Time/i).fill(endWin.localInput);
-    await dialog.getByLabel(/Purpose/i).fill(`P74 Workflow C Flight ${tag}`);
-
-    await dialog.getByRole("button", { name: /Check Availability/i }).click();
-    await expect(dialog.getByText(/Slot available for approval/i)).toBeVisible();
-    await assertAccessible(page);
-
-    await dialog.getByRole("button", { name: /Submit Booking Request/i }).click();
-    await expect(dialog).toBeHidden();
-
-    // 3. Admin approves booking and cancels ResearchProject -> verify Project Cancelled Review badge & detail link
-    const admCtx2 = await browser.newContext();
-    let bookingId = "";
-    try {
-      const admPage2 = await admCtx2.newPage();
-      await completePasswordAndMfaSignIn(admPage2, adminCreds, {
-        startPath: "/labops/bookings",
-        expectedMfaUrl: /\/mfa\?next=%2Flabops%2Fbookings/,
-        expectedUrl: /\/labops\/bookings$/,
+      // 2. Faculty opens ResearchProject Lab tab, navigates to BookingRequestDialog via prefill link, submits asset booking
+      await completePasswordAndMfaSignIn(page, facCreds, {
+        startPath: `/researchops/projects/${projectId}?tab=lab`,
+        expectedMfaUrl: new RegExp(
+          `/mfa\\?next=%2Fresearchops%2Fprojects%2F${projectId}`
+        ),
+        expectedUrl: new RegExp(`/researchops/projects/${projectId}\\?tab=lab`),
       });
-      const admCsrf2 = await readCsrfCookie(admPage2);
 
-      const listRes = await admPage2.request.get(
+      await page.getByRole("link", { name: /Request Asset Booking/i }).click();
+      await page.waitForURL(/\/labops\/bookings\?new=1&resource_type=ASSET/);
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toBeVisible();
+
+      await dialog.getByLabel("Search bookable equipment").fill(assetCode);
+      await expect(dialog.locator(`option[value="${assetId}"]`)).toBeAttached({
+        timeout: 15_000,
+      });
+      await dialog.getByLabel("Equipment Asset").selectOption(assetId);
+
+      const startWin = futureIsoOffset(72);
+      const endWin = futureIsoOffset(74);
+      await dialog.getByLabel(/Start Time/i).fill(startWin.localInput);
+      await dialog.getByLabel(/End Time/i).fill(endWin.localInput);
+      await dialog.getByLabel(/Purpose/i).fill(`P74 Workflow C Flight ${tag}`);
+
+      await dialog.getByRole("button", { name: /Check Availability/i }).click();
+      await expect(dialog.getByText(/Slot available for approval/i)).toBeVisible();
+      await assertAccessible(page);
+
+      await dialog.getByRole("button", { name: /Submit Booking Request/i }).click();
+      await expect(dialog).toBeHidden();
+
+      // 3. Reuse authenticated Admin session (avoid single-use TOTP replay within 30s) to approve booking & cancel project
+      const admCsrf2 = await readCsrfCookie(admPage);
+      const listRes = await admPage.request.get(
         `/api/v1/labops/bookings/?research_project_id=${projectId}`
       );
       expect(listRes.status()).toBe(200);
@@ -225,7 +243,7 @@ test.describe("P7.4 Workflow C Stage B Booking Experience & Accessibility", () =
       expect(firstRow).toBeDefined();
       bookingId = firstRow!.id;
 
-      const appRes = await admPage2.request.post(
+      const appRes = await admPage.request.post(
         `/api/v1/labops/bookings/${bookingId}/approve/`,
         {
           headers: {
@@ -237,13 +255,13 @@ test.describe("P7.4 Workflow C Stage B Booking Experience & Accessibility", () =
       );
       expect(appRes.status()).toBe(200);
 
-      const rpGet = await admPage2.request.get(
+      const rpGet = await admPage.request.get(
         `/api/v1/researchops/projects/${projectId}/`
       );
       expect(rpGet.status()).toBe(200);
       const rpUpdatedAt = ((await rpGet.json()) as { updated_at: string }).updated_at;
 
-      const cancelRes = await admPage2.request.patch(
+      const cancelRes = await admPage.request.patch(
         `/api/v1/researchops/projects/${projectId}/`,
         {
           headers: { "X-CSRFToken": admCsrf2 },
@@ -255,8 +273,9 @@ test.describe("P7.4 Workflow C Stage B Booking Experience & Accessibility", () =
         }
       );
       expect(cancelRes.status()).toBe(200);
+      drainOutboxForProject(projectId);
     } finally {
-      await admCtx2.close();
+      await admCtx.close();
     }
 
     // 4. Reload Bookings list & detail to assert Project Cancelled Review badge, link & Axe accessibility
