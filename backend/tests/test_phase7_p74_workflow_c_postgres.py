@@ -2322,9 +2322,10 @@ class TestPhase7P74WorkflowCStageAPostgres(TransactionTestCase):
             )
             ProjectGuide.objects.create(
                 tenant_id=tenant.id,
-                project_id=proj_c1.id,
+                research_project_id=proj_c1.id,
                 guide_membership_id=m_own.id,
                 guide_role=GuideRole.PRIMARY_GUIDE,
+                assigned_by_membership_id=m_mgr.id,
                 is_active=True,
             )
             proj_draft = ResearchProject.objects.create(
