@@ -1167,7 +1167,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 
 ### 5.14 `prototype_records`
 - **Domain / Module:** ResearchOps (`researchops.innovation`)
-- **Purpose:** Hardware/software prototype iterations built strictly under `INNOVATION` projects (`project_type = 'INNOVATION'`, per `PO-M56-01`, following `GOV-004` quota/lifecycle policy — `DRAFT`-only on `main` `623510fc`; `P7.2 Stage 1 + Stage 2` implements `max_innovation_projects` & full lifecycle on `feat/phase7-p7.2-sponsored-iot-workflow` pending PG16 CI & `G4-Q7` backfill).
+- **Purpose:** Hardware/software prototype iterations built strictly under `INNOVATION` projects (`project_type = 'INNOVATION'`, per `PO-M56-01`, following `GOV-004` quota/lifecycle policy — merged in `P7.2` `PR #36` & `P7.4` `PR #38`/`#37` on `main` `a2ff0a96` with pre-rollout `G4-Q7` backfill verification required before live activation).
 - **Tenant Ownership & Tier:** Tier 3 (`FORCE RLS`) | **Classification:** `Internal Operational`
 - **PK:** `id` | **Index:** `(tenant_id, research_project_id)`
 
@@ -1563,7 +1563,7 @@ This document is the authoritative column-level catalog for all **81 tables** ac
 - **Tenant Ownership & Tier:** Tier 2 (`FORCE RLS` tenant reads; control-plane writes).
 - **Sensitive-Data Classification:** `Confidential Institutional`
 - **PK:** `id` | **Unique:** `(tenant_id, subscription_id, entitlement_key)`
-- **Check:** `limit_value >= 0`; `entitlement_key IN ('max_campuses', 'max_laboratories', 'max_assets', 'max_staff_users', 'max_research_projects', 'max_student_projects', 'max_innovation_projects', 'max_companies', 'max_storage_bytes', 'max_student_profiles')`; `source IN ('PLAN_DEFAULT', 'TENANT_OVERRIDE', 'LEGACY_UNKNOWN')` *(separated `max_research_projects` / `max_student_projects` / dedicated `max_innovation_projects` quotas per `GOV-004` `2026-11-27` + `2026-12-29` `G4-Q1`–`Q3`/`Q7` with uniform `{DRAFT, CANCELLED, REJECTED}` exemption and **`P7.2 Stage 1` `G4-Q7` entitlement provenance + backfill safeguards + `P7.2 Stage 2` provider validation hardening & `max_innovation_projects` runtime unlock implemented on feature branch pending PG16 CI & `G4-Q7` rollout gate**; `max_companies` counting rule approved per `M6-PO-04` Option A as `PROSPECT`/`ACTIVE` excluding `INACTIVE`; numeric tier caps `G4-Q4` & commercial add-on packaging/SKUs/pricing `G4-Q5` remain `PENDING` under `GOV-003`/`GOV-004`)*
+- **Check:** `limit_value >= 0`; `entitlement_key IN ('max_campuses', 'max_laboratories', 'max_assets', 'max_staff_users', 'max_research_projects', 'max_student_projects', 'max_innovation_projects', 'max_companies', 'max_storage_bytes', 'max_student_profiles')`; `source IN ('PLAN_DEFAULT', 'TENANT_OVERRIDE', 'LEGACY_UNKNOWN')` *(separated `max_research_projects` / `max_student_projects` / dedicated `max_innovation_projects` quotas per `GOV-004` `2026-11-27` + `2026-12-29` `G4-Q1`–`Q3`/`Q7` with uniform `{DRAFT, CANCELLED, REJECTED}` exemption and `P7.2` `PR #36` [`12d1da53`, `subscriptions/0003` provenance + backfill safeguards + provider validation & runtime unlock] merged on `main` `a2ff0a96`, subject to controlled staging `G4-Q7` `--verify-only` check prior to live activation; `max_companies` counting rule approved per `M6-PO-04` Option A as `PROSPECT`/`ACTIVE` excluding `INACTIVE`; numeric tier caps `G4-Q4` & commercial add-on packaging/SKUs/pricing `G4-Q5` remain `PENDING` under `GOV-003`/`GOV-004`)*
 - **Index:** `(tenant_id, subscription_id)`
 
 | Column Name | Type | Nullable | Default | FK / Key | Description |
